@@ -147,6 +147,62 @@ describe("flash command", () => {
 		);
 	});
 
+	it("json mode streams progress events and a success envelope", async () => {
+		const stdoutSpy = vi
+			.spyOn(process.stdout, "write")
+			.mockImplementation(() => true);
+		const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+
+		await flash("pico-1", { json: true });
+
+		const docs = stdoutSpy.mock.calls
+			.map((c) => String(c[0]))
+			.join("")
+			.split("\n")
+			.filter(Boolean)
+			.map((line) => JSON.parse(line));
+		expect(docs.some((d) => d.event === "firmware_download")).toBe(true);
+		expect(docs.some((d) => d.event === "flashing")).toBe(true);
+		expect(docs.at(-1)).toMatchObject({
+			ok: true,
+			command: "devicesdk",
+			data: { deviceId: "pico-1", mountpoint: "/Volumes/RPI-RP2" },
+		});
+		expect(logSpy).not.toHaveBeenCalled();
+		stdoutSpy.mockRestore();
+	});
+
+	it("json mode reports missing firmware with a reflash hint", async () => {
+		const stdoutSpy = vi
+			.spyOn(process.stdout, "write")
+			.mockImplementation(() => true);
+		apiMocks.downloadDeviceFirmware.mockRejectedValue(
+			new DeviceSDKApiError(
+				"Firmware for pico-w is not yet published.",
+				404,
+				"FIRMWARE_NOT_PUBLISHED",
+				undefined,
+				{ device_type: "pico-w" },
+			),
+		);
+
+		await expect(flash("pico-1", { json: true })).rejects.toThrow(/exit:6/);
+
+		const docs = stdoutSpy.mock.calls
+			.map((c) => String(c[0]))
+			.join("")
+			.split("\n")
+			.filter(Boolean)
+			.map((line) => JSON.parse(line));
+		const payload = docs.at(-1);
+		expect(payload).toMatchObject({
+			ok: false,
+			error: { code: "firmware_not_published" },
+		});
+		expect(payload.error.hint).toContain("TROUBLESHOOT");
+		stdoutSpy.mockRestore();
+	});
+
 	afterEach(() => {
 		vi.clearAllMocks();
 	});

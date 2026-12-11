@@ -1,7 +1,14 @@
 import fs from "node:fs/promises";
 import type { MockInstance } from "vitest";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { generateDeviceTypes } from "./build.js";
+import { getConfigDir } from "../utils.js";
+import build, { generateDeviceTypes } from "./build.js";
+
+const loadConfigMock = vi.hoisted(() => vi.fn());
+vi.mock("../utils.js", () => ({
+	loadConfig: loadConfigMock,
+	getConfigDir: vi.fn().mockReturnValue("/project"),
+}));
 
 describe("generateDeviceTypes", () => {
 	let writeFileSpy: MockInstance;
@@ -278,5 +285,59 @@ describe("generateDeviceTypes", () => {
 		expect(content).toContain(
 			'import type { UserWorkerEnv } from "@devicesdk/core"',
 		);
+	});
+});
+
+describe("build --json", () => {
+	let exitSpy: MockInstance;
+
+	beforeEach(() => {
+		// Record the code and return: production process.exit never returns,
+		// so the command's explicit `return` after it is what keeps the test
+		// from falling through to the success path.
+		exitSpy = vi.spyOn(process, "exit").mockImplementation(((code?: number) => {
+			(exitSpy as unknown as { lastCode?: unknown }).lastCode = code;
+		}) as never);
+		vi.spyOn(fs, "writeFile").mockImplementation(() => Promise.resolve());
+		vi.spyOn(fs, "mkdir").mockImplementation(() => Promise.resolve(undefined));
+		vi.mocked(getConfigDir).mockReturnValue("/project");
+	});
+
+	afterEach(() => {
+		vi.clearAllMocks();
+		vi.restoreAllMocks();
+	});
+
+	it("emits an actionable error envelope for an unknown --device", async () => {
+		loadConfigMock.mockResolvedValue({
+			projectId: "p",
+			devices: {
+				sensor: {
+					className: "Sensor",
+					main: "./src/devices/sensor.ts",
+					deviceType: "pico-w",
+					wifi: { ssid: "s", password: "p" },
+				},
+			},
+		});
+		const stdoutSpy = vi
+			.spyOn(process.stdout, "write")
+			.mockImplementation(() => true);
+
+		await build({ json: true, device: "missing" });
+
+		const payload = JSON.parse(
+			stdoutSpy.mock.calls
+				.map((c) => String(c[0]))
+				.join("")
+				.trim(),
+		);
+		expect(payload).toMatchObject({
+			ok: false,
+			error: { code: "device_not_in_config" },
+		});
+		expect(payload.error.hint).toContain("Available devices: sensor");
+		expect(exitSpy).toHaveBeenCalledWith(2);
+		stdoutSpy.mockRestore();
 	});
 });

@@ -33,7 +33,12 @@ export async function envSet(
 	try {
 		if (pairs.length === 0) {
 			const msg = "Provide at least one KEY=VALUE pair.";
-			if (json) emitJsonError(msg, { code: "missing_pairs", docs });
+			if (json)
+				emitJsonError(msg, {
+					code: "missing_pairs",
+					hint: "Pass at least one KEY=VALUE, e.g. devicesdk env set API_KEY=abc123.",
+					docs,
+				});
 			else console.error(`✗ ${msg}`);
 			process.exit(EXIT.GENERIC);
 		}
@@ -43,7 +48,12 @@ export async function envSet(
 			const eqIdx = pair.indexOf("=");
 			if (eqIdx === -1) {
 				const msg = `Invalid format "${pair}". Expected KEY=VALUE.`;
-				if (json) emitJsonError(msg, { code: "invalid_pair_format", docs });
+				if (json)
+					emitJsonError(msg, {
+						code: "invalid_pair_format",
+						hint: "Use KEY=VALUE (no spaces around =).",
+						docs,
+					});
 				else console.error(`✗ ${msg}`);
 				process.exit(EXIT.GENERIC);
 			}
@@ -52,7 +62,12 @@ export async function envSet(
 
 			if (!ENV_VAR_KEY_REGEX.test(key)) {
 				const msg = `Invalid key "${key}". Keys must be uppercase letters, digits, and underscores, starting with a letter (max 64 chars).`;
-				if (json) emitJsonError(msg, { code: "invalid_env_key", docs });
+				if (json)
+					emitJsonError(msg, {
+						code: "invalid_env_key",
+						hint: "Examples: API_KEY, DISCORD_WEBHOOK, DEBUG.",
+						docs,
+					});
 				else console.error(`✗ ${msg}`);
 				process.exit(EXIT.GENERIC);
 			}
@@ -74,7 +89,12 @@ export async function envSet(
 		);
 	} catch (error) {
 		if (error instanceof DeviceSDKApiError) {
-			if (json) emitJsonError(error.message, { code: error.code, docs });
+			if (json)
+				emitJsonError(error.message, {
+					code: error.code,
+					hint: error.hint,
+					docs,
+				});
 			else console.error(`✗ ${error.message}`);
 			process.exit(EXIT.GENERIC);
 		}
@@ -123,9 +143,13 @@ export async function envList(options: EnvOptions): Promise<void> {
 			if (json)
 				emitJsonError(error.message, {
 					code: error.code,
+					hint: error.hint,
 					docs: "https://docs.devicesdk.com/concepts/env-vars/",
 				});
-			else console.error(`✗ ${error.message}`);
+			else {
+				console.error(`✗ ${error.message}`);
+				if (error.hint) console.error(`  ${error.hint}`);
+			}
 			process.exit(EXIT.GENERIC);
 		}
 		throw error;
@@ -152,12 +176,30 @@ export async function envUnset(
 		if (error instanceof DeviceSDKApiError) {
 			if (error.statusCode === 404) {
 				const msg = `Env var "${key}" not found.`;
-				if (json) emitJsonError(msg, { code: "env_var_not_found", docs });
-				else console.error(`✗ ${msg}`);
+				if (json)
+					emitJsonError(msg, {
+						code: "env_var_not_found",
+						hint: "Run `devicesdk env list` to see the keys that exist.",
+						docs,
+					});
+				else {
+					console.error(`✗ ${msg}`);
+					console.error(
+						"  Run `devicesdk env list` to see the keys that exist.",
+					);
+				}
 				process.exit(EXIT.GENERIC);
 			}
-			if (json) emitJsonError(error.message, { code: error.code, docs });
-			else console.error(`✗ ${error.message}`);
+			if (json)
+				emitJsonError(error.message, {
+					code: error.code,
+					hint: error.hint,
+					docs,
+				});
+			else {
+				console.error(`✗ ${error.message}`);
+				if (error.hint) console.error(`  ${error.hint}`);
+			}
 			process.exit(EXIT.GENERIC);
 		}
 		throw error;

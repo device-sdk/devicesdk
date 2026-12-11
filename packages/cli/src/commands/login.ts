@@ -11,18 +11,29 @@ import {
 } from "../api.js";
 import { type Credentials, saveCredentials } from "../credentials.js";
 import { EXIT } from "../exitCodes.js";
+import {
+	emitEvent,
+	emitJsonError,
+	emitJsonSuccess,
+	isJsonMode,
+} from "../output.js";
 
 const MIN_POLL_INTERVAL = 2000; // floor for a pathological server interval
 const MAX_POLL_INTERVAL = 10000; // cap so a misconfigured server can't crawl
 const MAX_POLL_TIME = 600000; // 10-minute hard cap regardless of expires_in
 const POLL_ERROR_RETRIES = 3; // transient poll failures before giving up
 
+const LOGIN_DOCS = "https://docs.devicesdk.com/cli/login/";
+
 let isVerbose = false;
 
 export default async function login(options?: {
 	verbose?: boolean;
 	host?: string;
+	json?: boolean;
 }): Promise<void> {
+	const json = isJsonMode(options);
+
 	if (options?.verbose) {
 		setVerbose(true);
 		isVerbose = true;
@@ -32,23 +43,36 @@ export default async function login(options?: {
 		setApiUrl(options.host);
 	}
 
-	console.log("Starting authentication...\n");
+	if (!json) console.log("Starting authentication...\n");
 
 	try {
 		const authStart = await startAuth();
 
 		const authUrl = `${authStart.verification_url}?code=${authStart.user_code}`;
 
-		console.log(`Opening browser to authenticate...`);
-		console.log(`If browser doesn't open, visit: ${authUrl}`);
-		console.log(`Enter this code in the browser: ${authStart.user_code}\n`);
+		if (json) {
+			// The caller (an agent, CI job, or MCP client) gets the URL and code
+			// as an event and is expected to show them to the human; the CLI
+			// keeps polling in the background. Never open a browser here.
+			emitEvent("auth_url", {
+				url: authUrl,
+				verificationUrl: authStart.verification_url,
+				code: authStart.user_code,
+				expiresIn: authStart.expires_in,
+				interval: authStart.interval,
+			});
+		} else {
+			console.log(`Opening browser to authenticate...`);
+			console.log(`If browser doesn't open, visit: ${authUrl}`);
+			console.log(`Enter this code in the browser: ${authStart.user_code}\n`);
 
-		// Open browser
-		await open(authUrl).catch(() => {
-			// Ignore errors opening the browser
-		});
+			// Open browser
+			await open(authUrl).catch(() => {
+				// Ignore errors opening the browser
+			});
 
-		console.log("Waiting for authentication...");
+			console.log("Waiting for authentication...");
+		}
 
 		// The server tells us how long the device code lives and how often to
 		// poll - honour it (with a sane cap and floor) so slow typists are not
@@ -98,7 +122,7 @@ export default async function login(options?: {
 				if (pollErrors >= POLL_ERROR_RETRIES) {
 					throw error;
 				}
-				if (isVerbose) {
+				if (isVerbose && !json) {
 					process.stdout.write(
 						`\rPoll failed (retry ${pollErrors}/${POLL_ERROR_RETRIES})...`,
 					);
@@ -110,23 +134,39 @@ export default async function login(options?: {
 			// production) but the test exit mock throws - a throw here must not
 			// be mistaken for a transient poll failure and retried.
 			if (pollResult === "denied") {
-				console.error("\n✗ Error: Login request was denied\n");
-				console.error(
-					"  Run `devicesdk login` again if you still want to sign in",
-				);
+				if (json) {
+					emitJsonError("Login request was denied.", {
+						code: "login_denied",
+						hint: "Run `devicesdk login` again if you still want to sign in.",
+						docs: LOGIN_DOCS,
+					});
+				} else {
+					console.error("\n✗ Error: Login request was denied\n");
+					console.error(
+						"  Run `devicesdk login` again if you still want to sign in",
+					);
+				}
 				process.exit(EXIT.GENERIC);
 			}
 			authResult = pollResult === "pending" ? null : pollResult;
 
-			if (!authResult && isVerbose) {
+			if (!authResult && isVerbose && !json) {
 				const elapsed = Math.round((Date.now() - startTime) / 1000);
 				process.stdout.write(`\rWaiting for approval... (${elapsed}s)`);
 			}
 		}
 
 		if (!authResult) {
-			console.error("\n✗ Error: Authentication timed out\n");
-			console.error("  Please try again with `devicesdk login`");
+			if (json) {
+				emitJsonError("Authentication timed out.", {
+					code: "login_timeout",
+					hint: "Run `devicesdk login` again and approve the code before it expires.",
+					docs: LOGIN_DOCS,
+				});
+			} else {
+				console.error("\n✗ Error: Authentication timed out\n");
+				console.error("  Please try again with `devicesdk login`");
+			}
 			process.exit(EXIT.GENERIC);
 		}
 
@@ -163,11 +203,36 @@ export default async function login(options?: {
 
 		await saveCredentials(credentials);
 
+		if (json) {
+			emitJsonSuccess({
+				email: user.email,
+				host: credentials.host,
+				expiresAt: credentials.expiresAt,
+			});
+			return;
+		}
 		console.log(`\n✓ Logged in as ${user.email}`);
 	} catch (error) {
-		console.error("\n✗ Error: Authentication failed\n");
-		if (error instanceof Error) {
-			console.error(`  ${error.message}`);
+		const message =
+			error instanceof Error ? error.message : "Authentication failed";
+		if (json) {
+			emitJsonError(message, {
+				code:
+					error instanceof DeviceSDKApiError
+						? (error.code ?? "auth_failed")
+						: "auth_failed",
+				hint:
+					error instanceof DeviceSDKApiError
+						? error.hint
+						: "Check the server URL (`devicesdk login --host <url>`) and that the server is reachable.",
+				docs: LOGIN_DOCS,
+			});
+		} else {
+			console.error("\n✗ Error: Authentication failed\n");
+			console.error(`  ${message}`);
+			if (error instanceof DeviceSDKApiError && error.hint) {
+				console.error(`  ${error.hint}`);
+			}
 		}
 		process.exit(EXIT.GENERIC);
 	}

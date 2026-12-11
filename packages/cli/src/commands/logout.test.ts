@@ -78,6 +78,33 @@ describe("logout command", () => {
 		expect(exitSpy).not.toHaveBeenCalled();
 	});
 
+	it("json mode emits a success envelope and no human output", async () => {
+		const stdoutSpy = vi
+			.spyOn(process.stdout, "write")
+			.mockImplementation(() => true);
+
+		await logout({ json: true });
+
+		const payload = JSON.parse(
+			stdoutSpy.mock.calls
+				.map((c) => String(c[0]))
+				.join("")
+				.trim(),
+		);
+		expect(payload).toMatchObject({
+			ok: true,
+			command: "devicesdk",
+			data: {
+				loggedOut: true,
+				credentialsRemoved: true,
+				hadCredentials: true,
+				tokenRevoked: true,
+			},
+		});
+		expect(consoleLogSpy).not.toHaveBeenCalled();
+		stdoutSpy.mockRestore();
+	});
+
 	it("should exit with 1 when deleteCredentials fails", async () => {
 		deleteCredentialsMock.mockRejectedValueOnce(new Error("Permission denied"));
 

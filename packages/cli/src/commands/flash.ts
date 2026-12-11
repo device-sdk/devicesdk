@@ -14,6 +14,12 @@ import { requireAuth } from "../credentials.js";
 import { EXIT } from "../exitCodes.js";
 import { checkEsptoolInstalled, flashESP32 } from "../flash/esp32.js";
 import { flashPico } from "../flash/pico.js";
+import {
+	emitEvent,
+	emitJsonError,
+	emitJsonSuccess,
+	isJsonMode,
+} from "../output.js";
 import { getConfigDir, loadConfig } from "../utils.js";
 
 interface FlashOptions {
@@ -23,23 +29,49 @@ interface FlashOptions {
 	port?: string;
 	baud?: number;
 	before?: string;
+	json?: boolean;
+}
+
+const FLASH_DOCS = "https://docs.devicesdk.com/cli/flash/";
+const LED_SEQUENCE =
+	"LED status sequence after reboot: 1 blink = booted, then 2 blinks = Wi-Fi connected, then 3 blinks = cloud connected.";
+
+function fail(
+	json: boolean,
+	message: string,
+	code: string,
+	opts: { hint?: string; docs?: string } = {},
+): never {
+	if (json) {
+		emitJsonError(message, {
+			code,
+			hint: opts.hint,
+			docs: opts.docs ?? FLASH_DOCS,
+		});
+	} else {
+		console.error(`✗ Error: ${message}`);
+		if (opts.hint) console.error(`  ${opts.hint}`);
+	}
+	process.exit(EXIT.DEPLOY_ERROR);
 }
 
 async function ensureProjectExists(
 	token: string,
 	projectId: string,
+	json: boolean,
 ): Promise<void> {
 	try {
 		await getProject(token, projectId);
 	} catch (error) {
 		if (error instanceof DeviceSDKApiError && error.statusCode === 404) {
-			console.log(`\nProject "${projectId}" not found. Creating...`);
+			if (!json) console.log(`\nProject "${projectId}" not found. Creating...`);
 			try {
 				await createProject(token, projectId);
-				console.log(`✓ Created project "${projectId}"`);
+				if (!json) console.log(`✓ Created project "${projectId}"`);
+				else emitEvent("project_created", { projectId });
 				return;
 			} catch (createError) {
-				if (createError instanceof DeviceSDKApiError) {
+				if (createError instanceof DeviceSDKApiError && !json) {
 					console.error(
 						`\n✗ Failed to create project "${projectId}": ${createError.message}`,
 					);
@@ -58,6 +90,7 @@ async function ensureDeviceExists(
 	token: string,
 	projectId: string,
 	deviceId: string,
+	json: boolean,
 	name?: string,
 	description?: string,
 ): Promise<void> {
@@ -65,13 +98,14 @@ async function ensureDeviceExists(
 		await getDevice(token, projectId, deviceId);
 	} catch (error) {
 		if (error instanceof DeviceSDKApiError && error.statusCode === 404) {
-			console.log(`\nDevice "${deviceId}" not found. Creating...`);
+			if (!json) console.log(`\nDevice "${deviceId}" not found. Creating...`);
 			try {
 				await createDevice(token, projectId, deviceId, name, description);
-				console.log(`✓ Created device "${deviceId}"`);
+				if (!json) console.log(`✓ Created device "${deviceId}"`);
+				else emitEvent("device_created", { deviceId });
 				return;
 			} catch (createError) {
-				if (createError instanceof DeviceSDKApiError) {
+				if (createError instanceof DeviceSDKApiError && !json) {
 					console.error(
 						`\n✗ Failed to create device "${deviceId}": ${createError.message}`,
 					);
@@ -90,8 +124,17 @@ export default async function flash(
 	deviceId: string,
 	options: FlashOptions = {},
 ): Promise<void> {
+	const json = isJsonMode(options);
 	if (!deviceId) {
-		console.error("✗ Error: Device ID is required");
+		if (json) {
+			emitJsonError("Device ID is required.", {
+				code: "missing_device_id",
+				hint: "Run `devicesdk flash <device>` with a device key from devicesdk.ts.",
+				docs: FLASH_DOCS,
+			});
+		} else {
+			console.error("✗ Error: Device ID is required");
+		}
 		process.exit(EXIT.CONFIG_INVALID);
 	}
 
@@ -102,18 +145,27 @@ export default async function flash(
 
 		const deviceConfig = config.devices[deviceId];
 		if (!deviceConfig) {
-			console.error(`✗ Error: Device "${deviceId}" not found in config\n`);
-			console.error(
-				`  Available devices: ${Object.keys(config.devices).join(", ")}`,
-			);
+			const msg = `Device "${deviceId}" not found in config`;
+			const hint = `Available devices: ${Object.keys(config.devices).join(", ")}`;
+			if (json)
+				emitJsonError(msg, {
+					code: "device_not_in_config",
+					hint,
+					docs: FLASH_DOCS,
+				});
+			else {
+				console.error(`✗ Error: ${msg}\n`);
+				console.error(`  ${hint}`);
+			}
 			process.exit(EXIT.CONFIG_INVALID);
 		}
 
-		await ensureProjectExists(token, config.projectId);
+		await ensureProjectExists(token, config.projectId, json);
 		await ensureDeviceExists(
 			token,
 			config.projectId,
 			deviceId,
+			json,
 			deviceConfig.name,
 			deviceConfig.description,
 		);
@@ -124,15 +176,22 @@ export default async function flash(
 			// Check esptool is installed before downloading firmware
 			const hasEsptool = await checkEsptoolInstalled();
 			if (!hasEsptool) {
-				console.error("✗ Error: esptool.py is not installed or not in PATH");
-				console.error("\n  Install it with: pip install esptool");
-				console.error(
-					"  Or see: https://docs.espressif.com/projects/esptool/en/latest/",
+				fail(
+					json,
+					"esptool.py is not installed or not in PATH",
+					"esptool_missing",
+					{
+						hint: "Install it with: pip install esptool",
+						docs: "https://docs.espressif.com/projects/esptool/en/latest/",
+					},
 				);
-				process.exit(EXIT.DEPLOY_ERROR);
 			}
 
-			console.log(`\n⬇ Downloading firmware for ${deviceId}...`);
+			if (json) {
+				emitEvent("firmware_download", { deviceId, deviceType });
+			} else {
+				console.log(`\n⬇ Downloading firmware for ${deviceId}...`);
+			}
 			const firmwareBin = await downloadDeviceFirmware(
 				token,
 				config.projectId,
@@ -152,10 +211,13 @@ export default async function flash(
 			const firmwarePath = path.join(firmwareDir, `${deviceType}-client.bin`);
 			await fs.writeFile(firmwarePath, firmwareBin);
 
-			if (!options.port) {
+			if (!json && !options.port) {
 				console.log("\nConnect your ESP32 device via USB...");
 			}
 
+			if (json) {
+				emitEvent("flashing", { deviceId, deviceType, transport: "serial" });
+			}
 			const result = await flashESP32({
 				firmwarePath,
 				port: options.port,
@@ -165,13 +227,24 @@ export default async function flash(
 				before: options.before,
 			});
 
+			if (json) {
+				emitJsonSuccess({
+					deviceId,
+					deviceType,
+					port: result.port,
+					ledSequence: LED_SEQUENCE,
+				});
+				return;
+			}
 			console.log(`\n✓ Flashed ${deviceId} via ${result.port}`);
-			console.log(
-				"\nLED status sequence after reboot: 1 blink = booted, then 2 blinks = Wi-Fi connected, then 3 blinks = cloud connected.",
-			);
+			console.log(`\n${LED_SEQUENCE}`);
 		} else {
 			// Pico device type
-			console.log(`\n⬇ Downloading firmware for ${deviceId}...`);
+			if (json) {
+				emitEvent("firmware_download", { deviceId, deviceType });
+			} else {
+				console.log(`\n⬇ Downloading firmware for ${deviceId}...`);
+			}
 			const firmware = await downloadDeviceFirmware(
 				token,
 				config.projectId,
@@ -186,17 +259,29 @@ export default async function flash(
 			const firmwarePath = path.join(firmwareDir, `${deviceId}.uf2`);
 			await fs.writeFile(firmwarePath, firmware);
 
-			console.log(
-				'\nConnect your Raspberry Pi Pico in BOOTSEL mode (should appear as volume "RPI-RP2" or "RP2350")...',
-			);
+			if (!json) {
+				console.log(
+					'\nConnect your Raspberry Pi Pico in BOOTSEL mode (should appear as volume "RPI-RP2" or "RP2350")...',
+				);
+			}
+			if (json) {
+				emitEvent("flashing", { deviceId, deviceType, transport: "uf2" });
+			}
 			const result = await flashPico({
 				firmwarePath,
 				timeoutMs: options.timeout ?? 120_000,
 			});
+			if (json) {
+				emitJsonSuccess({
+					deviceId,
+					deviceType,
+					mountpoint: result.mountpoint,
+					ledSequence: LED_SEQUENCE,
+				});
+				return;
+			}
 			console.log(`\n✓ Flashed ${deviceId} to ${result.mountpoint}`);
-			console.log(
-				"\nLED status sequence after reboot: 1 blink = booted, then 2 blinks = Wi-Fi connected, then 3 blinks = cloud connected.",
-			);
+			console.log(`\n${LED_SEQUENCE}`);
 		}
 	} catch (error) {
 		if (
@@ -205,17 +290,56 @@ export default async function flash(
 		) {
 			const dt = (error.responseBody as { device_type?: string } | undefined)
 				?.device_type;
-			console.error(
-				`\n✗ Firmware for ${dt ?? "this device_type"} is not yet published.`,
-			);
-			console.error(
-				"\n  To build from source, see TROUBLESHOOT.md → 'Build ESP32 from source'.",
-			);
+			const message = `Firmware for ${dt ?? "this device_type"} is not yet published.`;
+			const hint =
+				"To build from source, see TROUBLESHOOT.md -> 'Build ESP32 from source'.";
+			if (json) {
+				emitJsonError(message, {
+					code: "firmware_not_published",
+					hint,
+					docs: FLASH_DOCS,
+				});
+			} else {
+				console.error(`\n✗ ${message}`);
+				console.error(`\n  ${hint}`);
+			}
 			process.exit(EXIT.DEPLOY_ERROR);
 		}
-		console.error("✗ Error: Flash failed\n");
-		if (error instanceof Error) {
-			console.error(`  ${error.message}`);
+		if (
+			error instanceof DeviceSDKApiError &&
+			error.code === "command_not_supported"
+		) {
+			if (json) {
+				emitJsonError(error.message, {
+					code: error.code,
+					hint: error.hint,
+					docs: error.docs ?? FLASH_DOCS,
+				});
+			} else {
+				console.error(`✗ Error: ${error.message}`);
+				if (error.hint) console.error(`  ${error.hint}`);
+			}
+			process.exit(EXIT.DEPLOY_ERROR);
+		}
+		const message = error instanceof Error ? error.message : "Flash failed";
+		if (json) {
+			emitJsonError(message, {
+				code:
+					error instanceof DeviceSDKApiError
+						? (error.code ?? "flash_failed")
+						: "flash_failed",
+				hint:
+					error instanceof DeviceSDKApiError
+						? error.hint
+						: "Check the board is connected and the serial port is free.",
+				docs: FLASH_DOCS,
+			});
+		} else {
+			console.error("✗ Error: Flash failed\n");
+			if (error instanceof Error) console.error(`  ${error.message}`);
+			if (error instanceof DeviceSDKApiError && error.hint) {
+				console.error(`  ${error.hint}`);
+			}
 		}
 		process.exit(EXIT.DEPLOY_ERROR);
 	}

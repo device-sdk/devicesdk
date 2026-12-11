@@ -1,57 +1,132 @@
 /**
- * Helpers for emitting machine-readable JSON output from CLI commands.
+ * Machine-readable output for the CLI.
  *
- * When `--json` is passed (or `DEVICESDK_OUTPUT=json` is set), commands write a
- * single JSON document to stdout in the same `{ success, result|error }` shape
- * used by the API, then exit. Errors get a stable `code` field where available.
+ * Every command supports `--json` (or the global `DEVICESDK_OUTPUT=json`).
+ * The contract is documented in apps/docs/src/content/docs/cli/index.md:
  *
- * For long-running commands (`logs --tail`, `dev`), use `emitNdjson` to stream
- * one JSON object per line (newline-delimited JSON).
+ *   success  {"ok":true,"command":"deploy","data":{...}}
+ *   failure  {"ok":false,"command":"deploy","error":{"code","message","hint?","docs?"}}
+ *
+ * Both documents are written to stdout (never stderr) so a caller can parse
+ * stdout line by line. Errors keep the same process exit code the human mode
+ * uses - the envelope does not renumber the public exit-code contract.
+ *
+ * Long-running commands (`logs --tail`, `dev`, `flash`, `login`, and
+ * non-interactive `inspect`) stream newline-delimited JSON events instead,
+ * one `{"event":"...", ...}` object per line. A terminating command ends the
+ * stream with the standard envelope; `dev` and `logs --tail` only end when the
+ * session ends and emit an `event` for that instead.
  */
 
 export interface JsonOptions {
 	json?: boolean;
 }
 
-export type JsonSuccess<T = unknown> = { success: true; result: T };
-export type JsonError = {
-	success: false;
-	error: string;
-	code?: string;
+export interface JsonErrorBody {
+	/** Stable identifier; safe to compare with `===`. */
+	code: string;
+	message: string;
+	/** One actionable sentence telling the caller how to unblock. */
+	hint?: string;
+	/** Absolute URL to the docs page for this error. */
 	docs?: string;
+}
+
+export interface JsonSuccessEnvelope<T = unknown> {
+	ok: true;
+	command: string;
+	data: T;
+}
+
+export interface JsonErrorEnvelope {
+	ok: false;
+	command: string;
+	error: JsonErrorBody;
 	/**
-	 * Optional payload for commands that failed after partially succeeding
-	 * (e.g. `deploy` with some devices published). Omitted on total failure.
+	 * Partial results for commands that failed after doing real work (e.g. a
+	 * batch deploy where some devices were published). Omitted otherwise.
 	 */
-	result?: unknown;
-};
+	data?: unknown;
+}
+
+export type JsonEnvelope<T = unknown> =
+	| JsonSuccessEnvelope<T>
+	| JsonErrorEnvelope;
+
+let currentCommand = "devicesdk";
+
+/** Set by the CLI router before each command action runs. */
+export function setCurrentCommand(command: string): void {
+	currentCommand = command;
+}
+
+export function getCurrentCommand(): string {
+	return currentCommand;
+}
 
 export function isJsonMode(opts?: { json?: boolean }): boolean {
 	if (opts?.json) return true;
 	return process.env.DEVICESDK_OUTPUT === "json";
 }
 
-export function emitJson<T>(payload: JsonSuccess<T> | JsonError): void {
+function writeLine(payload: unknown): void {
 	process.stdout.write(`${JSON.stringify(payload)}\n`);
 }
 
-export function emitJsonSuccess<T>(result: T): void {
-	emitJson({ success: true, result });
+export function emitJsonSuccess<T>(data: T): void {
+	writeLine({ ok: true, command: currentCommand, data });
 }
 
 export function emitJsonError(
-	error: string,
-	extra: { code?: string; docs?: string } = {},
+	message: string,
+	extra: {
+		code?: string;
+		hint?: string;
+		docs?: string;
+		data?: unknown;
+	} = {},
 ): void {
-	process.stdout.write(
-		`${JSON.stringify({ success: false, error, ...extra })}\n`,
-	);
+	const error: JsonErrorBody = {
+		code: extra.code ?? "command_failed",
+		message,
+	};
+	if (extra.hint) error.hint = extra.hint;
+	if (extra.docs) error.docs = extra.docs;
+
+	const envelope: JsonErrorEnvelope = {
+		ok: false,
+		command: currentCommand,
+		error,
+	};
+	if (extra.data !== undefined) envelope.data = extra.data;
+	writeLine(envelope);
+}
+
+/** Stream one NDJSON event. `event` plus the given fields, one line each. */
+export function emitEvent(
+	event: string,
+	payload: Record<string, unknown> = {},
+): void {
+	writeLine({ event, ...payload });
 }
 
 /**
- * Stream one JSON object per line. Each call writes a single record + newline.
- * Suitable for `logs --tail --json` and similar long-running flows.
+ * Low-level NDJSON writer. Prefer {@link emitEvent}; this exists for callers
+ * that already build an object containing `event`.
  */
 export function emitNdjson(record: unknown): void {
-	process.stdout.write(`${JSON.stringify(record)}\n`);
+	writeLine(record);
+}
+
+/**
+ * Human-mode error line. The hint (when present) is the last line, so the
+ * actionable part is what a user reads last before fixing the problem.
+ */
+export function printHumanError(
+	message: string,
+	opts: { hint?: string; docs?: string; prefix?: string } = {},
+): void {
+	console.error(`${opts.prefix ?? "✗"} ${message}`);
+	if (opts.hint) console.error(`  ${opts.hint}`);
+	if (opts.docs) console.error(`  Docs: ${opts.docs}`);
 }

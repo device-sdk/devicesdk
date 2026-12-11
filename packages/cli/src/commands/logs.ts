@@ -3,9 +3,9 @@ import { getWatchUrl, type LogEntry } from "../api.js";
 import { requireAuth } from "../credentials.js";
 import { EXIT } from "../exitCodes.js";
 import {
+	emitEvent,
 	emitJsonError,
 	emitJsonSuccess,
-	emitNdjson,
 	isJsonMode,
 } from "../output.js";
 import { loadConfig } from "../utils.js";
@@ -211,7 +211,7 @@ async function openSession(state: SessionState): Promise<void> {
 				state.bufferedHistory.push(entry);
 			} else if (state.json) {
 				// In tail+json mode, stream live entries as NDJSON immediately.
-				emitNdjson({ event: "log", entry });
+				emitEvent("log", { entry });
 			} else {
 				console.log(formatLogLine(entry));
 			}
@@ -222,7 +222,7 @@ async function openSession(state: SessionState): Promise<void> {
 				// Tail json: replay the history as NDJSON, then continue streaming.
 				if (state.tail) {
 					for (const entry of state.bufferedHistory) {
-						emitNdjson({ event: "log", entry, replay: true });
+						emitEvent("log", { entry, replay: true });
 					}
 					state.bufferedHistory = [];
 				} else {
@@ -326,9 +326,15 @@ export default async function logs(
 		if (json)
 			emitJsonError(msg, {
 				code: "invalid_log_level",
+				hint: "Pick one of log, info, warn, error, debug (or omit --level).",
 				docs: "https://docs.devicesdk.com/cli/logs/",
 			});
-		else console.error(`✗ Error: ${msg}`);
+		else {
+			console.error(`✗ Error: ${msg}`);
+			console.error(
+				"  Pick one of log, info, warn, error, debug (or omit --level).",
+			);
+		}
 		process.exit(EXIT.CONFIG_INVALID);
 	}
 
@@ -347,6 +353,7 @@ export default async function logs(
 				if (json) {
 					emitJsonError("No devices declared in devicesdk.ts", {
 						code: "no_devices_configured",
+						hint: "Add a device under `devices` in devicesdk.ts, or run `devicesdk init`.",
 						docs: "https://docs.devicesdk.com/cli/logs/",
 					});
 				} else {
@@ -359,6 +366,7 @@ export default async function logs(
 						"Multiple devices in devicesdk.ts - pass one as positional.",
 						{
 							code: "device_required",
+							hint: `Pass a device id: devicesdk logs <device> (available: ${deviceKeys.join(", ")}).`,
 							docs: "https://docs.devicesdk.com/cli/logs/",
 						},
 					);
@@ -394,7 +402,9 @@ export default async function logs(
 		};
 
 		process.once("SIGINT", () => {
-			if (state.tail && !json) {
+			if (state.tail && json) {
+				emitEvent("stopped", { exitCode: EXIT.SUCCESS });
+			} else if (state.tail) {
 				console.log("\nStopped tailing.");
 			}
 			finish(state, { exitCode: EXIT.SUCCESS });
@@ -409,9 +419,20 @@ export default async function logs(
 	});
 
 	if (result.reason) {
-		if (json) {
+		if (json && options.tail) {
+			// Tail is a long-running event stream; a bare envelope after the
+			// events would break "every line has an event" parsing.
+			emitEvent("error", {
+				error: {
+					code: "logs_session_error",
+					message: result.reason,
+					docs: "https://docs.devicesdk.com/cli/logs/",
+				},
+			});
+		} else if (json) {
 			emitJsonError(result.reason, {
 				code: "logs_session_error",
+				hint: "Check the device is deployed and the server is reachable.",
 				docs: "https://docs.devicesdk.com/cli/logs/",
 			});
 		} else {

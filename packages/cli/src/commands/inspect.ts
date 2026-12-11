@@ -7,11 +7,183 @@ import {
 } from "../api.js";
 import { requireAuth } from "../credentials.js";
 import { EXIT } from "../exitCodes.js";
+import {
+	emitEvent,
+	emitJsonError,
+	emitJsonSuccess,
+	isJsonMode,
+} from "../output.js";
 import { loadConfig } from "../utils.js";
 
 interface InspectOptions {
 	project?: string;
 	config?: string;
+	json?: boolean;
+	/** Commands for non-interactive (--json) mode. Repeatable. */
+	command?: string[];
+}
+
+const INSPECT_DOCS = "https://docs.devicesdk.com/cli/inspect/";
+
+interface CommandOutcome {
+	input: string;
+	commandType?: string;
+	response?: DeviceCommandResponse;
+	error?: { code: string; message: string; hint?: string };
+}
+
+/** Reads one command per line; a JSON object line may use `command`/`input`. */
+async function readCommandLines(): Promise<string[]> {
+	const chunks: Buffer[] = [];
+	for await (const chunk of process.stdin) {
+		chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk)));
+	}
+	const text = Buffer.concat(chunks).toString("utf-8");
+	return text
+		.split(/\r?\n/)
+		.map((line) => line.trim())
+		.filter(Boolean)
+		.map((line) => {
+			if (!line.startsWith("{")) return line;
+			try {
+				const parsed = JSON.parse(line) as {
+					command?: unknown;
+					input?: unknown;
+					line?: unknown;
+				};
+				for (const value of [parsed.command, parsed.input, parsed.line]) {
+					if (typeof value === "string" && value.trim()) return value.trim();
+				}
+			} catch {
+				// Not JSON - treat the line as a raw command.
+			}
+			return line;
+		});
+}
+
+function errorCodeFor(error: unknown): {
+	code: string;
+	message: string;
+	hint?: string;
+} {
+	if (error instanceof DeviceSDKApiError) {
+		if (error.statusCode === 503) {
+			return {
+				code: "device_offline",
+				message: "Device is not connected.",
+				hint: "Power the board and wait for it to connect, then retry.",
+			};
+		}
+		if (error.statusCode === 504) {
+			return {
+				code: "device_timeout",
+				message: "Device did not respond in time.",
+				hint: "The firmware may not support this command; retry or reflash.",
+			};
+		}
+		return {
+			code: error.code ?? "command_failed",
+			message: error.message,
+			hint: error.hint,
+		};
+	}
+	return {
+		code: "command_failed",
+		message: error instanceof Error ? error.message : String(error),
+	};
+}
+
+/**
+ * Non-interactive `--json` mode: run the commands from --command or stdin,
+ * emit one NDJSON event per command, then one final envelope. Nothing ever
+ * reads from a TTY prompt here.
+ */
+async function runNonInteractive(
+	token: string,
+	projectId: string,
+	deviceId: string,
+	options: InspectOptions,
+): Promise<void> {
+	const fromFlags = (options.command ?? []).filter((c) => c.trim());
+	let inputs = fromFlags;
+	if (inputs.length === 0) {
+		if (process.stdin.isTTY) {
+			emitJsonError("No commands provided.", {
+				code: "missing_input",
+				hint: 'Pass --command "gpio read 15" (repeatable) or pipe NDJSON on stdin.',
+				docs: INSPECT_DOCS,
+			});
+			process.exit(EXIT.CONFIG_INVALID);
+			return;
+		}
+		inputs = await readCommandLines();
+	}
+
+	if (inputs.length === 0) {
+		emitJsonError("No commands provided on stdin.", {
+			code: "missing_input",
+			hint: 'Pipe one command per line, e.g. `echo "temperature" | devicesdk inspect <device> --json`.',
+			docs: INSPECT_DOCS,
+		});
+		process.exit(EXIT.CONFIG_INVALID);
+		return;
+	}
+
+	const outcomes: CommandOutcome[] = [];
+	for (const input of inputs) {
+		const parsed = parseCommand(input);
+		if ("error" in parsed) {
+			const failure = {
+				code: "invalid_command",
+				message: parsed.error ?? "Invalid command",
+			};
+			outcomes.push({ input, error: failure });
+			emitEvent("error", { input, error: failure });
+			continue;
+		}
+		try {
+			const response = await sendDeviceCommand(
+				token,
+				projectId,
+				deviceId,
+				parsed.command,
+			);
+			outcomes.push({
+				input,
+				commandType: parsed.command.type,
+				response,
+			});
+			emitEvent("result", {
+				input,
+				commandType: parsed.command.type,
+				response,
+			});
+		} catch (error) {
+			const failure = errorCodeFor(error);
+			outcomes.push({ input, error: failure });
+			emitEvent("error", { input, error: failure });
+		}
+	}
+
+	const failed = outcomes.filter((o) => o.error).length;
+	const data = {
+		deviceId,
+		projectId,
+		commands: outcomes.length,
+		failed,
+		outcomes,
+	};
+	if (failed > 0) {
+		emitJsonError(`${failed} of ${outcomes.length} command(s) failed.`, {
+			code: "inspect_command_failed",
+			hint: "Inspect outcomes[].error for the per-command code and hint.",
+			docs: INSPECT_DOCS,
+			data,
+		});
+		process.exit(EXIT.GENERIC);
+		return;
+	}
+	emitJsonSuccess(data);
 }
 
 export interface ParseResult {
@@ -431,6 +603,7 @@ export default async function inspect(
 	deviceId: string,
 	options: InspectOptions,
 ): Promise<void> {
+	const json = isJsonMode(options);
 	try {
 		const token = await requireAuth();
 
@@ -441,6 +614,11 @@ export default async function inspect(
 		} else {
 			const config = await loadConfig(options.config);
 			projectId = config.projectId;
+		}
+
+		if (json) {
+			await runNonInteractive(token, projectId, deviceId, options);
+			return;
 		}
 
 		console.log(
@@ -567,7 +745,16 @@ export default async function inspect(
 		});
 	} catch (error) {
 		if (error instanceof DeviceSDKApiError) {
-			console.error(`✗ Error: ${error.message}`);
+			if (json) {
+				emitJsonError(error.message, {
+					code: error.code ?? "inspect_failed",
+					hint: error.hint,
+					docs: INSPECT_DOCS,
+				});
+			} else {
+				console.error(`✗ Error: ${error.message}`);
+				if (error.hint) console.error(`  ${error.hint}`);
+			}
 			process.exit(EXIT.GENERIC);
 		}
 		throw error;

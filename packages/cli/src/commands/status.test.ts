@@ -208,17 +208,19 @@ describe("status command", () => {
 
 			const written = stdoutSpy.mock.calls.map((c) => String(c[0])).join("");
 			const parsed = JSON.parse(written) as {
-				success: boolean;
-				result: {
+				ok: boolean;
+				command: string;
+				data: {
 					devices: Array<{
 						firmwareVersion: string;
 						deviceType: string;
 					}>;
 				};
 			};
-			expect(parsed.success).toBe(true);
-			expect(parsed.result.devices[0].firmwareVersion).toBe("2.0.1");
-			expect(parsed.result.devices[0].deviceType).toBe("pico-w");
+			expect(parsed.ok).toBe(true);
+			expect(parsed.command).toBe("devicesdk");
+			expect(parsed.data.devices[0].firmwareVersion).toBe("2.0.1");
+			expect(parsed.data.devices[0].deviceType).toBe("pico-w");
 		} finally {
 			stdoutSpy.mockRestore();
 		}

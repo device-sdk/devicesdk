@@ -20,7 +20,7 @@ import logs from "./commands/logs.js";
 import status from "./commands/status.js";
 import whoami from "./commands/whoami.js";
 import { EXIT } from "./exitCodes.js";
-import { emitJsonError, isJsonMode } from "./output.js";
+import { emitJsonError, isJsonMode, setCurrentCommand } from "./output.js";
 
 export { defineConfig } from "./config.js";
 
@@ -52,6 +52,23 @@ process.on("uncaughtException", (error) => handleFatalError(error));
 
 const program = new Command();
 
+/** "env set" for a subcommand, "deploy" for a top-level one. */
+function commandPath(command: Command): string {
+	const parts = [command.name()];
+	let parent = command.parent;
+	while (parent?.parent) {
+		parts.unshift(parent.name());
+		parent = parent.parent;
+	}
+	return parts.join(" ");
+}
+
+// Every command action runs after this hook, so the JSON envelope always
+// names the command that produced it.
+program.hook("preAction", (_thisCommand, actionCommand) => {
+	setCurrentCommand(commandPath(actionCommand));
+});
+
 program
 	.name("devicesdk")
 	.description(
@@ -62,7 +79,7 @@ program
 		"after",
 		`
 Docs: https://docs.devicesdk.com/cli/
-Set DEVICESDK_OUTPUT=json to make every read command emit machine-readable JSON.`,
+Set DEVICESDK_OUTPUT=json to make every command emit machine-readable JSON.`,
 	);
 
 // Auth commands
@@ -74,6 +91,7 @@ program
 		"Server URL (e.g. http://raspberrypi.local:8080); stored for later commands",
 	)
 	.option("-v, --verbose", "Enable verbose output")
+	.option("--json", "Emit NDJSON events and a final JSON document (no browser)")
 	.addHelpText(
 		"after",
 		`
@@ -92,6 +110,7 @@ More: https://docs.devicesdk.com/cli/login/`,
 program
 	.command("logout")
 	.description("Remove stored credentials")
+	.option("--json", "Emit a machine-readable JSON document and exit")
 	.addHelpText(
 		"after",
 		`
@@ -127,6 +146,8 @@ program
 		"basic",
 	)
 	.option("--no-git", "Skip git initialization")
+	.option("-y, --yes", "Run without further prompts (required with --json)")
+	.option("--json", "Emit events and a final JSON document (requires --yes)")
 	.addHelpText(
 		"after",
 		`
@@ -148,6 +169,7 @@ program
 	.description("Run the local development server")
 	.option("-c, --config <path>", "Path to the devicesdk.ts config file")
 	.option("-p, --port <port>", "Port for the dev server (default: 8181)")
+	.option("--json", "Emit NDJSON events instead of human output")
 	.addHelpText(
 		"after",
 		`
@@ -166,6 +188,7 @@ program
 	.option("--minify", "Minify output")
 	.option("--sourcemap", "Generate source maps")
 	.option("-c, --config <path>", "Path to the devicesdk.ts config file")
+	.option("--json", "Emit a machine-readable JSON document and exit")
 	.addHelpText(
 		"after",
 		`
@@ -191,7 +214,7 @@ Examples:
   $ devicesdk deploy
   $ devicesdk deploy --device sensor-1 -m "Fix temperature drift"
   $ devicesdk deploy --dry-run
-  $ devicesdk deploy --json | jq '.result.versions[].versionId'`,
+  $ devicesdk deploy --json | jq '.data.versions[].versionId'`,
 	)
 	.action(deploy);
 
@@ -259,6 +282,7 @@ program
 		"--before <method>",
 		"Reset method before flashing (default_reset or no_reset)",
 	)
+	.option("--json", "Emit progress events and a final JSON document")
 	.addHelpText(
 		"after",
 		`
@@ -274,14 +298,26 @@ Examples:
 			options.timeout !== undefined &&
 			(!Number.isInteger(options.timeout) || options.timeout <= 0)
 		) {
-			console.error("✗ Error: --timeout must be a positive integer (ms)");
+			const msg = "--timeout must be a positive integer (ms)";
+			if (isJsonMode(options))
+				emitJsonError(msg, {
+					code: "invalid_timeout",
+					docs: "https://docs.devicesdk.com/cli/flash/",
+				});
+			else console.error(`✗ Error: ${msg}`);
 			process.exit(EXIT.CONFIG_INVALID);
 		}
 		if (
 			options.baud !== undefined &&
 			(!Number.isInteger(options.baud) || options.baud <= 0)
 		) {
-			console.error("✗ Error: --baud must be a positive integer");
+			const msg = "--baud must be a positive integer";
+			if (isJsonMode(options))
+				emitJsonError(msg, {
+					code: "invalid_baud",
+					docs: "https://docs.devicesdk.com/cli/flash/",
+				});
+			else console.error(`✗ Error: ${msg}`);
 			process.exit(EXIT.CONFIG_INVALID);
 		}
 		return flash(deviceId, options);
@@ -301,7 +337,7 @@ Examples:
   $ devicesdk status
   $ devicesdk status --project my-project
   $ devicesdk status --device sensor-1
-  $ devicesdk status --json | jq '.result.devices[].connected'
+  $ devicesdk status --json | jq '.data.devices[].connected'
 
 More: https://docs.devicesdk.com/cli/status/`,
 	)
@@ -314,12 +350,21 @@ program
 	)
 	.option("-c, --config <path>", "Path to the devicesdk.ts config file")
 	.option("--project <id>", "Project ID (if no devicesdk.ts config)")
+	.option("--json", "Non-interactive: read commands from --command or stdin")
+	.option(
+		"--command <command>",
+		"Run one command non-interactively (repeatable; requires --json)",
+		(value: string, previous: string[]) => [...previous, value],
+		[],
+	)
 	.addHelpText(
 		"after",
 		`
 Examples:
   $ devicesdk inspect sensor-1
-  $ devicesdk inspect sensor-1 --project my-project`,
+  $ devicesdk inspect sensor-1 --project my-project
+  $ devicesdk inspect sensor-1 --json --command "gpio read 15"
+  $ echo '{"command":"temperature"}' | devicesdk inspect sensor-1 --json`,
 	)
 	.action((deviceId, options) => inspect(deviceId, options));
 

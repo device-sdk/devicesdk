@@ -169,7 +169,7 @@ describe("deploy command", () => {
 
 		const printed = stdoutSpy.mock.calls.map((c) => String(c[0])).join("");
 		const parsed = JSON.parse(printed.trim());
-		expect(parsed.result.versions[0]).toMatchObject({
+		expect(parsed.data.versions[0]).toMatchObject({
 			deviceId: "sensor-1",
 			status: "updated",
 		});
@@ -192,7 +192,7 @@ describe("deploy command", () => {
 
 		const printed = stdoutSpy.mock.calls.map((c) => String(c[0])).join("");
 		const parsed = JSON.parse(printed.trim());
-		expect(parsed.result.versions[0]).toMatchObject({
+		expect(parsed.data.versions[0]).toMatchObject({
 			deviceId: "sensor-1",
 			status: "created",
 		});
@@ -327,11 +327,11 @@ describe("deploy command", () => {
 			.split("\n")
 			.filter(Boolean)
 			.map((line) => JSON.parse(line))
-			.find((doc) => doc.code === "deploy_partial_failure");
-		expect(parsed.success).toBe(false);
-		expect(parsed.code).toBe("deploy_partial_failure");
+			.find((doc) => doc.error?.code === "deploy_partial_failure");
+		expect(parsed.ok).toBe(false);
+		expect(parsed.error.code).toBe("deploy_partial_failure");
 		// The published versions are still reported alongside the failure.
-		expect(parsed.result.versions).toEqual([
+		expect(parsed.data.versions).toEqual([
 			expect.objectContaining({ deviceId: "sensor-1", versionId: "v1" }),
 		]);
 		expect(exitSpy).toHaveBeenCalledWith(EXIT.DEPLOY_ERROR);

@@ -101,4 +101,78 @@ describe("inspect REPL", () => {
 			expect(exitSpy).toHaveBeenCalledWith(0);
 		});
 	});
+
+	it("json mode runs --command values without a readline prompt", async () => {
+		const stdoutSpy = vi
+			.spyOn(process.stdout, "write")
+			.mockImplementation(() => true);
+		const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+		vi.mocked(sendDeviceCommand).mockResolvedValue({
+			id: "resp-1",
+			type: "pin_state_update",
+			payload: { pin: 15, mode: "digital", value: 1 },
+		});
+
+		await inspect("device-1", {
+			project: "proj-1",
+			json: true,
+			command: ["gpio read 15"],
+		});
+
+		const docs = stdoutSpy.mock.calls
+			.map((c) => String(c[0]))
+			.join("")
+			.split("\n")
+			.filter(Boolean)
+			.map((line) => JSON.parse(line));
+
+		expect(sendDeviceCommand).toHaveBeenCalledOnce();
+		expect(docs[0]).toMatchObject({
+			event: "result",
+			commandType: "get_pin_state",
+		});
+		expect(docs.at(-1)).toMatchObject({
+			ok: true,
+			command: "devicesdk",
+			data: { deviceId: "device-1", failed: 0 },
+		});
+		expect(logSpy).not.toHaveBeenCalled();
+		// JSON mode returns, it does not call process.exit(0) like the REPL.
+		expect(exitSpy).not.toHaveBeenCalled();
+		stdoutSpy.mockRestore();
+	});
+
+	it("json mode reports per-command failures with an actionable code", async () => {
+		const stdoutSpy = vi
+			.spyOn(process.stdout, "write")
+			.mockImplementation(() => true);
+		const { DeviceSDKApiError } = await import("../api.js");
+		vi.mocked(sendDeviceCommand).mockRejectedValue(
+			Object.assign(new DeviceSDKApiError("offline", 503), { statusCode: 503 }),
+		);
+
+		await inspect("device-1", {
+			project: "proj-1",
+			json: true,
+			command: ["temperature"],
+		});
+		expect(exitSpy).toHaveBeenCalledWith(1);
+
+		const docs = stdoutSpy.mock.calls
+			.map((c) => String(c[0]))
+			.join("")
+			.split("\n")
+			.filter(Boolean)
+			.map((line) => JSON.parse(line));
+		expect(docs[0]).toMatchObject({
+			event: "error",
+			error: { code: "device_offline" },
+		});
+		expect(docs.at(-1)).toMatchObject({
+			ok: false,
+			error: { code: "inspect_command_failed" },
+			data: { failed: 1 },
+		});
+		stdoutSpy.mockRestore();
+	});
 });

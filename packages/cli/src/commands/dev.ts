@@ -7,6 +7,7 @@ import * as esbuild from "esbuild";
 import { type ExecaChildProcess, type ExecaError, execa } from "execa";
 import type { DeviceConfig } from "../config.js";
 import { EXIT } from "../exitCodes.js";
+import { emitEvent, isJsonMode } from "../output.js";
 import { getConfigDir, loadConfig } from "../utils.js";
 import { generateDeviceTypes } from "./build.js";
 
@@ -137,13 +138,16 @@ function escapeCapnpText(s: string): string {
 	return out;
 }
 
-export function buildEnvVarBindings(envVars: Record<string, string>): string {
+export function buildEnvVarBindings(
+	envVars: Record<string, string>,
+	opts: { silent?: boolean } = {},
+): string {
 	// A user env var named exactly like the marker would be ambiguous with
 	// the keys list - it is excluded from the simulated VARS view.
 	const entries = Object.entries(envVars).filter(
 		(entry): entry is [string, string] => entry[0] !== VARS_KEYS_BINDING,
 	);
-	if (entries.length > MAX_SIMULATED_ENV_VARS) {
+	if (entries.length > MAX_SIMULATED_ENV_VARS && !opts.silent) {
 		console.warn(
 			`⚠ ${DEV_VARS_FILE} has ${entries.length} vars; only the first ${MAX_SIMULATED_ENV_VARS} are passed to the simulator.`,
 		);
@@ -167,6 +171,7 @@ const generateCapnpConfig = (
 	simulatorAssetsPath: string,
 	port: number,
 	envVars: Record<string, string>,
+	silent = false,
 ): string => {
 	const durableObjects = Object.keys(devices)
 		.map(
@@ -210,7 +215,7 @@ const devWorker :Workerd.Worker = (
     (name = "entry.js", esModule = embed "${entrypointPath}"),
   ],
 
-  bindings = [${buildEnvVarBindings(envVars)}],
+  bindings = [${buildEnvVarBindings(envVars, { silent })}],
 
   durableObjectNamespaces = [${durableObjects}],
   durableObjectStorage = (inMemory = void),
@@ -305,7 +310,19 @@ const RESTART_BASE_DELAY_MS = 1_000;
 const RESTART_MAX_DELAY_MS = 30_000;
 const RESTART_MIN_UPTIME_MS = 10_000;
 
-const dev = async (options: { config?: string; port?: string }) => {
+const dev = async (options: {
+	config?: string;
+	port?: string;
+	json?: boolean;
+}) => {
+	const json = isJsonMode(options);
+	const log = (message: string): void => {
+		if (!json) console.log(message);
+	};
+	const warn = (message: string): void => {
+		if (json) emitEvent("warning", { message });
+		else console.warn(message);
+	};
 	// Resolve the config directory with the same parent-walk discovery the
 	// other commands use (utils.getConfigDir), so running from a project
 	// subdirectory finds the project root instead of erroring with "Main file
@@ -320,9 +337,9 @@ const dev = async (options: { config?: string; port?: string }) => {
 				configPath = path.join(configPath, "devicesdk.ts");
 			}
 		} catch {
-			console.error(
-				`Error: Could not find ${configPath}. Make sure the file or directory exists.`,
-			);
+			const message = `Could not find ${configPath}. Make sure the file or directory exists.`;
+			if (json) emitEvent("error", { code: "config_not_found", message });
+			else console.error(`Error: ${message}`);
 			process.exit(EXIT.CONFIG_LOAD_FAILED);
 		}
 		configDir = path.dirname(configPath);
@@ -335,12 +352,12 @@ const dev = async (options: { config?: string; port?: string }) => {
 	const parsedDevVars = await loadDevVars(configDir);
 	if (parsedDevVars) {
 		if (parsedDevVars.skipped.length > 0) {
-			console.warn(
-				`⚠ ${DEV_VARS_FILE}: ignoring invalid key(s): ${parsedDevVars.skipped.join(", ")}`,
+			warn(
+				`${DEV_VARS_FILE}: ignoring invalid key(s): ${parsedDevVars.skipped.join(", ")}`,
 			);
 		}
 		if (Object.keys(parsedDevVars.vars).length > 0) {
-			console.log(
+			log(
 				`Loaded ${Object.keys(parsedDevVars.vars).length} var(s) from ${DEV_VARS_FILE}.`,
 			);
 		}
@@ -377,7 +394,8 @@ const dev = async (options: { config?: string; port?: string }) => {
 	};
 
 	const shutdown = async () => {
-		console.log("\nShutting down devicesdk...");
+		log("\nShutting down devicesdk...");
+		if (json) emitEvent("stopped", { exitCode: EXIT.SUCCESS });
 		await cleanup();
 		process.exit(EXIT.SUCCESS);
 	};
@@ -393,7 +411,7 @@ const dev = async (options: { config?: string; port?: string }) => {
 		const config = await loadConfig(options.config);
 
 		// Generate inter-device RPC type definitions
-		await generateDeviceTypes(config, configDir);
+		await generateDeviceTypes(config, configDir, { silent: json });
 
 		// Convert devices to DeviceWithClass format
 		const devicesWithClass: Record<string, DeviceWithClass> = {};
@@ -405,9 +423,14 @@ const dev = async (options: { config?: string; port?: string }) => {
 			};
 		}
 
-		console.log("Loaded devices:");
+		log("Loaded devices:");
 		for (const deviceName of Object.keys(devicesWithClass)) {
-			console.log(`  - ${deviceName}`);
+			log(`  - ${deviceName}`);
+		}
+		if (json) {
+			emitEvent("devices_loaded", {
+				devices: Object.keys(devicesWithClass),
+			});
 		}
 
 		await fs.mkdir(tmpDir, { recursive: true });
@@ -421,9 +444,10 @@ const dev = async (options: { config?: string; port?: string }) => {
 			try {
 				await fs.access(simulatorAssetsPath);
 			} catch {
-				console.error(
-					`Error: DEVICESDK_SIMULATOR_ASSETS_PATH points to a missing directory: ${simulatorAssetsPath}`,
-				);
+				const message = `DEVICESDK_SIMULATOR_ASSETS_PATH points to a missing directory: ${simulatorAssetsPath}`;
+				if (json)
+					emitEvent("error", { code: "simulator_assets_missing", message });
+				else console.error(`Error: ${message}`);
 				process.exit(EXIT.GENERIC);
 			}
 		} else {
@@ -439,9 +463,11 @@ const dev = async (options: { config?: string; port?: string }) => {
 				try {
 					await fs.access(simulatorAssetsPath);
 				} catch {
-					console.error(
-						"Error: Simulator assets not found. Run `pnpm build --filter @devicesdk/simulation` first, or set DEVICESDK_SIMULATOR_ASSETS_PATH to a built assets directory.",
-					);
+					const message =
+						"Simulator assets not found. Run `pnpm build --filter @devicesdk/simulation` first, or set DEVICESDK_SIMULATOR_ASSETS_PATH to a built assets directory.";
+					if (json)
+						emitEvent("error", { code: "simulator_assets_missing", message });
+					else console.error(`Error: ${message}`);
 					process.exit(EXIT.GENERIC);
 				}
 			}
@@ -449,17 +475,17 @@ const dev = async (options: { config?: string; port?: string }) => {
 
 		const port = parseDevPort(options.port);
 		if (Number.isNaN(port)) {
-			console.error(
-				`Error: --port must be an integer between 1 and 65535 (got "${options.port}").`,
-			);
+			const message = `--port must be an integer between 1 and 65535 (got "${options.port}").`;
+			if (json) emitEvent("error", { code: "invalid_port", message });
+			else console.error(`Error: ${message}`);
 			process.exit(EXIT.CONFIG_INVALID);
 		}
 
 		const initialProbe = await probePort(port);
 		if (initialProbe === "denied") {
-			console.error(
-				`Error: cannot bind to port ${port} - permission denied. Privileged ports (below 1024) need root; check firewall rules.`,
-			);
+			const message = `Cannot bind to port ${port} - permission denied. Privileged ports (below 1024) need root; check firewall rules.`;
+			if (json) emitEvent("error", { code: "port_denied", message });
+			else console.error(`Error: ${message}`);
 			process.exit(EXIT.GENERIC);
 		}
 		let resolvedPort = port;
@@ -475,18 +501,23 @@ const dev = async (options: { config?: string; port?: string }) => {
 					break;
 				}
 				if (result === "denied") {
-					console.error(
-						`Error: cannot bind to port ${p} - permission denied. Privileged ports (below 1024) need root; check firewall rules.`,
-					);
+					const message = `Cannot bind to port ${p} - permission denied. Privileged ports (below 1024) need root; check firewall rules.`;
+					if (json) emitEvent("error", { code: "port_denied", message });
+					else console.error(`Error: ${message}`);
 					process.exit(EXIT.GENERIC);
 				}
 			}
 			if (candidate === -1) {
-				console.error(`Error: no free port available above ${original}.`);
+				const message = `No free port available above ${original}.`;
+				if (json) emitEvent("error", { code: "no_free_port", message });
+				else console.error(`Error: ${message}`);
 				process.exit(EXIT.GENERIC);
 			}
 			resolvedPort = candidate;
-			console.log(`Port ${original} is in use, using ${resolvedPort} instead.`);
+			log(`Port ${original} is in use, using ${resolvedPort} instead.`);
+			if (json) {
+				emitEvent("port_changed", { requested: original, using: resolvedPort });
+			}
 		}
 
 		const buildAndStart = async () => {
@@ -553,6 +584,7 @@ const dev = async (options: { config?: string; port?: string }) => {
 				simulatorAssetsPath,
 				resolvedPort,
 				devVars,
+				json,
 			);
 			const capnpPath = path.join(tmpDir, "config.capnp");
 			// The generated config carries `.dev.vars` values (possibly
@@ -561,18 +593,41 @@ const dev = async (options: { config?: string; port?: string }) => {
 			await fs.writeFile(capnpPath, capnpConfig, { mode: 0o600 });
 			await fs.chmod(capnpPath, 0o600);
 
-			console.log(
-				`\nStarting devicesdk on http://localhost:${resolvedPort}...\n`,
-			);
+			log(`\nStarting devicesdk on http://localhost:${resolvedPort}...\n`);
+			if (json) {
+				emitEvent("dev_started", {
+					url: `http://localhost:${resolvedPort}`,
+					port: resolvedPort,
+					devices: Object.keys(devicesWithClass),
+				});
+			}
 
 			workerdProcess = execa(
 				"workerd",
 				["serve", "config.capnp", "--verbose"],
 				{
-					stdio: "inherit",
+					// In JSON mode the child must not write to our stdout: every
+					// line would break the NDJSON stream. Pipe its output as
+					// events instead.
+					stdio: json ? ["ignore", "pipe", "pipe"] : "inherit",
 					cwd: tmpDir,
 				},
 			);
+			if (json) {
+				for (const stream of ["stdout", "stderr"] as const) {
+					const childStream = workerdProcess[stream];
+					if (!childStream) continue;
+					let buffer = "";
+					childStream.on("data", (chunk: Buffer | string) => {
+						buffer += chunk.toString();
+						const lines = buffer.split("\n");
+						buffer = lines.pop() ?? "";
+						for (const line of lines) {
+							emitEvent("workerd", { stream, line });
+						}
+					});
+				}
+			}
 			workerdStartedAt = Date.now();
 
 			workerdProcess.catch((error: ExecaError) => {
@@ -585,7 +640,14 @@ const dev = async (options: { config?: string; port?: string }) => {
 					// User pressed Ctrl+C
 					return;
 				}
-				console.error("\nworkerd exited unexpectedly:", error.message);
+				if (json) {
+					emitEvent("error", {
+						code: "workerd_exited",
+						message: error.message,
+					});
+				} else {
+					console.error("\nworkerd exited unexpectedly:", error.message);
+				}
 				scheduleRestart();
 			});
 		};
@@ -604,10 +666,11 @@ const dev = async (options: { config?: string; port?: string }) => {
 			}
 			restartAttempts++;
 			if (restartAttempts > MAX_RESTART_ATTEMPTS) {
-				console.error(
-					`\nworkerd exited unexpectedly ${MAX_RESTART_ATTEMPTS} times in a row. ` +
-						"Check the errors above and run `devicesdk dev` again.",
-				);
+				const message =
+					`workerd exited unexpectedly ${MAX_RESTART_ATTEMPTS} times in a row. ` +
+					"Check the errors above and run `devicesdk dev` again.";
+				if (json) emitEvent("error", { code: "workerd_gave_up", message });
+				else console.error(`\n${message}`);
 				// Never leave config.capnp (which may carry .dev.vars values)
 				// behind on the give-up path.
 				void cleanup().finally(() => process.exit(EXIT.GENERIC));
@@ -617,9 +680,16 @@ const dev = async (options: { config?: string; port?: string }) => {
 				RESTART_BASE_DELAY_MS * 2 ** (restartAttempts - 1),
 				RESTART_MAX_DELAY_MS,
 			);
-			console.log(
+			log(
 				`\nRestarting workerd in ${Math.round(delay / 1000)}s (attempt ${restartAttempts}/${MAX_RESTART_ATTEMPTS})...`,
 			);
+			if (json) {
+				emitEvent("workerd_restart", {
+					attempt: restartAttempts,
+					maxAttempts: MAX_RESTART_ATTEMPTS,
+					delayMs: delay,
+				});
+			}
 			restartTimer = setTimeout(() => {
 				restartTimer = null;
 				void startDevServer();
@@ -639,7 +709,9 @@ const dev = async (options: { config?: string; port?: string }) => {
 			try {
 				await buildAndStart();
 			} catch (error) {
-				console.error("Build failed:", (error as Error).message);
+				const message = (error as Error).message;
+				if (json) emitEvent("error", { code: "build_failed", message });
+				else console.error("Build failed:", message);
 			} finally {
 				isRestarting = false;
 			}
@@ -662,14 +734,17 @@ const dev = async (options: { config?: string; port?: string }) => {
 		});
 
 		watcher.on("change", async (changedPath) => {
-			console.log(`\nFile changed: ${path.relative(configDir, changedPath)}`);
+			const relative = path.relative(configDir, changedPath);
+			log(`\nFile changed: ${relative}`);
+			if (json) emitEvent("file_changed", { path: relative });
 
 			if (isRestarting) {
 				rebuildQueued = true;
 				return;
 			}
 
-			console.log("Rebuilding...\n");
+			log("Rebuilding...\n");
+			if (json) emitEvent("rebuilding", {});
 			// The user edited something - give the restart budget a fresh
 			// start (the crash cause may be fixed now).
 			restartAttempts = 0;
@@ -687,17 +762,23 @@ const dev = async (options: { config?: string; port?: string }) => {
 	} catch (error) {
 		const execaError = error as ExecaError;
 		if (execaError.signal === "SIGINT") {
-			console.log("\nShutting down devicesdk...");
+			log("\nShutting down devicesdk...");
 		} else {
-			console.error("\nAn unexpected error occurred.");
-			if (error instanceof Error) {
-				console.error(`\nError: ${(error as Error).message}`);
+			const message =
+				error instanceof Error ? (error as Error).message : String(error);
+			if (json) {
+				emitEvent("error", { code: "dev_failed", message });
 			} else {
-				console.error(error);
+				console.error("\nAn unexpected error occurred.");
+				if (error instanceof Error) {
+					console.error(`\nError: ${message}`);
+				} else {
+					console.error(error);
+				}
+				console.error(
+					"\nThis may be a bug. Please open an issue at: https://github.com/device-sdk/devicesdk/issues/new",
+				);
 			}
-			console.error(
-				"\nThis may be a bug. Please open an issue at: https://github.com/device-sdk/devicesdk/issues/new",
-			);
 			process.exitCode = 1;
 		}
 		await cleanup();

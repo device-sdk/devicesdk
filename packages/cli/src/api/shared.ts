@@ -66,7 +66,9 @@ export async function getApiUrl(): Promise<string> {
 
 	if (mdnsHostCache === undefined) {
 		mdnsHostCache = await discoverMdnsHost();
-		if (mdnsHostCache) {
+		// Informational only. Keep stdout/stderr clean in JSON mode so the
+		// caller's parser sees nothing but envelopes and events.
+		if (mdnsHostCache && !isJsonMode()) {
 			console.error(
 				`✓ Discovered DeviceSDK server at ${mdnsHostCache} via mDNS.`,
 			);
@@ -114,7 +116,9 @@ export interface ApiError {
  *
  * `statusCode` is the HTTP status. `code` is a stable identifier (e.g.
  * `"invalid_token"`, `"FIRMWARE_NOT_PUBLISHED"`) suitable for `===` comparison.
- * `docs` is an absolute URL to a docs page explaining the error.
+ * `docs` is an absolute URL to a docs page explaining the error. `hint` is the
+ * server's actionable next step (e.g. which scope to request) and is surfaced
+ * verbatim in both human and JSON output.
  *
  * @example
  * try { await deploy(); }
@@ -122,6 +126,7 @@ export interface ApiError {
  *   if (err instanceof DeviceSDKApiError) {
  *     if (err.code === "invalid_token") await login();
  *     console.error(err.message);
+ *     if (err.hint) console.error(err.hint);
  *     if (err.docs) console.error(`See ${err.docs}`);
  *   }
  * }
@@ -133,6 +138,7 @@ export class DeviceSDKApiError extends Error {
 		public code?: string,
 		public docs?: string,
 		public responseBody?: unknown,
+		public hint?: string,
 	) {
 		super(message);
 		this.name = "DeviceSDKApiError";
@@ -172,20 +178,28 @@ export interface ParsedErrorBody {
 	message: string | undefined;
 	code: string | undefined;
 	docs: string | undefined;
+	hint: string | undefined;
 }
 
-// Tolerate both the canonical `{ success: false, error: "string", code?, docs? }`
+// Tolerate both the canonical
+// `{ success: false, error: "string", code?, hint?, docs? }`
 // and the legacy `{ error: { message, code } }` response shapes. Returns the
-// human message, a stable identifier-shaped code, and an optional docs URL.
+// human message, a stable identifier-shaped code, and the optional actionable
+// hint and docs URL.
 export function parseErrorBody(data: unknown): ParsedErrorBody {
 	const obj = (data ?? undefined) as
-		| { error?: unknown; code?: unknown; docs?: unknown }
+		| { error?: unknown; code?: unknown; docs?: unknown; hint?: unknown }
 		| undefined;
 	const errorField = obj?.error;
 	const errorString = typeof errorField === "string" ? errorField : undefined;
 	const errorObject =
 		errorField && typeof errorField === "object"
-			? (errorField as { message?: unknown; code?: unknown; docs?: unknown })
+			? (errorField as {
+					message?: unknown;
+					code?: unknown;
+					docs?: unknown;
+					hint?: unknown;
+				})
 			: undefined;
 	const message =
 		(typeof errorObject?.message === "string"
@@ -199,7 +213,10 @@ export function parseErrorBody(data: unknown): ParsedErrorBody {
 			: undefined;
 	const docsField = obj?.docs ?? errorObject?.docs;
 	const docs = looksLikeUrl(docsField) ? docsField : undefined;
-	return { message, code, docs };
+	const hintField = obj?.hint ?? errorObject?.hint;
+	const hint =
+		typeof hintField === "string" && hintField ? hintField : undefined;
+	return { message, code, docs, hint };
 }
 
 function isAuthExpired(status: number, code: string | undefined): boolean {
@@ -231,7 +248,7 @@ export function dumpResponseBodyIfVerbose(
 	data: unknown,
 	responseText: string | undefined,
 ): void {
-	if (!verboseLogging) return;
+	if (!verboseLogging || isJsonMode()) return;
 	if ((data === null || data === undefined) && !responseText) return;
 	console.error(`\nResponse body (${status}):`);
 	try {
@@ -353,7 +370,7 @@ export async function request<T>(
 		headers.set("Authorization", `Bearer ${token}`);
 	}
 
-	if (verboseLogging) {
+	if (verboseLogging && !isJsonMode()) {
 		console.log(`[request] ${method} ${url}`);
 	}
 
@@ -366,7 +383,7 @@ export async function request<T>(
 				signal: combined.signal,
 			});
 
-			if (verboseLogging) {
+			if (verboseLogging && !isJsonMode()) {
 				console.log(`[request] Response status: ${response.status}`);
 			}
 
@@ -387,6 +404,7 @@ export async function request<T>(
 					parsed.code,
 					parsed.docs,
 					data ?? responseText,
+					parsed.hint,
 				);
 			}
 
@@ -404,6 +422,7 @@ export async function request<T>(
 					parsed.code,
 					parsed.docs,
 					data,
+					parsed.hint,
 				);
 			}
 

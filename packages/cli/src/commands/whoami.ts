@@ -1,7 +1,13 @@
+import { DeviceSDKApiError } from "../api/shared.js";
 import { getMe } from "../api.js";
 import { requireAuth } from "../credentials.js";
 import { EXIT } from "../exitCodes.js";
-import { emitJsonError, emitJsonSuccess, isJsonMode } from "../output.js";
+import {
+	emitJsonError,
+	emitJsonSuccess,
+	isJsonMode,
+	printHumanError,
+} from "../output.js";
 
 interface WhoamiOptions {
 	json?: boolean;
@@ -30,12 +36,19 @@ export default async function whoami(
 
 		if (json) {
 			emitJsonError(message, {
-				code: "failed_to_get_user_info",
+				code:
+					error instanceof DeviceSDKApiError
+						? (error.code ?? "failed_to_get_user_info")
+						: "failed_to_get_user_info",
+				hint: error instanceof DeviceSDKApiError ? error.hint : undefined,
 				docs: "https://docs.devicesdk.com/cli/login/",
 			});
 		} else {
-			console.error("✗ Error: Failed to get user info\n");
-			console.error(`  ${message}`);
+			printHumanError("Failed to get user info", { prefix: "✗ Error:" });
+			printHumanError(message, {
+				prefix: " ",
+				hint: error instanceof DeviceSDKApiError ? error.hint : undefined,
+			});
 		}
 		process.exit(EXIT.GENERIC);
 	}

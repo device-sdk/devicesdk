@@ -4,6 +4,7 @@ import { MAX_SCRIPT_SIZE_BYTES } from "@devicesdk/core";
 import * as esbuild from "esbuild";
 import type { DeviceSDKConfig } from "../config.js";
 import { EXIT } from "../exitCodes.js";
+import { emitJsonError, emitJsonSuccess, isJsonMode } from "../output.js";
 import { getConfigDir, loadConfig } from "../utils.js";
 
 interface BuildOptions {
@@ -12,6 +13,7 @@ interface BuildOptions {
 	minify?: boolean;
 	sourcemap?: boolean;
 	config?: string;
+	json?: boolean;
 }
 
 /**
@@ -21,6 +23,7 @@ interface BuildOptions {
 export async function generateDeviceTypes(
 	config: DeviceSDKConfig,
 	configDir: string,
+	opts: { silent?: boolean } = {},
 ): Promise<void> {
 	const devices = Object.entries(config.devices);
 	if (devices.length === 0) return;
@@ -41,7 +44,11 @@ export async function generateDeviceTypes(
 		}
 
 		// Warn if main looks like a class name instead of a file path
-		if (!device.main.includes("/") && !device.main.endsWith(".ts")) {
+		if (
+			!device.main.includes("/") &&
+			!device.main.endsWith(".ts") &&
+			!opts.silent
+		) {
 			console.warn(
 				`Warning: Device "${slug}": 'main' looks like a class name, not a file path. ` +
 					`Set 'main' to the file path (e.g. './src/devices/${slug}.ts') for correct type generation.`,
@@ -80,7 +87,7 @@ export type Env = UserWorkerEnv<ProjectDevices>;
 
 	const outPath = path.join(configDir, "devicesdk-env.d.ts");
 	await fs.writeFile(outPath, content);
-	console.log("✓ Generated devicesdk-env.d.ts");
+	if (!opts.silent) console.log("✓ Generated devicesdk-env.d.ts");
 }
 
 async function buildDevice(
@@ -138,6 +145,8 @@ function formatSize(bytes: number): string {
 }
 
 export default async function build(options: BuildOptions = {}): Promise<void> {
+	const json = isJsonMode(options);
+	const docs = "https://docs.devicesdk.com/cli/build/";
 	try {
 		const config = await loadConfig(options.config);
 		// Same resolution as loadConfig: parent-walk discovery, DEVICESDK_CONFIG
@@ -150,7 +159,7 @@ export default async function build(options: BuildOptions = {}): Promise<void> {
 			: path.join(configDir, ".devicesdk", "build");
 
 		// Generate inter-device RPC type definitions
-		await generateDeviceTypes(config, configDir);
+		await generateDeviceTypes(config, configDir, { silent: json });
 
 		// Create output directory
 		await fs.mkdir(outdir, { recursive: true });
@@ -160,21 +169,31 @@ export default async function build(options: BuildOptions = {}): Promise<void> {
 		if (options.device) {
 			const device = config.devices[options.device];
 			if (!device) {
-				console.error(
-					`✗ Error: Device "${options.device}" not found in config\n`,
-				);
-				console.error(
-					`  Available devices: ${Object.keys(config.devices).join(", ")}`,
-				);
+				const msg = `Device "${options.device}" not found in config`;
+				const hint = `Available devices: ${Object.keys(config.devices).join(", ")}`;
+				if (json)
+					emitJsonError(msg, { code: "device_not_in_config", hint, docs });
+				else {
+					console.error(`✗ Error: ${msg}\n`);
+					console.error(`  ${hint}`);
+				}
 				process.exit(EXIT.CONFIG_INVALID);
+				return;
 			}
 			devicesToBuild = [[options.device, device]];
 		}
 
 		if (devicesToBuild.length === 0) {
-			console.error("✗ Error: No devices configured\n");
-			console.error("  Add devices to your devicesdk.ts configuration file.");
+			const msg = "No devices configured.";
+			const hint = "Add devices to your devicesdk.ts configuration file.";
+			if (json)
+				emitJsonError(msg, { code: "no_devices_configured", hint, docs });
+			else {
+				console.error(`✗ Error: ${msg}\n`);
+				console.error(`  ${hint}`);
+			}
 			process.exit(EXIT.CONFIG_INVALID);
+			return;
 		}
 
 		let totalSize = 0;
@@ -188,7 +207,8 @@ export default async function build(options: BuildOptions = {}): Promise<void> {
 			try {
 				await fs.access(mainFile);
 			} catch {
-				console.error(`✗ ${deviceId}: Main file not found: ${device.main}`);
+				if (!json)
+					console.error(`✗ ${deviceId}: Main file not found: ${device.main}`);
 				results.push({ deviceId, size: 0, error: "Main file not found" });
 				continue;
 			}
@@ -206,41 +226,75 @@ export default async function build(options: BuildOptions = {}): Promise<void> {
 				);
 
 				if (size > MAX_SCRIPT_SIZE_BYTES) {
-					console.error(
-						`✗ ${deviceId}: Script exceeds maximum size of ${formatSize(MAX_SCRIPT_SIZE_BYTES)} (${formatSize(size)})`,
-					);
+					const error = `Script exceeds maximum size of ${formatSize(MAX_SCRIPT_SIZE_BYTES)} (${formatSize(size)})`;
+					if (!json) console.error(`✗ ${deviceId}: ${error}`);
 					results.push({ deviceId, size, error: "Script too large" });
 					continue;
 				}
 
-				console.log(`✓ Built ${deviceId}.js (${formatSize(size)})`);
+				if (!json) console.log(`✓ Built ${deviceId}.js (${formatSize(size)})`);
 				results.push({ deviceId, size });
 				totalSize += size;
 			} catch (error) {
 				const message =
 					error instanceof Error ? error.message : "Unknown error";
-				console.error(`✗ ${deviceId}: Build failed - ${message}`);
+				if (!json) console.error(`✗ ${deviceId}: Build failed - ${message}`);
 				results.push({ deviceId, size: 0, error: message });
 			}
 		}
 
 		const successCount = results.filter((r) => !r.error).length;
 		const failCount = results.filter((r) => r.error).length;
+		const data = {
+			outdir,
+			devices: results,
+			successCount,
+			failCount,
+			totalSize,
+		};
 
+		if (failCount > 0) {
+			const failed = results.filter((r) => r.error).map((r) => r.deviceId);
+			if (json) {
+				emitJsonError(
+					`${failCount} device${failCount !== 1 ? "s" : ""} failed to build: ${failed.join(", ")}`,
+					{
+						code: "build_failed",
+						hint: "Inspect data.devices[].error, fix the script, and re-run `devicesdk build`.",
+						docs,
+						data,
+					},
+				);
+			} else {
+				console.log(
+					`\nBuild complete: ${successCount} device${successCount !== 1 ? "s" : ""}, ${formatSize(totalSize)} total`,
+				);
+				console.error(
+					`\n${failCount} device${failCount !== 1 ? "s" : ""} failed to build`,
+				);
+			}
+			process.exit(EXIT.BUILD_ERROR);
+			return;
+		}
+
+		if (json) {
+			emitJsonSuccess(data);
+			return;
+		}
 		console.log(
 			`\nBuild complete: ${successCount} device${successCount !== 1 ? "s" : ""}, ${formatSize(totalSize)} total`,
 		);
-
-		if (failCount > 0) {
-			console.error(
-				`\n${failCount} device${failCount !== 1 ? "s" : ""} failed to build`,
-			);
-			process.exit(EXIT.BUILD_ERROR);
-		}
 	} catch (error) {
-		console.error("✗ Error: Build failed\n");
-		if (error instanceof Error) {
-			console.error(`  ${error.message}`);
+		const message = error instanceof Error ? error.message : String(error);
+		if (json) {
+			emitJsonError(message, {
+				code: "build_failed",
+				hint: "Run `devicesdk build` after fixing the project config and device scripts.",
+				docs,
+			});
+		} else {
+			console.error("✗ Error: Build failed\n");
+			if (error instanceof Error) console.error(`  ${error.message}`);
 		}
 		process.exit(EXIT.BUILD_ERROR);
 	}

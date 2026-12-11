@@ -12,12 +12,7 @@ import {
 } from "../api.js";
 import { requireAuth } from "../credentials.js";
 import { EXIT } from "../exitCodes.js";
-import {
-	emitJson,
-	emitJsonError,
-	emitJsonSuccess,
-	isJsonMode,
-} from "../output.js";
+import { emitJsonError, emitJsonSuccess, isJsonMode } from "../output.js";
 import { getConfigDir, loadConfig } from "../utils.js";
 import { buildDevice, formatSize } from "./build.js";
 
@@ -95,6 +90,7 @@ export default async function deploy(
 				if (json)
 					emitJsonError(msg, {
 						code: "device_not_in_config",
+						hint: "Check the device key in devicesdk.ts, or omit --device to deploy every device.",
 						docs: DEPLOY_DOCS,
 					});
 				else {
@@ -116,6 +112,7 @@ export default async function deploy(
 			if (json)
 				emitJsonError(msg, {
 					code: "no_devices_configured",
+					hint: "Add a device under `devices` in devicesdk.ts (or run `devicesdk init`).",
 					docs: DEPLOY_DOCS,
 				});
 			else {
@@ -149,7 +146,11 @@ export default async function deploy(
 			} catch {
 				const msg = `${deviceId}: Main file not found: ${device.main}`;
 				if (json)
-					emitJsonError(msg, { code: "main_file_missing", docs: DEPLOY_DOCS });
+					emitJsonError(msg, {
+						code: "main_file_missing",
+						hint: "Check the device's `main` path in devicesdk.ts.",
+						docs: DEPLOY_DOCS,
+					});
 				else console.error(`✗ ${msg}`);
 				process.exit(EXIT.BUILD_ERROR);
 			}
@@ -170,6 +171,7 @@ export default async function deploy(
 					if (json)
 						emitJsonError(msg, {
 							code: "script_too_large",
+							hint: "Trim dependencies: the bundle must fit in one device script.",
 							docs: DEPLOY_DOCS,
 						});
 					else console.error(`✗ ${msg}`);
@@ -190,6 +192,7 @@ export default async function deploy(
 				if (json)
 					emitJsonError(`${deviceId}: Build failed - ${message}`, {
 						code: "build_failed",
+						hint: "Run `devicesdk build --device <id>` to see the full esbuild error.",
 						docs: DEPLOY_DOCS,
 					});
 				else console.error(`✗ ${deviceId}: Build failed - ${message}`);
@@ -277,6 +280,7 @@ export default async function deploy(
 					if (json)
 						emitJsonError(`${deviceId}: ${error.message}`, {
 							code: error.code ?? "deploy_failed",
+							hint: error.hint,
 							docs: error.docs ?? DEPLOY_DOCS,
 						});
 					else console.error(`\n✗ ${deviceId}: ${error.message}`);
@@ -354,6 +358,7 @@ export default async function deploy(
 					if (json)
 						emitJsonError(`Deploy failed: ${error.message}`, {
 							code: error.code ?? "deploy_failed",
+							hint: error.hint,
 							docs: error.docs ?? DEPLOY_DOCS,
 						});
 					else console.error(`\n✗ Deploy failed: ${error.message}`);
@@ -415,17 +420,19 @@ export default async function deploy(
 			if (json) {
 				// Partial success still reports the versions that were
 				// published (and any entity uploads) alongside the failure.
-				emitJson({
-					success: false,
-					error: `Deploy failed for ${failed.length} of ${total} device(s): ${failed.join(" | ")}`,
-					code: "deploy_partial_failure",
-					docs: DEPLOY_DOCS,
-					result: {
-						projectId: config.projectId,
-						versions: deployedVersions,
-						...(entityResults.length > 0 ? { entities: entityResults } : {}),
+				emitJsonError(
+					`Deploy failed for ${failed.length} of ${total} device(s): ${failed.join(" | ")}`,
+					{
+						code: "deploy_partial_failure",
+						hint: "Fix the failed device(s) and re-run; the listed versions were published.",
+						docs: DEPLOY_DOCS,
+						data: {
+							projectId: config.projectId,
+							versions: deployedVersions,
+							...(entityResults.length > 0 ? { entities: entityResults } : {}),
+						},
 					},
-				});
+				);
 			}
 			process.exit(EXIT.DEPLOY_ERROR);
 		}
@@ -442,6 +449,7 @@ export default async function deploy(
 		if (json)
 			emitJsonError(msg, {
 				code: error instanceof DeviceSDKApiError ? error.code : undefined,
+				hint: error instanceof DeviceSDKApiError ? error.hint : undefined,
 				docs:
 					error instanceof DeviceSDKApiError && error.docs
 						? error.docs
@@ -450,6 +458,9 @@ export default async function deploy(
 		else {
 			console.error("✗ Error: Deploy failed\n");
 			console.error(`  ${msg}`);
+			if (error instanceof DeviceSDKApiError && error.hint) {
+				console.error(`  ${error.hint}`);
+			}
 		}
 		process.exit(EXIT.DEPLOY_ERROR);
 	}

@@ -72,9 +72,15 @@ export default async function status(
 				if (json)
 					emitJsonError(msg, {
 						code: "project_not_found",
+						hint: "Deploy the project first, or pass --project with an existing id.",
 						docs: "https://docs.devicesdk.com/cli/status/",
 					});
-				else console.error(`✗ ${msg}`);
+				else {
+					console.error(`✗ ${msg}`);
+					console.error(
+						"  Deploy the project first, or pass --project with an existing id.",
+					);
+				}
 				process.exit(EXIT.GENERIC);
 			}
 			throw error;
@@ -99,9 +105,15 @@ export default async function status(
 				if (json)
 					emitJsonError(msg, {
 						code: "device_not_found",
+						hint: "Run `devicesdk status` without --device to list known devices.",
 						docs: "https://docs.devicesdk.com/cli/status/",
 					});
-				else console.error(`✗ ${msg}`);
+				else {
+					console.error(`✗ ${msg}`);
+					console.error(
+						"  Run `devicesdk status` without --device to list known devices.",
+					);
+				}
 				// Unknown/missing device is an invalid argument - same class as
 				// deploy's "device not found in config" (CONFIG_INVALID).
 				process.exit(EXIT.CONFIG_INVALID);
@@ -207,9 +219,13 @@ export default async function status(
 			if (json)
 				emitJsonError(error.message, {
 					code: error.code,
+					hint: error.hint,
 					docs: "https://docs.devicesdk.com/cli/status/",
 				});
-			else console.error(`✗ Error: ${error.message}`);
+			else {
+				console.error(`✗ Error: ${error.message}`);
+				if (error.hint) console.error(`  ${error.hint}`);
+			}
 			process.exit(EXIT.GENERIC);
 		}
 		throw error;

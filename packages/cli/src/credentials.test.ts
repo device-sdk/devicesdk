@@ -363,11 +363,14 @@ describe("credentials", () => {
 				const lastWrite = stdoutSpy.mock.calls.at(-1)?.[0] as string;
 				const payload = JSON.parse(lastWrite);
 				expect(payload).toMatchObject({
-					success: false,
-					code: "not_authenticated",
-					docs: "https://docs.devicesdk.com/cli/login/",
+					ok: false,
+					command: "devicesdk",
+					error: {
+						code: "not_authenticated",
+						docs: "https://docs.devicesdk.com/cli/login/",
+					},
 				});
-				expect(payload.error).toMatch(/Authentication required/);
+				expect(payload.error.message).toMatch(/Authentication required/);
 				// Stderr must stay clean so MCP / agents see only the JSON.
 				expect(consoleErrorSpy).not.toHaveBeenCalled();
 			});
@@ -388,9 +391,12 @@ describe("credentials", () => {
 				const lastWrite = stdoutSpy.mock.calls.at(-1)?.[0] as string;
 				const payload = JSON.parse(lastWrite);
 				expect(payload).toMatchObject({
-					success: false,
-					code: "session_expired",
-					docs: "https://docs.devicesdk.com/cli/login/",
+					ok: false,
+					command: "devicesdk",
+					error: {
+						code: "session_expired",
+						docs: "https://docs.devicesdk.com/cli/login/",
+					},
 				});
 				expect(consoleErrorSpy).not.toHaveBeenCalled();
 			});

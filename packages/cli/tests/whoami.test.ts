@@ -69,8 +69,9 @@ describe("whoami", () => {
 		const printed = stdoutSpy.mock.calls.map((c) => String(c[0])).join("");
 		const parsed = JSON.parse(printed.trim());
 		expect(parsed).toMatchObject({
-			success: true,
-			result: { id: "user-abc", email: "alice@example.com" },
+			ok: true,
+			command: "devicesdk",
+			data: { id: "user-abc", email: "alice@example.com" },
 		});
 	});
 

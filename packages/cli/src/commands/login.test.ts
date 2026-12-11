@@ -284,4 +284,38 @@ describe("login command", () => {
 
 		expect(exitSpy).toHaveBeenCalledWith(1);
 	});
+
+	it("json mode emits the auth_url event and never opens a browser", async () => {
+		const open = (await import("open")).default;
+		const stdoutSpy = vi
+			.spyOn(process.stdout, "write")
+			.mockImplementation(() => true);
+		const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+
+		const loginPromise = login({ json: true });
+		await vi.runAllTimersAsync();
+		await loginPromise;
+
+		const docs = stdoutSpy.mock.calls
+			.map((call) => String(call[0]))
+			.join("")
+			.split("\n")
+			.filter(Boolean)
+			.map((line) => JSON.parse(line));
+
+		expect(docs[0]).toMatchObject({
+			event: "auth_url",
+			code: START_AUTH_RESPONSE.user_code,
+			verificationUrl: START_AUTH_RESPONSE.verification_url,
+		});
+		expect(docs.at(-1)).toMatchObject({
+			ok: true,
+			command: "devicesdk",
+			data: { email: ME_RESPONSE.email },
+		});
+		expect(open).not.toHaveBeenCalled();
+		expect(logSpy).not.toHaveBeenCalled();
+		expect(exitSpy).not.toHaveBeenCalled();
+		stdoutSpy.mockRestore();
+	});
 });

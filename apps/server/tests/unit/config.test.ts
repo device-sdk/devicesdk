@@ -2,8 +2,10 @@ import { describe, expect, test } from "bun:test";
 import { loadConfig } from "../../src/config";
 
 describe("loadConfig PORT validation", () => {
-	test("defaults to 8080 when PORT is unset", () => {
+	test("defaults to 8080 when PORT is unset or empty", () => {
 		expect(loadConfig({}).port).toBe(8080);
+		expect(loadConfig({ PORT: "" }).port).toBe(8080);
+		expect(loadConfig({ PORT: "  " }).port).toBe(8080);
 	});
 
 	test("accepts a valid port", () => {

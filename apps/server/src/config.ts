@@ -56,7 +56,7 @@ function parseBool(value: string | undefined, fallback: boolean): boolean {
 }
 
 function parsePort(raw: string | undefined): number {
-	const value = raw ?? "8080";
+	const value = raw?.trim() || "8080";
 	const port = Number(value);
 	if (!Number.isInteger(port) || port < 1 || port > 65535) {
 		throw new Error(

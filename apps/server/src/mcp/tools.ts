@@ -80,9 +80,7 @@ const deviceIdParam = z
 const windowParam = z
 	.enum(["1h", "12h", "7d"])
 	.optional()
-	.describe(
-		"Metrics time window. Defaults to 1h for a device, 12h for a project.",
-	);
+	.describe("Metrics time window. Defaults to 1h.");
 
 // Mirrors sendCommand.ts's VALID_COMMAND_TYPES. The REST endpoint remains the
 // source of truth for validation (an unrecognized type still comes back as a

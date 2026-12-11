@@ -1,4 +1,5 @@
 #include "hal.h"
+#include "command_queue.h"
 
 #ifdef UNIT_TEST
 
@@ -6,6 +7,8 @@
 void devicesdk_hal_init(void) {}
 void devicesdk_hal_reboot(void) {}
 void devicesdk_hal_blink_led(int count) { (void)count; }
+bool devicesdk_hal_led_strip_configure(uint8_t pin, uint16_t num_leds) { (void)pin; (void)num_leds; return false; }
+bool devicesdk_hal_led_strip_update(const uint8_t *rgb, size_t num_pixels) { (void)rgb; (void)num_pixels; return false; }
 void devicesdk_hal_set_gpio(uint8_t pin, gpio_state_t state) { (void)pin; (void)state; }
 bool devicesdk_hal_get_gpio_digital(uint8_t pin) { (void)pin; return false; }
 uint16_t devicesdk_hal_get_gpio_analog(uint8_t pin) { (void)pin; return 0; }
@@ -42,7 +45,9 @@ uart_read_result_t devicesdk_hal_uart_read(uint8_t port, size_t bytes_to_read, u
 #include "esp_task_wdt.h"
 #include "esp_system.h"
 #include "esp_log.h"
+#include "soc/spi_pins.h"
 #include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
 #include "freertos/task.h"
 #ifdef CONFIG_DEVICESDK_LED_IS_ADDRESSABLE
 #include "led_strip.h"
@@ -59,6 +64,90 @@ static const char *TAG = "HAL";
 
 #ifdef CONFIG_DEVICESDK_LED_IS_ADDRESSABLE
 static led_strip_handle_t led_strip_handle = NULL;
+static uint8_t led_strip_pin = 0;
+static uint16_t led_strip_num_leds = 0;
+// blink_led() runs on the boot/Wi-Fi and WebSocket event tasks while
+// configure/update/set_gpio run on the worker task. Every access to the handle
+// and its pin/length goes through this mutex so a reconfigure can never free it
+// mid-refresh.
+static SemaphoreHandle_t led_strip_mutex = NULL;
+
+static bool led_strip_lock(void) {
+    if (!led_strip_mutex) return false;
+    return xSemaphoreTake(led_strip_mutex, portMAX_DELAY) == pdTRUE;
+}
+
+static void led_strip_unlock(void) {
+    if (led_strip_mutex) xSemaphoreGive(led_strip_mutex);
+}
+
+// Pins wired to the SPI flash (and optional PSRAM) are owned by the MSPI
+// controller; driving one would corrupt the bus at runtime.
+static bool led_strip_pin_is_flash_pin(uint8_t pin) {
+    return pin == MSPI_IOMUX_PIN_NUM_CS0
+#ifdef MSPI_IOMUX_PIN_NUM_CS1
+           || pin == MSPI_IOMUX_PIN_NUM_CS1
+#endif
+           || pin == MSPI_IOMUX_PIN_NUM_CLK
+           || pin == MSPI_IOMUX_PIN_NUM_MOSI
+           || pin == MSPI_IOMUX_PIN_NUM_MISO
+           || pin == MSPI_IOMUX_PIN_NUM_WP
+           || pin == MSPI_IOMUX_PIN_NUM_HD;
+}
+
+// Same criteria as the GPIO/PWM paths: reject numbers above the target's GPIO
+// count and let the target mask reject pads that cannot output (the classic
+// ESP32 input-only GPIO 34..39). This is GPIO_IS_VALID_OUTPUT_GPIO written
+// directly because the macro's `>= 0` test warns for a uint8_t argument; the
+// range check still has to come first so the shift is in bounds.
+static bool led_strip_pin_is_valid(uint8_t pin) {
+    if (pin >= GPIO_NUM_MAX) return false;
+    if (((1ULL << pin) & SOC_GPIO_VALID_OUTPUT_GPIO_MASK) == 0) return false;
+    if (led_strip_pin_is_flash_pin(pin)) return false;
+    return true;
+}
+
+// Creates (or recreates) the strip handle. On chips without RMT (ESP32-C61)
+// the led_strip SPI backend is used; it owns SPI2_HOST and MOSI only.
+static bool led_strip_create(uint8_t pin, uint16_t num_leds) {
+    led_strip_config_t strip_config = {
+        .strip_gpio_num = pin,
+        .max_leds = num_leds,
+        .led_model = LED_MODEL_WS2812,
+        .color_component_format = LED_STRIP_COLOR_COMPONENT_FMT_GRB,
+    };
+#if SOC_RMT_SUPPORTED
+    led_strip_rmt_config_t rmt_config = {
+        .clk_src = RMT_CLK_SRC_DEFAULT,
+        .resolution_hz = 10 * 1000 * 1000,
+    };
+    esp_err_t err = led_strip_new_rmt_device(&strip_config, &rmt_config, &led_strip_handle);
+#else
+    led_strip_spi_config_t spi_config = {
+        .clk_src = SPI_CLK_SRC_DEFAULT,
+        .spi_bus = SPI2_HOST,
+        .flags.with_dma = true,
+    };
+    esp_err_t err = led_strip_new_spi_device(&strip_config, &spi_config, &led_strip_handle);
+#endif
+    if (err != ESP_OK) {
+        led_strip_handle = NULL;
+        led_strip_num_leds = 0;
+        ESP_LOGE(TAG, "led_strip init failed on GPIO %d (%s)", pin, esp_err_to_name(err));
+        return false;
+    }
+    led_strip_pin = pin;
+    led_strip_num_leds = num_leds;
+    return true;
+}
+
+static void led_strip_destroy(void) {
+    if (led_strip_handle) {
+        led_strip_del(led_strip_handle);
+        led_strip_handle = NULL;
+    }
+    led_strip_num_leds = 0;
+}
 #endif
 
 // Track pins configured as inputs
@@ -146,26 +235,16 @@ void devicesdk_hal_init(void) {
     }
 
 #ifdef CONFIG_DEVICESDK_LED_IS_ADDRESSABLE
-    led_strip_config_t strip_config = {
-        .strip_gpio_num = ONBOARD_LED_PIN,
-        .max_leds = 1,
-    };
-#if SOC_RMT_SUPPORTED
-    led_strip_rmt_config_t rmt_config = {
-        .clk_src = RMT_CLK_SRC_DEFAULT,
-        .resolution_hz = 10 * 1000 * 1000,
-    };
-    ESP_ERROR_CHECK(led_strip_new_rmt_device(&strip_config, &rmt_config, &led_strip_handle));
-#else
-    led_strip_spi_config_t spi_config = {
-        .clk_src = SPI_CLK_SRC_DEFAULT,
-        .spi_bus = SPI2_HOST,
-        .flags.with_dma = true,
-    };
-    ESP_ERROR_CHECK(led_strip_new_spi_device(&strip_config, &spi_config, &led_strip_handle));
-#endif
-    led_strip_clear(led_strip_handle);
-    ESP_LOGI(TAG, "Addressable LED initialized on GPIO %d", ONBOARD_LED_PIN);
+    if (!led_strip_mutex) {
+        led_strip_mutex = xSemaphoreCreateMutex();
+        if (!led_strip_mutex) {
+            ESP_LOGE(TAG, "Failed to create the addressable LED mutex");
+        }
+    }
+    if (led_strip_create(ONBOARD_LED_PIN, 1)) {
+        led_strip_clear(led_strip_handle);
+        ESP_LOGI(TAG, "Addressable LED initialized on GPIO %d", ONBOARD_LED_PIN);
+    }
 #endif
 
     ESP_LOGI(TAG, "HAL initialized");
@@ -179,13 +258,25 @@ void devicesdk_hal_reboot(void) {
 void devicesdk_hal_blink_led(int count) {
     for (int i = 0; i < count; ++i) {
 #ifdef CONFIG_DEVICESDK_LED_IS_ADDRESSABLE
-        if (led_strip_handle) {
-            led_strip_set_pixel(led_strip_handle, 0, 16, 16, 16);
-            led_strip_refresh(led_strip_handle);
-            vTaskDelay(100 / portTICK_PERIOD_MS);
-            led_strip_clear(led_strip_handle);
-            vTaskDelay(100 / portTICK_PERIOD_MS);
+        // The lock covers each handle use, not the delays: a reconfigure may
+        // run between the on and off halves, which only means this blink ends
+        // early instead of touching a freed handle.
+        if (led_strip_lock()) {
+            if (led_strip_handle) {
+                esp_err_t err = led_strip_set_pixel(led_strip_handle, 0, 16, 16, 16);
+                if (err == ESP_OK) err = led_strip_refresh(led_strip_handle);
+                if (err != ESP_OK) {
+                    ESP_LOGW(TAG, "blink set/refresh failed: %s", esp_err_to_name(err));
+                }
+            }
+            led_strip_unlock();
         }
+        vTaskDelay(100 / portTICK_PERIOD_MS);
+        if (led_strip_lock()) {
+            if (led_strip_handle) led_strip_clear(led_strip_handle);
+            led_strip_unlock();
+        }
+        vTaskDelay(100 / portTICK_PERIOD_MS);
 #else
         devicesdk_hal_set_gpio(ONBOARD_LED_PIN, GPIO_STATE_HIGH);
         vTaskDelay(100 / portTICK_PERIOD_MS);
@@ -195,17 +286,121 @@ void devicesdk_hal_blink_led(int count) {
     }
 }
 
+bool devicesdk_hal_led_strip_configure(uint8_t pin, uint16_t num_leds) {
+#ifdef CONFIG_DEVICESDK_LED_IS_ADDRESSABLE
+    if (!led_strip_pin_is_valid(pin)) {
+        ESP_LOGE(TAG, "Invalid LED strip pin: %u", (unsigned)pin);
+        return false;
+    }
+    if (num_leds == 0 || num_leds > MAX_LED_STRIP_PIXELS) {
+        ESP_LOGE(TAG, "Invalid LED count %u", (unsigned)num_leds);
+        return false;
+    }
+    if (!led_strip_lock()) {
+        ESP_LOGE(TAG, "Addressable LED mutex not initialized");
+        return false;
+    }
+
+    // The SPI backend can only own SPI2_HOST once, so changing pin/length
+    // requires tearing the previous strip down first. Keep enough state to put
+    // the old strip back if the new one cannot be created.
+    if (led_strip_handle && led_strip_pin == pin && led_strip_num_leds == num_leds) {
+        led_strip_clear(led_strip_handle);
+        led_strip_unlock();
+        return true;
+    }
+
+    uint8_t old_pin = led_strip_pin;
+    uint16_t old_num_leds = led_strip_num_leds;
+    bool had_strip = led_strip_handle != NULL;
+
+    led_strip_destroy();
+    if (!led_strip_create(pin, num_leds)) {
+        // Restore the previous strip, or fall back to the onboard LED so the
+        // boot blink and virtual pin 99 keep working after a bad configure.
+        bool restored = false;
+        if (had_strip && old_num_leds > 0 && led_strip_pin_is_valid(old_pin)) {
+            restored = led_strip_create(old_pin, old_num_leds);
+        }
+        if (!restored) {
+            restored = led_strip_create(ONBOARD_LED_PIN, 1);
+        }
+        if (restored) {
+            led_strip_clear(led_strip_handle);
+            ESP_LOGW(TAG, "Restored addressable LED on GPIO %d (%u pixels)",
+                     led_strip_pin, (unsigned)led_strip_num_leds);
+        }
+        led_strip_unlock();
+        return false;
+    }
+    led_strip_clear(led_strip_handle);
+    ESP_LOGI(TAG, "Addressable LED configured on GPIO %d (%u pixels)", pin, (unsigned)num_leds);
+    led_strip_unlock();
+    return true;
+#else
+    (void)pin;
+    (void)num_leds;
+    return false;
+#endif
+}
+
+bool devicesdk_hal_led_strip_update(const uint8_t *rgb, size_t num_pixels) {
+#ifdef CONFIG_DEVICESDK_LED_IS_ADDRESSABLE
+    if (!rgb || num_pixels == 0 || num_pixels > MAX_LED_STRIP_PIXELS) {
+        return false;
+    }
+    if (!led_strip_lock()) {
+        return false;
+    }
+    if (!led_strip_handle || num_pixels != led_strip_num_leds) {
+        led_strip_unlock();
+        return false;
+    }
+    bool ok = true;
+    for (size_t i = 0; i < num_pixels; i++) {
+        esp_err_t err = led_strip_set_pixel(led_strip_handle, i, rgb[i * 3], rgb[i * 3 + 1], rgb[i * 3 + 2]);
+        if (err != ESP_OK) {
+            ESP_LOGE(TAG, "led_strip_set_pixel(%u) failed: %s", (unsigned)i, esp_err_to_name(err));
+            ok = false;
+            break;
+        }
+    }
+    if (ok) {
+        esp_err_t err = led_strip_refresh(led_strip_handle);
+        if (err != ESP_OK) {
+            ESP_LOGE(TAG, "led_strip_refresh failed: %s", esp_err_to_name(err));
+            ok = false;
+        }
+    }
+    led_strip_unlock();
+    return ok;
+#else
+    (void)rgb;
+    (void)num_pixels;
+    return false;
+#endif
+}
+
 void devicesdk_hal_set_gpio(uint8_t pin, gpio_state_t state) {
 #ifdef CONFIG_DEVICESDK_LED_IS_ADDRESSABLE
-    // Map onboard LED pin or virtual pin 99 to the addressable LED
-    if ((pin == ONBOARD_LED_PIN || pin == 99) && led_strip_handle) {
-        if (state == GPIO_STATE_HIGH) {
-            led_strip_set_pixel(led_strip_handle, 0, 16, 16, 16);
-            led_strip_refresh(led_strip_handle);
-        } else {
-            led_strip_clear(led_strip_handle);
+    // Virtual pin 99 is an alias for the onboard LED only while the strip is
+    // mapped to ONBOARD_LED_PIN. After a configure on another pin, pin 99 no
+    // longer reaches the strip (the physical configured pin still does).
+    if (led_strip_lock()) {
+        bool owns_pin = led_strip_handle &&
+                        (pin == led_strip_pin ||
+                         (pin == 99 && led_strip_pin == ONBOARD_LED_PIN));
+        if (owns_pin) {
+            if (state == GPIO_STATE_HIGH) {
+                led_strip_set_pixel(led_strip_handle, 0, 16, 16, 16);
+                led_strip_refresh(led_strip_handle);
+            } else {
+                led_strip_clear(led_strip_handle);
+            }
+            led_strip_unlock();
+            return;
         }
-        return;
+        led_strip_unlock();
     }
 #endif
     if (pin >= GPIO_NUM_MAX) {

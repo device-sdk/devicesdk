@@ -63,6 +63,8 @@ static void handle_onewire_search(const worker_command_t *cmd, worker_response_t
 static void handle_onewire_read_temp(const worker_command_t *cmd, worker_response_t *resp);
 static void handle_dht_read(const worker_command_t *cmd, worker_response_t *resp);
 static void handle_display_update(const worker_command_t *cmd, worker_response_t *resp);
+static void handle_led_strip_configure(const worker_command_t *cmd, worker_response_t *resp);
+static void handle_led_strip_update(const worker_command_t *cmd, worker_response_t *resp);
 static void handle_reboot(const worker_command_t *cmd, worker_response_t *resp);
 
 void worker_task_init(void) {
@@ -153,6 +155,12 @@ worker_response_t worker_execute_command(const worker_command_t *cmd) {
             break;
         case CMD_DISPLAY_UPDATE:
             handle_display_update(cmd, &resp);
+            break;
+        case CMD_LED_STRIP_CONFIGURE:
+            handle_led_strip_configure(cmd, &resp);
+            break;
+        case CMD_LED_STRIP_UPDATE:
+            handle_led_strip_update(cmd, &resp);
             break;
         case CMD_REBOOT:
             handle_reboot(cmd, &resp);
@@ -678,6 +686,30 @@ static void handle_display_update(const worker_command_t *cmd, worker_response_t
     (void)cmd;
     set_error(resp, "Display not available in test mode");
 #endif
+}
+
+static void handle_led_strip_configure(const worker_command_t *cmd, worker_response_t *resp) {
+    uint8_t pin = cmd->payload.led_strip_configure.pin;
+    uint16_t num_leds = cmd->payload.led_strip_configure.num_leds;
+    if (!devicesdk_hal_led_strip_configure(pin, num_leds)) {
+        set_error(resp, "Failed to configure addressable LED strip");
+        return;
+    }
+    resp->status = RESPONSE_SUCCESS;
+}
+
+static void handle_led_strip_update(const worker_command_t *cmd, worker_response_t *resp) {
+    const uint8_t *rgb = cmd->payload.led_strip_update.data;
+    size_t len = cmd->payload.led_strip_update.data_len;
+    if (len < 3 || len % 3 != 0 || len > (size_t)MAX_LED_STRIP_PIXELS * 3) {
+        set_error(resp, "Invalid pixel payload");
+        return;
+    }
+    if (!devicesdk_hal_led_strip_update(rgb, len / 3)) {
+        set_error(resp, "LED strip update failed (configure it first)");
+        return;
+    }
+    resp->status = RESPONSE_SUCCESS;
 }
 
 static void handle_reboot(const worker_command_t *cmd, worker_response_t *resp) {

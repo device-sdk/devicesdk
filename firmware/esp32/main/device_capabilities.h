@@ -23,6 +23,13 @@
 /** Largest command payload accepted by the server and firmware (bytes). */
 #define DEVICESDK_MAX_COMMAND_PAYLOAD_BYTES 4096
 
+/**
+ * Buffer for the serialized `device_connected` handshake. 768 bytes was tight
+ * once the addressable-LED capabilities were added; 1024 leaves room for a few
+ * more commands without silently dropping the handshake.
+ */
+#define DEVICESDK_CONNECTED_MESSAGE_MAX_LEN 1024
+
 extern const char *const DEVICESDK_COMMAND_CAPABILITIES[];
 extern const size_t DEVICESDK_COMMAND_CAPABILITY_COUNT;
 

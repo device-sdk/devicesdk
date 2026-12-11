@@ -447,3 +447,86 @@ TEST_F(WorkerCommandTest, UartReadResponseCarriesPort) {
     EXPECT_EQ(resp.status, RESPONSE_SUCCESS);
     EXPECT_EQ(resp.data.uart_read.port, 1);
 }
+
+TEST_F(WorkerCommandTest, LedStripConfigure) {
+    worker_command_t cmd = make_cmd(CMD_LED_STRIP_CONFIGURE);
+    cmd.payload.led_strip_configure.pin = 8;
+    cmd.payload.led_strip_configure.num_leds = 16;
+
+    worker_response_t resp = worker_execute_command(&cmd);
+
+    EXPECT_EQ(resp.status, RESPONSE_SUCCESS);
+    EXPECT_EQ(resp.original_cmd, CMD_LED_STRIP_CONFIGURE);
+    EXPECT_EQ(g_hal_mock.led_strip_configure_call_count, 1);
+    EXPECT_EQ(g_hal_mock.led_strip_configure_calls[0].pin, 8);
+    EXPECT_EQ(g_hal_mock.led_strip_configure_calls[0].num_leds, 16);
+}
+
+TEST_F(WorkerCommandTest, LedStripConfigureFailure) {
+    g_hal_mock.led_strip_configure_return = false;
+
+    worker_command_t cmd = make_cmd(CMD_LED_STRIP_CONFIGURE);
+    cmd.payload.led_strip_configure.pin = 8;
+    cmd.payload.led_strip_configure.num_leds = 1;
+
+    worker_response_t resp = worker_execute_command(&cmd);
+
+    EXPECT_EQ(resp.status, RESPONSE_ERROR);
+    EXPECT_STRNE(resp.error_msg, "");
+}
+
+TEST_F(WorkerCommandTest, LedStripUpdate) {
+    worker_command_t cmd = make_cmd(CMD_LED_STRIP_UPDATE);
+    cmd.payload.led_strip_update.data[0] = 1;
+    cmd.payload.led_strip_update.data[1] = 2;
+    cmd.payload.led_strip_update.data[2] = 3;
+    cmd.payload.led_strip_update.data[3] = 4;
+    cmd.payload.led_strip_update.data[4] = 5;
+    cmd.payload.led_strip_update.data[5] = 6;
+    cmd.payload.led_strip_update.data_len = 6;
+
+    worker_response_t resp = worker_execute_command(&cmd);
+
+    EXPECT_EQ(resp.status, RESPONSE_SUCCESS);
+    EXPECT_EQ(resp.original_cmd, CMD_LED_STRIP_UPDATE);
+    EXPECT_EQ(g_hal_mock.led_strip_update_call_count, 1);
+    EXPECT_EQ(g_hal_mock.led_strip_update_calls[0].num_pixels, 2u);
+    ASSERT_EQ(g_hal_mock.led_strip_update_calls[0].data_len, 6u);
+    EXPECT_EQ(g_hal_mock.led_strip_update_calls[0].data[0], 1);
+    EXPECT_EQ(g_hal_mock.led_strip_update_calls[0].data[5], 6);
+}
+
+TEST_F(WorkerCommandTest, LedStripUpdateFailure) {
+    g_hal_mock.led_strip_update_return = false;
+
+    worker_command_t cmd = make_cmd(CMD_LED_STRIP_UPDATE);
+    cmd.payload.led_strip_update.data[0] = 1;
+    cmd.payload.led_strip_update.data[1] = 2;
+    cmd.payload.led_strip_update.data[2] = 3;
+    cmd.payload.led_strip_update.data_len = 3;
+
+    worker_response_t resp = worker_execute_command(&cmd);
+
+    EXPECT_EQ(resp.status, RESPONSE_ERROR);
+    EXPECT_STRNE(resp.error_msg, "");
+}
+
+TEST_F(WorkerCommandTest, LedStripUpdateRejectsMalformedPayload) {
+    worker_command_t cmd = make_cmd(CMD_LED_STRIP_UPDATE);
+    cmd.payload.led_strip_update.data_len = 4;  // not a multiple of 3
+
+    worker_response_t resp = worker_execute_command(&cmd);
+
+    EXPECT_EQ(resp.status, RESPONSE_ERROR);
+    EXPECT_EQ(g_hal_mock.led_strip_update_call_count, 0);
+}
+
+TEST_F(WorkerCommandTest, LedStripUpdateRejectsTooManyPixels) {
+    worker_command_t cmd = make_cmd(CMD_LED_STRIP_UPDATE);
+    cmd.payload.led_strip_update.data_len = ((size_t)MAX_LED_STRIP_PIXELS + 1) * 3;
+
+    worker_response_t resp = worker_execute_command(&cmd);
+
+    EXPECT_EQ(resp.status, RESPONSE_ERROR);
+    EXPECT_EQ(g_hal_mock.led_strip_update_call_count, 0);
+}

@@ -8,7 +8,9 @@
 #include "cJSON.h"
 #include <string.h>
 #include <stdlib.h>
+#include <stdio.h>
 #include <limits.h>
+#include <math.h>
 
 #ifndef UNIT_TEST
 #include "esp_log.h"
@@ -92,8 +94,22 @@ static bool parse_hex_byte(const char *s, uint8_t *out) {
 static int parse_sensor_pin(const cJSON *pin_obj) {
     if (!cJSON_IsNumber(pin_obj)) return -1;
     double d = pin_obj->valuedouble;
+    if (!isfinite(d)) return -1;
     if (d < 0 || d > MAX_SENSOR_PIN || d != (double)(int)d) return -1;
     return (int)d;
+}
+
+// Validates an integer JSON number in [min, max]. Fractions, NaN and
+// infinities are rejected before the double->int cast (casting those is
+// undefined), matching the validation style used for PWM/GPIO inputs.
+static bool parse_json_integer(const cJSON *obj, int min, int max, int *out) {
+    if (!cJSON_IsNumber(obj)) return false;
+    double d = obj->valuedouble;
+    if (!isfinite(d) || d < (double)min || d > (double)max) return false;
+    int v = (int)d;
+    if ((double)v != d) return false;
+    *out = v;
+    return true;
 }
 
 static int hex_nibble(char c) {
@@ -1031,6 +1047,66 @@ bool handle_websocket_message(const char *message) {
         cmd.payload.display.col_offset = col_offset;
         cmd.payload.display.page_offset = page_offset;
         cmd.payload.display.init = cJSON_IsTrue(init_obj);
+        queue_command(&cmd);
+    }
+    // === ADDRESSABLE LED: CONFIGURE ===
+    else if (strcmp(type, "pio_ws2812_configure") == 0) {
+        if (!cJSON_IsObject(payload)) goto done;
+        cJSON *pin_obj = cJSON_GetObjectItem(payload, "pin");
+        cJSON *num_obj = cJSON_GetObjectItem(payload, "num_leds");
+
+        // The parser accepts the full uint8 pin range like the other GPIO
+        // commands; the HAL then rejects pins this target cannot drive
+        // (>= GPIO_NUM_MAX / input-only pads) when the worker runs the command.
+        int pin = 0;
+        int num_leds = 0;
+        if (!parse_json_integer(pin_obj, 0, 255, &pin)) {
+            send_command_error(msg_id, "Invalid pin number");
+            goto done;
+        }
+        if (!parse_json_integer(num_obj, 1, MAX_LED_STRIP_PIXELS, &num_leds)) {
+            char error[64];
+            snprintf(error, sizeof(error), "Invalid num_leds (1..%d)", MAX_LED_STRIP_PIXELS);
+            send_command_error(msg_id, error);
+            goto done;
+        }
+        cmd.type = CMD_LED_STRIP_CONFIGURE;
+        cmd.payload.led_strip_configure.pin = (uint8_t)pin;
+        cmd.payload.led_strip_configure.num_leds = (uint16_t)num_leds;
+        queue_command(&cmd);
+    }
+    // === ADDRESSABLE LED: UPDATE PIXELS ===
+    else if (strcmp(type, "pio_ws2812_update") == 0) {
+        if (!cJSON_IsObject(payload)) goto done;
+        cJSON *pixels_obj = cJSON_GetObjectItem(payload, "pixels");
+        if (!cJSON_IsArray(pixels_obj)) {
+            send_command_error(msg_id, "Missing pixels array");
+            goto done;
+        }
+        int num_pixels = cJSON_GetArraySize(pixels_obj);
+        if (num_pixels < 1 || num_pixels > MAX_LED_STRIP_PIXELS) {
+            char error[64];
+            snprintf(error, sizeof(error), "Invalid pixel count (1..%d)", MAX_LED_STRIP_PIXELS);
+            send_command_error(msg_id, error);
+            goto done;
+        }
+        cmd.type = CMD_LED_STRIP_UPDATE;
+        cmd.payload.led_strip_update.data_len = (size_t)num_pixels * 3;
+        for (int i = 0; i < num_pixels; i++) {
+            cJSON *pixel = cJSON_GetArrayItem(pixels_obj, i);
+            if (!cJSON_IsArray(pixel) || cJSON_GetArraySize(pixel) != 3) {
+                send_command_error(msg_id, "Each pixel must be an [r, g, b] triplet");
+                goto done;
+            }
+            for (int c = 0; c < 3; c++) {
+                int value = 0;
+                if (!parse_json_integer(cJSON_GetArrayItem(pixel, c), 0, 255, &value)) {
+                    send_command_error(msg_id, "Invalid colour component (0..255)");
+                    goto done;
+                }
+                cmd.payload.led_strip_update.data[i * 3 + c] = (uint8_t)value;
+            }
+        }
         queue_command(&cmd);
     }
     else {

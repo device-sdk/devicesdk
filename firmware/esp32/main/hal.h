@@ -38,6 +38,11 @@ void devicesdk_hal_init(void);
 void devicesdk_hal_reboot(void);
 void devicesdk_hal_blink_led(int count);
 
+// Addressable RGB LED strip (WS2812). Returns false on targets built without
+// CONFIG_DEVICESDK_LED_IS_ADDRESSABLE, or when the strip could not be created.
+bool devicesdk_hal_led_strip_configure(uint8_t pin, uint16_t num_leds);
+bool devicesdk_hal_led_strip_update(const uint8_t *rgb, size_t num_pixels);
+
 // GPIO
 void devicesdk_hal_set_gpio(uint8_t pin, gpio_state_t state);
 bool devicesdk_hal_get_gpio_digital(uint8_t pin);

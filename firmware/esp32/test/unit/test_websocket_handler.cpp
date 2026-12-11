@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 #include <cstring>
+#include <string>
 
 extern "C" {
 #include "websocket_handler.h"
@@ -513,3 +514,166 @@ TEST_F(WebSocketHandlerTest, UartReadRejectsRequestLargerThanResponseBuffer) {
     EXPECT_TRUE(handle_websocket_message(msg));
     EXPECT_EQ(test_get_last_queued_command(), nullptr);
 }
+
+// === Addressable LED (WS2812) ===
+// The capability gate only admits pio_ws2812_* on addressable builds, so the
+// success cases are compiled for run_tests_addressable. The rejection cases
+// are harmless on both: the queue stays empty either way.
+#ifdef CONFIG_DEVICESDK_LED_IS_ADDRESSABLE
+TEST_F(WebSocketHandlerTest, Ws2812Configure) {
+    test_reset_last_queued_command();
+    const char *msg = "{\"type\":\"pio_ws2812_configure\",\"id\":\"led-1\","
+                      "\"payload\":{\"pin\":8,\"num_leds\":1}}";
+    EXPECT_TRUE(handle_websocket_message(msg));
+
+    const worker_command_t *last = test_get_last_queued_command();
+    ASSERT_NE(last, nullptr);
+    EXPECT_EQ(last->type, CMD_LED_STRIP_CONFIGURE);
+    EXPECT_EQ(last->payload.led_strip_configure.pin, 8);
+    EXPECT_EQ(last->payload.led_strip_configure.num_leds, 1);
+}
+
+TEST_F(WebSocketHandlerTest, Ws2812ConfigureAcceptsBoundaries) {
+    test_reset_last_queued_command();
+    const std::string msg =
+        "{\"type\":\"pio_ws2812_configure\",\"payload\":{\"pin\":255,"
+        "\"num_leds\":" + std::to_string(MAX_LED_STRIP_PIXELS) + "}}";
+    EXPECT_TRUE(handle_websocket_message(msg.c_str()));
+
+    const worker_command_t *last = test_get_last_queued_command();
+    ASSERT_NE(last, nullptr);
+    EXPECT_EQ(last->type, CMD_LED_STRIP_CONFIGURE);
+    EXPECT_EQ(last->payload.led_strip_configure.pin, 255);
+    EXPECT_EQ(last->payload.led_strip_configure.num_leds, MAX_LED_STRIP_PIXELS);
+}
+
+TEST_F(WebSocketHandlerTest, Ws2812Update) {
+    test_reset_last_queued_command();
+    const char *msg = "{\"type\":\"pio_ws2812_update\",\"id\":\"led-2\","
+                      "\"payload\":{\"pixels\":[[1,2,3],[4,5,6]]}}";
+    EXPECT_TRUE(handle_websocket_message(msg));
+
+    const worker_command_t *last = test_get_last_queued_command();
+    ASSERT_NE(last, nullptr);
+    EXPECT_EQ(last->type, CMD_LED_STRIP_UPDATE);
+    ASSERT_EQ(last->payload.led_strip_update.data_len, 6u);
+    EXPECT_EQ(last->payload.led_strip_update.data[0], 1);
+    EXPECT_EQ(last->payload.led_strip_update.data[1], 2);
+    EXPECT_EQ(last->payload.led_strip_update.data[2], 3);
+    EXPECT_EQ(last->payload.led_strip_update.data[3], 4);
+    EXPECT_EQ(last->payload.led_strip_update.data[4], 5);
+    EXPECT_EQ(last->payload.led_strip_update.data[5], 6);
+}
+
+TEST_F(WebSocketHandlerTest, Ws2812UpdateAcceptsMaximumPixelCount) {
+    test_reset_last_queued_command();
+    std::string pixels;
+    for (int i = 0; i < MAX_LED_STRIP_PIXELS; i++) {
+        if (i) pixels += ",";
+        pixels += "[0,0,0]";
+    }
+    const std::string msg =
+        "{\"type\":\"pio_ws2812_update\",\"payload\":{\"pixels\":[" + pixels + "]}}";
+    EXPECT_TRUE(handle_websocket_message(msg.c_str()));
+
+    const worker_command_t *last = test_get_last_queued_command();
+    ASSERT_NE(last, nullptr);
+    EXPECT_EQ(last->type, CMD_LED_STRIP_UPDATE);
+    EXPECT_EQ(last->payload.led_strip_update.data_len,
+              (size_t)MAX_LED_STRIP_PIXELS * 3);
+}
+#endif // CONFIG_DEVICESDK_LED_IS_ADDRESSABLE
+
+TEST_F(WebSocketHandlerTest, Ws2812ConfigureRejectsFractionalPin) {
+    test_reset_last_queued_command();
+    const char *msg = "{\"type\":\"pio_ws2812_configure\","
+                      "\"payload\":{\"pin\":2.5,\"num_leds\":1}}";
+    EXPECT_TRUE(handle_websocket_message(msg));
+    EXPECT_EQ(test_get_last_queued_command(), nullptr);
+}
+
+TEST_F(WebSocketHandlerTest, Ws2812ConfigureRejectsOutOfRangePin) {
+    test_reset_last_queued_command();
+    const char *too_high = "{\"type\":\"pio_ws2812_configure\","
+                           "\"payload\":{\"pin\":256,\"num_leds\":1}}";
+    EXPECT_TRUE(handle_websocket_message(too_high));
+    EXPECT_EQ(test_get_last_queued_command(), nullptr);
+    test_reset_last_queued_command();
+    const char *negative = "{\"type\":\"pio_ws2812_configure\","
+                           "\"payload\":{\"pin\":-1,\"num_leds\":1}}";
+    EXPECT_TRUE(handle_websocket_message(negative));
+    EXPECT_EQ(test_get_last_queued_command(), nullptr);
+}
+
+TEST_F(WebSocketHandlerTest, Ws2812ConfigureRejectsNonFiniteNumbers) {
+    test_reset_last_queued_command();
+    const char *msg = "{\"type\":\"pio_ws2812_configure\","
+                      "\"payload\":{\"pin\":1e999,\"num_leds\":1}}";
+    handle_websocket_message(msg);
+    EXPECT_EQ(test_get_last_queued_command(), nullptr);
+    test_reset_last_queued_command();
+    const char *num = "{\"type\":\"pio_ws2812_configure\","
+                      "\"payload\":{\"pin\":8,\"num_leds\":1e999}}";
+    handle_websocket_message(num);
+    EXPECT_EQ(test_get_last_queued_command(), nullptr);
+}
+
+TEST_F(WebSocketHandlerTest, Ws2812ConfigureRejectsInvalidNumLeds) {
+    const char *messages[] = {
+        "{\"type\":\"pio_ws2812_configure\",\"payload\":{\"pin\":8,\"num_leds\":0}}",
+        "{\"type\":\"pio_ws2812_configure\",\"payload\":{\"pin\":8,\"num_leds\":1.5}}",
+        "{\"type\":\"pio_ws2812_configure\",\"payload\":{\"pin\":8,\"num_leds\":\"1\"}}",
+    };
+    for (const char *msg : messages) {
+        test_reset_last_queued_command();
+        EXPECT_TRUE(handle_websocket_message(msg));
+        EXPECT_EQ(test_get_last_queued_command(), nullptr) << msg;
+    }
+    test_reset_last_queued_command();
+    const std::string too_many =
+        "{\"type\":\"pio_ws2812_configure\",\"payload\":{\"pin\":8,\"num_leds\":" +
+        std::to_string(MAX_LED_STRIP_PIXELS + 1) + "}}";
+    EXPECT_TRUE(handle_websocket_message(too_many.c_str()));
+    EXPECT_EQ(test_get_last_queued_command(), nullptr);
+}
+
+TEST_F(WebSocketHandlerTest, Ws2812UpdateRejectsMalformedPixels) {
+    const char *messages[] = {
+        "{\"type\":\"pio_ws2812_update\",\"payload\":{\"pixels\":5}}",
+        "{\"type\":\"pio_ws2812_update\",\"payload\":{\"pixels\":[]}}",
+        "{\"type\":\"pio_ws2812_update\",\"payload\":{\"pixels\":[[1,2]]}}",
+        "{\"type\":\"pio_ws2812_update\",\"payload\":{\"pixels\":[[1,2,3,4]]}}",
+        "{\"type\":\"pio_ws2812_update\",\"payload\":{\"pixels\":[[1,2,3.5]]}}",
+        "{\"type\":\"pio_ws2812_update\",\"payload\":{\"pixels\":[[-1,0,0]]}}",
+        "{\"type\":\"pio_ws2812_update\",\"payload\":{\"pixels\":[[0,0,256]]}}",
+        "{\"type\":\"pio_ws2812_update\",\"payload\":{\"pixels\":[[\"1\",0,0]]}}",
+    };
+    for (const char *msg : messages) {
+        test_reset_last_queued_command();
+        EXPECT_TRUE(handle_websocket_message(msg));
+        EXPECT_EQ(test_get_last_queued_command(), nullptr) << msg;
+    }
+}
+
+TEST_F(WebSocketHandlerTest, Ws2812UpdateRejectsTooManyPixels) {
+    test_reset_last_queued_command();
+    std::string pixels;
+    for (int i = 0; i <= MAX_LED_STRIP_PIXELS; i++) {
+        if (i) pixels += ",";
+        pixels += "[0,0,0]";
+    }
+    const std::string msg =
+        "{\"type\":\"pio_ws2812_update\",\"payload\":{\"pixels\":[" + pixels + "]}}";
+    handle_websocket_message(msg.c_str());
+    EXPECT_EQ(test_get_last_queued_command(), nullptr);
+}
+
+#ifndef CONFIG_DEVICESDK_LED_IS_ADDRESSABLE
+TEST_F(WebSocketHandlerTest, Ws2812CommandsRejectedWithoutAddressableBuild) {
+    EXPECT_FALSE(devicesdk_command_is_supported("pio_ws2812_configure"));
+    EXPECT_FALSE(devicesdk_command_is_supported("pio_ws2812_update"));
+    EXPECT_TRUE(handle_websocket_message(
+        "{\"type\":\"pio_ws2812_configure\",\"payload\":{\"pin\":8,\"num_leds\":1}}"));
+    EXPECT_TRUE(test_last_message_unknown());
+}
+#endif

@@ -1,6 +1,6 @@
 ---
 title: Addressable LEDs
-description: Drive WS2812 and NeoPixel LED strips from your Pico device
+description: Drive WS2812 and NeoPixel LED strips from your Pico or ESP32 device
 sidebar:
   order: 999
 ---
@@ -17,10 +17,12 @@ Unlike regular LEDs that are either on or off, each addressable LED accepts a fu
 | Platform | Support | Implementation |
 |----------|---------|---------------|
 | Pico W / Pico 2W | Yes | PIO (Programmable I/O) state machine |
-| ESP32 | No | Not currently supported |
+| ESP32, ESP32-C3, ESP32-C61 | Yes, when built with `CONFIG_DEVICESDK_LED_IS_ADDRESSABLE=y` | `led_strip` component: RMT where the chip has it, SPI at 2.5 MHz on the C61 |
 | Simulator | Simulated | Returns mock acknowledgments |
 
-Addressable LEDs require precise timing (800 kHz signal with specific pulse widths). The Pico's PIO hardware handles this natively without CPU involvement, making it the ideal platform for LED strip control. ESP32 support is not currently available.
+Addressable LEDs require precise timing (800 kHz signal with specific pulse widths). The Pico's PIO hardware handles this natively without CPU involvement. The ESP32 firmware builds with the `led_strip` component only when `CONFIG_DEVICESDK_LED_IS_ADDRESSABLE` is set: default `y` for the C61 DevKitC-1 and C3 DevKitM-1, default `n` for the classic ESP32 DevKit. Without that option the firmware does **not** announce `pio_ws2812_configure` / `pio_ws2812_update` in the capability handshake, and the commands fail with `command_not_supported`. When enabled, the RMT peripheral generates the waveform where available, and the C61 (no RMT) uses the `led_strip` SPI backend at 2.5 MHz, three SPI bits per WS2812 bit. The command names are shared across targets even though only the Pico uses PIO.
+
+The `pio_ws2812_update` payload is limited by the server's 4096-byte command-payload cap: at most **291** pixels fit when every component is a full three-digit value. The firmware rejects larger arrays instead of truncating them. The onboard LED keeps its virtual **pin 99** alias only while the strip is configured on the onboard LED pin; configuring a strip on another pin leaves pin 99 inactive.
 
 ## Wiring
 

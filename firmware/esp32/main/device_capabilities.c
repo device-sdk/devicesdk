@@ -34,6 +34,12 @@ const char *const DEVICESDK_COMMAND_CAPABILITIES[] = {
     "uart_configure",
     "uart_write",
     "uart_read",
+#ifdef CONFIG_DEVICESDK_LED_IS_ADDRESSABLE
+    // Addressable LED support (WS2812). The command names are shared with the
+    // Pico firmware; on ESP32 they are backed by the led_strip component.
+    "pio_ws2812_configure",
+    "pio_ws2812_update",
+#endif
 };
 
 const size_t DEVICESDK_COMMAND_CAPABILITY_COUNT =

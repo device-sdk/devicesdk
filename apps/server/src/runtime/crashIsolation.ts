@@ -83,16 +83,17 @@ function describeError(error: unknown): string {
 		: stack;
 }
 
+type PersistResult = "persisted" | "suppressed" | "failed";
+
 /**
- * Persists a script-attributed error, rate limited per sink. Returns true when
- * the error was handled (written or deliberately suppressed); false only when
- * the sink write itself failed.
+ * Persists a script-attributed error, rate limited per sink. "suppressed"
+ * means the rate limit deliberately dropped the line (no server log needed).
  */
 function persistScriptError(
 	sink: LogSink,
 	error: unknown,
 	prefix: string,
-): boolean {
+): PersistResult {
 	const now = Date.now();
 	let window = sinkErrorWindows.get(sink);
 	if (!window || now - window.windowStart >= ERROR_WINDOW_MS) {
@@ -113,15 +114,15 @@ function persistScriptError(
 
 	if (window.count >= MAX_ERRORS_PER_WINDOW) {
 		window.suppressed++;
-		return true;
+		return "suppressed";
 	}
 	window.count++;
 
 	try {
 		sink.persistLog("error", `${prefix} ${describeError(error)}`);
-		return true;
+		return "persisted";
 	} catch {
-		return false;
+		return "failed";
 	}
 }
 
@@ -137,17 +138,21 @@ export function handleUncaughtException(
 ): boolean {
 	const sink = getActiveLogSink();
 	if (sink) {
-		const persisted = persistScriptError(
+		const result = persistScriptError(
 			sink,
 			error,
 			"Uncaught error in device script:",
 		);
-		deps.logger.error(
-			toError(error),
-			persisted
-				? "Uncaught error attributed to a device script (server kept alive)"
-				: "Uncaught script error could not be persisted (server kept alive)",
-		);
+		// A rate-limited error is intentionally dropped; do not add a server
+		// log line for every suppressed tick.
+		if (result !== "suppressed") {
+			deps.logger.error(
+				toError(error),
+				result === "persisted"
+					? "Uncaught error attributed to a device script (server kept alive)"
+					: "Uncaught script error could not be persisted (server kept alive)",
+			);
+		}
 		return true;
 	}
 
@@ -202,12 +207,16 @@ function wrapCallback(
 				typeof (result as PromiseLike<unknown>).then === "function"
 			) {
 				Promise.resolve(result).catch((error: unknown) => {
-					if (!persistScriptError(sink, error, prefix)) reportFailure(error);
+					if (persistScriptError(sink, error, prefix) === "failed") {
+						reportFailure(error);
+					}
 				});
 			}
 			return result;
 		} catch (error) {
-			if (!persistScriptError(sink, error, prefix)) reportFailure(error);
+			if (persistScriptError(sink, error, prefix) === "failed") {
+				reportFailure(error);
+			}
 			return undefined;
 		}
 	};

@@ -175,6 +175,27 @@ describe("crash isolation", () => {
 		expect(logs.length).toBeLessThanOrEqual(10);
 	});
 
+	test("rate-limited uncaught errors do not produce server log lines", () => {
+		const { sink, logs } = makeSink();
+		let logged = 0;
+		const deps: CrashIsolationDeps = {
+			logger: {
+				error() {
+					logged++;
+				},
+			},
+		};
+
+		for (let i = 0; i < 15; i++) {
+			runWithLogCapture(sink, () =>
+				handleUncaughtException(new Error("flood"), deps),
+			);
+		}
+
+		expect(logs).toHaveLength(10);
+		expect(logged).toBe(10);
+	});
+
 	test("uninstall restores timer globals and process listeners", () => {
 		const originalSetTimeout = globalThis.setTimeout;
 		const listenerCount = process.listenerCount("uncaughtException");

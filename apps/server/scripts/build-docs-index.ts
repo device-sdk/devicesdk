@@ -398,15 +398,18 @@ const FENCE_RE = /^\s*(```|~~~)/;
  * Splits a page body into non-overlapping sections:
  *  - one chunk per h2/h3, running until the next h1/h2/h3. h4-h6 stay inside
  *    the enclosing chunk;
- *  - pages with no h1/h2/h3 at all get a single anchorless intro chunk, so
- *    index-style pages are still searchable.
+ *  - the intro text before the first h1/h2/h3 is an anchorless chunk with the
+ *    page title as its heading, so definitions in the opening paragraphs stay
+ *    searchable even when the page has sections.
  *
  * Anchors are generated for *every* heading in document order with a single
  * github-slugger instance, exactly like Astro's rehype heading-id pass - so a
  * duplicate "## Setup" gets `setup-1` and an h4 heading can consume a slug
- * that would otherwise belong to a later h2.
+ * that would otherwise belong to a later h2. A heading whose slug is empty
+ * (symbols/emoji only) gets a stable `section-N` fallback instead of sharing
+ * the intro's empty anchor.
  */
-function splitSections(body: string): Section[] {
+function splitSections(body: string, pageTitle: string): Section[] {
 	const lines = body.split("\n");
 	const slugger = new Slugger();
 	const headings: HeadingLine[] = [];
@@ -430,32 +433,32 @@ function splitSections(body: string): Section[] {
 		const match = HEADING_RE.exec(line);
 		if (!match) continue;
 		const level = match[1].length;
+		const text = headingText(match[2]);
 		// Generate slugs for every level so duplicate-numbering matches Astro,
 		// but only h2/h3 become chunks.
-		const anchor = slugger.slug(headingText(match[2]));
+		let anchor = slugger.slug(text);
 		if (level >= 1 && level <= 3) {
-			headings.push({
-				lineIndex: i,
-				level,
-				text: headingText(match[2]),
-				anchor,
-			});
+			// Anchor "" is reserved for the page intro; an empty slug would make
+			// docs_read's anchor lookup ambiguous and produce a useless URL.
+			if (anchor.trim() === "") anchor = `section-${headings.length + 1}`;
+			headings.push({ lineIndex: i, level, text, anchor });
 		}
 	}
 
 	const sections: Section[] = [];
-	// Only pages with no h2/h3 at all get an intro chunk. On a normal page the
-	// intro would be a second, undifferentiated result for the same page that
-	// competes with the precise section the searcher actually wants; the full
-	// page (including its intro) is still available via devicesdk_docs_read.
-	if (headings.length === 0) {
-		const introRaw = lines.join("\n").trim();
-		if (
-			stripMarkdown(introRaw).length > 0 ||
-			extractIdentifiers(introRaw).length > 0
-		) {
-			sections.push({ heading: "", anchor: "", level: 1, raw: introRaw });
-		}
+	const firstBoundary =
+		headings.length > 0 ? headings[0].lineIndex : lines.length;
+	const introRaw = lines.slice(0, firstBoundary).join("\n").trim();
+	if (
+		stripMarkdown(introRaw).length > 0 ||
+		extractIdentifiers(introRaw).length > 0
+	) {
+		sections.push({
+			heading: pageTitle,
+			anchor: "",
+			level: 1,
+			raw: introRaw,
+		});
 	}
 
 	for (let h = 0; h < headings.length; h++) {
@@ -535,7 +538,7 @@ function main(): void {
 			insertPage.run(path, title, body);
 			docCount++;
 
-			const sections = splitSections(body);
+			const sections = splitSections(body, title);
 			for (let position = 0; position < sections.length; position++) {
 				const section = sections[position];
 				const content = stripMarkdown(section.raw);

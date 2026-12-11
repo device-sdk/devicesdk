@@ -3,8 +3,10 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { splitSections } from "../../scripts/build-docs-index";
 import {
 	getDocsIndexMap,
+	MAX_QUERY_CHARS,
 	MAX_READ_CHARS,
 	normalizeQueryForLog,
 	readDoc,
@@ -12,6 +14,7 @@ import {
 	resetDocsSearchCache,
 	resetZeroResultStats,
 	searchDocs,
+	ZERO_RESULT_MAX_LINES_PER_WINDOW,
 } from "../../src/mcp/docsSearch";
 
 const SCRIPT_PATH = new URL(
@@ -174,6 +177,23 @@ afterAll(() => {
 });
 
 describe("build-docs-index: page and section indexing", () => {
+	test("intro keeps the page title; punctuation-only headings get a stable fallback anchor", () => {
+		const sections = splitSections(
+			"Intro paragraph.\n\n## !!!\n\nSymbols heading body.\n",
+			"Test Page",
+		);
+		expect(sections[0]).toMatchObject({
+			heading: "Test Page",
+			anchor: "",
+			level: 1,
+		});
+		expect(sections[1]).toMatchObject({
+			heading: "!!!",
+			anchor: "section-1",
+			level: 2,
+		});
+	});
+
 	test("indexes every page and counts sections", () => {
 		const db = new Database(indexPath, { readonly: true });
 		const meta = db
@@ -183,9 +203,11 @@ describe("build-docs-index: page and section indexing", () => {
 			section_count: number;
 		};
 		expect(meta.doc_count).toBe(7);
-		// page-a 3 + page-b 2 + index 1 (intro only) + unicode 1 + linkfarm 2 +
-		// dupes 3 + long 1.
-		expect(meta.section_count).toBe(13);
+		// Every page contributes its intro chunk (except when the page opens
+		// directly with a heading) plus one chunk per h2/h3:
+		// page-a 4 + page-b 3 + index 1 + unicode 2 + linkfarm 3 + dupes 3 +
+		// long 1.
+		expect(meta.section_count).toBe(17);
 		db.close();
 	});
 
@@ -208,7 +230,7 @@ describe("build-docs-index: page and section indexing", () => {
 		db.close();
 	});
 
-	test("chunks a page by h2/h3 with github-slugger anchors and no intro chunk", () => {
+	test("chunks a page into its intro plus one chunk per h2/h3 with github-slugger anchors", () => {
 		const db = new Database(indexPath, { readonly: true });
 		const rows = db
 			.query(
@@ -216,6 +238,7 @@ describe("build-docs-index: page and section indexing", () => {
 			)
 			.all("/page-a/") as { heading: string; anchor: string; level: number }[];
 		expect(rows).toEqual([
+			{ heading: "Banana Guide", anchor: "", level: 1 },
 			{ heading: "Bananas", anchor: "bananas", level: 2 },
 			{ heading: "Varieties", anchor: "varieties", level: 3 },
 			{ heading: "Setup", anchor: "setup", level: 2 },
@@ -234,12 +257,18 @@ describe("build-docs-index: page and section indexing", () => {
 		db.close();
 	});
 
-	test("a page without h2/h3 gets its intro indexed as an anchorless chunk", () => {
+	test("intro chunks use the page title as heading and an empty anchor", () => {
 		const db = new Database(indexPath, { readonly: true });
 		const rows = db
 			.query("SELECT heading, anchor FROM docs WHERE path = ?1")
 			.all("/") as { heading: string; anchor: string }[];
-		expect(rows).toEqual([{ heading: "", anchor: "" }]);
+		expect(rows).toEqual([{ heading: "Fruit Docs", anchor: "" }]);
+		const pageA = db
+			.query(
+				"SELECT heading, anchor FROM docs WHERE path = ?1 ORDER BY position",
+			)
+			.all("/page-a/") as { heading: string; anchor: string }[];
+		expect(pageA[0]).toEqual({ heading: "Banana Guide", anchor: "" });
 		db.close();
 	});
 
@@ -257,7 +286,11 @@ describe("build-docs-index: page and section indexing", () => {
 		const stored = db
 			.query("SELECT anchor FROM docs WHERE path = ?1 ORDER BY position")
 			.all("/linkfarm/") as { anchor: string }[];
-		expect(stored).toEqual([{ anchor: "real-content" }, { anchor: "related" }]);
+		expect(stored).toEqual([
+			{ anchor: "" },
+			{ anchor: "real-content" },
+			{ anchor: "related" },
+		]);
 
 		const hits = searchDocs("unrelatedlinktarget", indexPath);
 		expect(hits.success).toBe(true);
@@ -362,6 +395,29 @@ describe("devicesdk_docs_search (searchDocs) against the fixture index", () => {
 		expect(result.success).toBe(false);
 		if (!result.success) expect(result.code).toBe("missing_query");
 	});
+
+	test("oversized query is rejected as invalid, not as zero results", () => {
+		const result = searchDocs("x".repeat(MAX_QUERY_CHARS + 1), indexPath);
+		expect(result.success).toBe(false);
+		if (!result.success) {
+			expect(result.code).toBe("query_too_long");
+			expect(result.hint).toContain(String(MAX_QUERY_CHARS));
+		}
+	});
+
+	test("a query with many boundable terms still succeeds", () => {
+		// MAX_QUERY_TERMS bounds the MATCH expression; extra terms are dropped
+		// rather than turning into a syntax/size failure.
+		const query = Array.from({ length: 20 }, (_, i) => `term${i}`).join(" ");
+		const result = searchDocs(query, indexPath);
+		expect(result.success).toBe(true);
+	});
+
+	test("punctuation-only query is invalid, not a docs gap", () => {
+		const result = searchDocs("!!! ??? ...", indexPath);
+		expect(result.success).toBe(false);
+		if (!result.success) expect(result.code).toBe("invalid_query");
+	});
 });
 
 describe("devicesdk_docs_read against the fixture index", () => {
@@ -426,6 +482,32 @@ describe("devicesdk_docs_read against the fixture index", () => {
 		expect(read.success).toBe(false);
 		if (!read.success) expect(read.code).toBe("docs_index_missing");
 	});
+
+	test("corrupt/incomplete index -> actionable error, never a throw or stack", () => {
+		const corrupt = join(fixtureDir, "corrupt.sqlite");
+		const empty = new Database(corrupt, { create: true });
+		empty.exec("CREATE TABLE unrelated (x TEXT)");
+		empty.close();
+		resetDocsSearchCache();
+
+		const search = searchDocs("banana", corrupt);
+		expect(search.success).toBe(false);
+		if (!search.success) {
+			expect(search.code).toBe("docs_index_invalid");
+			expect(search.hint.length).toBeGreaterThan(0);
+			expect(search.error).not.toContain("SQLite");
+		}
+
+		const read = readDoc("/page-a/", corrupt);
+		expect(read.success).toBe(false);
+		if (!read.success) {
+			expect(read.code).toBe("docs_index_invalid");
+			expect(read.hint.length).toBeGreaterThan(0);
+		}
+
+		expect(getDocsIndexMap(corrupt)).toBeNull();
+		resetDocsSearchCache();
+	});
 });
 
 describe("devicesdk://docs/index map", () => {
@@ -473,6 +555,23 @@ describe("zero-result query accounting", () => {
 		recordZeroResultQuery("no such thing", sink, 1_000 + 5 * 60 * 1000);
 		expect(lines).toHaveLength(2);
 		expect(lines[1].context).toEqual({ query: "no such thing", count: 3 });
+		resetZeroResultStats();
+	});
+
+	test("enforces a global log-line ceiling per window", () => {
+		resetZeroResultStats();
+		const lines: string[] = [];
+		const sink = (message: string) => {
+			lines.push(message);
+		};
+		for (let i = 0; i < ZERO_RESULT_MAX_LINES_PER_WINDOW + 5; i++) {
+			recordZeroResultQuery(`missing topic ${i}`, sink, 1_000);
+		}
+		expect(lines).toHaveLength(ZERO_RESULT_MAX_LINES_PER_WINDOW);
+
+		// The window rolls over, so logging resumes but is still capped.
+		recordZeroResultQuery("missing topic later", sink, 1_000 + 5 * 60 * 1000);
+		expect(lines).toHaveLength(ZERO_RESULT_MAX_LINES_PER_WINDOW + 1);
 		resetZeroResultStats();
 	});
 });

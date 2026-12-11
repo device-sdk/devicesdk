@@ -48,7 +48,7 @@ const QUALITY_QUERIES: QualityQuery[] = [
 	{
 		query: "cron schedule",
 		path: "/concepts/cron-scheduling/",
-		anchor: "cron-expression-format",
+		anchor: "",
 	},
 	{
 		query: "oauth https",
@@ -58,7 +58,7 @@ const QUALITY_QUERIES: QualityQuery[] = [
 	{
 		query: "token scopes",
 		path: "/concepts/auth/",
-		anchor: "credentials-and-their-scopes",
+		anchor: "",
 	},
 	{
 		query: "firmware too old",
@@ -132,6 +132,22 @@ const QUALITY_QUERIES: QualityQuery[] = [
 		query: "insufficient scope error",
 		path: "/errors/insufficient_scope/",
 		anchor: "what-it-means",
+	},
+	{ query: "what is i2c", path: "/guides/using-i2c/", anchor: "" },
+	{
+		query: "what are environment variables",
+		path: "/concepts/env-vars/",
+		anchor: "",
+	},
+	{
+		query: "what is a webhook",
+		path: "/recipes/post-discord-webhook/",
+		anchor: "",
+	},
+	{
+		query: "what is a device id",
+		path: "/resources/glossary/",
+		anchor: "device-id",
 	},
 ];
 

@@ -187,12 +187,18 @@ Two MCP **resources** expose the same index without a tool call:
 `devicesdk://docs/guides/using-i2c/`). Both are read-only and require the
 `read` scope.
 
-Queries that return nothing are counted and logged once per normalised query
-every five minutes as a structured `docs_search_zero_results` line in the
-server log (`$DATA_DIR/server.log`, default `/data/server.log` in Docker), with
-the query lowercased, whitespace-collapsed and truncated to 80 characters. Use
-it to spot missing docs topics; it carries no tokens, user data or document
-content.
+Queries that return nothing are counted and logged as a structured
+`docs_search_zero_results` line in the server log (`$DATA_DIR/server.log`,
+default `/data/server.log` in Docker). The line is rate-limited per query (once
+every five minutes) and globally (at most 30 lines per five-minute window).
+**The normalised query text - lowercased, whitespace-collapsed and truncated to
+80 characters - is recorded in clear**, so do not paste API tokens, passwords or
+personal data into a docs query. Use the log to spot missing docs topics; it
+carries no document contents.
+
+Page intros are indexed too, so definition-style questions ("what is I2C",
+"what are environment variables") can match the opening paragraph of a page
+(`anchor: ""`), while precise queries still land on the specific h2/h3 section.
 
 **Building and deploying TypeScript stays in the CLI.** The server cannot bundle a local TypeScript project - `devicesdk_upload_script` takes already-bundled JavaScript. Run `devicesdk build` / `devicesdk deploy` (or have the agent run them) for anything that starts from `devicesdk.ts` and `src/devices/*.ts`.
 

@@ -7,7 +7,10 @@ import { hasScope, type Scope, scopeHint } from "../foundation/scopes";
 import {
 	DEFAULT_SEARCH_LIMIT,
 	getDocsIndexMap,
+	MAX_DOC_PARAM_CHARS,
+	MAX_QUERY_CHARS,
 	MAX_SEARCH_LIMIT,
+	MAX_SEARCH_OFFSET,
 	readDoc,
 	recordZeroResultQuery,
 	searchDocs,
@@ -93,8 +96,9 @@ export function registerDocsTools(server: McpServer, deps: DocsToolDeps): void {
 				query: z
 					.string()
 					.min(1)
+					.max(MAX_QUERY_CHARS)
 					.describe(
-						'Keywords or an identifier, e.g. "set gpio pin high", "device_id", "i2c scan".',
+						`Keywords or an identifier (max ${MAX_QUERY_CHARS} characters), e.g. "set gpio pin high", "device_id", "i2c scan".`,
 					),
 				limit: z.coerce
 					.number()
@@ -109,8 +113,11 @@ export function registerDocsTools(server: McpServer, deps: DocsToolDeps): void {
 					.number()
 					.int()
 					.min(0)
+					.max(MAX_SEARCH_OFFSET)
 					.optional()
-					.describe("Sections to skip, for simple pagination. Default 0."),
+					.describe(
+						`Sections to skip, for simple pagination (max ${MAX_SEARCH_OFFSET}). Default 0.`,
+					),
 			},
 			annotations: {
 				readOnlyHint: true,
@@ -147,11 +154,13 @@ export function registerDocsTools(server: McpServer, deps: DocsToolDeps): void {
 				path: z
 					.string()
 					.min(1)
+					.max(MAX_DOC_PARAM_CHARS)
 					.describe(
 						"Docs page path from devicesdk_docs_search, e.g. /guides/using-i2c/ or guides/using-i2c.",
 					),
 				anchor: z
 					.string()
+					.max(MAX_DOC_PARAM_CHARS)
 					.optional()
 					.describe(
 						"Optional section anchor (GitHub-style heading slug), e.g. scan-for-devices.",
@@ -190,7 +199,7 @@ function registerDocsResources(server: McpServer, deps: DocsToolDeps): void {
 			if (!map) {
 				throw new McpError(
 					ErrorCode.InternalError,
-					"Docs index not found. Run the server build or set DOCS_INDEX_PATH.",
+					"Docs index is missing, unreadable or corrupt. Rebuild it or set DOCS_INDEX_PATH to a valid index.",
 				);
 			}
 			return {
@@ -207,7 +216,10 @@ function registerDocsResources(server: McpServer, deps: DocsToolDeps): void {
 
 	const template = new ResourceTemplate("devicesdk://docs/{+path}", {
 		list: async () => {
-			requireReadScope(scopes);
+			// resources/list must not fail for a credential without `read`: return
+			// no page resources and let the actual `read` callback surface the
+			// scope error. The static index resource is still listed by the SDK.
+			if (!hasScope(scopes, "read")) return { resources: [] };
 			const map = getDocsIndexMap(docsIndexPath);
 			if (!map) return { resources: [] };
 			return {

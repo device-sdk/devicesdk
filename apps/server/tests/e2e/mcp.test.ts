@@ -566,6 +566,32 @@ describe("POST /mcp: tools/call", () => {
 		).toBe(true);
 	});
 
+	test("resources/list without read scope returns 200 and no page resources", async () => {
+		const created = await srv.post("/v1/tokens", {
+			token: owner.token,
+			body: { scopes: ["hardware"], description: "resources no read" },
+		});
+		expect(created.status).toBe(201);
+		const hwToken = (created.body as { result: { token: string } }).result
+			.token;
+
+		const list = await srv.post("/mcp", {
+			token: hwToken,
+			body: rpc("resources/list", {}),
+			headers: MCP_HEADERS,
+		});
+		expect(list.status).toBe(200);
+		const resources = (
+			list.body as McpEnvelope<{ resources: { uri: string }[] }>
+		).result?.resources;
+		// The template's list callback returns [] without `read`; the static
+		// index resource may still be listed, but no page resources leak in.
+		expect(
+			resources?.some((r) => r.uri.startsWith("devicesdk://docs/guides/")) ??
+				false,
+		).toBe(false);
+	});
+
 	test("resources/read serves the docs index map from the index", async () => {
 		const res = await srv.post("/mcp", {
 			token: owner.token,

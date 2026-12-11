@@ -165,10 +165,12 @@ TRUST_PROXY=true      # trusted X-Forwarded-Proto enables the secure path
 SECURE_COOKIES=true   # session/consent cookies get the Secure flag
 ```
 
-`TRUST_PROXY` and `SECURE_COOKIES` go together for a TLS-terminating proxy:
-without `TRUST_PROXY` the server ignores `X-Forwarded-*` entirely (and OAuth
-stays disabled because it only sees HTTP); `SECURE_COOKIES` keeps the session
-and OAuth consent cookies from ever being sent over plain HTTP.
+`TRUST_PROXY` and `SECURE_COOKIES` go together for a TLS-terminating proxy: if
+the proxy runs on the same machine (the usual setup), enable `TRUST_PROXY`;
+without it the server sees the proxy as a local client (loopback) and lets OAuth
+through over plain HTTP even when the external client arrived over HTTP.
+`SECURE_COOKIES` keeps the session and OAuth consent cookies from ever being
+sent over plain HTTP.
 
 The proxy must **overwrite** `X-Forwarded-Proto` and `X-Forwarded-For` on every
 request (nginx: `proxy_set_header X-Forwarded-Proto $scheme;` plus

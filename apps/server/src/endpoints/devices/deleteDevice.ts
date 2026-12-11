@@ -37,7 +37,6 @@ export class DeleteDevice extends BaseRoute {
 
 	public async handle(c: AppContext) {
 		const user = c.get("user");
-		const qb = c.get("qb");
 		const data = await this.getValidatedData<typeof this.schema>();
 		const { projectId, deviceId } = data.params;
 
@@ -45,18 +44,23 @@ export class DeleteDevice extends BaseRoute {
 		if (resolved instanceof Response) return resolved;
 		const { device } = resolved;
 
-		// Delete the device (cascades to device_scripts via FK)
-		await qb
-			.delete({
-				tableName: "devices",
-				where: {
-					conditions: ["id = ?1"],
-					params: [device.id],
-				},
-			})
-			.execute();
+		// device_kv/device_logs/device_usage have no FK to devices, so deleting
+		// the device row alone leaves them orphaned forever. Delete the scoped
+		// rows and the device in one transaction.
+		await c.env.DB.batch([
+			c.env.DB.prepare("DELETE FROM device_kv WHERE device_id = ?").bind(
+				device.id,
+			),
+			c.env.DB.prepare("DELETE FROM device_logs WHERE device_id = ?").bind(
+				device.id,
+			),
+			c.env.DB.prepare("DELETE FROM device_usage WHERE device_id = ?").bind(
+				device.id,
+			),
+			c.env.DB.prepare("DELETE FROM devices WHERE id = ?").bind(device.id),
+		]);
 
-		// Best-effort R2 cleanup - DB delete already committed
+		// Best-effort blob cleanup - DB delete already committed
 		try {
 			const r2 = c.env.SCRIPTS;
 			const prefix = `${user.id}/${projectId}/${deviceId}/`;

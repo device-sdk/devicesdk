@@ -55,18 +55,24 @@ export class DeleteProject extends BaseRoute {
 			return c.json({ success: false, error: "Project not found" }, 404);
 		}
 
-		// Delete the project (cascades to devices and device_scripts via FK)
-		await qb
-			.delete({
-				tableName: "projects",
-				where: {
-					conditions: ["id = ?1"],
-					params: [project.id],
-				},
-			})
-			.execute();
+		// Delete the project's device-scoped rows and the project in one
+		// transaction. device_kv/device_logs have no FK to devices, and
+		// device_usage has no FK at all, so they would otherwise survive the
+		// cascade delete as orphans.
+		await c.env.DB.batch([
+			c.env.DB.prepare(
+				"DELETE FROM device_kv WHERE device_id IN (SELECT id FROM devices WHERE project_id = ?)",
+			).bind(project.id),
+			c.env.DB.prepare(
+				"DELETE FROM device_logs WHERE device_id IN (SELECT id FROM devices WHERE project_id = ?)",
+			).bind(project.id),
+			c.env.DB.prepare("DELETE FROM device_usage WHERE project_id = ?").bind(
+				project.id,
+			),
+			c.env.DB.prepare("DELETE FROM projects WHERE id = ?").bind(project.id),
+		]);
 
-		// Best-effort R2 cleanup - DB delete already committed
+		// Best-effort blob cleanup - DB delete already committed
 		try {
 			const r2 = c.env.SCRIPTS;
 			const prefix = `${user.id}/${projectId}/`;

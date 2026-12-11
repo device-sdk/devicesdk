@@ -134,6 +134,7 @@ describe("user API", () => {
 			body: { device_id: deviceSlug, name: "Doomed Device" },
 		});
 		expect(devRes.status).toBe(201);
+		const deviceId = (devRes.body as { result: { id: string } }).result.id;
 
 		// upload a script so a blob exists to purge
 		const up = await srv.put(
@@ -148,6 +149,24 @@ describe("user API", () => {
 			},
 		);
 		expect(up.status).toBe(201);
+
+		// device_kv/logs/usage have no FK to devices - purge must remove them
+		// explicitly or the deleted user's data survives forever.
+		srv.db
+			.query(
+				"INSERT INTO device_kv (device_id, key, value, updated_at) VALUES (?, ?, ?, ?)",
+			)
+			.run(deviceId, "secret", "42", Date.now());
+		srv.db
+			.query(
+				"INSERT INTO device_logs (id, device_id, level, message, created_at) VALUES (?, ?, 'info', 'doomed', ?)",
+			)
+			.run(crypto.randomUUID(), deviceId, Date.now());
+		srv.db
+			.query(
+				"INSERT INTO device_usage (device_id, project_id, bucket_ts, messages_in) VALUES (?, ?, ?, 1)",
+			)
+			.run(deviceId, projectId, Date.now());
 
 		// sanity: authenticated before delete
 		const pre = await srv.get("/v1/user/me", { token });
@@ -180,5 +199,12 @@ describe("user API", () => {
 			.query("SELECT COUNT(*) as c FROM user_sessions WHERE user_id = ?")
 			.get(userId) as { c: number };
 		expect(sessionRow.c).toBe(0);
+
+		for (const table of ["device_kv", "device_logs", "device_usage"]) {
+			const row = srv.db
+				.query(`SELECT COUNT(*) as c FROM ${table} WHERE device_id = ?`)
+				.get(deviceId) as { c: number };
+			expect(row.c).toBe(0);
+		}
 	});
 });

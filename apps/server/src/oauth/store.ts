@@ -118,7 +118,7 @@ export async function insertAuthCode(
 /**
  * Looks up an unexpired authorization code by its raw value. Does NOT delete
  * it - the token endpoint verifies PKCE + client_id + redirect_uri first and
- * only calls `deleteAuthCode` once every check has passed, so a legitimate
+ * only then consumes the row atomically (`consumeAuthCode`), so a legitimate
  * client that made a mistake (e.g. redirect_uri typo) can still retry within
  * the 10-minute window instead of being locked out by its own error.
  */
@@ -147,15 +147,24 @@ export async function findAuthCodeByRawCode(
 	};
 }
 
-/** Deletes an authorization code by row id - call only after a successful exchange (single use). */
-export async function deleteAuthCode(c: AppContext, id: string): Promise<void> {
-	await c
-		.get("qb")
-		.delete({
-			tableName: "oauth_auth_codes",
-			where: { conditions: ["id = ?1"], params: [id] },
-		})
-		.execute();
+/**
+ * Atomically consumes an authorization code by row id. Must be called only
+ * after every validation passed: the DELETE itself is the single-use gate, so
+ * two concurrent exchanges that both validated the same code cannot both
+ * succeed - exactly one DELETE reports a changed row, and the loser treats the
+ * code as already used. A request that fails validation never reaches this
+ * call, so a client typo does not burn the code.
+ */
+export async function consumeAuthCode(
+	c: AppContext,
+	id: string,
+): Promise<boolean> {
+	const res = await c.env.DB.prepare(
+		"DELETE FROM oauth_auth_codes WHERE id = ?1",
+	)
+		.bind(id)
+		.run();
+	return res.meta.changes === 1;
 }
 
 /**

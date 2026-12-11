@@ -224,6 +224,90 @@ describe("oauth: dynamic client registration", () => {
 		expect(res.status).toBe(201);
 		expect((res.body as RegisteredClient).client_name).toBe("MCP client");
 	});
+
+	test("scriptable/embedding schemes -> 400 invalid_client_metadata", async () => {
+		for (const uri of [
+			"javascript:alert(1)",
+			"data:text/html,hi",
+			"vbscript:msgbox(1)",
+			"file:///etc/passwd",
+			"about:blank",
+		]) {
+			const res = await srv.post("/oauth/register", {
+				body: { client_name: "xss", redirect_uris: [uri] },
+			});
+			expect(res.status).toBe(400);
+			expect((res.body as { error: string }).error).toBe(
+				"invalid_client_metadata",
+			);
+		}
+	});
+
+	test("http on a public host or with userinfo -> 400 invalid_client_metadata", async () => {
+		for (const uri of [
+			"http://example.com/cb",
+			"http://8.8.8.8/cb",
+			// above the RFC1918 172.16/12 upper bound = public
+			"http://172.32.0.1/cb",
+			// DNS names that merely start with a private prefix are public
+			"http://10.evil.com/cb",
+			"http://192.168.evil.com/cb",
+			// userinfo in an http URI is rejected regardless of host
+			"http://example.com@localhost/cb",
+		]) {
+			const res = await srv.post("/oauth/register", {
+				body: { client_name: "public http", redirect_uris: [uri] },
+			});
+			expect(res.status).toBe(400);
+			expect((res.body as { error: string }).error).toBe(
+				"invalid_client_metadata",
+			);
+		}
+	});
+
+	test("https, loopback/LAN http, mDNS names, and native-app schemes are accepted", async () => {
+		for (const uri of [
+			"https://example.com/cb",
+			"https://example.com:8443/cb",
+			"http://localhost:9999/cb",
+			"http://127.0.0.1:8080/cb",
+			"http://[::1]:3000/cb",
+			"http://10.0.0.5:8080/cb",
+			"http://192.168.1.50:8080/cb",
+			"http://172.16.0.8:8080/cb",
+			"http://172.31.255.1:8080/cb",
+			"http://169.254.10.1:8080/cb",
+			"http://[fd00::1]:8080/cb",
+			"http://[fe80::1]:8080/cb",
+			"http://mybox.local:8080/cb",
+			"cursor://oauth/callback",
+			"vscode://oauth/callback",
+		]) {
+			const res = await srv.post("/oauth/register", {
+				body: { client_name: "ok client", redirect_uris: [uri] },
+			});
+			expect(res.status).toBe(201);
+		}
+	});
+
+	test("redirect_uris list and each URI are bounded", async () => {
+		const tooMany = Array.from(
+			{ length: 11 },
+			(_, i) => `https://example.com/cb${i}`,
+		);
+		const many = await srv.post("/oauth/register", {
+			body: { client_name: "many", redirect_uris: tooMany },
+		});
+		expect(many.status).toBe(400);
+
+		const tooLong = await srv.post("/oauth/register", {
+			body: {
+				client_name: "long",
+				redirect_uris: [`https://example.com/${"a".repeat(2048)}`],
+			},
+		});
+		expect(tooLong.status).toBe(400);
+	});
 });
 
 describe("oauth: full authorization code + PKCE flow", () => {
@@ -358,6 +442,83 @@ describe("oauth: full authorization code + PKCE flow", () => {
 		});
 		expect(res.status).toBe(400);
 		expect((res.body as { error: string }).error).toBe("invalid_grant");
+	});
+
+	test("a failed validation does not consume the code, so the correct request can retry", async () => {
+		const { verifier, challenge } = await generatePkcePair();
+		const auth = await driveAuthorize(srv, user.token, {
+			clientId: client.client_id,
+			redirectUri,
+			codeChallenge: challenge,
+		});
+		const code = codeFromLocation(auth.location);
+
+		const wrong = await exchangeCode(srv, {
+			code,
+			redirectUri,
+			clientId: client.client_id,
+			codeVerifier: "totally-the-wrong-verifier-value-12345",
+		});
+		expect(wrong.status).toBe(400);
+
+		// The code is still usable: only a request that passes validation
+		// consumes it.
+		const retry = await exchangeCode(srv, {
+			code,
+			redirectUri,
+			clientId: client.client_id,
+			codeVerifier: verifier,
+		});
+		expect(retry.status).toBe(200);
+	});
+
+	test("two concurrent exchanges of the same code mint exactly one token", async () => {
+		const { verifier, challenge } = await generatePkcePair();
+		const auth = await driveAuthorize(srv, user.token, {
+			clientId: client.client_id,
+			redirectUri,
+			codeChallenge: challenge,
+		});
+		const code = codeFromLocation(auth.location);
+
+		const results = await Promise.all([
+			exchangeCode(srv, {
+				code,
+				redirectUri,
+				clientId: client.client_id,
+				codeVerifier: verifier,
+			}),
+			exchangeCode(srv, {
+				code,
+				redirectUri,
+				clientId: client.client_id,
+				codeVerifier: verifier,
+			}),
+		]);
+		const statuses = results.map((r) => r.status).sort();
+		expect(statuses).toEqual([200, 400]);
+		const loser = results.find((r) => r.status === 400);
+		expect((loser?.body as { error: string }).error).toBe("invalid_grant");
+	});
+
+	test("the consent page shows the client id, the redirect destination, and a relative form action", async () => {
+		const { challenge } = await generatePkcePair();
+		const res = await srv.get("/oauth/authorize", {
+			token: user.token,
+			query: {
+				response_type: "code",
+				client_id: client.client_id,
+				redirect_uri: redirectUri,
+				code_challenge: challenge,
+				code_challenge_method: "S256",
+			},
+		});
+		expect(res.status).toBe(200);
+		expect(res.text).toContain(client.client_id);
+		expect(res.text).toContain("Redirect destination");
+		expect(res.text).toContain("localhost:9999");
+		expect(res.text).toContain(redirectUri);
+		expect(res.text).toContain('action="/oauth/authorize"');
 	});
 
 	test("mismatched redirect_uri at token exchange -> invalid_grant", async () => {

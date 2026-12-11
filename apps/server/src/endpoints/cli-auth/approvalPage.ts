@@ -2,6 +2,9 @@ import { getCookie, setCookie } from "hono/cookie";
 import { html, raw } from "hono/html";
 import type { AppContext } from "../../types";
 
+/** CSRF cookie for the CLI entry form (set by GET, echoed by POST). */
+const CSRF_COOKIE_NAME = "cli_csrf";
+
 function escapeHtml(s: string): string {
 	return s
 		.replace(/&/g, "&amp;")
@@ -161,13 +164,16 @@ function renderPage(title: string, content: string) {
 		</html>`;
 }
 
-function renderCodeEntryPage() {
+function renderCodeEntryPage(csrfToken: string) {
+	const safeCsrf = escapeHtml(csrfToken);
 	return renderPage(
 		"CLI Login",
 		`
     <h1>DeviceSDK CLI Login</h1>
-    <p class="subtitle">Enter the code shown in your terminal</p>
-    <form method="GET" action="/cli/auth">
+    <p class="subtitle">Enter the code shown in your terminal by the <code>devicesdk login</code> command</p>
+    <form method="POST" action="/cli/auth">
+      <input type="hidden" name="action" value="lookup" />
+      <input type="hidden" name="csrf_token" value="${safeCsrf}" />
       <input type="text" name="code" placeholder="XXXX-0000" maxlength="9" required autocomplete="off" autofocus />
       <div class="actions">
         <button type="submit" class="btn-approve">Continue</button>
@@ -234,43 +240,46 @@ function renderErrorPage(message: string) {
 }
 
 export async function getApprovalPage(c: AppContext) {
-	const code = c.req.query("code");
-	const user = c.get("user");
+	// Never render the approval page from a bare link. A query string can be
+	// crafted by anyone; the user must type the verification code into this
+	// form first (POST below), so a logged-in victim following an attacker's
+	// link cannot bind the attacker's pending code to their session. The CLI
+	// still prints the code and passes it in the URL for convenience, but GET
+	// ignores it and shows the entry form.
+	const csrfToken = crypto.randomUUID();
+	setCookie(c, CSRF_COOKIE_NAME, csrfToken, {
+		path: "/cli/auth",
+		httpOnly: true,
+		sameSite: "Strict",
+		secure: c.env.config.secureCookies,
+		maxAge: 600,
+	});
 
-	if (!code) {
-		return c.html(renderCodeEntryPage());
-	}
+	return c.html(renderCodeEntryPage(csrfToken));
+}
 
+async function findPendingCode(c: AppContext, code: string) {
 	const authCode = await c.env.DB.prepare(
 		"SELECT * FROM cli_auth_codes WHERE user_code = ? AND status = ?",
 	)
 		.bind(code.toUpperCase(), "pending")
 		.first<CliAuthCode>();
-
-	if (!authCode || authCode.expires_at < Date.now()) {
-		return c.html(renderErrorPage("Invalid or expired code"));
-	}
-
-	const csrfToken = crypto.randomUUID();
-	setCookie(c, "cli_csrf", csrfToken, {
-		path: "/cli/auth",
-		httpOnly: true,
-		sameSite: "Strict",
-		secure: c.env.ENV !== "local",
-		maxAge: 600,
-	});
-
-	return c.html(renderApprovalPage(code.toUpperCase(), csrfToken));
+	if (!authCode || authCode.expires_at < Date.now()) return null;
+	return authCode;
 }
 
 export async function handleApproval(c: AppContext) {
 	const formData = await c.req.parseBody();
-	const code = formData.code as string;
-	const action = formData.action as string;
+	const field = (key: string): string | undefined => {
+		const value = formData[key];
+		return typeof value === "string" ? value : undefined;
+	};
+	const code = field("code");
+	const action = field("action");
 	const user = c.get("user");
 
-	const csrfFromForm = formData.csrf_token as string;
-	const csrfFromCookie = getCookie(c, "cli_csrf");
+	const csrfFromForm = field("csrf_token");
+	const csrfFromCookie = getCookie(c, CSRF_COOKIE_NAME);
 	if (!csrfFromForm || !csrfFromCookie || csrfFromForm !== csrfFromCookie) {
 		return c.html(renderErrorPage("Invalid request. Please try again."), 403);
 	}
@@ -279,13 +288,22 @@ export async function handleApproval(c: AppContext) {
 		return c.html(renderErrorPage("Code is required"));
 	}
 
-	const authCode = await c.env.DB.prepare(
-		"SELECT * FROM cli_auth_codes WHERE user_code = ? AND status = ?",
-	)
-		.bind(code.toUpperCase(), "pending")
-		.first<CliAuthCode>();
+	// Step 1: the entry form submits a typed code; show the approval page for
+	// it without changing any state.
+	if (action === "lookup") {
+		const authCode = await findPendingCode(c, code);
+		if (!authCode) {
+			return c.html(renderErrorPage("Invalid or expired code"));
+		}
+		return c.html(renderApprovalPage(authCode.user_code, csrfFromCookie));
+	}
 
-	if (!authCode || authCode.expires_at < Date.now()) {
+	if (action !== "approve" && action !== "deny") {
+		return c.html(renderErrorPage("Invalid request. Please try again."), 400);
+	}
+
+	const authCode = await findPendingCode(c, code);
+	if (!authCode) {
 		return c.html(renderErrorPage("Invalid or expired code"));
 	}
 

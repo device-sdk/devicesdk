@@ -3,7 +3,7 @@ import type { AppContext, tableTokens } from "../types";
 import {
 	ACCESS_TOKEN_TTL_MS,
 	ACCESS_TOKEN_TTL_SECONDS,
-	deleteAuthCode,
+	consumeAuthCode,
 	findAuthCodeByRawCode,
 	getClient,
 	oauthJsonError,
@@ -132,8 +132,18 @@ export async function handleTokenExchange(c: AppContext) {
 		);
 	}
 
-	// Every check passed - consume the code (single use) before minting.
-	await deleteAuthCode(c, authCode.id);
+	// Every check passed - consume the code atomically before minting. Two
+	// concurrent exchanges of the same code both reach this line; only one
+	// DELETE matches the row, so only one request gets a token.
+	const consumed = await consumeAuthCode(c, authCode.id);
+	if (!consumed) {
+		return oauthJsonError(
+			c,
+			400,
+			"invalid_grant",
+			"Code is invalid, expired, or already used.",
+		);
+	}
 
 	const rawToken = crypto.randomUUID().replaceAll("-", "");
 	const tokenHash = await hashToken(rawToken, c.env.config.apiTokenSecret);

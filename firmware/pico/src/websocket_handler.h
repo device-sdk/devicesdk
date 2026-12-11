@@ -6,9 +6,11 @@
 #include <cstdint>
 #include <string>
 
-// Maximum inbound WS message size. The server caps the command payload at
-// 4096 bytes of JSON (sendCommand.ts); adding the type (64) and id (64) fields
-// plus the envelope punctuation stays well under 4608.
+// Maximum inbound WS message size. The REST sendCommand endpoint caps the
+// payload at 4096 bytes of JSON (sendCommand.ts); adding the type (64) and id
+// (64) fields plus punctuation stays under 4608. The runtime
+// DEVICE.sendCommand path is not capped, so larger frames are rejected with a
+// command_error by queue_ws_message().
 #define MAX_WS_MESSAGE_SIZE 4608
 
 // Raw inbound message handed from the WS recv callback to the main-loop

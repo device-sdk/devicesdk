@@ -43,7 +43,7 @@ describe("logout", () => {
 
 		await logout();
 
-		expect(revokeToken).toHaveBeenCalledWith("tok");
+		expect(revokeToken).toHaveBeenCalledWith("tok", "ref");
 		expect(deleteCredentials).toHaveBeenCalledOnce();
 		expect(logSpy).toHaveBeenCalledWith("✓ Logged out successfully");
 		expect(exitSpy).not.toHaveBeenCalled();

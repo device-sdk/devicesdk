@@ -25,6 +25,9 @@ mkdirSync(config.dataDir, { recursive: true });
 const db = new Database(config.dbPath, { create: true });
 db.exec("PRAGMA journal_mode = WAL;");
 db.exec("PRAGMA foreign_keys = ON;");
+// Default busy_timeout is 0: a concurrent writer (janitor sweep, another
+// instance) would make a colliding write throw SQLITE_BUSY immediately.
+db.exec("PRAGMA busy_timeout = 5000;");
 const applied = applyMigrations(db, config.migrationsDir);
 if (applied.length > 0) {
 	logger.info(`Applied ${applied.length} database migration(s)`, {
@@ -36,6 +39,9 @@ const qb = new BunSqliteQB(db);
 // --- blob stores ---
 const scripts = new FsBlobStore(config.scriptsDir);
 const firmwares = new FsBlobStore(config.firmwaresDir);
+// Best-effort cleanup of atomic-write temp files left by a previous crash.
+void scripts.pruneTempFiles();
+void firmwares.pruneTempFiles();
 
 // Fetch the exact firmware release this server build pins (see firmwareSync).
 // Best-effort and never blocks boot; existing binaries are kept on failure.

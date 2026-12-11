@@ -12,11 +12,11 @@ The DeviceSDK Home Assistant integration exposes your devices as native Home Ass
 
 Under the hood the integration points at your self-hosted DeviceSDK server, subscribes to its real-time watch WebSocket for each device, and sends commands through the standard REST API. Both Home Assistant and DeviceSDK run on your own hardware, talking over your LAN.
 
-> **Roadmap item.** This integration is the flagship item on the [DeviceSDK roadmap](https://github.com/device-sdk/devicesdk/blob/main/ROADMAP.md). The server side is already in place - the server persists Home Assistant entity declarations per device and streams `state` frames over the watch WebSocket. The Home Assistant component itself (HACS custom integration, later an official add-on) is in progress.
+> **Not available yet.** This integration is still a roadmap item and there is no installable HACS package or official add-on at the moment. The server side is already in place - the server persists Home Assistant entity declarations per device and streams `state` frames over the watch WebSocket - but Home Assistant cannot yet consume them through a DeviceSDK integration. The instructions below describe the intended setup and will only work once the integration is released; they are kept here so the entity declarations can be prepared meanwhile.
 
-## Installation
+## Installation (planned)
 
-The integration is distributed via [HACS](https://hacs.xyz) (Home Assistant Community Store). Open HACS in your Home Assistant instance, add the DeviceSDK custom repository, and install the integration. Then add it from **Settings → Devices & Services → Add Integration** and enter your DeviceSDK server URL (e.g. `http://<server>:8080`) plus an API token.
+Once released, the integration will be distributed via [HACS](https://hacs.xyz) (Home Assistant Community Store). Installation will then be: open HACS in your Home Assistant instance, add the DeviceSDK custom repository, and install the integration. Then add it from **Settings → Devices & Services → Add Integration** and enter your DeviceSDK server URL (e.g. `http://<server>:8080`) plus an API token.
 
 Create an API token from the dashboard at `http://<server>:8080`: **Account → API Tokens → Create token**. Tokens are shown exactly once - copy it immediately.
 

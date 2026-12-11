@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { FetchTypes } from "workers-qb";
 import { BunSqliteQB, type BunSqliteResult } from "../../src/db/bunSqliteQB";
 import { D1CompatDatabase } from "../../src/db/d1Compat";
@@ -376,5 +377,41 @@ CREATE TABLE b (id INTEGER PRIMARY KEY);`,
 			)
 			.all() as { name: string }[];
 		expect(tables.map((t) => t.name)).toEqual(["a", "b"]);
+	});
+
+	test("a failing migration rolls back the whole batch", () => {
+		writeFileSync(
+			join(dir, "0001_first.sql"),
+			"CREATE TABLE t1 (id INTEGER PRIMARY KEY);",
+		);
+		writeFileSync(join(dir, "0002_broken.sql"), "CREATE TABLE; -- invalid");
+
+		expect(() => applyMigrations(db, dir)).toThrow();
+		const tables = db
+			.query("SELECT name FROM sqlite_master WHERE type='table' AND name='t1'")
+			.all();
+		expect(tables).toEqual([]);
+		const recorded = db
+			.query(
+				"SELECT name FROM sqlite_master WHERE type='table' AND name='migrations'",
+			)
+			.all();
+		expect(recorded).toEqual([]);
+	});
+
+	test("the real migration set applies cleanly and creates the storage indexes", () => {
+		const realDir = fileURLToPath(new URL("../../migrations", import.meta.url));
+		const applied = applyMigrations(db, realDir);
+		expect(applied).toContain("0033_add_storage_indexes.sql");
+
+		const idx = db
+			.query(
+				"SELECT name FROM sqlite_master WHERE type='index' AND name IN ('idx_device_logs_created_at','idx_device_usage_bucket_ts') ORDER BY name",
+			)
+			.all() as { name: string }[];
+		expect(idx.map((i) => i.name)).toEqual([
+			"idx_device_logs_created_at",
+			"idx_device_usage_bucket_ts",
+		]);
 	});
 });

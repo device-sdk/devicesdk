@@ -122,11 +122,15 @@ export async function refreshToken(
 	});
 }
 
-export async function revokeToken(token: string): Promise<void> {
+export async function revokeToken(
+	token: string,
+	refreshToken: string,
+): Promise<void> {
 	await request(
 		"/v1/cli/auth/revoke",
 		{
 			method: "POST",
+			body: JSON.stringify({ refresh_token: refreshToken }),
 		},
 		token,
 	);

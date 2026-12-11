@@ -99,8 +99,10 @@ static bool ws_rate_limit_stop_requested = false;
 #define WS_MAX_AUTH_FAILURES 5
 
 // Reassembly buffer for WS frames larger than the client's rx buffer
-// (buffer_size = 2048). The server caps command payloads at 4096 bytes of
-// JSON, so 4.5 KB covers the largest frame plus envelope and WS overhead.
+// (buffer_size = 2048). The REST sendCommand endpoint caps the payload at
+// 4096 bytes of JSON (plus type/id envelope), so 4.5 KB covers those; the
+// runtime DEVICE.sendCommand path is not capped, and such frames go through
+// the oversize drop + command_error path below.
 #define WS_RX_FRAME_MAX 4608
 static char s_ws_rx_frame[WS_RX_FRAME_MAX];
 static size_t s_ws_rx_frame_len = 0;

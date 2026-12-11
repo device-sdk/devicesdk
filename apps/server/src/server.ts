@@ -38,6 +38,9 @@ const qb = new BunSqliteQB(db);
 // --- blob stores ---
 const scripts = new FsBlobStore(config.scriptsDir);
 const firmwares = new FsBlobStore(config.firmwaresDir);
+// Best-effort cleanup of atomic-write temp files left by a previous crash.
+void scripts.pruneTempFiles();
+void firmwares.pruneTempFiles();
 
 // Fetch the exact firmware release this server build pins (see firmwareSync).
 // Best-effort and never blocks boot; existing binaries are kept on failure.

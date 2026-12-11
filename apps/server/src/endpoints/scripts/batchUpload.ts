@@ -56,7 +56,7 @@ export class BatchUploadScripts extends BaseRoute {
 		responses: {
 			"201": {
 				description:
-					"Returns the created script versions. result.status is 'success' when every device deployed, 'partial' when some devices failed, and 'failed' when every device failed (per-device status/error entries name the failures).",
+					"Returns the created script versions. result.status is 'success' when every device deployed and 'partial' when some devices failed (per-device status/error entries name the failures). A total failure responds 500 with success:false and result.status 'failed', so clients that only check the HTTP status treat it as an error.",
 				...contentJson(
 					z.object({
 						success: z.boolean(),
@@ -338,19 +338,36 @@ export class BatchUploadScripts extends BaseRoute {
 				result.device_rebooted = rebootResult.rebooted;
 				result.reboot_reason = rebootResult.reason;
 			} catch (err) {
-				logger.error(err as Error, "Unhandled error");
-				result.error = err instanceof Error ? err.message : "Unknown error";
+				// Log the internal detail; never return raw error text
+				// (paths, SQL, blob keys) to the API client.
+				logger.error(err as Error, "Batch upload device failed", {
+					deviceId: deviceSlug,
+				});
+				result.error = "Device deployment failed";
 			}
 			results.push(result);
 		}
 
 		const failedCount = results.filter((r) => r.status === "error").length;
-		const status =
-			failedCount === 0
-				? "success"
-				: failedCount === results.length
-					? "failed"
-					: "partial";
+		if (failedCount === results.length) {
+			// Total failure: a non-2xx response so clients that only look at
+			// the HTTP status (older CLIs) cannot report success. Partial
+			// failures stay 201 with per-device entries, handled by clients
+			// that understand result.status.
+			return c.json(
+				{
+					success: false,
+					error: "All devices failed to deploy",
+					result: {
+						status: "failed",
+						versions: results,
+						message: message,
+					},
+				},
+				500,
+			);
+		}
+		const status = failedCount === 0 ? "success" : "partial";
 		return c.json(
 			{
 				success: true,

@@ -42,6 +42,24 @@ describe("FsBlobStore", () => {
 		expect(await store.get("a.js")).toBeNull();
 	});
 
+	test("list ignores orphaned .tmp files and pruneTempFiles removes them", async () => {
+		await store.put("p/a.js", "x");
+		// Simulate a crash mid-put: a temp file next to the final blob.
+		const { writeFile } = await import("node:fs/promises");
+		await writeFile(join(dir, "p", "a.js.deadbeef.tmp"), "partial");
+
+		const listed = await store.list({ prefix: "p/" });
+		expect(listed.objects.map((o) => o.key)).toEqual(["p/a.js"]);
+
+		await store.pruneTempFiles();
+		const after = await store.list({ prefix: "p/" });
+		expect(after.objects.map((o) => o.key)).toEqual(["p/a.js"]);
+		const remaining = await import("node:fs/promises").then((fs) =>
+			fs.readdir(join(dir, "p")),
+		);
+		expect(remaining).toEqual(["a.js"]);
+	});
+
 	test("list cursor is a continuation token that survives deletions between pages", async () => {
 		for (let i = 0; i < 25; i++) {
 			await store.put(`p/dev/${i}.js`, "x");

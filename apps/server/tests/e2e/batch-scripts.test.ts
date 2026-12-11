@@ -152,7 +152,7 @@ describe("batch upload - partial failures (per-device isolation)", () => {
 		expect(byDevice.get("ok1")?.version_id).toBeTruthy();
 		// the failing device is reported per-device, not as a 500 abort
 		expect(byDevice.get("clash")?.status).toBe("error");
-		expect(byDevice.get("clash")?.error).toContain("Failed to store script");
+		expect(byDevice.get("clash")?.error).toBe("Device deployment failed");
 
 		// and the healthy device is actually usable
 		const okScript = await srv.get(
@@ -162,7 +162,7 @@ describe("batch upload - partial failures (per-device isolation)", () => {
 		expect(okScript.status).toBe(200);
 	});
 
-	test("every device failing is reported as status 'failed' (not 'partial'), never a bare 500", async () => {
+	test("every device failing is a non-2xx failure (old clients cannot report success)", async () => {
 		// Same blob-store conflict as the partial test, but for EVERY device:
 		// a directory parked at each `latest.js` key makes the rename in put()
 		// fail (EISDIR) for every upload in the batch.
@@ -183,7 +183,7 @@ describe("batch upload - partial failures (per-device isolation)", () => {
 				},
 			},
 		});
-		expect(res.status).toBe(201);
+		expect(res.status).toBe(500);
 		const body = res.body as {
 			success: boolean;
 			result: {
@@ -197,12 +197,12 @@ describe("batch upload - partial failures (per-device isolation)", () => {
 		};
 		// total failure is distinguishable from partial failure without
 		// scanning the per-device entries
-		expect(body.success).toBe(true);
+		expect(body.success).toBe(false);
 		expect(body.result.status).toBe("failed");
 		expect(body.result.versions.length).toBe(2);
 		for (const v of body.result.versions) {
 			expect(v.status).toBe("error");
-			expect(v.error).toContain("Failed to store script");
+			expect(v.error).toBe("Device deployment failed");
 		}
 	});
 });

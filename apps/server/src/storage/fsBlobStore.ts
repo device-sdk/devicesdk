@@ -132,9 +132,35 @@ export class FsBlobStore {
 			if (entry.isDirectory()) {
 				out.push(...(await this.walk(full)));
 			} else if (entry.isFile()) {
+				// Atomic writes leave `<path>.<uuid>.tmp` files only when the
+				// process dies mid-write. They are not blob keys: hide them
+				// from listings (and prune them at boot).
+				if (entry.name.endsWith(".tmp")) continue;
 				out.push(relative(this.root, full).split(sep).join("/"));
 			}
 		}
 		return out;
+	}
+
+	/** Best-effort removal of orphaned atomic-write temp files at boot. */
+	async pruneTempFiles(): Promise<void> {
+		await this.pruneTempDir(this.root);
+	}
+
+	private async pruneTempDir(dir: string): Promise<void> {
+		let entries: import("node:fs").Dirent[];
+		try {
+			entries = await readdir(dir, { withFileTypes: true });
+		} catch {
+			return;
+		}
+		for (const entry of entries) {
+			const full = join(dir, entry.name);
+			if (entry.isDirectory()) {
+				await this.pruneTempDir(full);
+			} else if (entry.isFile() && entry.name.endsWith(".tmp")) {
+				await rm(full, { force: true }).catch(() => {});
+			}
+		}
 	}
 }

@@ -1,0 +1,97 @@
+#include "device_capabilities.h"
+
+#include <string.h>
+
+#include "cJSON.h"
+
+/**
+ * Keep this list in sync with `handle_websocket_message()`: it is the
+ * authoritative "what this firmware can do" set. Order is irrelevant.
+ * `set_pin_config` is intentionally absent - no firmware implements it yet.
+ */
+const char *const DEVICESDK_COMMAND_CAPABILITIES[] = {
+    "reboot",
+    "set_gpio_state",
+    "get_pin_state",
+    "set_pwm_state",
+    "configure_gpio_input_monitoring",
+    "i2c_configure",
+    "i2c_scan",
+    "i2c_write",
+    "i2c_read",
+    "i2c_batch_write",
+    "display_update",
+    "get_temperature",
+    "onewire_search",
+    "onewire_read_temp",
+    "dht_read",
+    "watchdog_configure",
+    "watchdog_feed",
+    "spi_configure",
+    "spi_transfer",
+    "spi_write",
+    "spi_read",
+    "uart_configure",
+    "uart_write",
+    "uart_read",
+};
+
+const size_t DEVICESDK_COMMAND_CAPABILITY_COUNT =
+    sizeof(DEVICESDK_COMMAND_CAPABILITIES) / sizeof(DEVICESDK_COMMAND_CAPABILITIES[0]);
+
+bool devicesdk_command_is_supported(const char *type) {
+    if (!type) return false;
+    for (size_t i = 0; i < DEVICESDK_COMMAND_CAPABILITY_COUNT; i++) {
+        if (strcmp(type, DEVICESDK_COMMAND_CAPABILITIES[i]) == 0) return true;
+    }
+    return false;
+}
+
+bool devicesdk_build_connected_message(
+    const char *firmware_version,
+    const char *device_type,
+    char *buf,
+    size_t buf_len) {
+    if (!firmware_version || !device_type || !buf || buf_len == 0) return false;
+
+    cJSON *root = cJSON_CreateObject();
+    if (!root) return false;
+    cJSON *payload = cJSON_CreateObject();
+    if (!payload) {
+        cJSON_Delete(root);
+        return false;
+    }
+
+    cJSON_AddStringToObject(root, "type", "device_connected");
+    cJSON_AddNumberToObject(payload, "protocol", DEVICESDK_PROTOCOL_VERSION);
+    cJSON_AddStringToObject(payload, "firmware_version", firmware_version);
+    cJSON_AddStringToObject(payload, "device_type", device_type);
+
+    cJSON *capabilities = cJSON_AddArrayToObject(payload, "capabilities");
+    cJSON *limits = cJSON_AddObjectToObject(payload, "limits");
+    if (!capabilities || !limits) {
+        cJSON_Delete(root);
+        return false;
+    }
+    for (size_t i = 0; i < DEVICESDK_COMMAND_CAPABILITY_COUNT; i++) {
+        cJSON_AddItemToArray(
+            capabilities, cJSON_CreateString(DEVICESDK_COMMAND_CAPABILITIES[i]));
+    }
+    cJSON_AddNumberToObject(limits, "max_frame_bytes", DEVICESDK_MAX_FRAME_BYTES);
+    cJSON_AddNumberToObject(
+        limits, "max_command_payload_bytes", DEVICESDK_MAX_COMMAND_PAYLOAD_BYTES);
+
+    cJSON_AddItemToObject(root, "payload", payload);
+
+    char *json = cJSON_PrintUnformatted(root);
+    cJSON_Delete(root);
+    if (!json) return false;
+
+    size_t len = strlen(json);
+    bool fits = len < buf_len;
+    if (fits) {
+        memcpy(buf, json, len + 1);
+    }
+    cJSON_free(json);
+    return fits;
+}

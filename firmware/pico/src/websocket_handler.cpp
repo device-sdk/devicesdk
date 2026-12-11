@@ -7,6 +7,7 @@
 #include "commands/i2c_command_handler.h"
 #include "commands/sensor_commands.h"
 #include "base64.h"
+#include "utils/display_segment.h"
 #include "pico/stdlib.h"
 #include <stdio.h>
 #include <string.h>
@@ -858,11 +859,11 @@ void handle_websocket_message(const picojson::value& v) {
                 continue;
             }
 
-            size_t offset = (size_t)offset_it->second.get<double>();
             const std::string& data_b64 = data_it->second.get<std::string>();
             std::vector<uint8_t> data = base64_decode(data_b64);
 
-            if (offset + data.size() <= fb_size) {
+            if (display_segment_range_valid(offset_it->second.get<double>(), data.size(), fb_size)) {
+                size_t offset = (size_t)offset_it->second.get<double>();
                 memcpy(&fb_data[offset], data.data(), data.size());
                 seg_info[seg_count].offset = offset;
                 seg_info[seg_count].length = data.size();

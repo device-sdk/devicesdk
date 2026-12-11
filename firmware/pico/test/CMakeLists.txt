@@ -43,6 +43,7 @@ set(TEST_SOURCES
     unit/test_i2c_configure.cpp
     unit/test_i2c_commands.cpp
     unit/test_display_update.cpp
+    unit/test_display_segment.cpp
     unit/test_ws_client.cpp
     unit/test_sensor_commands.cpp
     unit/test_backoff.cpp

@@ -38,7 +38,7 @@ export default async function login(options?: {
 
 		console.log(`Opening browser to authenticate...`);
 		console.log(`If browser doesn't open, visit: ${authUrl}`);
-		console.log(`Auth code: ${authStart.user_code}\n`);
+		console.log(`Enter this code in the browser: ${authStart.user_code}\n`);
 
 		// Open browser
 		await open(authUrl).catch(() => {

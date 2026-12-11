@@ -21,6 +21,9 @@ export interface KVInterface {
 	/**
 	 * Store a value under the given key. Overwrites any existing value.
 	 * The value is serialized as JSON, so it must be JSON-safe.
+	 *
+	 * Limits: keys are at most 128 characters and serialized values at most
+	 * 64 KB. A write outside those bounds throws instead of being stored.
 	 * @example
 	 * await this.env.DEVICE.kv.put("last_temp", 21.4);
 	 * await this.env.DEVICE.kv.put("config", { mode: "auto", target: 22 });

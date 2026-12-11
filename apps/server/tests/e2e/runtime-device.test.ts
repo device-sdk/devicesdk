@@ -539,7 +539,7 @@ export class KvLimits {
 			if (message.type === "big_key") {
 				await this.env.DEVICE.kv.put("x".repeat(200), 1);
 			} else if (message.type === "big_value") {
-				await this.env.DEVICE.kv.put("k", "x".repeat(5000));
+				await this.env.DEVICE.kv.put("k", "x".repeat(70 * 1024));
 			} else if (message.type === "ok") {
 				await this.env.DEVICE.kv.put("k", "v");
 			}
@@ -572,7 +572,7 @@ export class KvLimits {
 			(e) =>
 				e.event === "log" &&
 				(e.data as { message: string }).message.includes("kv error") &&
-				(e.data as { message: string }).message.includes("4096"),
+				(e.data as { message: string }).message.includes("65536"),
 		);
 		expect(valErr).toBeTruthy();
 

@@ -43,6 +43,12 @@ export async function purgeUserData(env: Env, userId: string): Promise<void> {
 		env.DB.prepare(
 			`DELETE FROM device_logs WHERE device_id IN (${deviceIds})`,
 		).bind(userId),
+		env.DB.prepare(
+			`DELETE FROM device_entity_states WHERE device_id IN (${deviceIds})`,
+		).bind(userId),
+		env.DB.prepare(
+			`DELETE FROM device_entity_state_latest WHERE device_id IN (${deviceIds})`,
+		).bind(userId),
 		// Scope usage by project too: legacy rows for already-deleted devices
 		// have no device row left to match.
 		env.DB.prepare(

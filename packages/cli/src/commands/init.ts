@@ -422,6 +422,7 @@ Tokens page, or restart the OAuth flow and grant it on the consent screen
 | \`devicesdk_list_versions\` | read | Script versions for a device |
 | \`devicesdk_get_script_version\` | read | One version, or the current script |
 | \`devicesdk_get_entities\` | read | Home Assistant entities declared by a device |
+| \`devicesdk_device_state\` | read | Last-known entity values, or one entity's history |
 | \`devicesdk_diagnostics\` | read | One-call triage: status + logs + metrics + versions |
 | \`devicesdk_env_list\` | read | Env var keys (values are never returned) |
 | \`devicesdk_env_set\` | write | Set one or more env vars |

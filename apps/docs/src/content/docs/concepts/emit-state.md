@@ -86,6 +86,17 @@ Use `emitState` when:
 - Exposing KV state (last-known device setting, last reboot reason)
 - Anything else that isn't one of the built-in hardware sources
 
-## Overhead
+## Persistence and overhead
 
-`emitState` is cheap. Every call is a single function invocation inside the device's session on the server - no extra round-trips to storage or to the device hardware. The state event is only broadcast to active watchers; if no one is subscribed, the call does almost nothing.
+`emitState` persists values in SQLite: the last-known value per entity (so a
+watcher that connects later still sees it) and a bounded history (7 days,
+10,000 rows per device; repeated values are coalesced to at most one row per
+second and deduplicated with a 5-minute heartbeat). At most 256 entities per
+device are persisted. Values larger than 4 KB or ids beyond that cap are still
+broadcast live to watchers but not stored; entity ids must be lowercase
+letters, digits, underscore, dot or dash.
+
+On each write the value is broadcast to every active watcher. A watcher that
+connects later receives the stored last-known values as `state` frames with
+`replay: true`, followed by live updates. Read history with
+[`devicesdk state`](/cli/state/) or `GET /v1/projects/:projectId/devices/:deviceId/state/:entity`.

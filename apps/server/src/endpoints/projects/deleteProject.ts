@@ -74,6 +74,12 @@ export class DeleteProject extends BaseRoute {
 			c.env.DB.prepare(
 				"DELETE FROM device_logs WHERE device_id IN (SELECT id FROM devices WHERE project_id = ?)",
 			).bind(project.id),
+			c.env.DB.prepare(
+				"DELETE FROM device_entity_states WHERE device_id IN (SELECT id FROM devices WHERE project_id = ?)",
+			).bind(project.id),
+			c.env.DB.prepare(
+				"DELETE FROM device_entity_state_latest WHERE device_id IN (SELECT id FROM devices WHERE project_id = ?)",
+			).bind(project.id),
 			c.env.DB.prepare("DELETE FROM device_usage WHERE project_id = ?").bind(
 				project.id,
 			),

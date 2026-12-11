@@ -97,6 +97,23 @@ export type tableDevices = {
 	updated_at: number;
 };
 
+export type tableDeviceEntityStates = {
+	id: string;
+	device_id: string;
+	entity_id: string;
+	value: string;
+	source: string;
+	created_at: number;
+};
+
+export type tableDeviceEntityStateLatest = {
+	device_id: string;
+	entity_id: string;
+	value: string;
+	source: string;
+	updated_at: number;
+};
+
 export type tableDeviceScripts = {
 	id: string;
 	device_id: string;

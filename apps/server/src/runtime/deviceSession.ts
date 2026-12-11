@@ -9,6 +9,8 @@ import type {
 import { z } from "zod";
 import {
 	type LogLevel,
+	STATE_REPLAY_BATCH_SIZE,
+	STATE_REPLAY_MAX_BUFFERED_BYTES,
 	VALID_LOG_LEVELS,
 	WS_CLOSE_FIRMWARE_TOO_OLD,
 	WS_CLOSE_REPLACED,
@@ -38,7 +40,6 @@ import { DeviceKv } from "./deviceKv";
 import { LocalDeviceSender } from "./deviceSender";
 import {
 	broadcastStateFromMessage,
-	broadcastToWatchers,
 	emitStatusEvent,
 	fetchRecentLogs,
 	type LogStreamState,
@@ -51,6 +52,13 @@ import {
 	type ScriptErrorWindow,
 } from "./scriptErrors";
 import { type BridgeFn, loadUserWorker } from "./scriptHost";
+import {
+	createStateStreamState,
+	disposeStateStream,
+	fetchLatestStates,
+	persistAndBroadcastState,
+	type StateStreamState,
+} from "./stateStore";
 import type { DeviceMeta, IUserDeviceWorker, RuntimeSocket } from "./types";
 
 const DeviceMessageSchema = z.object({
@@ -154,6 +162,8 @@ export class DeviceSession {
 	private watchers = new Set<RuntimeSocket>();
 	private pendingCommands = new Map<string, PendingCommand>();
 	private logStream: LogStreamState = { logWriteCount: 0, lastLogCleanupAt: 0 };
+	/** Entity-state write bookkeeping (coalescing, dedupe, budget). */
+	private stateStream: StateStreamState = createStateStreamState();
 
 	/**
 	 * Per-device rate-limit window for user-code errors (F3.6), mirroring the
@@ -182,6 +192,13 @@ export class DeviceSession {
 	 */
 	private suppressionTimer: ReturnType<typeof setTimeout> | null = null;
 	private suppressedKind = "script";
+
+	/**
+	 * Entities that received a live `emitState` while a watcher's replay is
+	 * still in flight. The replay must not overwrite that newer value with an
+	 * older persisted one.
+	 */
+	private liveDuringReplay = new WeakMap<RuntimeSocket, Set<string>>();
 
 	// FIFO chain serializing user-handler dispatch - preserves the ordering
 	// guarantee the DO's alarm-drained event queue provided.
@@ -1075,34 +1092,122 @@ export class DeviceSession {
 			this.deps.logger.error(error, "Failed to send initial status to watcher");
 		}
 
-		// Optional log history backfill. Single scan per connect - never per
-		// poll - so cost is bounded by reconnect rate, not client activity.
-		if (options.backfillLimit !== undefined) {
-			const limit = Number.isFinite(options.backfillLimit)
-				? Math.min(Math.max(options.backfillLimit, 1), 100)
-				: 0;
-			if (limit > 0) {
-				const level =
-					options.backfillLevel &&
-					VALID_LOG_LEVELS.includes(options.backfillLevel as LogLevel)
-						? options.backfillLevel
-						: undefined;
-				try {
-					const { logs } = fetchRecentLogs(this.deps.db, this.deviceId, {
-						limit,
-						level,
-					});
-					// Send oldest first so the client can append in display order.
-					for (let i = logs.length - 1; i >= 0; i--) {
-						ws.send(
-							JSON.stringify({ event: "log", data: logs[i], replay: true }),
-						);
-					}
-				} catch (error) {
-					this.deps.logger.error(error, "Watcher backfill failed");
-				}
-				ws.send(JSON.stringify({ event: "history_complete" }));
+		// Last-known entity state replay: a watcher that attaches after the
+		// last emission still sees a value. Additive frames (`replay: true`),
+		// same protocol as the log backfill. Chunked so a device with many
+		// entities cannot monopolize the loop, and skipped for a socket that is
+		// not draining (a stalled client must not grow server memory). The log
+		// backfill (and its `history_complete`) waits for the replay to finish.
+		let rows: ReturnType<typeof fetchLatestStates> = [];
+		try {
+			rows = fetchLatestStates(this.deps.db, this.deviceId);
+		} catch (error) {
+			this.deps.logger.error(error, "Watcher state replay failed");
+		}
+		const liveSkips = new Set<string>();
+		this.liveDuringReplay.set(ws, liveSkips);
+		this.sendStateReplay(ws, rows, liveSkips, 0, () => {
+			this.liveDuringReplay.delete(ws);
+			this.sendLogBackfill(ws, options);
+		});
+	}
+
+	/** Sends one batch of replay frames, then schedules the next (or `done`). */
+	private sendStateReplay(
+		ws: RuntimeSocket,
+		rows: ReturnType<typeof fetchLatestStates>,
+		liveSkips: Set<string>,
+		start: number,
+		done: () => void,
+	): void {
+		// The watcher may have closed between batches (the next batch runs in a
+		// timer); never send to a socket that is no longer ours.
+		if (this.disposed || !this.watchers.has(ws)) return;
+		const end = Math.min(start + STATE_REPLAY_BATCH_SIZE, rows.length);
+		for (let index = start; index < end; index++) {
+			const buffered = (ws as { bufferedAmount?: number }).bufferedAmount;
+			if (
+				typeof buffered === "number" &&
+				buffered > STATE_REPLAY_MAX_BUFFERED_BYTES
+			) {
+				this.deps.logger.warn(
+					"Watcher state replay skipped: socket backed up",
+					{
+						deviceId: this.deviceId,
+						remaining: rows.length - index,
+					},
+				);
+				done();
+				return;
 			}
+			const row = rows[index];
+			// A live emission for this entity already overtook the replay.
+			if (liveSkips.has(row.entity_id)) continue;
+			let value: unknown;
+			try {
+				value = JSON.parse(row.value);
+			} catch {
+				continue;
+			}
+			try {
+				ws.send(
+					JSON.stringify({
+						event: "state",
+						data: {
+							entity_id: row.entity_id,
+							value,
+							source: row.source,
+							updated_at: row.updated_at,
+						},
+						replay: true,
+					}),
+				);
+			} catch {
+				// Client gone; the close handler removes it from the set.
+				return;
+			}
+		}
+		if (end < rows.length) {
+			setTimeout(() => this.sendStateReplay(ws, rows, liveSkips, end, done), 0);
+			return;
+		}
+		done();
+	}
+
+	/** Optional log history backfill (single scan per connect). */
+	private sendLogBackfill(
+		ws: RuntimeSocket,
+		options: { backfillLimit?: number; backfillLevel?: string },
+	): void {
+		// Reached from a timer after the replay, so the socket may be gone.
+		if (
+			this.disposed ||
+			!this.watchers.has(ws) ||
+			options.backfillLimit === undefined
+		) {
+			return;
+		}
+		const limit = Number.isFinite(options.backfillLimit)
+			? Math.min(Math.max(options.backfillLimit, 1), 100)
+			: 0;
+		if (limit <= 0) return;
+		const level =
+			options.backfillLevel &&
+			VALID_LOG_LEVELS.includes(options.backfillLevel as LogLevel)
+				? options.backfillLevel
+				: undefined;
+		try {
+			const { logs } = fetchRecentLogs(this.deps.db, this.deviceId, {
+				limit,
+				level,
+			});
+			// Send oldest first so the client can append in display order.
+			for (let i = logs.length - 1; i >= 0; i--) {
+				ws.send(JSON.stringify({ event: "log", data: logs[i], replay: true }));
+			}
+			ws.send(JSON.stringify({ event: "history_complete" }));
+		} catch (error) {
+			this.deps.logger.error(error, "Watcher backfill failed");
 		}
 	}
 
@@ -1123,6 +1228,7 @@ export class DeviceSession {
 
 		this.clearCronTimer();
 		this.clearUsageTick();
+		disposeStateStream(this.stateStream);
 		if (this.suppressionTimer) {
 			clearTimeout(this.suppressionTimer);
 			this.suppressionTimer = null;
@@ -1168,11 +1274,17 @@ export class DeviceSession {
 
 	emitState(entityId: string, value: unknown): void {
 		if (this.disposed) return;
-		broadcastToWatchers(this.watchers, "state", {
-			entity_id: entityId,
+		for (const watcher of this.watchers) {
+			this.liveDuringReplay.get(watcher)?.add(entityId);
+		}
+		persistAndBroadcastState(
+			this.deps.db,
+			this.deviceId,
+			this.watchers,
+			this.stateStream,
+			entityId,
 			value,
-			source: "user",
-		});
+		);
 	}
 
 	// ----------------------------------------------------------------- user KV

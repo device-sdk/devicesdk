@@ -147,10 +147,17 @@ image never 404s on first boot.
   replay?}`; `?backfillLimit=N&backfillLevel=warn` replays history oldest-first
   then `history_complete`. `status` frames also carry `lastError`
   (`{message, kind, at}` or null; F3.6) so a subscriber sees the last script
-  error without reading logs.
+  error without reading logs. On attach the server replays each entity's
+  last-known value as a `state` frame with `replay: true` (before
+  `history_complete`); `?backfillLimit` still controls log replay only.
 - **Metrics**: `src/foundation/usageMetrics.ts` - 5-minute SQLite buckets in
   `device_usage`; windows 1h/12h/7d. No cost estimation (that was a
   cloud-billing concept).
+- **Entity state**: `src/runtime/stateStore.ts` - `DEVICE.emitState` persists a
+  last-known value per (device, entity) plus bounded history
+  (`device_entity_states`, 7 days / 10k rows per device, 1 s coalescing,
+  5 min dedupe heartbeat, 50 writes/s budget); served by `GET .../state` and
+  `GET .../state/:entity` (since/until/limit/cursor/downsample).
 - **MCP**: `src/mcp/` - stateless Streamable HTTP MCP server at `POST /mcp`
   (`@modelcontextprotocol/sdk` + `@hono/mcp`, `sessionIdGenerator: undefined`,
   `enableJsonResponse: true` - a fresh `McpServer` per request, no

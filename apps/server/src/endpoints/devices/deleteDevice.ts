@@ -61,6 +61,12 @@ export class DeleteDevice extends BaseRoute {
 			c.env.DB.prepare("DELETE FROM device_logs WHERE device_id = ?").bind(
 				device.id,
 			),
+			c.env.DB.prepare(
+				"DELETE FROM device_entity_states WHERE device_id = ?",
+			).bind(device.id),
+			c.env.DB.prepare(
+				"DELETE FROM device_entity_state_latest WHERE device_id = ?",
+			).bind(device.id),
 			c.env.DB.prepare("DELETE FROM device_usage WHERE device_id = ?").bind(
 				device.id,
 			),

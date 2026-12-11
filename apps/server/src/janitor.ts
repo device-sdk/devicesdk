@@ -2,6 +2,7 @@ import type { BunSqliteQB } from "./db/bunSqliteQB";
 import { LOG_RETENTION_MS } from "./foundation/consts";
 import { logger } from "./foundation/logger";
 import { USAGE_RETENTION_MS } from "./foundation/usageMetrics";
+import { pruneAllStateHistory } from "./runtime/stateStore";
 
 export const JANITOR_INTERVAL_MS = 60 * 60 * 1000; // hourly
 
@@ -36,6 +37,13 @@ export function runJanitor(qb: BunSqliteQB): void {
 		qb.db
 			.query("DELETE FROM device_logs WHERE created_at < ?1")
 			.run(now - LOG_RETENTION_MS);
+		// Entity history is time-bounded; the last-known value table is
+		// deliberately left alone (it outlives retention by design). The
+		// batches yield between them so a first run on a large table cannot
+		// block requests.
+		void pruneAllStateHistory(qb.db, now).catch((error) => {
+			logger.error(error as Error, "Janitor state prune failed");
+		});
 		qb.db
 			.query("DELETE FROM device_usage WHERE bucket_ts < ?1")
 			.run(now - USAGE_RETENTION_MS);

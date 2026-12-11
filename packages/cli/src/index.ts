@@ -17,6 +17,7 @@ import inspect from "./commands/inspect.js";
 import login from "./commands/login.js";
 import logout from "./commands/logout.js";
 import logs from "./commands/logs.js";
+import state from "./commands/state.js";
 import status from "./commands/status.js";
 import testCommand from "./commands/test.js";
 import whoami from "./commands/whoami.js";
@@ -397,6 +398,57 @@ Examples:
 More: https://docs.devicesdk.com/cli/status/`,
 	)
 	.action(status);
+
+program
+	.command("state [device-id] [entity]")
+	.description(
+		"Show persisted entity state for a device (latest values, history, or live tail)",
+	)
+	.option("-p, --project <id>", "Project ID (overrides devicesdk.ts)")
+	.option(
+		"-e, --entity <name>",
+		"Entity id to read history for (e.g. temperature)",
+	)
+	.option(
+		"-s, --since <when>",
+		"Only history at or after this point: 30m, 24h, 7d, an ISO date, or epoch ms",
+	)
+	.option(
+		"-n, --limit <number>",
+		"Maximum history rows to fetch (default 100, max 2000)",
+		(value) => parseInt(value, 10),
+	)
+	.option("-f, --tail", "Stream state values as the device emits them")
+	.option("-c, --config <path>", "Path to the devicesdk.ts config file")
+	.option(
+		"--json",
+		"Emit JSON. One-shot: single { ok, command, data } document. --tail: NDJSON, one event per line.",
+	)
+	.addHelpText(
+		"after",
+		`
+Examples:
+  $ devicesdk state                       # latest value per entity
+  $ devicesdk state sensor-1              # latest values for one device
+  $ devicesdk state sensor-1 temperature  # temperature history
+  $ devicesdk state sensor-1 temperature --since 24h --limit 500
+  $ devicesdk state sensor-1 --tail       # live state frames
+  $ devicesdk state sensor-1 --tail --json | jq
+
+Only DEVICE.emitState() calls persist; hardware auto-states (gpio_state_changed,
+temperature_result) are live-only. More: https://docs.devicesdk.com/cli/state/`,
+	)
+	.action((deviceId, entity, options) =>
+		state(deviceId, entity, {
+			project: options.project,
+			entity: options.entity,
+			since: options.since,
+			limit: options.limit === undefined ? undefined : Number(options.limit),
+			tail: options.tail ?? false,
+			config: options.config,
+			json: options.json,
+		}),
+	);
 
 program
 	.command("inspect <device-id>")

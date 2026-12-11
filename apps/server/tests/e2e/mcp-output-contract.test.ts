@@ -155,6 +155,15 @@ describe("outputSchema against real tool responses", () => {
 			projectId: "contracts",
 			deviceId: "dev",
 		});
+		await callAndValidate("devicesdk_device_state", {
+			projectId: "contracts",
+			deviceId: "dev",
+		});
+		await callAndValidate("devicesdk_device_state", {
+			projectId: "contracts",
+			deviceId: "dev",
+			entity: "temperature",
+		});
 		const listed = await callAndValidate("devicesdk_list_versions", {
 			projectId: "contracts",
 			deviceId: "dev",

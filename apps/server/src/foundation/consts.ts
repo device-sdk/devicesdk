@@ -37,6 +37,34 @@ export const SCRIPT_ERROR_MAX_FRAMES = 5;
 export const SCRIPT_ERROR_MAX_PER_WINDOW = 10;
 export const SCRIPT_ERROR_WINDOW_MS = 1_000;
 
+// Entity state persistence (plans/014, F3.5). Values are stored as their JSON
+// encoding; oversized values are still broadcast but not persisted. History is
+// coalesced per entity, deduped against the previous value (with a periodic
+// heartbeat so charts keep anchors), capped per device and pruned by the
+// janitor.
+export const STATE_VALUE_MAX_LENGTH = 4_096;
+export const STATE_RETENTION_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
+export const STATE_MAX_STORED = 10_000; // per device, across all entities
+export const STATE_MIN_PERSIST_INTERVAL_MS = 1_000; // per entity coalescing
+export const STATE_DEDUPE_HEARTBEAT_MS = 5 * 60 * 1000; // identical value anchor
+export const STATE_MAX_WRITES_PER_SECOND = 50; // per device, all entities
+export const STATE_MAX_ENTITIES = 256; // per device; further ids are rejected
+export const STATE_CLEANUP_INTERVAL = 100;
+// Cheap enough to run often: bounded DELETE batches, one per device.
+export const STATE_CLEANUP_MIN_INTERVAL_MS = 60_000; // 1 minute
+/** Watcher replay is chunked and skips sockets that are not draining. */
+export const STATE_REPLAY_BATCH_SIZE = 50;
+export const STATE_REPLAY_MAX_BUFFERED_BYTES = 1_048_576;
+/**
+ * Accepted entity ids: lowercase letters/digits/underscore/dot/dash, starting
+ * with a letter or digit, up to 128 chars. This mirrors the declared HA
+ * entity ids (`soil_moisture`, `gpio_pin_5`) and is validated before any
+ * persistence so a user script cannot write arbitrary keys.
+ */
+export const STATE_ENTITY_ID_REGEX = /^[a-z0-9][a-z0-9_.-]{0,127}$/;
+export const STATE_HISTORY_DEFAULT_LIMIT = 500;
+export const STATE_HISTORY_MAX_LIMIT = 2_000;
+
 export const JS_IDENTIFIER_REGEX = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
 
 // Canonical platform limit lives in @devicesdk/core; re-exported here so API

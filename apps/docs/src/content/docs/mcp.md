@@ -154,6 +154,7 @@ environment variable to force OAuth over insecure HTTP.
 | `devicesdk_list_versions` | List uploaded script versions for a device, flagging the current one. |
 | `devicesdk_get_script_version` | Read a version's code and metadata, or the currently deployed script when `versionId` is omitted (null when nothing is deployed). Script source is capped at 64,000 characters per call; page with `offset`. |
 | `devicesdk_get_entities` | Read the Home Assistant entity declarations a device published. |
+| `devicesdk_device_state` | Read persisted entity state: last-known value per entity, or one entity's history (`since`, `until`, `limit`, `cursor`; newest rows unless `since` is set). |
 | `devicesdk_diagnostics` | One-call triage: connection, capabilities, deployed version, the 10 latest error lines, the 10 latest warning lines and metrics (5 REST reads, 5 read units); telemetry fields are null until F4. |
 | `devicesdk_env_list` | List env var keys for a project. The API never returns values, so neither does this tool. |
 | `devicesdk_env_set` | Set one or more env vars on a project. |
@@ -350,6 +351,19 @@ the user, store the token only in the firmware image and never log it. The old
 token stops connecting immediately and the device must be reflashed. Rotation
 has its own low rate-limit bucket (`MCP_RATE_LIMIT_ADMIN_PER_MIN`, default 10);
 the delete actions share the `write` bucket because their tool scope is write.
+
+### Entity state
+
+`devicesdk_device_state` reads the values a script published with
+`DEVICE.emitState`. Without `entity` it returns the last-known value per entity
+(`entity_id`, `value`, `source`, `updated_at`). With `entity` it returns that
+entity's history in ascending time order: without `since` the most recent
+`limit` rows (default 500, max 2000), with `since`/`until` (epoch ms) read
+forward from that window; `cursor` continues from `next_cursor` and a forged
+cursor is an `invalid_cursor` error. Values are device-supplied data: the tool
+marks them `content_trust: "untrusted"` (`states[].value`). Hardware
+auto-states (GPIO changes, onboard temperature) are live-only and never
+persisted.
 
 ### Diagnostics (F4 gap)
 

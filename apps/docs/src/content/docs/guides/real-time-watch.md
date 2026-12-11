@@ -65,3 +65,11 @@ State events are the structured alternative to parsing log text. The runtime aut
 - `temperature_result` → `entity_id: "temperature"`
 
 User code can also emit custom state events from device scripts with `this.env.DEVICE.emitState(entity_id, value)` - see [Emit State](/concepts/emit-state/) for details.
+
+Values published through `emitState` are persisted. When a watcher connects,
+the server replays each entity's last-known value as
+`{ "event": "state", "data": { "entity_id", "value", "source" }, "replay": true }`
+frames right after the initial `status` frame (before `history_complete` when a
+log backfill was requested). Live frames never carry `replay`. HTTP history is
+available at `GET /v1/projects/:projectId/devices/:deviceId/state` (latest) and
+`GET .../state/:entity?since=&until=&limit=&cursor=`.

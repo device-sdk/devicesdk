@@ -513,6 +513,14 @@ describe("script reads and untrusted-data markers", () => {
 		});
 		expect(entities.content_trust).toBe("untrusted");
 		expect(entities.untrusted_fields).toContain("entities");
+
+		const state = await expectOk("devicesdk_device_state", {
+			projectId: "catalog",
+			deviceId: "dev",
+		});
+		expect(state.content_trust).toBe("untrusted");
+		expect(state.untrusted_fields).toContain("states[].value");
+		expect(Array.isArray(state.states)).toBe(true);
 	});
 });
 

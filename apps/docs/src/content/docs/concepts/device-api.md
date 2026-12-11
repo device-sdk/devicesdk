@@ -149,6 +149,16 @@ this.env.DEVICE.emitState(entityId: string, value: unknown): Promise<void>
 
 `persistLog` writes a structured log entry visible in `devicesdk logs --tail` and the dashboard - but `console.log/info/warn/error` are captured automatically, so prefer those. `emitState` publishes telemetry to dashboard watchers and (if declared in `devicesdk.ts`) Home Assistant. See [Emit state](/concepts/emit-state/).
 
+Values published with `emitState` are stored by the server:
+
+- `GET /v1/projects/:projectId/devices/:deviceId/state` returns the last-known value per entity (`states[]` with `entity_id`, `value`, `source`, `updated_at`).
+- `GET /v1/projects/:projectId/devices/:deviceId/state/:entity` returns that entity's history, ascending by `created_at`. Query parameters:
+  - `since` / `until` - epoch ms bounds.
+  - `limit` - 1..2000 (default 500). **Without `since`** the response holds the most recent `limit` rows; **with `since`** it reads forward from that point.
+  - `cursor` - the opaque `next_cursor` from the previous page (a malformed cursor is `400 invalid_cursor`).
+  - `downsample` - target number of points; keeps the last real sample per time bucket, never averages.
+- Watchers receive the last-known values as `state` frames with `replay: true` on connect.
+
 ## Reboot
 
 ```typescript

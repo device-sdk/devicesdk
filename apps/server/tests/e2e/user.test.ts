@@ -168,6 +168,31 @@ describe("user API", () => {
 			)
 			.run(deviceId, projectId, Date.now());
 
+		// Pending CLI and OAuth authorization codes are user data too.
+		srv.db
+			.query(
+				"INSERT INTO cli_auth_codes (id, device_code, user_code, user_id, status, created_at, expires_at) VALUES (?, 'DSDK_DEVICE_purge', 'PURG-1234', ?, 'pending', ?, ?)",
+			)
+			.run(crypto.randomUUID(), userId, Date.now(), Date.now() + 60_000);
+		const oauthClientId = crypto.randomUUID();
+		srv.db
+			.query(
+				"INSERT INTO oauth_clients (id, client_name, redirect_uris, created_at) VALUES (?, 'purge-client', '[]', ?)",
+			)
+			.run(oauthClientId, Date.now());
+		srv.db
+			.query(
+				"INSERT INTO oauth_auth_codes (id, code_hash, client_id, user_id, redirect_uri, code_challenge, created_at, expires_at) VALUES (?, ?, ?, ?, 'http://localhost/cb', 'challenge', ?, ?)",
+			)
+			.run(
+				crypto.randomUUID(),
+				`code-${crypto.randomUUID()}`,
+				oauthClientId,
+				userId,
+				Date.now(),
+				Date.now() + 60_000,
+			);
+
 		// sanity: authenticated before delete
 		const pre = await srv.get("/v1/user/me", { token });
 		expect(pre.status).toBe(200);
@@ -199,6 +224,13 @@ describe("user API", () => {
 			.query("SELECT COUNT(*) as c FROM user_sessions WHERE user_id = ?")
 			.get(userId) as { c: number };
 		expect(sessionRow.c).toBe(0);
+
+		for (const table of ["cli_auth_codes", "oauth_auth_codes"]) {
+			const row = srv.db
+				.query(`SELECT COUNT(*) as c FROM ${table} WHERE user_id = ?`)
+				.get(userId) as { c: number };
+			expect(row.c).toBe(0);
+		}
 
 		for (const table of ["device_kv", "device_logs", "device_usage"]) {
 			const row = srv.db

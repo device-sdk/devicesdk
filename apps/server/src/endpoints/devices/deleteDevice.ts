@@ -42,11 +42,18 @@ export class DeleteDevice extends BaseRoute {
 
 		const resolved = await resolveProjectAndDevice(c, projectId, deviceId);
 		if (resolved instanceof Response) return resolved;
-		const { device } = resolved;
+		const { project, device } = resolved;
+
+		// Stop the live session first: close its sockets, timers and pending
+		// commands so an in-flight script cannot keep logging/writing KV/usage
+		// after the rows below are deleted.
+		c.env.DEVICE.destroy(project.id, device.id);
+
+		const tokenDescription = `${project.id}:${device.id} authentication token`;
 
 		// device_kv/device_logs/device_usage have no FK to devices, so deleting
 		// the device row alone leaves them orphaned forever. Delete the scoped
-		// rows and the device in one transaction.
+		// rows, the managed firmware token and the device in one transaction.
 		await c.env.DB.batch([
 			c.env.DB.prepare("DELETE FROM device_kv WHERE device_id = ?").bind(
 				device.id,
@@ -57,6 +64,9 @@ export class DeleteDevice extends BaseRoute {
 			c.env.DB.prepare("DELETE FROM device_usage WHERE device_id = ?").bind(
 				device.id,
 			),
+			c.env.DB.prepare(
+				"DELETE FROM tokens WHERE user_id = ? AND managed = 1 AND description = ?",
+			).bind(user.id, tokenDescription),
 			c.env.DB.prepare("DELETE FROM devices WHERE id = ?").bind(device.id),
 		]);
 

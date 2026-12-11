@@ -132,6 +132,8 @@ export interface Token {
   created_at: number;
   description?: string | null;
   managed?: boolean;
+  /** Scope set granted to this token (GET /v1/tokens). Absent on pre-scopes servers. */
+  scopes?: string[];
 }
 
 /**
@@ -649,11 +651,15 @@ export interface CliToken {
   created_at: number;
   expires_at: number;
   last_used_at?: number | null;
+  /** CLI tokens are admin; listed for parity with API tokens. */
+  scopes?: string[];
 }
 
 export interface CreateTokenInput {
   description?: string;
   managed?: boolean;
+  /** Defaults to ["read", "write"] server-side when omitted. */
+  scopes?: string[];
 }
 
 export interface CreateTokenResponse {
@@ -662,6 +668,7 @@ export interface CreateTokenResponse {
   created_at: number;
   description?: string | null;
   managed?: boolean;
+  scopes?: string[];
 }
 
 export const tokenService = {

@@ -47,6 +47,38 @@
             maxlength="200"
           />
 
+          <div class="scope-field">
+            <div class="text-subtitle2 text-weight-medium q-mb-xs">Token scopes</div>
+            <div class="text-caption text-grey-7 q-mb-sm">
+              Choose what this token can do. Read + write are selected by default;
+              hardware and admin are more powerful.
+            </div>
+            <label
+              v-for="option in scopeOptions"
+              :key="option.value"
+              class="scope-option"
+              :class="{ 'scope-option--danger': option.danger }"
+            >
+              <input
+                v-model="selectedScopes"
+                type="checkbox"
+                class="scope-checkbox"
+                :value="option.value"
+                :data-scope="option.value"
+              />
+              <span class="scope-text">
+                <span class="text-weight-medium font-mono">{{ option.label }}</span>
+                <span class="text-caption text-grey-7"> - {{ option.description }}</span>
+                <span v-if="option.warning" class="scope-warning">
+                  <q-icon name="warning" size="14px" class="q-mr-xs" />{{ option.warning }}
+                </span>
+              </span>
+            </label>
+            <div v-if="selectedScopes.length === 0" class="text-caption text-negative">
+              Select at least one scope.
+            </div>
+          </div>
+
           <q-toggle
             v-model="managed"
             label="Managed token"
@@ -76,6 +108,7 @@
             color="primary"
             type="submit"
             :loading="creating"
+            :disable="selectedScopes.length === 0"
             icon-right="vpn_key"
             class="create-btn"
             style="min-width: 150px"
@@ -159,6 +192,11 @@
 <script setup lang="ts">
 import { ref, computed, watch } from 'vue';
 import { useQuasar } from 'quasar';
+import {
+  DEFAULT_TOKEN_SCOPES,
+  TOKEN_SCOPE_OPTIONS,
+  type TokenScope,
+} from '@/lib/tokenScopes';
 import { tokenService } from '@/services/api.service';
 
 const props = defineProps<{
@@ -175,6 +213,8 @@ const creating = ref(false);
 const newToken = ref<string | null>(null);
 const description = ref<string>('');
 const managed = ref<boolean>(false);
+const scopeOptions = TOKEN_SCOPE_OPTIONS;
+const selectedScopes = ref<TokenScope[]>([...DEFAULT_TOKEN_SCOPES]);
 // Tracks whether the freshly-created token has been copied at least once, so we
 // can warn before the user closes and loses it forever.
 const copied = ref(false);
@@ -186,6 +226,14 @@ const codeSnippet = computed(() => {
 });
 
 const createToken = async () => {
+  if (selectedScopes.value.length === 0) {
+    $q.notify({
+      type: 'negative',
+      message: 'Select at least one scope for the token.',
+      position: 'top',
+    });
+    return;
+  }
   try {
     creating.value = true;
     const payload: Record<string, unknown> = {};
@@ -194,6 +242,7 @@ const createToken = async () => {
       payload.description = trimmed;
     }
     payload.managed = managed.value;
+    payload.scopes = [...selectedScopes.value];
 
     const response = await tokenService.create(payload);
     newToken.value = response.token;
@@ -260,6 +309,7 @@ watch(
       newToken.value = null;
       description.value = '';
       managed.value = false;
+      selectedScopes.value = [...DEFAULT_TOKEN_SCOPES];
       copied.value = false;
     }
   }
@@ -294,6 +344,43 @@ watch(
   border-left: 3px solid var(--primary);
   padding: 1rem;
   border-radius: var(--radius);
+}
+
+.scope-field {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 0.75rem 1rem;
+}
+
+.scope-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5rem;
+  padding: 0.35rem 0;
+  cursor: pointer;
+  font-size: 0.875rem;
+}
+
+.scope-option--danger .scope-text > .text-weight-medium {
+  color: var(--warning, #f59e0b);
+}
+
+.scope-checkbox {
+  margin-top: 0.25rem;
+  accent-color: var(--primary);
+  width: 16px;
+  height: 16px;
+}
+
+.scope-text {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+}
+
+.scope-warning {
+  color: var(--warning, #b45309);
+  font-size: 0.75rem;
 }
 
 .success-banner {

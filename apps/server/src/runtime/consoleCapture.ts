@@ -49,3 +49,12 @@ export function installConsoleCapture(): void {
 export function runWithLogCapture<T>(sink: LogSink, fn: () => T): T {
 	return logSinkStorage.run(sink, fn);
 }
+
+/**
+ * Returns the log sink active in the current async context, if any. Used by
+ * the crash-isolation hooks to attribute an uncaught error to the device whose
+ * script caused it. Returns undefined in server/background contexts.
+ */
+export function getActiveLogSink(): LogSink | undefined {
+	return logSinkStorage.getStore();
+}

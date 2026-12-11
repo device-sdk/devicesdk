@@ -27,7 +27,9 @@ const expires = now + 86_400_000; // +1 day
 // secret, which sits next to the SQLite file; mirror the hash here so the
 // seeded "test-session-token" cookie actually authenticates.
 const dataDir = dirname(dbPath);
-const secret = readFileSync(join(dataDir, ".api-token-secret"), "utf-8").trim();
+const secret =
+  process.env.API_TOKEN_SECRET ||
+  readFileSync(join(dataDir, ".api-token-secret"), "utf-8").trim();
 const sessionTokenHash = createHmac("sha256", secret)
   .update("test-session-token")
   .digest("hex");

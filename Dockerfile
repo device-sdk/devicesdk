@@ -26,10 +26,11 @@ WORKDIR /repo
 COPY --from=build /repo /repo
 RUN cd apps/server \
 	&& bun build src/server.ts --target=bun --outfile /out/server.js
-# Build-time SQLite FTS5 index of apps/docs/src/content/docs/**/*.md for
-# devicesdk_docs_search (offline, version-pinned to this image - see
-# apps/server/scripts/build-docs-index.ts). Docs reach the build context via
-# stage 1's `COPY . .` (apps/docs is not excluded by .dockerignore).
+# Build-time SQLite FTS5 index of apps/docs/src/content/docs (all .md/.mdx)
+# for devicesdk_docs_search / devicesdk_docs_read (offline, version-pinned to
+# this image - see apps/server/scripts/build-docs-index.ts). Docs reach the
+# build context via stage 1's `COPY . .` (apps/docs is not excluded by
+# .dockerignore).
 RUN cd apps/server \
 	&& bun run scripts/build-docs-index.ts ../../apps/docs/src/content/docs /out/docs-index.sqlite
 

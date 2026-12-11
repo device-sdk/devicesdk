@@ -2,8 +2,12 @@ import { DEVICE_COMMAND_TYPES, ENV_VAR_KEY_REGEX } from "@devicesdk/core";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
-import { hasScope, type Scope, scopeHint } from "../foundation/scopes";
-import { searchDocs } from "./docsSearch";
+import type { Scope } from "../foundation/scopes";
+import {
+	DOCS_TOOL_ROUTES,
+	DOCS_TOOL_SCOPES,
+	registerDocsTools,
+} from "./docsTools";
 
 /**
  * Required token scope for every tool, in one place (plans/016 F1.1). The
@@ -25,12 +29,12 @@ export const TOOL_SCOPES = {
 	devicesdk_project_metrics: "read",
 	devicesdk_env_list: "read",
 	devicesdk_list_script_versions: "read",
-	devicesdk_docs_search: "read",
 	devicesdk_env_set: "write",
 	devicesdk_env_delete: "write",
 	devicesdk_send_command: "hardware",
 	devicesdk_upload_script: "write",
 	devicesdk_deploy_version: "write",
+	...DOCS_TOOL_SCOPES,
 } as const satisfies Record<string, Scope>;
 
 type ToolName = keyof typeof TOOL_SCOPES;
@@ -38,8 +42,8 @@ type ToolName = keyof typeof TOOL_SCOPES;
 /**
  * The REST route each tool re-enters, used by the route-scope test to prove
  * the tool's declared scope matches the route's declared scope. `local` marks
- * a tool that does not loop back (devicesdk_docs_search reads the local FTS
- * index and checks `read` itself).
+ * a tool that does not loop back (the devicesdk_docs_* tools read the local
+ * FTS index and check `read` themselves).
  *
  * The runtime `rest` helper asserts every call against this table, so a tool
  * whose handler drifts to another path fails loudly instead of silently
@@ -78,7 +82,6 @@ export const TOOL_ROUTES = {
 		method: "GET",
 		path: "/v1/projects/:projectId/devices/:deviceId/script/versions",
 	},
-	devicesdk_docs_search: { local: true },
 	devicesdk_env_set: {
 		method: "PUT",
 		path: "/v1/projects/:projectId/env",
@@ -99,6 +102,7 @@ export const TOOL_ROUTES = {
 		method: "POST",
 		path: "/v1/projects/:projectId/devices/:deviceId/script/versions/:versionId/deploy",
 	},
+	...DOCS_TOOL_ROUTES,
 } as const satisfies Record<ToolName, ToolRoute>;
 
 /** Shape check: the concrete segments must match the declared template. */
@@ -247,29 +251,6 @@ export function registerTools(server: McpServer, deps: ToolDeps): void {
 		assertToolRoute(name, method, segments);
 		return loopback(method, segments, opts);
 	};
-
-	/** Actionable 403 body as a tool error (same shape as the REST route). */
-	const scopeDenied = (required: Scope): CallToolResult => ({
-		content: [
-			{
-				type: "text",
-				text: JSON.stringify(
-					{
-						success: false,
-						error: `This tool needs the \`${required}\` scope.`,
-						code: "insufficient_scope",
-						required: [required],
-						granted: scopes,
-						hint: scopeHint(required, scopes),
-						docs: "https://docs.devicesdk.com/errors/insufficient_scope/",
-					},
-					null,
-					2,
-				),
-			},
-		],
-		isError: true,
-	});
 
 	// --- Read-only tools -----------------------------------------------
 
@@ -498,33 +479,6 @@ export function registerTools(server: McpServer, deps: ToolDeps): void {
 	);
 
 	server.registerTool(
-		"devicesdk_docs_search",
-		{
-			title: "Search DeviceSDK docs",
-			description: scopedDescription(
-				"devicesdk_docs_search",
-				"Full-text search over a local, offline copy of the DeviceSDK docs matching " +
-					"this server's version (no internet call; results can lag the live site until " +
-					"the server is updated). Returns ranked { path, url, title, snippet } rows.",
-			),
-			inputSchema: { query: z.string().min(1) },
-			annotations: { readOnlyHint: true, title: "Search DeviceSDK docs" },
-		},
-		async ({ query }) => {
-			// docs_search never leaves the process, so no /v1 route enforces its
-			// scope for it - check `read` here explicitly.
-			if (!hasScope(scopes, "read")) return scopeDenied("read");
-			const result = searchDocs(query, docsIndexPath);
-			return {
-				content: [{ type: "text", text: JSON.stringify(result, null, 2) }],
-				isError: !result.success,
-			};
-		},
-	);
-
-	// --- Mutating tools --------------------------------------------------
-
-	server.registerTool(
 		"devicesdk_env_set",
 		{
 			title: "Set env vars",
@@ -703,4 +657,8 @@ export function registerTools(server: McpServer, deps: ToolDeps): void {
 				]),
 			),
 	);
+
+	// Docs tools/resources are self-contained (local FTS index, no REST
+	// loopback) and live in their own module to keep this file focused.
+	registerDocsTools(server, { docsIndexPath, scopes });
 }

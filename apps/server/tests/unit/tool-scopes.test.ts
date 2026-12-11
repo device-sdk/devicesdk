@@ -28,11 +28,14 @@ describe("mcp tool scopes match their REST routes", () => {
 		}
 	});
 
-	test("the only local tool checks read in its handler", () => {
+	test("the only local tools check read in their handlers", () => {
 		const local = Object.entries(TOOL_ROUTES)
 			.filter(([, route]) => "local" in route)
-			.map(([name]) => name);
-		expect(local).toEqual(["devicesdk_docs_search"]);
-		expect(TOOL_SCOPES[local[0] as keyof typeof TOOL_SCOPES]).toBe("read");
+			.map(([name]) => name)
+			.sort();
+		expect(local).toEqual(["devicesdk_docs_read", "devicesdk_docs_search"]);
+		for (const name of local) {
+			expect(TOOL_SCOPES[name as keyof typeof TOOL_SCOPES]).toBe("read");
+		}
 	});
 });

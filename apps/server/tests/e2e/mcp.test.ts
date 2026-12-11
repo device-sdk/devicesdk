@@ -30,6 +30,7 @@ const EXPECTED_TOOLS = [
 	"devicesdk_env_list",
 	"devicesdk_list_script_versions",
 	"devicesdk_docs_search",
+	"devicesdk_docs_read",
 	"devicesdk_env_set",
 	"devicesdk_env_delete",
 	"devicesdk_send_command",
@@ -122,7 +123,7 @@ describe("POST /mcp: tools/list", () => {
 		});
 	});
 
-	test("returns exactly the 15 devicesdk_* tools", async () => {
+	test("returns exactly the 16 devicesdk_* tools", async () => {
 		const res = await srv.post("/mcp", {
 			token: owner.token,
 			body: rpc("tools/list", {}),
@@ -473,14 +474,136 @@ describe("POST /mcp: tools/call", () => {
 		expect(res.status).toBe(200);
 		const parsed = parseToolBody(res.body as McpEnvelope<ToolCallResult>) as {
 			success: boolean;
-			result: { matches: { url: string }[] };
+			result: { matches: { url: string; anchor: string; heading: string }[] };
 		};
 		expect(parsed.success).toBe(true);
 		expect(parsed.result.matches.length).toBeGreaterThan(0);
+		for (const match of parsed.result.matches) {
+			expect(match.url.startsWith("https://docs.devicesdk.com/")).toBe(true);
+			expect(match.anchor.length).toBeGreaterThan(0);
+			expect(match.heading.length).toBeGreaterThan(0);
+		}
+	});
+
+	test("devicesdk_docs_read returns a section's markdown", async () => {
+		const res = await srv.post("/mcp", {
+			token: owner.token,
+			body: toolCall("devicesdk_docs_read", {
+				path: "/guides/using-i2c/",
+				anchor: "scan-for-devices",
+			}),
+			headers: MCP_HEADERS,
+		});
+		expect(res.status).toBe(200);
+		const parsed = parseToolBody(res.body as McpEnvelope<ToolCallResult>) as {
+			success: boolean;
+			result: {
+				path: string;
+				anchor: string;
+				url: string;
+				markdown: string;
+			};
+		};
+		expect(parsed.success).toBe(true);
+		expect(parsed.result.path).toBe("/guides/using-i2c/");
+		expect(parsed.result.anchor).toBe("scan-for-devices");
+		expect(parsed.result.url).toBe(
+			"https://docs.devicesdk.com/guides/using-i2c/#scan-for-devices",
+		);
+		expect(parsed.result.markdown).toContain("## Scan for devices");
+	});
+
+	test("devicesdk_docs_read unknown path -> not_found with suggestions", async () => {
+		const res = await srv.post("/mcp", {
+			token: owner.token,
+			body: toolCall("devicesdk_docs_read", { path: "/guides/using-i2cc/" }),
+			headers: MCP_HEADERS,
+		});
+		expect(res.status).toBe(200);
+		const callResult = (res.body as McpEnvelope<ToolCallResult>).result;
+		expect(callResult?.isError).toBe(true);
+		const parsed = parseToolBody(res.body as McpEnvelope<ToolCallResult>) as {
+			code: string;
+			hint: string;
+			suggestions: { path: string }[];
+		};
+		expect(parsed.code).toBe("not_found");
+		expect(parsed.hint.length).toBeGreaterThan(0);
 		expect(
-			parsed.result.matches.every((m) =>
-				m.url.startsWith("https://docs.devicesdk.com/"),
-			),
+			parsed.suggestions.some((s) => s.path === "/guides/using-i2c/"),
 		).toBe(true);
+	});
+
+	test("resources/list exposes the docs index and the page template", async () => {
+		const list = await srv.post("/mcp", {
+			token: owner.token,
+			body: rpc("resources/list", {}),
+			headers: MCP_HEADERS,
+		});
+		expect(list.status).toBe(200);
+		const resources = (
+			list.body as McpEnvelope<{ resources: { uri: string }[] }>
+		).result?.resources;
+		expect(resources?.some((r) => r.uri === "devicesdk://docs/index")).toBe(
+			true,
+		);
+		expect(
+			resources?.some((r) => r.uri === "devicesdk://docs/guides/using-i2c/"),
+		).toBe(true);
+
+		const templates = await srv.post("/mcp", {
+			token: owner.token,
+			body: rpc("resources/templates/list", {}),
+			headers: MCP_HEADERS,
+		});
+		const templateList = (
+			templates.body as McpEnvelope<{
+				resourceTemplates: { uriTemplate: string }[];
+			}>
+		).result?.resourceTemplates;
+		expect(
+			templateList?.some((t) => t.uriTemplate === "devicesdk://docs/{+path}"),
+		).toBe(true);
+	});
+
+	test("resources/read serves the docs index map from the index", async () => {
+		const res = await srv.post("/mcp", {
+			token: owner.token,
+			body: rpc("resources/read", { uri: "devicesdk://docs/index" }),
+			headers: MCP_HEADERS,
+		});
+		expect(res.status).toBe(200);
+		const contents = (
+			res.body as McpEnvelope<{
+				contents: { uri: string; mimeType: string; text: string }[];
+			}>
+		).result?.contents;
+		expect(contents?.[0]?.mimeType).toBe("application/json");
+		const map = JSON.parse(contents?.[0]?.text ?? "{}") as {
+			pages: Record<string, { title: string; sections: { anchor: string }[] }>;
+		};
+		const page = map.pages["/guides/using-i2c/"];
+		expect(page.title).toBe("Using I2C");
+		expect(page.sections.some((s) => s.anchor === "scan-for-devices")).toBe(
+			true,
+		);
+	});
+
+	test("resources/read serves page markdown through the URI template", async () => {
+		const res = await srv.post("/mcp", {
+			token: owner.token,
+			body: rpc("resources/read", {
+				uri: "devicesdk://docs/guides/using-i2c/",
+			}),
+			headers: MCP_HEADERS,
+		});
+		expect(res.status).toBe(200);
+		const contents = (
+			res.body as McpEnvelope<{
+				contents: { uri: string; mimeType: string; text: string }[];
+			}>
+		).result?.contents;
+		expect(contents?.[0]?.mimeType).toBe("text/markdown");
+		expect(contents?.[0]?.text).toContain("## Scan for devices");
 	});
 });

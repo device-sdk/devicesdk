@@ -1,10 +1,30 @@
 #!/usr/bin/env bun
+import { Database } from "bun:sqlite";
+import {
+	type Dirent,
+	existsSync,
+	mkdirSync,
+	readdirSync,
+	readFileSync,
+	rmSync,
+} from "node:fs";
+import { dirname, extname, join, parse, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 /**
- * Builds a SQLite FTS5 full-text index of apps/docs/src/content/docs/**\/*.md
+ * Builds a SQLite FTS5 full-text index of apps/docs/src/content/docs/**\/*.{md,mdx}
  * at build time. The index is shipped inside the Docker image and queried
- * locally (BM25, no network call) by devicesdk_docs_search - so docs search
- * works offline and always matches the docs the running server version shipped
- * with, even if the live docs.devicesdk.com site has since moved on.
+ * locally (BM25, no network call) by devicesdk_docs_search / devicesdk_docs_read -
+ * so docs search works offline and always matches the docs the running server
+ * version shipped with, even if the live docs.devicesdk.com site has since
+ * moved on.
+ *
+ * The index is chunked by section (one row per page intro plus one row per h2
+ * and h3 heading) instead of one row per page, so a search result points at the
+ * exact heading that answers the question, not just the page. Each row stores
+ * the original section markdown (`raw`) so devicesdk_docs_read can return it
+ * without touching the filesystem at request time, and the anchor is generated
+ * with github-slugger - the same library Astro's markdown pipeline uses - so
+ * `path#anchor` links match the live site exactly.
  *
  * Path-to-URL mapping mirrors the new docs app (Astro/Nimbus) where the
  * filesystem under src/content/docs is mounted at the root of
@@ -19,17 +39,7 @@
  * docs content as of this writing; anything fancier is intentionally ignored
  * rather than mis-parsed.
  */
-import { Database } from "bun:sqlite";
-import {
-	type Dirent,
-	existsSync,
-	mkdirSync,
-	readdirSync,
-	readFileSync,
-	rmSync,
-} from "node:fs";
-import { dirname, extname, join, parse, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import Slugger from "github-slugger";
 
 /** apps/server/scripts/ -> apps/docs/src/content/docs (three levels up, then apps/docs/...). */
 function defaultInputDir(): string {
@@ -50,6 +60,9 @@ const outputPath = process.argv[3]
 	? resolve(process.cwd(), process.argv[3])
 	: defaultOutputPath();
 
+/** Docs pages are `.md` today; `.mdx` is accepted so the index doesn't silently skip a page. */
+const DOC_EXTENSIONS = new Set([".md", ".mdx"]);
+
 function walkMarkdownFiles(dir: string): string[] {
 	const results: string[] = [];
 	let entries: Dirent[];
@@ -65,7 +78,7 @@ function walkMarkdownFiles(dir: string): string[] {
 		const full = join(dir, entry.name);
 		if (entry.isDirectory()) {
 			results.push(...walkMarkdownFiles(full));
-		} else if (entry.isFile() && extname(entry.name) === ".md") {
+		} else if (entry.isFile() && DOC_EXTENSIONS.has(extname(entry.name))) {
 			results.push(full);
 		}
 	}
@@ -235,6 +248,11 @@ function resolveRoutePath(relPath: string, fm: Frontmatter): string {
  * markers (keeping the code itself), inline code backticks, links/images
  * (keeping the visible text), heading hashes, emphasis markers, blockquote
  * markers, and horizontal rules.
+ *
+ * Emphasis underscores are only removed at word boundaries (`_like this_`)
+ * so identifiers such as `device_id` or `set_gpio_state` survive untouched -
+ * the FTS tokenizer treats `_` as a token character, and mangling snake_case
+ * here would make those identifiers unsearchable.
  */
 function stripMarkdown(content: string): string {
 	return content
@@ -247,12 +265,213 @@ function stripMarkdown(content: string): string {
 		.replace(/\*\*([^*]+)\*\*/g, "$1")
 		.replace(/__([^_]+)__/g, "$1")
 		.replace(/\*([^*]+)\*/g, "$1")
-		.replace(/_([^_]+)_/g, "$1")
+		.replace(/(^|\s)_([^_\n]+)_(?=\s|$)/gm, "$1$2")
 		.replace(/^>\s?/gm, "")
 		.replace(/^(?:---+|\*\*\*+)$/gm, "")
 		.replace(/[ \t]+/g, " ")
 		.replace(/\n{3,}/g, "\n\n")
 		.trim();
+}
+
+/** Plain-text display form of a heading's inline markdown (links, code, emphasis). */
+function headingText(rawHeading: string): string {
+	return rawHeading
+		.replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1")
+		.replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
+		.replace(/`([^`]+)`/g, "$1")
+		.replace(/\*\*([^*]+)\*\*/g, "$1")
+		.replace(/__([^_]+)__/g, "$1")
+		.replace(/\*([^*]+)\*/g, "$1")
+		.replace(/(^|\s)_([^_\n]+)_(?=\s|$)/gm, "$1$2")
+		.replace(/<[^>]+>/g, "")
+		.replace(/&amp;/g, "&")
+		.replace(/&lt;/g, "<")
+		.replace(/&gt;/g, ">")
+		.replace(/&quot;/g, '"')
+		.replace(/&#39;/g, "'")
+		.replace(/\s+/g, " ")
+		.trim();
+}
+
+function capFirst(value: string): string {
+	return value.length === 0 ? value : value[0].toUpperCase() + value.slice(1);
+}
+
+/**
+ * Identifiers worth indexing separately from prose: snake_case (device_id,
+ * set_gpio_state), camelCase (setGpioState, emitState), dotted paths
+ * (this.env.DEVICE, device.kv) and ALL_CAPS constants from code spans and
+ * inline text. Each identifier is indexed whole (the unicode61 `_` tokenchar
+ * keeps snake_case intact) plus as space-separated lowercase parts, so a
+ * natural-language query like "set gpio state" still finds the section that
+ * only contains `set_gpio_state`.
+ */
+function extractIdentifiers(raw: string): string {
+	const identifiers = new Set<string>();
+	const MAX_IDENTIFIERS = 400;
+
+	const add = (value: string) => {
+		const trimmed = value.trim();
+		if (!trimmed) return;
+		// Bound the column: sections are small, but a pathological section must
+		// not bloat the index.
+		if (identifiers.size >= MAX_IDENTIFIERS) return;
+		identifiers.add(trimmed);
+		const parts = trimmed
+			.replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+			.replace(/[._]/g, " ")
+			.split(/\s+/)
+			.filter(Boolean)
+			.map((p) => p.toLowerCase());
+		if (parts.length > 1) {
+			// Cross-normalise so an identifier is reachable in every form an
+			// agent might type it: `set_gpio_state`, `setGpioState`, "set gpio
+			// state". The same token is indexed whole by the `_` tokenchar.
+			const camel = parts[0] + parts.slice(1).map(capFirst).join("");
+			for (const variant of [parts.join(" "), parts.join("_"), camel]) {
+				if (identifiers.size >= MAX_IDENTIFIERS) break;
+				identifiers.add(variant);
+			}
+		}
+	};
+
+	// Inline code spans are the highest-signal source.
+	for (const match of raw.matchAll(/`([^`\n]+)`/g)) {
+		for (const token of match[1].split(/[^A-Za-z0-9_.]+/)) add(token);
+	}
+
+	// Fenced code blocks: index command/method names used in examples.
+	for (const match of raw.matchAll(/```[^\n]*\n([\s\S]*?)```/g)) {
+		for (const token of match[1].split(/[^A-Za-z0-9_.]+/)) add(token);
+	}
+
+	// Identifiers in prose (not just code spans).
+	for (const match of raw.matchAll(
+		/\b[A-Za-z][A-Za-z0-9]*(?:(?:_[A-Za-z0-9]+)+|(?:\.[A-Za-z_][A-Za-z0-9_]*)+|[A-Z][A-Za-z0-9]*)\b/g,
+	)) {
+		const token = match[0];
+		if (
+			token.includes("_") ||
+			token.includes(".") ||
+			/[a-z][A-Z]/.test(token)
+		) {
+			add(token);
+		}
+	}
+
+	return [...identifiers].join(" ");
+}
+
+const LOW_VALUE_HEADINGS = new Set([
+	"related",
+	"see also",
+	"related resources",
+	"related commands",
+]);
+
+/** Navigation/link-farm sections: stored for docs_read, kept out of search. */
+function isLowValueSection(heading: string): boolean {
+	return LOW_VALUE_HEADINGS.has(
+		heading.toLowerCase().replace(/\s+/g, " ").trim(),
+	);
+}
+
+interface Section {
+	heading: string;
+	anchor: string;
+	level: number;
+	/** Original markdown for this chunk (heading line included, intro excluded). */
+	raw: string;
+}
+
+interface HeadingLine {
+	lineIndex: number;
+	level: number;
+	text: string;
+	anchor: string;
+}
+
+const HEADING_RE = /^(#{1,6})\s+(.*?)\s*#*\s*$/;
+const FENCE_RE = /^\s*(```|~~~)/;
+
+/**
+ * Splits a page body into non-overlapping sections:
+ *  - one chunk per h2/h3, running until the next h1/h2/h3. h4-h6 stay inside
+ *    the enclosing chunk;
+ *  - pages with no h1/h2/h3 at all get a single anchorless intro chunk, so
+ *    index-style pages are still searchable.
+ *
+ * Anchors are generated for *every* heading in document order with a single
+ * github-slugger instance, exactly like Astro's rehype heading-id pass - so a
+ * duplicate "## Setup" gets `setup-1` and an h4 heading can consume a slug
+ * that would otherwise belong to a later h2.
+ */
+function splitSections(body: string): Section[] {
+	const lines = body.split("\n");
+	const slugger = new Slugger();
+	const headings: HeadingLine[] = [];
+	let inFence = false;
+	let fenceMarker = "";
+
+	for (let i = 0; i < lines.length; i++) {
+		const line = lines[i];
+		const fence = FENCE_RE.exec(line);
+		if (fence) {
+			if (!inFence) {
+				inFence = true;
+				fenceMarker = fence[1];
+			} else if (fence[1] === fenceMarker) {
+				inFence = false;
+			}
+			continue;
+		}
+		if (inFence) continue;
+
+		const match = HEADING_RE.exec(line);
+		if (!match) continue;
+		const level = match[1].length;
+		// Generate slugs for every level so duplicate-numbering matches Astro,
+		// but only h2/h3 become chunks.
+		const anchor = slugger.slug(headingText(match[2]));
+		if (level >= 1 && level <= 3) {
+			headings.push({
+				lineIndex: i,
+				level,
+				text: headingText(match[2]),
+				anchor,
+			});
+		}
+	}
+
+	const sections: Section[] = [];
+	// Only pages with no h2/h3 at all get an intro chunk. On a normal page the
+	// intro would be a second, undifferentiated result for the same page that
+	// competes with the precise section the searcher actually wants; the full
+	// page (including its intro) is still available via devicesdk_docs_read.
+	if (headings.length === 0) {
+		const introRaw = lines.join("\n").trim();
+		if (
+			stripMarkdown(introRaw).length > 0 ||
+			extractIdentifiers(introRaw).length > 0
+		) {
+			sections.push({ heading: "", anchor: "", level: 1, raw: introRaw });
+		}
+	}
+
+	for (let h = 0; h < headings.length; h++) {
+		const current = headings[h];
+		const nextIndex =
+			h + 1 < headings.length ? headings[h + 1].lineIndex : lines.length;
+		const raw = lines.slice(current.lineIndex, nextIndex).join("\n").trim();
+		sections.push({
+			heading: current.text,
+			anchor: current.anchor,
+			level: current.level,
+			raw,
+		});
+	}
+
+	return sections;
 }
 
 function main(): void {
@@ -265,19 +484,44 @@ function main(): void {
 	mkdirSync(dirname(outputPath), { recursive: true });
 
 	const db = new Database(outputPath, { create: true });
+	// `tokenchars '_'` keeps snake_case identifiers as single tokens instead of
+	// splitting `device_id` into `device` + `id`; porter still stems prose.
 	db.exec(
-		"CREATE VIRTUAL TABLE docs_fts USING fts5(path UNINDEXED, title, description, content, tokenize='porter unicode61')",
+		"CREATE VIRTUAL TABLE docs_fts USING fts5(title, heading, content, identifiers, tokenize='porter unicode61 tokenchars ''_''')",
+	);
+	db.exec(`
+		CREATE TABLE docs (
+			id INTEGER PRIMARY KEY,
+			path TEXT NOT NULL,
+			title TEXT NOT NULL,
+			heading TEXT NOT NULL,
+			anchor TEXT NOT NULL,
+			level INTEGER NOT NULL,
+			position INTEGER NOT NULL,
+			raw TEXT NOT NULL
+		)
+	`);
+	db.exec("CREATE INDEX docs_path_idx ON docs(path, position)");
+	db.exec(
+		"CREATE TABLE pages (path TEXT PRIMARY KEY, title TEXT NOT NULL, body TEXT NOT NULL)",
 	);
 	db.exec(
-		"CREATE TABLE meta (built_at INTEGER NOT NULL, doc_count INTEGER NOT NULL)",
+		"CREATE TABLE meta (built_at INTEGER NOT NULL, doc_count INTEGER NOT NULL, section_count INTEGER NOT NULL)",
 	);
 
-	const insert = db.prepare(
-		"INSERT INTO docs_fts (path, title, description, content) VALUES (?1, ?2, ?3, ?4)",
+	const insertDoc = db.prepare(
+		"INSERT INTO docs (id, path, title, heading, anchor, level, position, raw) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+	);
+	const insertFts = db.prepare(
+		"INSERT INTO docs_fts (rowid, title, heading, content, identifiers) VALUES (?1, ?2, ?3, ?4, ?5)",
+	);
+	const insertPage = db.prepare(
+		"INSERT INTO pages (path, title, body) VALUES (?1, ?2, ?3)",
 	);
 
 	const files = walkMarkdownFiles(inputDir).sort();
-	let indexed = 0;
+	let docCount = 0;
+	let sectionCount = 0;
 
 	const insertAll = db.transaction(() => {
 		for (const abs of files) {
@@ -287,24 +531,48 @@ function main(): void {
 			if (shouldSkipPage(fm)) continue;
 
 			const title = fm.title || parse(relPath).name;
-			const description = fm.description ?? "";
 			const path = resolveRoutePath(relPath, fm);
-			const content = stripMarkdown(body);
+			insertPage.run(path, title, body);
+			docCount++;
 
-			insert.run(path, title, description, content);
-			indexed++;
+			const sections = splitSections(body);
+			for (let position = 0; position < sections.length; position++) {
+				const section = sections[position];
+				const content = stripMarkdown(section.raw);
+				const identifiers = extractIdentifiers(section.raw);
+				// Skip a heading with no body at all - an empty chunk would only add
+				// a heading to the index with nothing to read.
+				if (content.length === 0 && identifiers.length === 0) continue;
+				sectionCount++;
+				const id = insertDoc.run(
+					sectionCount,
+					path,
+					title,
+					section.heading,
+					section.anchor,
+					section.level,
+					position,
+					section.raw,
+				).lastInsertRowid as number;
+				// Link-farm sections ("Related", "See also") stay readable but do
+				// not pollute search results.
+				if (!isLowValueSection(section.heading)) {
+					insertFts.run(id, title, section.heading, content, identifiers);
+				}
+			}
 		}
 	});
 	insertAll();
 
-	db.prepare("INSERT INTO meta (built_at, doc_count) VALUES (?1, ?2)").run(
-		Date.now(),
-		indexed,
-	);
+	db.prepare(
+		"INSERT INTO meta (built_at, doc_count, section_count) VALUES (?1, ?2, ?3)",
+	).run(Date.now(), docCount, sectionCount);
 	db.close();
 
-	console.log(`indexed ${indexed} pages -> ${outputPath}`);
-	if (indexed === 0) {
+	console.log(
+		`indexed ${docCount} pages / ${sectionCount} sections -> ${outputPath}`,
+	);
+	if (docCount === 0 || sectionCount === 0) {
 		console.error(
 			"No pages were indexed - refusing to ship an empty docs index.",
 		);
@@ -319,4 +587,12 @@ if (import.meta.main) {
 	main();
 }
 
-export { resolveRoutePath, shouldSkipPage, splitFrontmatter, stripMarkdown };
+export {
+	extractIdentifiers,
+	headingText,
+	resolveRoutePath,
+	shouldSkipPage,
+	splitFrontmatter,
+	splitSections,
+	stripMarkdown,
+};

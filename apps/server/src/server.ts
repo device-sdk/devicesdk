@@ -10,6 +10,7 @@ import { startMdnsResponder } from "./foundation/mdns/responder";
 import { app } from "./index";
 import { startJanitor } from "./janitor";
 import { installConsoleCapture } from "./runtime/consoleCapture";
+import { installCrashIsolation } from "./runtime/crashIsolation";
 import { DeviceHub } from "./runtime/deviceHub";
 import { FsBlobStore } from "./storage/fsBlobStore";
 import type { Env } from "./types";
@@ -62,6 +63,14 @@ const services: Env = {
 installConsoleCapture();
 startJanitor(qb);
 
+// Crash isolation: user scripts run in-process, so an asynchronous throw from
+// a script (e.g. inside a setTimeout callback) must not kill the server. When
+// the error is attributable to a script's async context it is logged to
+// device_logs and the process stays up; unattributable errors still exit to
+// avoid running on a corrupted state. See runtime/crashIsolation.ts for the
+// Bun spike result and why timers are wrapped as well.
+installCrashIsolation({ logger });
+
 const server = Bun.serve({
 	port: config.port,
 	fetch: (req) => app.fetch(req, services),
@@ -95,18 +104,3 @@ function shutdown(signal: string) {
 }
 process.on("SIGTERM", () => shutdown("SIGTERM"));
 process.on("SIGINT", () => shutdown("SIGINT"));
-
-// Crash protection: log unhandled rejections so floating promises (DB writes,
-// mDNS callbacks, etc.) don't fail silently, and exit on uncaught exceptions
-// to avoid running in a potentially corrupted state.
-process.on("unhandledRejection", (reason, _promise) => {
-	logger.error(
-		reason instanceof Error ? reason : new Error(String(reason)),
-		"Unhandled promise rejection",
-		{ reason: reason instanceof Error ? reason.message : String(reason) },
-	);
-});
-process.on("uncaughtException", (error) => {
-	logger.error(error, "Uncaught exception - exiting");
-	process.exit(1);
-});

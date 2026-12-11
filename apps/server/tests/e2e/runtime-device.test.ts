@@ -365,6 +365,44 @@ describe("device session runtime", () => {
 		await device.close();
 	});
 
+	test("reconnect without a fresh handshake does not reuse the persisted matrix", async () => {
+		const token = await setupRig("fwreconnect");
+		const first = await srv.connectDevice(token, "fwreconnect", "dev");
+		first.sendConnected({ capabilities: ["reboot", "get_temperature"] });
+		await Bun.sleep(100);
+		await first.close();
+
+		// Same device reconnects but never sends device_connected. The persisted
+		// matrix (status-only) must not authorize commands on this socket.
+		const second = await srv.connectDevice(token, "fwreconnect", "dev");
+		await Bun.sleep(100);
+		const blocked = await srv.post(
+			"/v1/projects/fwreconnect/devices/dev/command",
+			{ token, body: { type: "get_temperature", payload: {} } },
+		);
+		expect(blocked.status).toBe(503);
+		expect((blocked.body as { code?: string }).code).toBe(
+			"handshake_incomplete",
+		);
+		await expectNoCommand(second);
+
+		// A fresh handshake re-enables exactly the announced set.
+		second.sendConnected({ capabilities: ["reboot", "get_temperature"] });
+		await Bun.sleep(100);
+		const cmdPromise = srv.post(
+			"/v1/projects/fwreconnect/devices/dev/command",
+			{
+				token,
+				body: { type: "get_temperature", payload: {} },
+			},
+		);
+		const cmd = await second.nextCommand();
+		second.respond(String(cmd.id), "temperature_result", { celsius: 21 });
+		const ok = await cmdPromise;
+		expect(ok.status).toBe(200);
+		await second.close();
+	});
+
 	test("announced commands still reach the firmware", async () => {
 		const token = await setupRig("fwok");
 		const device = await srv.connectDevice(token, "fwok", "dev");

@@ -162,14 +162,18 @@ export class DeviceSim {
 		const queued = this.queue.shift();
 		if (queued) return Promise.resolve(queued);
 		return new Promise((resolve, reject) => {
-			const t = setTimeout(
-				() => reject(new Error("timed out waiting for device command")),
-				timeoutMs,
-			);
-			this.waiters.push((m) => {
+			const waiter = (m: Record<string, unknown>) => {
 				clearTimeout(t);
 				resolve(m);
-			});
+			};
+			const t = setTimeout(() => {
+				// Drop the waiter on timeout, otherwise a later frame resolves
+				// the abandoned promise and is silently swallowed.
+				const index = this.waiters.indexOf(waiter);
+				if (index >= 0) this.waiters.splice(index, 1);
+				reject(new Error("timed out waiting for device command"));
+			}, timeoutMs);
+			this.waiters.push(waiter);
 		});
 	}
 

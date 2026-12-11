@@ -135,6 +135,14 @@ export class DeviceSession {
 	 * one line per device per minute is enough to be actionable.
 	 */
 	private lastFirmwareRejectionLogAt = 0;
+
+	/**
+	 * Whether the socket that is live right now has sent a valid capabilities
+	 * handshake. Reset on every attach: the persisted matrix (used for offline
+	 * status) must never authorize commands for a reconnected socket that has
+	 * not announced itself yet.
+	 */
+	private handshakeDone = false;
 	private static readonly FIRMWARE_REJECTION_LOG_INTERVAL_MS = 60_000;
 
 	private watchers = new Set<RuntimeSocket>();
@@ -214,6 +222,7 @@ export class DeviceSession {
 
 		this.deviceWs = ws;
 		this.meta = meta;
+		this.handshakeDone = false;
 		this.connectedSince = Date.now();
 		this.lastUsageFlushAt = this.connectedSince;
 		this.startUsageTick();
@@ -292,6 +301,7 @@ export class DeviceSession {
 		}
 
 		const matrix = result.matrix;
+		this.handshakeDone = true;
 		const unknown = unknownCapabilities(matrix);
 		if (unknown.length > 0) {
 			this.deps.logger.warn(
@@ -343,6 +353,7 @@ export class DeviceSession {
 	 */
 	private rejectFirmware(ws: RuntimeSocket, message: string): void {
 		this.finalizeOutgoingSocket("Firmware handshake rejected");
+		this.handshakeDone = false;
 		if (this.deviceWs === ws) this.deviceWs = null;
 		this.connectedSince = null;
 		this.clearCronTimer();
@@ -527,6 +538,7 @@ export class DeviceSession {
 
 	private handleConnectionLost(reason: string): void {
 		this.finalizeOutgoingSocket(reason);
+		this.handshakeDone = false;
 		this.deviceWs = null;
 		this.connectedSince = null;
 
@@ -732,6 +744,15 @@ export class DeviceSession {
 	 * fail fast instead of waiting out the 5 second ack timeout.
 	 */
 	assertCommandSupported(commandType: DeviceCommand["type"]): void {
+		if (!this.handshakeDone) {
+			const error = new Error(
+				"Device is connected but has not completed the firmware handshake.",
+			) as Error & { code?: string; hint?: string; docs?: string };
+			error.code = "handshake_incomplete";
+			error.hint =
+				"Wait for the device to send device_connected; if it never does, reflash it with the current firmware release (devicesdk flash <device>).";
+			throw error;
+		}
 		if (matrixSupportsCommand(this.capabilities, commandType)) return;
 		const details = commandNotSupportedError(this.capabilities, commandType);
 		const error = new Error(details.message) as Error & {
@@ -751,10 +772,11 @@ export class DeviceSession {
 		if (!this.deviceWs) {
 			return { status: 503, body: "Device not connected" };
 		}
-		if (!this.capabilities) {
-			// The socket is open but the mandatory capabilities handshake never
-			// arrived (old firmware, or a client that speaks the wrong protocol).
-			// Fail clearly instead of sending a frame the device may not parse.
+		if (!this.handshakeDone) {
+			// The socket is open but this connection never announced its
+			// capabilities (old firmware, a client speaking the wrong protocol,
+			// or a reconnect that skipped device_connected). The persisted
+			// matrix is for status display only and must not authorize frames.
 			return {
 				status: 503,
 				body: JSON.stringify({

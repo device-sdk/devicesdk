@@ -63,7 +63,8 @@ export class SendDeviceCommand extends BaseRoute {
 				description: "Project or device not found",
 			},
 			"503": {
-				description: "Device is not connected",
+				description:
+					"Device is not connected, or its socket never completed the capabilities handshake (code `handshake_incomplete`)",
 			},
 			"504": {
 				description: "Command timed out - no response from device",

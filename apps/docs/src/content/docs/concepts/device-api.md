@@ -207,7 +207,7 @@ Sending a command the firmware did not announce fails immediately, before any fr
 }
 ```
 
-The same gate applies to `this.env.DEVICE.*` calls from a script: the error carries `code: "command_not_supported"` plus a `hint`.
+The same gate applies to `this.env.DEVICE.*` calls from a script: the error carries `code: "command_not_supported"` plus a `hint`. A socket that opens but never sends `device_connected` (or a reconnect that skips it) is not authorized by the previous handshake: commands fail with HTTP 503 `handshake_incomplete` until the device announces itself again.
 
 > Firmware that predates the capabilities handshake (no `protocol`/`capabilities` in the handshake) is **rejected** on connect with close code `4400` and a `firmware too old: reflash` line in the device log. There is no legacy compatibility mode: reflash the device once, and it keeps working.
 

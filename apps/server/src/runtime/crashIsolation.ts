@@ -45,20 +45,78 @@ export interface CrashIsolationHandle {
 	uninstall(): void;
 }
 
+// A script that throws on every tick (e.g. a broken setInterval) must not fill
+// device_logs: at most this many error lines per sink per window, plus one
+// suppression summary when the next window opens.
+const MAX_ERRORS_PER_WINDOW = 10;
+const ERROR_WINDOW_MS = 1000;
+
+interface SinkErrorWindow {
+	windowStart: number;
+	count: number;
+	suppressed: number;
+}
+
+const sinkErrorWindows = new WeakMap<LogSink, SinkErrorWindow>();
+
+/**
+ * Safely converts an arbitrary thrown value to an Error. A null-prototype
+ * object has no toString/valueOf, so String() itself throws - that must not
+ * turn a contained script error into a process crash.
+ */
+function toError(error: unknown): Error {
+	if (error instanceof Error) return error;
+	try {
+		return new Error(
+			typeof error === "string" ? error : String(error as object),
+		);
+	} catch {
+		return new Error("Unknown error (unstringifiable value)");
+	}
+}
+
 function describeError(error: unknown): string {
-	const err = error instanceof Error ? error : new Error(String(error));
+	const err = toError(error);
 	const stack = err.stack ?? `${err.name}: ${err.message}`;
 	return stack.length > LOG_MESSAGE_MAX_LENGTH
 		? stack.slice(0, LOG_MESSAGE_MAX_LENGTH)
 		: stack;
 }
 
-/** Persists a script-attributed error; returns false if the write failed. */
+/**
+ * Persists a script-attributed error, rate limited per sink. Returns true when
+ * the error was handled (written or deliberately suppressed); false only when
+ * the sink write itself failed.
+ */
 function persistScriptError(
 	sink: LogSink,
 	error: unknown,
 	prefix: string,
 ): boolean {
+	const now = Date.now();
+	let window = sinkErrorWindows.get(sink);
+	if (!window || now - window.windowStart >= ERROR_WINDOW_MS) {
+		const suppressed = window?.suppressed ?? 0;
+		window = { windowStart: now, count: 0, suppressed: 0 };
+		sinkErrorWindows.set(sink, window);
+		if (suppressed > 0) {
+			try {
+				sink.persistLog(
+					"error",
+					`${prefix} suppressed ${suppressed} additional script error(s) in the previous second`,
+				);
+			} catch {
+				// Best-effort summary.
+			}
+		}
+	}
+
+	if (window.count >= MAX_ERRORS_PER_WINDOW) {
+		window.suppressed++;
+		return true;
+	}
+	window.count++;
+
 	try {
 		sink.persistLog("error", `${prefix} ${describeError(error)}`);
 		return true;
@@ -70,24 +128,30 @@ function persistScriptError(
 /**
  * Handler for `uncaughtException`. Returns true when the error was attributed
  * to a script and the process should keep running, false when it exited.
+ * A failure to write the device log never kills the process: the error is
+ * still reported to the server logger.
  */
 export function handleUncaughtException(
 	error: unknown,
 	deps: CrashIsolationDeps,
 ): boolean {
 	const sink = getActiveLogSink();
-	if (
-		sink &&
-		persistScriptError(sink, error, "Uncaught error in device script:")
-	) {
-		deps.logger.error(
+	if (sink) {
+		const persisted = persistScriptError(
+			sink,
 			error,
-			"Uncaught error attributed to a device script (server kept alive)",
+			"Uncaught error in device script:",
+		);
+		deps.logger.error(
+			toError(error),
+			persisted
+				? "Uncaught error attributed to a device script (server kept alive)"
+				: "Uncaught script error could not be persisted (server kept alive)",
 		);
 		return true;
 	}
 
-	deps.logger.error(error, "Uncaught exception - exiting");
+	deps.logger.error(toError(error), "Uncaught exception - exiting");
 	(deps.exit ?? ((code: number) => process.exit(code)))(1);
 	return false;
 }
@@ -102,11 +166,9 @@ export function handleUnhandledRejection(
 	reason: unknown,
 	deps: CrashIsolationDeps,
 ): void {
-	deps.logger.error(
-		reason instanceof Error ? reason : new Error(String(reason)),
-		"Unhandled promise rejection",
-		{ reason: reason instanceof Error ? reason.message : String(reason) },
-	);
+	deps.logger.error(toError(reason), "Unhandled promise rejection", {
+		reason: reason instanceof Error ? reason.message : describeError(reason),
+	});
 }
 
 /** Wraps a scheduled callback so script-attributed failures are contained. */
@@ -116,40 +178,65 @@ function wrapCallback(
 	deps: CrashIsolationDeps,
 ): unknown {
 	if (typeof callback !== "function") return callback;
-	return (...args: unknown[]) => {
+	return function (this: unknown, ...args: unknown[]) {
 		const sink = getActiveLogSink();
 		// Outside a script context keep the original semantics exactly: a
 		// throw propagates to the process handler, a rejection stays a
 		// rejection. Server timers are not swallowed.
-		if (!sink) return callback(...args);
+		if (!sink) return callback.apply(this, args);
 
-		// If the sink itself cannot persist, fail fast through the same policy
-		// as an unattributable exception: report it and exit.
-		const onPersistFailure = (error: unknown) => {
+		// A log write failure is reported server-side but never kills the
+		// process: the script error is already contained.
+		const reportFailure = (error: unknown) => {
 			deps.logger.error(
-				error,
-				"Failed to persist device script error - exiting to avoid a corrupted state",
+				toError(error),
+				"Failed to persist device script error (server kept alive)",
 			);
-			(deps.exit ?? ((code: number) => process.exit(code)))(1);
 		};
 
 		try {
-			const result = callback(...args);
+			const result = callback.apply(this, args);
 			if (
 				result !== null &&
 				typeof result === "object" &&
 				typeof (result as PromiseLike<unknown>).then === "function"
 			) {
 				Promise.resolve(result).catch((error: unknown) => {
-					if (!persistScriptError(sink, error, prefix)) onPersistFailure(error);
+					if (!persistScriptError(sink, error, prefix)) reportFailure(error);
 				});
 			}
 			return result;
 		} catch (error) {
-			if (!persistScriptError(sink, error, prefix)) onPersistFailure(error);
+			if (!persistScriptError(sink, error, prefix)) reportFailure(error);
 			return undefined;
 		}
 	};
+}
+
+/**
+ * Copies own properties (including symbols such as util.promisify.custom)
+ * from the original global to the wrapper, so replacing setTimeout/
+ * setInterval/setImmediate keeps their API surface. `promisify(setTimeout)`
+ * reads exactly that symbol.
+ */
+function copyOwnProperties(source: object, target: object): void {
+	for (const key of Reflect.ownKeys(source)) {
+		if (
+			key === "prototype" ||
+			key === "name" ||
+			key === "length" ||
+			key === "arguments" ||
+			key === "caller"
+		) {
+			continue;
+		}
+		try {
+			const descriptor = Object.getOwnPropertyDescriptor(source, key);
+			if (descriptor) Object.defineProperty(target, key, descriptor);
+		} catch {
+			// Non-configurable/exotic property - leave the wrapper's own value.
+		}
+	}
 }
 
 const TIMER_GLOBALS = ["setTimeout", "setInterval", "setImmediate"] as const;
@@ -169,27 +256,37 @@ export function installCrashIsolation(
 		const original = g[name];
 		if (typeof original !== "function") continue;
 		saved[name] = original;
-		g[name] = (...args: unknown[]) => {
+		const wrapper = function (this: unknown, ...args: unknown[]) {
 			const callback = wrapCallback(
 				args[0],
 				"Unhandled error in device script timer:",
 				deps,
 			);
-			return original.apply(globalThis, [callback, ...args.slice(1)]);
+			return (original as (...a: unknown[]) => unknown).apply(this, [
+				callback,
+				...args.slice(1),
+			]);
 		};
+		copyOwnProperties(original, wrapper);
+		g[name] = wrapper;
 	}
 
 	const originalMicrotask = g.queueMicrotask;
 	if (typeof originalMicrotask === "function") {
 		saved.queueMicrotask = originalMicrotask;
-		g.queueMicrotask = (callback: unknown) => {
+		const wrapper = function (this: unknown, callback: unknown) {
 			const wrapped = wrapCallback(
 				callback,
 				"Unhandled error in device script microtask:",
 				deps,
 			);
-			return originalMicrotask.call(globalThis, wrapped);
+			return (originalMicrotask as (cb: unknown) => unknown).call(
+				this,
+				wrapped,
+			);
 		};
+		copyOwnProperties(originalMicrotask, wrapper);
+		g.queueMicrotask = wrapper;
 	}
 
 	const onUncaught = (error: unknown) => {

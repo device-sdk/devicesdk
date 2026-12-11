@@ -51,6 +51,16 @@ export function runWithLogCapture<T>(sink: LogSink, fn: () => T): T {
 }
 
 /**
+ * Runs fn outside any script log-capture context. Server-internal timers
+ * created while a device dispatch is running must not inherit the script's
+ * sink, or a server bug inside them would be attributed to (and swallowed as)
+ * a user-script error.
+ */
+export function runOutsideScriptContext<T>(fn: () => T): T {
+	return logSinkStorage.exit(fn);
+}
+
+/**
  * Returns the log sink active in the current async context, if any. Used by
  * the crash-isolation hooks to attribute an uncaught error to the device whose
  * script caused it. Returns undefined in server/background contexts.

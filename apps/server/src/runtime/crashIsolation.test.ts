@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import { promisify } from "node:util";
 import { type LogSink, runWithLogCapture } from "./consoleCapture";
 import {
 	type CrashIsolationDeps,
@@ -119,6 +120,59 @@ describe("crash isolation", () => {
 
 		expect(exits).toEqual([]);
 		expect(logs.some((l) => l.message.includes("microtask-boom"))).toBe(true);
+	});
+
+	test("preserves function properties so util.promisify(setTimeout) still works", async () => {
+		installed = installCrashIsolation(makeDeps().deps);
+		await promisify(setTimeout)(1);
+	});
+
+	test("a null-prototype thrown value is described safely and does not exit", () => {
+		const { sink, logs } = makeSink();
+		const { deps, exits } = makeDeps();
+
+		const keptAlive = runWithLogCapture(sink, () =>
+			handleUncaughtException(Object.create(null), deps),
+		);
+
+		expect(keptAlive).toBe(true);
+		expect(exits).toEqual([]);
+		expect(logs).toHaveLength(1);
+		expect(logs[0].message).toContain("Unknown error");
+	});
+
+	test("a failing log write keeps the process alive", () => {
+		const { deps, exits } = makeDeps();
+		const brokenSink: LogSink = {
+			persistLog() {
+				throw new Error("db full");
+			},
+		};
+
+		const keptAlive = runWithLogCapture(brokenSink, () =>
+			handleUncaughtException(new Error("boom"), deps),
+		);
+
+		expect(keptAlive).toBe(true);
+		expect(exits).toEqual([]);
+	});
+
+	test("a throwing interval is rate limited per sink", async () => {
+		const { sink, logs } = makeSink();
+		const { deps, exits } = makeDeps();
+		installed = installCrashIsolation(deps);
+
+		const timer = runWithLogCapture(sink, () =>
+			setInterval(() => {
+				throw new Error("tick-boom");
+			}, 1),
+		);
+		await tick(120);
+		clearInterval(timer);
+
+		expect(exits).toEqual([]);
+		expect(logs.length).toBeGreaterThan(0);
+		expect(logs.length).toBeLessThanOrEqual(10);
 	});
 
 	test("uninstall restores timer globals and process listeners", () => {

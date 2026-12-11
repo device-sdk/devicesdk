@@ -1,0 +1,499 @@
+import { type DeviceCommandType, ENV_VAR_KEY_REGEX } from "@devicesdk/core";
+import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { z } from "zod";
+import {
+	commandPayloadBytes,
+	MAX_COMMAND_PAYLOAD_BYTES,
+} from "../foundation/commandPayload";
+import { requiresConfirmation } from "../foundation/commandSafety";
+import { MAX_SCRIPT_SIZE_BYTES } from "../foundation/consts";
+import { hasScope } from "../foundation/scopes";
+import { validateUserScript } from "../foundation/scriptValidator";
+import { commandPlan, deployPlan, uploadPlan } from "./actionPlans";
+import { COMMAND_TYPES, scopedDescription } from "./catalog";
+import { TOOL_ANNOTATIONS, TOOL_OUTPUT_SCHEMAS } from "./contracts";
+import { errorEnvelope, errorResult } from "./errors";
+import {
+	deviceIdParam,
+	projectIdParam,
+	type ToolDeps,
+	type ToolHelpers,
+} from "./toolHelpers";
+
+/**
+ * Mutating and physical tools (scopes `write` and `hardware`). The action
+ * tools implement plans: dry_run and a missing confirm both answer with what
+ * would happen, and only a confirmed call reaches the REST route.
+ */
+export function registerWriteTools(
+	server: McpServer,
+	helpers: ToolHelpers,
+	deps: ToolDeps,
+): void {
+	const { call, rest, guarded, fetchDeviceSnapshot } = helpers;
+	const { scopes } = deps;
+
+	// --- Mutating tools --------------------------------------------------
+
+	server.registerTool(
+		"devicesdk_env_set",
+		{
+			title: TOOL_ANNOTATIONS.devicesdk_env_set.title,
+			description: scopedDescription(
+				"devicesdk_env_set",
+				"Set one or more environment variables on a project. Values become visible to " +
+					"the device script via this.env.VARS.get(key).",
+			),
+			inputSchema: {
+				projectId: projectIdParam,
+				vars: z
+					.record(z.string(), z.string())
+					.describe("Map of KEY (uppercase, digits, underscores) to value."),
+			},
+			outputSchema: TOOL_OUTPUT_SCHEMAS.devicesdk_env_set,
+			annotations: TOOL_ANNOTATIONS.devicesdk_env_set,
+		},
+		guarded(
+			"devicesdk_env_set",
+			async ({
+				projectId,
+				vars,
+			}: {
+				projectId: string;
+				vars: Record<string, string>;
+			}) =>
+				call("devicesdk_env_set", "PUT", ["v1", "projects", projectId, "env"], {
+					body: { vars },
+				}),
+		),
+	);
+
+	server.registerTool(
+		"devicesdk_env_delete",
+		{
+			title: TOOL_ANNOTATIONS.devicesdk_env_delete.title,
+			description: scopedDescription(
+				"devicesdk_env_delete",
+				"Delete a single environment variable key from a project. Destructive: the " +
+					"stored value is removed and cannot be read back afterwards.",
+			),
+			inputSchema: {
+				projectId: projectIdParam,
+				// Same charset the REST endpoint enforces (ENV_VAR_KEY_REGEX in
+				// @devicesdk/core); the key is a URL path segment in the loopback,
+				// so anything outside it is rejected here, before it can reach
+				// `new URL(...)`.
+				key: z.string().regex(ENV_VAR_KEY_REGEX),
+			},
+			outputSchema: TOOL_OUTPUT_SCHEMAS.devicesdk_env_delete,
+			annotations: TOOL_ANNOTATIONS.devicesdk_env_delete,
+		},
+		guarded(
+			"devicesdk_env_delete",
+			async ({ projectId, key }: { projectId: string; key: string }) =>
+				call("devicesdk_env_delete", "DELETE", [
+					"v1",
+					"projects",
+					projectId,
+					"env",
+					key,
+				]),
+		),
+	);
+
+	server.registerTool(
+		"devicesdk_send_command",
+		{
+			title: TOOL_ANNOTATIONS.devicesdk_send_command.title,
+			description: scopedDescription(
+				"devicesdk_send_command",
+				"Send a hardware command to a connected device and wait for its response " +
+					"(GPIO, PWM, I2C, SPI, UART, display, watchdog, reboot, and OneWire/DHT sensor " +
+					"reads: onewire_search, onewire_read_temp, dht_read). Fails with " +
+					"`device_offline` (503) if the device isn't connected, `device_timeout` (504) " +
+					"if it doesn't answer in time, and `command_not_supported` (400) when the " +
+					"firmware did not announce that command. Disruptive commands (reboot, " +
+					"watchdog_configure) return a plan unless called with confirm: true; pass " +
+					"dry_run: true to get that plan without touching the device.",
+			),
+			inputSchema: {
+				projectId: projectIdParam,
+				deviceId: deviceIdParam,
+				type: z
+					.enum(COMMAND_TYPES)
+					.describe("Command type - see the device command reference docs."),
+				payload: z
+					.record(z.string(), z.unknown())
+					.optional()
+					.describe("Command-specific payload object (max 4KB serialized)."),
+				dry_run: z
+					.boolean()
+					.optional()
+					.describe(
+						"Validate and return the plan (capabilities, connected state, effects) without sending anything.",
+					),
+				confirm: z
+					.boolean()
+					.optional()
+					.describe(
+						"Required for disruptive commands (reboot, watchdog_configure). A UX guard, not a security control: the hardware scope is the control.",
+					),
+			},
+			outputSchema: TOOL_OUTPUT_SCHEMAS.devicesdk_send_command,
+			annotations: TOOL_ANNOTATIONS.devicesdk_send_command,
+		},
+		guarded(
+			"devicesdk_send_command",
+			async ({
+				projectId,
+				deviceId,
+				type,
+				payload,
+				dry_run,
+				confirm,
+			}: {
+				projectId: string;
+				deviceId: string;
+				type: DeviceCommandType;
+				payload?: Record<string, unknown>;
+				dry_run?: boolean;
+				confirm?: boolean;
+			}) => {
+				const dryRun = dry_run === true;
+				const disruptive = requiresConfirmation(type);
+				const confirmed = confirm === true;
+
+				// A dry run never touches the device; a disruptive command without
+				// confirm returns the same plan so the agent can ask the user first.
+				if (dryRun || (disruptive && !confirmed)) {
+					const { snapshot, lookup } = await fetchDeviceSnapshot(
+						projectId,
+						deviceId,
+					);
+					// "Does not exist" is not a plan: it is a 404 for the caller.
+					if (lookup === "not_found") {
+						return errorResult(
+							errorEnvelope("not_found", {
+								message: "Project or device not found.",
+								details: { projectId, deviceId },
+							}),
+						);
+					}
+					const body = payload ?? {};
+					const payloadBytes = commandPayloadBytes(body);
+					return commandPlan({
+						projectId,
+						deviceId,
+						type,
+						payload: body,
+						device: snapshot,
+						lookup,
+						payloadValid: payloadBytes <= MAX_COMMAND_PAYLOAD_BYTES,
+						payloadBytes,
+						dryRun,
+						requiresConfirmation: disruptive && !confirmed,
+					});
+				}
+
+				return call(
+					"devicesdk_send_command",
+					"POST",
+					["v1", "projects", projectId, "devices", deviceId, "command"],
+					{ body: { type, payload: payload ?? {} } },
+				);
+			},
+		),
+	);
+
+	server.registerTool(
+		"devicesdk_upload_script",
+		{
+			title: TOOL_ANNOTATIONS.devicesdk_upload_script.title,
+			description: scopedDescription(
+				"devicesdk_upload_script",
+				"Upload a new script version for a device and deploy it immediately; this " +
+					"restarts the device, which reconnects and runs the new script. `script` " +
+					"must be already-bundled JavaScript (a single file, no bare imports) - build " +
+					"TypeScript device projects with `devicesdk build` or the CLI deploy flow first; " +
+					"this tool cannot bundle TypeScript itself. When the device is connected, " +
+					"call with confirm: true after showing the user the plan; pass dry_run: true " +
+					"to validate the script and get the plan without storing anything. Writing a " +
+					"script needs only the `write` scope, and `write` can run code on your devices " +
+					"- grant it only to agents you trust with your scripts.",
+			),
+			inputSchema: {
+				projectId: projectIdParam,
+				deviceId: deviceIdParam,
+				script: z.string().min(1).describe("Bundled JavaScript source."),
+				entrypoint: z
+					.string()
+					.min(1)
+					.max(255)
+					.describe(
+						"Exported class name to instantiate (a valid JS identifier).",
+					),
+				message: z
+					.string()
+					.max(500)
+					.optional()
+					.describe(
+						"Optional version note shown in devicesdk_list_script_versions.",
+					),
+				dry_run: z
+					.boolean()
+					.optional()
+					.describe(
+						"Validate the script and return the deploy plan without storing a version.",
+					),
+				confirm: z
+					.boolean()
+					.optional()
+					.describe(
+						"Required when the device is connected (the upload restarts it). A UX guard, not a security control: the write scope is the control.",
+					),
+			},
+			outputSchema: TOOL_OUTPUT_SCHEMAS.devicesdk_upload_script,
+			annotations: TOOL_ANNOTATIONS.devicesdk_upload_script,
+		},
+		guarded(
+			"devicesdk_upload_script",
+			async ({
+				projectId,
+				deviceId,
+				script,
+				entrypoint,
+				message,
+				dry_run,
+				confirm,
+			}: {
+				projectId: string;
+				deviceId: string;
+				script: string;
+				entrypoint: string;
+				message?: string;
+				dry_run?: boolean;
+				confirm?: boolean;
+			}) => {
+				const dryRun = dry_run === true;
+				const scriptBytes = Buffer.byteLength(script, "utf8");
+
+				if (dryRun) {
+					// Local, side-effect-free validation: the same static check the
+					// upload route runs, so an invalid bundle is reported without
+					// storing a version.
+					if (scriptBytes > MAX_SCRIPT_SIZE_BYTES) {
+						return errorResult(
+							errorEnvelope("invalid_request", {
+								message: `Script is ${scriptBytes} bytes; the limit is ${MAX_SCRIPT_SIZE_BYTES}.`,
+								details: {
+									script_bytes: scriptBytes,
+									max_script_bytes: MAX_SCRIPT_SIZE_BYTES,
+								},
+							}),
+						);
+					}
+					const validation = await validateUserScript(script, entrypoint);
+					if (!validation.valid) {
+						return errorResult(
+							errorEnvelope("invalid_request", {
+								message: `Script validation failed: ${validation.errors.join("; ")}`,
+								details: {
+									errors: validation.errors.map((err) => ({
+										message: err,
+									})),
+									warnings: validation.warnings,
+								},
+							}),
+						);
+					}
+					const { snapshot, lookup } = await fetchDeviceSnapshot(
+						projectId,
+						deviceId,
+					);
+					if (lookup === "not_found") {
+						return errorResult(
+							errorEnvelope("not_found", {
+								message: "Project or device not found.",
+								details: { projectId, deviceId },
+							}),
+						);
+					}
+					return uploadPlan({
+						projectId,
+						deviceId,
+						entrypoint,
+						scriptBytes,
+						device: snapshot,
+						lookup,
+						dryRun: true,
+						requiresConfirmation: snapshot.connected !== false,
+					});
+				}
+
+				const { snapshot, lookup } = await fetchDeviceSnapshot(
+					projectId,
+					deviceId,
+				);
+				if (lookup === "not_found") {
+					return errorResult(
+						errorEnvelope("not_found", {
+							message: "Project or device not found.",
+							details: { projectId, deviceId },
+						}),
+					);
+				}
+				// Unknown connectivity is treated as "may restart": require confirm
+				// rather than restart a device the caller cannot see. The snapshot
+				// is a point-in-time read: the device can connect between this
+				// check and the REST call, which is why the REST route stays the
+				// authority and `confirm` is only a UX guard.
+				const needsConfirmation = snapshot.connected !== false;
+				if (needsConfirmation && confirm !== true) {
+					return uploadPlan({
+						projectId,
+						deviceId,
+						entrypoint,
+						scriptBytes,
+						device: snapshot,
+						lookup,
+						dryRun: false,
+						requiresConfirmation: true,
+					});
+				}
+
+				return call(
+					"devicesdk_upload_script",
+					"PUT",
+					["v1", "projects", projectId, "devices", deviceId, "script"],
+					{ body: { script, entrypoint, message } },
+				);
+			},
+		),
+	);
+
+	server.registerTool(
+		"devicesdk_deploy_version",
+		{
+			title: TOOL_ANNOTATIONS.devicesdk_deploy_version.title,
+			description: scopedDescription(
+				"devicesdk_deploy_version",
+				"Activate a previously-uploaded script version on a device (rollback or " +
+					"promote); this restarts the device with the selected version - the version " +
+					"must already exist per devicesdk_list_script_versions. When the device is " +
+					"connected, call with confirm: true after showing the user the plan " +
+					"(current version -> target); pass dry_run: true to get that plan without " +
+					"deploying. Deploying needs only `write`, and `write` can run code on your " +
+					"devices - grant it only to agents you trust with your scripts.",
+			),
+			inputSchema: {
+				projectId: projectIdParam,
+				deviceId: deviceIdParam,
+				// Version ids are server-minted UUIDs (crypto.randomUUID()).
+				versionId: z
+					.string()
+					.regex(
+						/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/,
+					),
+				dry_run: z
+					.boolean()
+					.optional()
+					.describe(
+						"Validate the version and return the deploy plan without changing anything.",
+					),
+				confirm: z
+					.boolean()
+					.optional()
+					.describe(
+						"Required when the device is connected (deploying restarts it). A UX guard, not a security control: the write scope is the control.",
+					),
+			},
+			outputSchema: TOOL_OUTPUT_SCHEMAS.devicesdk_deploy_version,
+			annotations: TOOL_ANNOTATIONS.devicesdk_deploy_version,
+		},
+		guarded(
+			"devicesdk_deploy_version",
+			async ({
+				projectId,
+				deviceId,
+				versionId,
+				dry_run,
+				confirm,
+			}: {
+				projectId: string;
+				deviceId: string;
+				versionId: string;
+				dry_run?: boolean;
+				confirm?: boolean;
+			}) => {
+				const dryRun = dry_run === true;
+				const { snapshot, lookup } = await fetchDeviceSnapshot(
+					projectId,
+					deviceId,
+				);
+				if (lookup === "not_found") {
+					return errorResult(
+						errorEnvelope("not_found", {
+							message: "Project or device not found.",
+							details: { projectId, deviceId },
+						}),
+					);
+				}
+				// Same TOCTOU note as upload_script: the connected state can change
+				// between this plan and the deploy call; confirm is UX, not control.
+				const needsConfirmation = snapshot.connected !== false;
+
+				if (dryRun || (needsConfirmation && confirm !== true)) {
+					// Check the target version when the token can read the list; a
+					// token without `read` still gets a plan, flagged as unverified.
+					let versionExists: boolean | null = null;
+					if (hasScope(scopes, "read")) {
+						const versions = await rest(
+							"devicesdk_list_script_versions",
+							"GET",
+							[
+								"v1",
+								"projects",
+								projectId,
+								"devices",
+								deviceId,
+								"script",
+								"versions",
+							],
+						);
+						const listed = (versions.body as { result?: unknown } | undefined)
+							?.result;
+						if (versions.status === 200 && Array.isArray(listed)) {
+							versionExists = listed.some(
+								(entry) =>
+									(entry as { version_id?: string }).version_id === versionId,
+							);
+						}
+					}
+					return deployPlan({
+						projectId,
+						deviceId,
+						versionId,
+						versionExists,
+						currentVersionId: snapshot.current_version_id,
+						device: snapshot,
+						lookup,
+						dryRun,
+						requiresConfirmation: needsConfirmation && confirm !== true,
+					});
+				}
+
+				return call("devicesdk_deploy_version", "POST", [
+					"v1",
+					"projects",
+					projectId,
+					"devices",
+					deviceId,
+					"script",
+					"versions",
+					versionId,
+					"deploy",
+				]);
+			},
+		),
+	);
+}

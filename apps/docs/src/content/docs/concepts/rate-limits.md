@@ -48,6 +48,25 @@ Content-Type: application/json
 
 Wait for the duration in `Retry-After` before sending another request.
 
+## MCP rate limits
+
+The MCP server at `/mcp` has its own per-credential budgets, because an agent
+can call tools in a loop while you are not watching. The window is one minute
+and the key is the token row (or the account, for a dashboard session), so one
+noisy client never starves another token.
+
+| Bucket | Default | Environment variable |
+|----------|-------|-------|
+| read tools | 120/min | `MCP_RATE_LIMIT_READ_PER_MIN` |
+| write tools | 30/min | `MCP_RATE_LIMIT_WRITE_PER_MIN` |
+| hardware tools | 20/min | `MCP_RATE_LIMIT_HARDWARE_PER_MIN` |
+| `/mcp` requests | 240/min | `MCP_RATE_LIMIT_REQUESTS_PER_MIN` |
+
+Set a variable to `0` to disable that bucket. A tool call over budget returns
+the standard MCP error envelope with code `rate_limited`, `retryable: true` and
+`details.retry_after_seconds`; a whole `/mcp` request returns HTTP `429` with a
+`Retry-After` header. See [the MCP guide](/mcp/#rate-limits).
+
 ## Deployment limits
 
 Script deployments have one hard constraint:

@@ -1,0 +1,265 @@
+import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
+import { z } from "zod";
+import { logger } from "../foundation/logger";
+import { hasScope, type Scope, scopeHint } from "../foundation/scopes";
+import {
+	type DeviceSnapshot,
+	parseDeviceSnapshot,
+	UNVERIFIED_DEVICE,
+} from "./actionPlans";
+import {
+	TOOL_ROUTES,
+	TOOL_SCOPES,
+	type ToolClass,
+	type ToolName,
+	toolClass,
+} from "./catalog";
+import {
+	errorEnvelope,
+	errorResult,
+	type LoopbackResult,
+	toolResultFromLoopback,
+} from "./errors";
+import type { ToolRateLimiter } from "./rateLimit";
+
+/**
+ * Shared plumbing for every devicesdk_* tool: the in-process loopback into the
+ * REST API, the one error-envelope mapping, the per-credential rate limit and
+ * the device snapshot used by the action plans.
+ *
+ * Tools never talk to the database directly; they wrap the existing REST API
+ * so validation, limits, and response shapes stay in exactly one place.
+ */
+
+/**
+ * Re-enters the Hono app for a given method/path as the same authenticated
+ * user that called /mcp - see `route.ts` for how this is constructed.
+ *
+ * `segments` are the raw (unencoded) path segments; the loopback
+ * implementation URL-encodes each one itself, so no user-controlled value can
+ * introduce extra path segments, query/fragment syntax, or `..` traversal.
+ */
+export type LoopbackFn = (
+	method: string,
+	segments: string[],
+	opts?: {
+		query?: Record<string, string | number | undefined>;
+		body?: unknown;
+	},
+) => Promise<LoopbackResult>;
+
+export interface ToolDeps {
+	loopback: LoopbackFn;
+	/** Path to the build-time SQLite FTS5 docs index (see ../config.ts). */
+	docsIndexPath: string;
+	/** Scopes of the credential that authenticated the /mcp request. */
+	scopes: readonly Scope[];
+	/** Per-credential, per-class budget (see rateLimit.ts). */
+	consumeRateLimit: ToolRateLimiter;
+}
+
+// Every project/device path parameter is the URL *slug* (project_slug /
+// device_slug) - the same identifiers devicesdk_list_projects /
+// devicesdk_list_devices return as `project_slug` / `device_id` in their
+// result payloads - NOT the internal `id` UUID also present in those list
+// responses. Every description below says so explicitly so an agent doesn't
+// feed a UUID and get 404s.
+//
+// The regexes mirror the server's own slug rules (createProject.ts /
+// createDevice.ts). They also double as a security boundary: slugs become URL
+// path segments in the in-process loopback, so anything outside the slug
+// charset (no "/", no ".", no "?") is rejected here rather than ever reaching
+// `new URL(...)`.
+const slugRegex = /^[a-z][a-z0-9-]{0,35}$/;
+export const projectIdParam = z
+	.string()
+	.regex(slugRegex)
+	.describe(
+		"Project slug (the project_slug field from devicesdk_list_projects - not the id UUID).",
+	);
+export const deviceIdParam = z
+	.string()
+	.regex(slugRegex)
+	.describe(
+		"Device slug (the device_id field from devicesdk_list_devices - not the id UUID).",
+	);
+export const windowParam = z
+	.enum(["1h", "12h", "7d"])
+	.optional()
+	.describe("Metrics time window. Defaults to 1h.");
+
+/** Shape check: the concrete segments must match the declared template. */
+function assertToolRoute(
+	name: ToolName,
+	method: string,
+	segments: string[],
+): void {
+	const route = TOOL_ROUTES[name];
+	if ("local" in route) {
+		throw new Error(`Tool ${name} is local and must not re-enter REST`);
+	}
+	const expected = route.path.split("/").filter(Boolean);
+	const drifted =
+		route.method !== method ||
+		expected.length !== segments.length ||
+		expected.some(
+			(segment, index) =>
+				!segment.startsWith(":") && segment !== segments[index],
+		);
+	if (drifted) {
+		throw new Error(
+			`Tool ${name} re-entered ${method} /${segments.join("/")} but TOOL_ROUTES declares ${route.method} ${route.path}`,
+		);
+	}
+}
+
+/**
+ * Why a device snapshot is (not) available. Plans surface this so "the device
+ * does not exist" is not confused with "this token cannot see it".
+ */
+export type DeviceLookup = "ok" | "forbidden" | "not_found" | "unavailable";
+
+export interface DeviceSnapshotLookup {
+	snapshot: DeviceSnapshot;
+	lookup: DeviceLookup;
+}
+
+export interface ToolHelpers {
+	/**
+	 * Re-enters REST on behalf of a tool while asserting the call still matches
+	 * the route declared in TOOL_ROUTES (and therefore the scope the slash
+	 * route enforces).
+	 */
+	rest: (
+		name: ToolName,
+		method: string,
+		segments: string[],
+		opts?: Parameters<LoopbackFn>[2],
+	) => Promise<LoopbackResult>;
+	/**
+	 * Loopback call + envelope mapping. Passing the segments lets a 404 from a
+	 * UUID-shaped id be reported as `invalid_slug` instead of a vague
+	 * `not_found` (see errors.ts).
+	 */
+	call: (
+		name: ToolName,
+		method: string,
+		segments: string[],
+		opts?: Parameters<LoopbackFn>[2],
+	) => Promise<CallToolResult>;
+	/**
+	 * Wraps a handler: applies the tool class's rate limit first, then turns an
+	 * unexpected throw into the standard envelope instead of the SDK's
+	 * plain-text fallback (agents switch on `code`).
+	 */
+	guarded: <T>(
+		name: ToolName,
+		handler: (args: T) => Promise<CallToolResult>,
+	) => (args: T) => Promise<CallToolResult>;
+	/**
+	 * Device status for plan validation. Never throws: a missing `read` scope,
+	 * a missing device and a backend failure all come back as a `lookup`
+	 * reason, so the caller can say which one it is instead of guessing.
+	 */
+	fetchDeviceSnapshot: (
+		projectId: string,
+		deviceId: string,
+	) => Promise<DeviceSnapshotLookup>;
+}
+
+export function createToolHelpers(deps: ToolDeps): ToolHelpers {
+	const { loopback, scopes, consumeRateLimit } = deps;
+
+	const rest: ToolHelpers["rest"] = (name, method, segments, opts) => {
+		assertToolRoute(name, method, segments);
+		return loopback(method, segments, opts);
+	};
+
+	const call: ToolHelpers["call"] = async (name, method, segments, opts) =>
+		toolResultFromLoopback(await rest(name, method, segments, opts), segments);
+
+	// The REST route a tool re-enters enforces the same scope, but plans,
+	// dry runs and local tools answer without reaching it. Checking here keeps
+	// one rule for both paths: no scope, no plan either (a plan reveals device
+	// state and, for send_command, what a confirm would do).
+	const scopeDenied = (name: ToolName): CallToolResult => {
+		const required = TOOL_SCOPES[name];
+		return errorResult(
+			errorEnvelope("insufficient_scope", {
+				message: `This tool needs the \`${required}\` scope.`,
+				hint: scopeHint(required, scopes),
+				details: { required: [required], granted: scopes },
+			}),
+		);
+	};
+
+	const rateLimited = (bucket: ToolClass, retryAfter: number): CallToolResult =>
+		errorResult(
+			errorEnvelope("rate_limited", {
+				message: `Rate limit exceeded for ${bucket} tools on this token.`,
+				details: { bucket, retry_after_seconds: retryAfter },
+			}),
+		);
+
+	const guarded: ToolHelpers["guarded"] = (name, handler) => async (args) => {
+		if (!hasScope(scopes, TOOL_SCOPES[name])) {
+			return scopeDenied(name);
+		}
+		const bucket = toolClass(name);
+		const decision = consumeRateLimit(bucket);
+		if (!decision.ok) {
+			return rateLimited(bucket, decision.retryAfterSeconds);
+		}
+		try {
+			return await handler(args);
+		} catch (error) {
+			// The thrown message can carry paths or internals: log it, never
+			// echo it. Agents switch on `code`; the tool name is the only detail.
+			logger.error(error as Error, "MCP tool failed unexpectedly", {
+				tool: name,
+			});
+			return errorResult(
+				errorEnvelope("internal_error", {
+					message: "The tool failed unexpectedly.",
+					details: { tool: name },
+				}),
+			);
+		}
+	};
+
+	const fetchDeviceSnapshot: ToolHelpers["fetchDeviceSnapshot"] = async (
+		projectId,
+		deviceId,
+	) => {
+		if (!hasScope(scopes, "read")) {
+			return { snapshot: UNVERIFIED_DEVICE, lookup: "forbidden" };
+		}
+		try {
+			const result = await rest("devicesdk_device_status", "GET", [
+				"v1",
+				"projects",
+				projectId,
+				"devices",
+				deviceId,
+				"status",
+			]);
+			if (result.status === 200) {
+				return {
+					snapshot: parseDeviceSnapshot(result.body),
+					lookup: "ok",
+				};
+			}
+			if (result.status === 403) {
+				return { snapshot: UNVERIFIED_DEVICE, lookup: "forbidden" };
+			}
+			if (result.status === 404) {
+				return { snapshot: UNVERIFIED_DEVICE, lookup: "not_found" };
+			}
+			return { snapshot: UNVERIFIED_DEVICE, lookup: "unavailable" };
+		} catch {
+			return { snapshot: UNVERIFIED_DEVICE, lookup: "unavailable" };
+		}
+	};
+
+	return { rest, call, guarded, fetchDeviceSnapshot };
+}

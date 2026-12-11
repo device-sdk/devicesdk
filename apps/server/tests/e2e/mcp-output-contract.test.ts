@@ -1,0 +1,261 @@
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { TOOL_SCOPES, type ToolName } from "../../src/mcp/catalog";
+import { TOOL_OUTPUT_SCHEMAS } from "../../src/mcp/contracts";
+import {
+	type DeviceSim,
+	deviceScriptSource,
+	TestServer,
+	type TestUser,
+} from "../harness";
+
+/**
+ * Plans/016 F2.2, review follow-up: every outputSchema is validated against a
+ * REAL response from the running server, not a hand-written sample. The SDK
+ * validates structuredContent AFTER the handler ran, so a schema stricter than
+ * reality turns a successful physical action into a protocol error; this suite
+ * fails if any tool's actual result (including nulls and extra fields) does not
+ * satisfy its own contract.
+ */
+const SCRIPT_PATH = new URL(
+	"../../scripts/build-docs-index.ts",
+	import.meta.url,
+).pathname;
+const DOCS_DIR = new URL(
+	"../../../../apps/docs/src/content/docs",
+	import.meta.url,
+).pathname;
+const MCP_HEADERS = {
+	"content-type": "application/json",
+	accept: "application/json, text/event-stream",
+};
+
+interface ToolCallResult {
+	content: { type: string; text: string }[];
+	structuredContent?: Record<string, unknown>;
+	isError: boolean;
+}
+
+function toolCall(name: string, args: Record<string, unknown> = {}) {
+	return {
+		jsonrpc: "2.0",
+		id: 1,
+		method: "tools/call",
+		params: { name, arguments: args },
+	};
+}
+
+let srv: TestServer;
+let owner: TestUser;
+let device: DeviceSim | undefined;
+let docsIndexOutDir: string;
+
+beforeAll(async () => {
+	docsIndexOutDir = mkdtempSync(join(tmpdir(), "dsdk-mcp-contracts-"));
+	const indexPath = join(docsIndexOutDir, "docs-index.sqlite");
+	const proc = Bun.spawnSync(["bun", "run", SCRIPT_PATH, DOCS_DIR, indexPath]);
+	if (proc.exitCode !== 0) {
+		throw new Error(`docs index build failed: ${proc.stderr.toString()}`);
+	}
+	srv = await TestServer.start({ DOCS_INDEX_PATH: indexPath });
+
+	owner = await srv.register({
+		email: `mcp-contracts-${crypto.randomUUID()}@example.com`,
+	});
+	await srv.post("/v1/projects", {
+		token: owner.token,
+		body: { project_slug: "contracts", name: "Contracts" },
+	});
+	await srv.post("/v1/projects/contracts/devices", {
+		token: owner.token,
+		body: { device_id: "dev", name: "Dev" },
+	});
+	await srv.put("/v1/projects/contracts/devices/dev/script", {
+		token: owner.token,
+		body: { script: deviceScriptSource(), entrypoint: "Entry" },
+	});
+
+	device = await srv.connectDevice(owner.token, "contracts", "dev");
+	device.startAutoAck();
+	device.sendConnected();
+	// Wait for the handshake so status/send_command see capabilities.
+	const deadline = Date.now() + 5000;
+	while (Date.now() < deadline) {
+		const status = await srv.get("/v1/projects/contracts/devices/dev/status", {
+			token: owner.token,
+		});
+		const result = (status.body as { result?: { connected?: boolean } }).result;
+		if (result?.connected) break;
+		await Bun.sleep(25);
+	}
+});
+
+afterAll(async () => {
+	await device?.close();
+	await srv.stop();
+	rmSync(docsIndexOutDir, { recursive: true, force: true });
+});
+
+describe("outputSchema against real tool responses", () => {
+	let versions: string[] = [];
+
+	async function callAndValidate(
+		name: ToolName,
+		args: Record<string, unknown> = {},
+	): Promise<Record<string, unknown>> {
+		const res = await srv.post("/mcp", {
+			token: owner.token,
+			body: toolCall(name, args),
+			headers: MCP_HEADERS,
+		});
+		const call = (res.body as { result?: ToolCallResult }).result;
+		expect({
+			name,
+			http: res.status,
+			isError: call?.isError,
+			error: (call?.structuredContent as { error?: unknown } | undefined)
+				?.error,
+		}).toEqual({ name, http: 200, isError: false, error: undefined });
+		const parsed = TOOL_OUTPUT_SCHEMAS[name].safeParse(call?.structuredContent);
+		expect({
+			name,
+			ok: parsed.success,
+			issues: parsed.error?.issues,
+		}).toEqual({ name, ok: true, issues: undefined });
+		return (call?.structuredContent ?? {}) as Record<string, unknown>;
+	}
+
+	test("read tools: real results validate, nulls included", async () => {
+		await callAndValidate("devicesdk_whoami");
+		const projects = await callAndValidate("devicesdk_list_projects");
+		expect(
+			(projects.result as { items: unknown[] }).items.length,
+		).toBeGreaterThan(0);
+		// A fresh device has null name/description/firmware columns.
+		await callAndValidate("devicesdk_list_devices", {
+			projectId: "contracts",
+		});
+		await callAndValidate("devicesdk_device_status", {
+			projectId: "contracts",
+			deviceId: "dev",
+		});
+		await callAndValidate("devicesdk_device_logs", {
+			projectId: "contracts",
+			deviceId: "dev",
+		});
+		await callAndValidate("devicesdk_device_metrics", {
+			projectId: "contracts",
+			deviceId: "dev",
+		});
+		await callAndValidate("devicesdk_project_metrics", {
+			projectId: "contracts",
+		});
+		await callAndValidate("devicesdk_env_list", { projectId: "contracts" });
+		const listed = await callAndValidate("devicesdk_list_script_versions", {
+			projectId: "contracts",
+			deviceId: "dev",
+		});
+		versions = (listed.result as { version_id: string }[]).map(
+			(v) => v.version_id,
+		);
+	});
+
+	test("write tools: real results and plans validate", async () => {
+		await callAndValidate("devicesdk_env_set", {
+			projectId: "contracts",
+			vars: { CONTRACT_KEY: "1" },
+		});
+		await callAndValidate("devicesdk_env_delete", {
+			projectId: "contracts",
+			key: "CONTRACT_KEY",
+		});
+
+		// send_command: a real hardware call (auto-acked by the simulator) and a
+		// dry-run plan.
+		await callAndValidate("devicesdk_send_command", {
+			projectId: "contracts",
+			deviceId: "dev",
+			type: "get_pin_state",
+			payload: { pin: 1 },
+		});
+		await callAndValidate("devicesdk_send_command", {
+			projectId: "contracts",
+			deviceId: "dev",
+			type: "reboot",
+			dry_run: true,
+		});
+
+		// upload_script: real (confirmed) and dry-run plan.
+		await callAndValidate("devicesdk_upload_script", {
+			projectId: "contracts",
+			deviceId: "dev",
+			script: deviceScriptSource("Second"),
+			entrypoint: "Second",
+			confirm: true,
+		});
+		await callAndValidate("devicesdk_upload_script", {
+			projectId: "contracts",
+			deviceId: "dev",
+			script: deviceScriptSource("Third"),
+			entrypoint: "Third",
+			dry_run: true,
+		});
+
+		// deploy_version: real (confirmed) and dry-run plan.
+		expect(versions.length).toBeGreaterThan(0);
+		const first = versions[versions.length - 1];
+		await callAndValidate("devicesdk_deploy_version", {
+			projectId: "contracts",
+			deviceId: "dev",
+			versionId: first,
+			confirm: true,
+		});
+		await callAndValidate("devicesdk_deploy_version", {
+			projectId: "contracts",
+			deviceId: "dev",
+			versionId: first,
+			dry_run: true,
+		});
+	});
+
+	test("docs tools: real search and read results validate", async () => {
+		const search = await callAndValidate("devicesdk_docs_search", {
+			query: "gpio",
+		});
+		const matches = (
+			search.result as { matches: { path: string; anchor: string }[] }
+		).matches;
+		expect(matches.length).toBeGreaterThan(0);
+		await callAndValidate("devicesdk_docs_read", {
+			path: matches[0]?.path,
+			anchor: matches[0]?.anchor,
+		});
+		await callAndValidate("devicesdk_docs_read", { path: "/mcp/" });
+	});
+
+	test("every tool has a schema and was exercised above", () => {
+		// Guard against a new tool shipping without being covered here: the four
+		// tests above call all but none today, and this list is the checklist.
+		const exercised = new Set([
+			"devicesdk_whoami",
+			"devicesdk_list_projects",
+			"devicesdk_list_devices",
+			"devicesdk_device_status",
+			"devicesdk_device_logs",
+			"devicesdk_device_metrics",
+			"devicesdk_project_metrics",
+			"devicesdk_env_list",
+			"devicesdk_list_script_versions",
+			"devicesdk_docs_search",
+			"devicesdk_docs_read",
+			"devicesdk_env_set",
+			"devicesdk_env_delete",
+			"devicesdk_send_command",
+			"devicesdk_upload_script",
+			"devicesdk_deploy_version",
+		]);
+		expect([...exercised].sort()).toEqual(Object.keys(TOOL_SCOPES).sort());
+	});
+});

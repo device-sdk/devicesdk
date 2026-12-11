@@ -45,7 +45,14 @@ Docs: devicesdk_docs_search searches an offline copy of the DeviceSDK docs for
 this server's version and devicesdk_docs_read returns a page or section from
 it (path + optional anchor). Error codes are documented at
 https://docs.devicesdk.com/errors/ and the MCP guide at
-https://docs.devicesdk.com/mcp/.`;
+https://docs.devicesdk.com/mcp/.
+
+Rate limits: tool calls are budgeted per token and per class (read, write,
+hardware; defaults 120/30/20 per minute) plus 240 requests per minute for
+/mcp itself. Over budget the server answers rate_limited (retryable, with
+details.retry_after_seconds; the HTTP 429 also carries Retry-After). Wait that
+long or ask the operator to raise MCP_RATE_LIMIT_*_PER_MIN; do not retry in a
+tight loop.`;
 
 /**
  * Builds a fresh MCP server instance wired to the given loopback. Called once

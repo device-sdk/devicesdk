@@ -151,9 +151,9 @@ environment variable to force OAuth over insecure HTTP.
 | `devicesdk_env_set` | Set one or more env vars on a project. |
 | `devicesdk_env_delete` | Delete a single env var. |
 | `devicesdk_list_script_versions` | List uploaded script versions for a device, flagging the current one. |
-| `devicesdk_upload_script` | Upload a new script version and deploy it immediately. |
-| `devicesdk_deploy_version` | Activate a previously-uploaded version (rollback or promote). |
-| `devicesdk_send_command` | Send a hardware command (GPIO, PWM, I2C, SPI, UART, display, watchdog, reboot, OneWire/DHT sensor reads) to a connected device and wait for its response. |
+| `devicesdk_upload_script` | Upload a new script version and deploy it immediately (restarts a connected device; `confirm`/`dry_run`). |
+| `devicesdk_deploy_version` | Activate a previously-uploaded version (rollback or promote; restarts a connected device, `confirm`/`dry_run`). |
+| `devicesdk_send_command` | Send a hardware command (GPIO, PWM, I2C, SPI, UART, display, watchdog, reboot, OneWire/DHT sensor reads) to a connected device and wait for its response. Disruptive commands need `confirm: true`. |
 | `devicesdk_device_logs` | Point-in-time page of persisted device logs, newest first, with cursor pagination and level filtering. For live tailing, use the dashboard's log view (backed by the watcher WebSocket) instead. |
 | `devicesdk_docs_search` | Full-text search over an **offline** copy of these docs matching your server's version - no internet call, so results can lag the live site until your server image is updated. Returns doc **sections** with path, anchor, heading, snippet and score. |
 | `devicesdk_docs_read` | Read one docs page or section from the same offline index, by `path` and optional `anchor`. |
@@ -282,6 +282,121 @@ REST API in that case.
 The default API token (`read` + `write`) can inspect and deploy but cannot send
 physical commands. Add `hardware` only for agents you trust with the hardware;
 `write` already means "can run code on your devices".
+
+## Confirming actions
+
+The MCP tools separate "plan" from "execute", because an agent can be steered
+by untrusted text (a log line, a device name) while a human cannot see the
+consequence until the device restarts.
+
+- **`devicesdk_send_command`** classifies every command: `read` (observe only),
+  `actuate` (changes an output, bus, display) or `disrupt` (`reboot`,
+  `watchdog_configure`). Without `confirm: true`, a disruptive command returns
+  a **plan** instead of running:
+
+  ```json
+  {
+    "success": true,
+    "result": {
+      "requires_confirmation": true,
+      "dry_run": false,
+      "executed": false,
+      "plan": {
+        "tool": "devicesdk_send_command",
+        "command": "reboot",
+        "command_class": "disrupt",
+        "effects": ["Restarts the device: the WebSocket drops, ..."]
+      },
+      "validation": {
+        "device_connected": true,
+        "command_supported": true,
+        "would_succeed": true
+      },
+      "how_to_confirm": "Show this plan to the user, then call devicesdk_send_command again with confirm: true ..."
+    }
+  }
+  ```
+
+- **`dry_run: true`** always returns that plan and never touches the device:
+  it checks the connected state, the firmware capabilities and the payload
+  (a JSON object of at most 4 KB, the same rule the REST route enforces) and
+  reports them under `validation` (`device_lookup`, `command_supported`,
+  `payload_valid`, `would_succeed`). A payload over the limit is reported
+  there, not silently executed.
+- **`devicesdk_upload_script` and `devicesdk_deploy_version`** restart a
+  connected device, so they need `confirm: true` when the device is connected.
+  `dry_run` validates the script (syntax, entrypoint export, size) or the
+  target version and returns the plan - "current version X -> Y, this restarts
+  the device" - without storing or deploying anything. When the device is
+  offline nothing restarts now, so no confirmation is needed; when the server
+  cannot tell (the token has no `read` scope) it requires confirmation anyway.
+- **`confirm` is a UX guard, not a security control.** The real control is the
+  token scope (`hardware` for commands, `write` for scripts), enforced per
+  route, plus the annotations below. Anyone with a `hardware` token can call
+  the REST endpoint directly without a confirm step - that caller already
+  expressed intent explicitly.
+- **Plans are point-in-time.** Connectivity is read before the plan (and
+  before the upload/deploy), so a device can connect or disconnect between
+  the plan and the `confirm` call (TOCTOU). That is why `confirm` never
+  replaces the scope check: the REST route remains the authority, and an
+  upload/deploy that races a reconnect still restarts the device. When the
+  token lacks `read`, the server cannot verify connectivity at all: the plan
+  says so (`device_lookup: "forbidden"`) and upload/deploy require `confirm`
+  anyway.
+
+Only the MCP surface asks for confirmation. The REST route
+(`POST /v1/projects/:projectId/devices/:deviceId/command`) keeps its scope
+check and no confirm flag: the CLI, dashboard and user scripts are explicit
+callers, and a confirm handshake in the REST API would break them without
+adding a security boundary.
+
+### Annotations
+
+Every tool carries MCP annotations so hosts can gate approvals without reading
+descriptions:
+
+| Tool | readOnly | destructive | idempotent | openWorld |
+| --- | --- | --- | --- | --- |
+| reads (`whoami`, lists, status, logs, metrics, env list, versions, docs) | yes | no | yes | no |
+| `env_set` | no | no | yes | no |
+| `env_delete` | no | **yes** | yes | no |
+| `send_command` | no | **yes** (reboot is in the enum) | no | **yes** (physical hardware) |
+| `upload_script`, `deploy_version` | no | **yes** (restart) | yes | no |
+
+## Rate limits
+
+Tool calls are budgeted per credential with fixed one-minute windows, one
+bucket per class plus one for `/mcp` itself:
+
+| Bucket | Default | Environment variable |
+| --- | --- | --- |
+| read tools | 120/min | `MCP_RATE_LIMIT_READ_PER_MIN` |
+| write tools | 30/min | `MCP_RATE_LIMIT_WRITE_PER_MIN` |
+| hardware tools | 20/min | `MCP_RATE_LIMIT_HARDWARE_PER_MIN` |
+| `/mcp` requests | 240/min | `MCP_RATE_LIMIT_REQUESTS_PER_MIN` |
+
+`0` disables a bucket. The key is the token row id (so a second token has its
+own budget), or the account id for a dashboard session.
+
+Over budget, the two layers answer differently **on purpose**:
+
+- **Tool-level bucket** (`read`/`write`/`hardware`): the call is still a
+  successful JSON-RPC exchange (`HTTP 200`) whose result has `isError: true`,
+  code [`rate_limited`](/errors/rate_limited/), `retryable: true` and
+  `details.retry_after_seconds`. The request was understood and the tool did
+  not run; there is no `Retry-After` header because the response is not an HTTP
+  error.
+- **Request-level bucket** (`/mcp` itself, which also covers `initialize` and
+  `tools/list`): the transport refuses the request with HTTP `429`,
+  a `Retry-After` header and a JSON-RPC error object whose `data` is the same
+  envelope. There is no tool result to attach it to.
+
+Both carry the same code, so a client can switch on it and wait
+`details.retry_after_seconds` (or `Retry-After`) either way.
+
+The limits are configurable because a large project legitimately needs more
+reads; raise the variable and restart the server rather than disabling the
+bucket outright.
 
 ## mDNS
 

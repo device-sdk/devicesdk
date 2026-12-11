@@ -1,6 +1,12 @@
 import { StreamableHTTPTransport } from "@hono/mcp";
 import type { AppContext, Env } from "../types";
+import { errorEnvelope } from "./errors";
 import { buildMcpServer } from "./mcpServer";
+import {
+	consumeRateLimit,
+	createToolRateLimiter,
+	rateLimitIdentity,
+} from "./rateLimit";
 import type { LoopbackFn } from "./tools";
 
 /**
@@ -100,12 +106,50 @@ function buildLoopback(appLike: AppRequester, c: AppContext): LoopbackFn {
  */
 export function createMcpPostRoute(appLike: AppRequester) {
 	return async (c: AppContext) => {
+		const auth = c.get("auth");
+		const identity = rateLimitIdentity(auth, c.get("user").id);
+
+		// Coarse per-credential budget for every POST /mcp (initialize,
+		// tools/list, tools/call, ..). The per-tool, per-class budgets are
+		// enforced inside the tool handlers, before any work happens.
+		const requestBudget = consumeRateLimit(
+			identity,
+			"requests",
+			c.env.config.mcpRateLimits,
+		);
+		if (!requestBudget.ok) {
+			const envelope = errorEnvelope("rate_limited", {
+				message: "Too many MCP requests for this token. Retry after the delay.",
+				details: {
+					bucket: "requests",
+					retry_after_seconds: requestBudget.retryAfterSeconds,
+				},
+			});
+			return c.json(
+				{
+					jsonrpc: "2.0",
+					// The JSON-RPC id lives in the body we did not parse; null is
+					// valid for an error that cannot be tied to a request.
+					error: { code: -32000, message: envelope.message, data: envelope },
+					id: null,
+				},
+				429,
+				// 429 is not a 405: no Allow header (it names methods a resource
+				// accepts; here the method is fine, the budget is not).
+				{ "Retry-After": String(requestBudget.retryAfterSeconds) },
+			);
+		}
+
 		const loopback = buildLoopback(appLike, c);
 		const server = buildMcpServer({
 			loopback,
 			docsIndexPath: c.env.config.docsIndexPath,
 			// mcpAuth resolved the credential; tools enforce scopes per call.
-			scopes: c.get("auth").scopes,
+			scopes: auth.scopes,
+			consumeRateLimit: createToolRateLimiter(
+				c.env.config.mcpRateLimits,
+				identity,
+			),
 		});
 		const transport = new StreamableHTTPTransport({
 			// Stateless mode (MCP SDK): no session id is generated or validated.

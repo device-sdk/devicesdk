@@ -1,5 +1,19 @@
 # Troubleshooting Log
 
+### MCP tool tests parse a top-level `code` that no longer exists
+**Date**: 2026-12-11
+**Question/Problem**: After plans/016 F2.1, a test (or an old client) that read `JSON.parse(content[0].text).code` from a failed `tools/call` gets `undefined`, and `success` is absent from some error bodies.
+**Root Cause**: Every tool now answers with one envelope and also returns `structuredContent`. A failure is `{success: false, error: {code, message, hint, docs, retryable, details}}` with `isError: true`; a success is the REST body `{success: true, result: ...}`. The old flat error (`{success:false, error:"...", code:"..."}`) came from the REST route and is no longer the tool result shape.
+**Solution**: Read `structuredContent` (or parse `content[0].text` and use `.error.code`) and switch on `isError`. The mapping from REST status/body to code is `apps/server/src/mcp/errors.ts` (`errorFromRest`), covered by `tests/unit/mcp-errors.test.ts`.
+**Rule**: Never assert on a top-level `code` in an MCP tool result; the envelope nests it under `error`. Success results put the payload under `result` and the text content is the JSON of `structuredContent`, so text and structured clients see the same thing.
+
+### MCP `send_command` returns a plan instead of calling the device
+**Date**: 2026-12-11
+**Question/Problem**: `devicesdk_send_command` with `reboot` (or `watchdog_configure`) returns `{requires_confirmation: true, executed: false, plan: ...}` and the device never receives a frame; `devicesdk_upload_script`/`devicesdk_deploy_version` do the same while the device is connected.
+**Root Cause**: F2.3 action control. Commands are classified in `foundation/commandSafety.ts`; disruptive ones need `confirm: true`. Script uploads/deploys restart a connected device, so they also need `confirm: true`. `dry_run: true` always returns the plan (validation included) and never touches the device.
+**Solution**: Show the plan to the user, then repeat the call with `confirm: true` (and without `dry_run`). `confirm` is a UX guard: the real control is the token scope (`hardware`/`write`), which is enforced per route and again in the tool layer so a plan cannot bypass it.
+**Rule**: If a test expects a frame to reach the device after a destructive MCP call, it must pass `confirm: true` and be prepared for the plan response otherwise. REST `/command` has no confirm gate by design (explicit callers, scope is the control).
+
 ### Firmware binaries report `0.0.0-dev` even though package.json has a real version
 **Date**: 2026-08-16
 **Question/Problem**: ESP32-C3/Pico devices reported `0.0.0-dev` in the WebSocket `device_connected` handshake and in the server's firmware column, while ESP-IDF boot logs showed the git-derived app version. Neither `package.json` nor the version plumbing was wrong - the version regex in the build never matched.

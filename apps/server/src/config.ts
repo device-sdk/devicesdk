@@ -3,6 +3,17 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+export interface McpRateLimits {
+	/** Every POST /mcp request, including tools/list and initialize. */
+	requestsPerMinute: number;
+	/** Tool calls that only read (scope `read`). */
+	readPerMinute: number;
+	/** Tool calls that write server state (scope `write`). */
+	writePerMinute: number;
+	/** Tool calls that command the physical device (scope `hardware`). */
+	hardwarePerMinute: number;
+}
+
 export interface ServerConfig {
 	/** HTTP port serving API + WebSockets + dashboard SPA. */
 	port: number;
@@ -42,6 +53,12 @@ export interface ServerConfig {
 	 */
 	docsIndexPath: string;
 	/**
+	 * Per-token MCP rate limits (plans/016 F2.3), fixed one-minute windows.
+	 * `0` disables a bucket. Classes mirror the token scopes: read tools,
+	 * write tools and hardware tools, plus one bucket for every /mcp request.
+	 */
+	mcpRateLimits: McpRateLimits;
+	/**
 	 * Server-side secret used for HMAC-SHA-256 hashing of API/CLI tokens.
 	 * Prefer the API_TOKEN_SECRET env var; when omitted a random secret is
 	 * generated once and persisted under DATA_DIR so token hashes remain
@@ -53,6 +70,22 @@ export interface ServerConfig {
 function parseBool(value: string | undefined, fallback: boolean): boolean {
 	if (value === undefined || value === "") return fallback;
 	return !["0", "false", "no", "off"].includes(value.toLowerCase());
+}
+
+/** Non-negative integer (0 disables the bucket); invalid values fail at boot. */
+function parseCount(
+	raw: string | undefined,
+	fallback: number,
+	name: string,
+): number {
+	if (raw === undefined || raw.trim() === "") return fallback;
+	const value = Number(raw);
+	if (!Number.isInteger(value) || value < 0) {
+		throw new Error(
+			`Invalid ${name} "${raw}": expected an integer >= 0 (0 disables the bucket)`,
+		);
+	}
+	return value;
 }
 
 function parsePort(raw: string | undefined): number {
@@ -116,6 +149,28 @@ export function loadConfig(
 		docsIndexPath:
 			env.DOCS_INDEX_PATH ||
 			fileURLToPath(new URL("../dist/docs-index.sqlite", import.meta.url)),
+		mcpRateLimits: {
+			requestsPerMinute: parseCount(
+				env.MCP_RATE_LIMIT_REQUESTS_PER_MIN,
+				240,
+				"MCP_RATE_LIMIT_REQUESTS_PER_MIN",
+			),
+			readPerMinute: parseCount(
+				env.MCP_RATE_LIMIT_READ_PER_MIN,
+				120,
+				"MCP_RATE_LIMIT_READ_PER_MIN",
+			),
+			writePerMinute: parseCount(
+				env.MCP_RATE_LIMIT_WRITE_PER_MIN,
+				30,
+				"MCP_RATE_LIMIT_WRITE_PER_MIN",
+			),
+			hardwarePerMinute: parseCount(
+				env.MCP_RATE_LIMIT_HARDWARE_PER_MIN,
+				20,
+				"MCP_RATE_LIMIT_HARDWARE_PER_MIN",
+			),
+		},
 		apiTokenSecret: loadOrCreateApiTokenSecret(env, dataDir),
 	};
 }

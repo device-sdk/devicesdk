@@ -1,3 +1,4 @@
+import { DEVICE_COMMAND_TYPES } from "@devicesdk/core";
 import type { Scope } from "../foundation/scopes";
 import { DOCS_TOOL_ROUTES, DOCS_TOOL_SCOPES } from "./docsTools";
 
@@ -30,11 +31,18 @@ export const TOOL_SCOPES = {
 	devicesdk_upload_script: "write",
 	devicesdk_deploy_version: "write",
 	// devicesdk_docs_search / devicesdk_docs_read (F2.5), both local and both
-	// requiring `read`.
+	// requiring `read`. Their module owns the table; this merge is the single
+	// runtime import edge (docsTools never imports this module at runtime).
 	...DOCS_TOOL_SCOPES,
 } as const satisfies Record<string, Scope>;
 
 export type ToolName = keyof typeof TOOL_SCOPES;
+
+// Single source of truth: the same list the REST endpoint validates against
+// and the firmware capability tables are drawn from. Firmware announces the
+// subset it implements in the handshake, so onewire_*/dht_read reach a device
+// only if that firmware supports them (otherwise: command_not_supported).
+export const COMMAND_TYPES = DEVICE_COMMAND_TYPES;
 
 /** Rate-limit class of a tool, derived from its required scope. */
 export type ToolClass = "read" | "write" | "hardware";

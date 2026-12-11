@@ -565,7 +565,7 @@ describe("POST /mcp: tools/call", () => {
 		expect(projects.some((p) => p.project_slug === "mcp-x")).toBe(true);
 	});
 
-	test("devicesdk_send_command against an unconnected device -> device_offline envelope", async () => {
+	test("a non-disruptive command against an unconnected device -> device_offline envelope", async () => {
 		await srv.post("/v1/projects", {
 			token: owner.token,
 			body: { project_slug: "mcp-cmd", name: "MCP Cmd" },
@@ -580,7 +580,8 @@ describe("POST /mcp: tools/call", () => {
 			body: toolCall("devicesdk_send_command", {
 				projectId: "mcp-cmd",
 				deviceId: "dev1",
-				type: "reboot",
+				type: "get_pin_state",
+				payload: { pin: 5 },
 			}),
 			headers: MCP_HEADERS,
 		});

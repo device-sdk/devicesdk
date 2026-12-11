@@ -4,7 +4,6 @@ import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { ErrorCode, McpError } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import { hasScope, type Scope, scopeHint } from "../foundation/scopes";
-import { scopedDescription } from "./catalog";
 import { TOOL_ANNOTATIONS, TOOL_OUTPUT_SCHEMAS } from "./contracts";
 import type { DocsReadResult, DocsSearchResult } from "./docsSearch";
 import {
@@ -24,6 +23,7 @@ import {
 	isMcpErrorCode,
 	successResult,
 } from "./errors";
+import type { ToolRateLimiter } from "./rateLimit";
 
 /**
  * Docs tools/resources live in their own module (plans/016 F2.5) so the rest
@@ -36,6 +36,19 @@ export const DOCS_TOOL_SCOPES = {
 	devicesdk_docs_read: "read",
 } as const satisfies Record<string, Scope>;
 
+/**
+ * Scope sentence derived from this module's own table (which catalog.ts merges
+ * into TOOL_SCOPES). Kept local on purpose: docsTools must not import the
+ * catalogue at runtime, or catalog.ts (which imports these tables) would hit
+ * their temporal dead zone on module init.
+ */
+function docsDescription(
+	name: keyof typeof DOCS_TOOL_SCOPES,
+	text: string,
+): string {
+	return `${text} Requires the \`${DOCS_TOOL_SCOPES[name]}\` token scope.`;
+}
+
 /** Docs tools read the local index and never re-enter REST. */
 export const DOCS_TOOL_ROUTES = {
 	devicesdk_docs_search: { local: true },
@@ -47,6 +60,8 @@ export interface DocsToolDeps {
 	docsIndexPath: string;
 	/** Scopes of the credential that authenticated the /mcp request. */
 	scopes: readonly Scope[];
+	/** Per-credential budget; docs tools spend the `read` bucket like the rest. */
+	consumeRateLimit: ToolRateLimiter;
 }
 
 /**
@@ -100,13 +115,32 @@ function requireReadScope(scopes: readonly Scope[], uri?: URL): void {
  * devicesdk://docs resources on the MCP server.
  */
 export function registerDocsTools(server: McpServer, deps: DocsToolDeps): void {
-	const { docsIndexPath, scopes } = deps;
+	const { docsIndexPath, scopes, consumeRateLimit } = deps;
+
+	/**
+	 * Docs tools are local, so they do not pass through the REST-backed
+	 * `guarded` helper - but they must still spend the same `read` budget or an
+	 * agent could hammer the index without limit.
+	 */
+	const rateLimited = (): CallToolResult | null => {
+		const decision = consumeRateLimit("read");
+		if (decision.ok) return null;
+		return errorResult(
+			errorEnvelope("rate_limited", {
+				message: "Rate limit exceeded for read tools on this token.",
+				details: {
+					bucket: "read",
+					retry_after_seconds: decision.retryAfterSeconds,
+				},
+			}),
+		);
+	};
 
 	server.registerTool(
 		"devicesdk_docs_search",
 		{
 			title: "Search DeviceSDK docs",
-			description: scopedDescription(
+			description: docsDescription(
 				"devicesdk_docs_search",
 				"Full-text search over a local, offline copy of the DeviceSDK docs matching this " +
 					"server's version (no internet call; results can lag the live site until the server " +
@@ -148,6 +182,8 @@ export function registerDocsTools(server: McpServer, deps: DocsToolDeps): void {
 			// docs_search never leaves the process, so no /v1 route enforces its
 			// scope for it - check `read` here explicitly.
 			if (!hasScope(scopes, "read")) return scopeDenied("read", scopes);
+			const limited = rateLimited();
+			if (limited) return limited;
 			const result = searchDocs(query, docsIndexPath, { limit, offset });
 			// Only a genuinely empty result set is a docs gap; an offset past the
 			// end of a non-empty result set is just pagination.
@@ -162,7 +198,7 @@ export function registerDocsTools(server: McpServer, deps: DocsToolDeps): void {
 		"devicesdk_docs_read",
 		{
 			title: "Read DeviceSDK docs",
-			description: scopedDescription(
+			description: docsDescription(
 				"devicesdk_docs_read",
 				"Read one docs page or one section of it from the local, offline docs index. " +
 					"Pass the `path` returned by devicesdk_docs_search (for example /guides/using-i2c/) " +
@@ -192,6 +228,8 @@ export function registerDocsTools(server: McpServer, deps: DocsToolDeps): void {
 		},
 		async ({ path, anchor }) => {
 			if (!hasScope(scopes, "read")) return scopeDenied("read", scopes);
+			const limited = rateLimited();
+			if (limited) return limited;
 			return docsToolResult(readDoc(path, docsIndexPath, anchor));
 		},
 	);

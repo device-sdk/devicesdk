@@ -2,6 +2,7 @@ import { DEVICE_COMMAND_TYPES, type DeviceCommand } from "@devicesdk/core";
 import { contentJson } from "chanfana";
 import { z } from "zod";
 import { BaseRoute } from "../../foundation/baseRoute";
+import { commandPayloadSchema } from "../../foundation/commandPayload";
 import { getDeviceStub } from "../../foundation/deviceHandle";
 import { logger } from "../../foundation/logger";
 import { resolveProjectAndDevice } from "../../foundation/projectDeviceResolve";
@@ -13,16 +14,19 @@ export const VALID_COMMAND_TYPES = DEVICE_COMMAND_TYPES;
 
 const commandBodySchema = z.object({
 	type: z.enum(VALID_COMMAND_TYPES),
-	payload: z
-		.object({})
-		.passthrough()
-		.optional()
-		.default({})
-		.refine((p) => JSON.stringify(p).length <= 4096, {
-			message: "Command payload too large (max 4KB)",
-		}),
+	// Shared with the MCP dry run (foundation/commandPayload.ts).
+	payload: commandPayloadSchema,
 });
 
+/**
+ * Note on the confirm/dry-run gate (plans/016 F2.3): the REST route does NOT
+ * require confirmation. A caller holding a `hardware` token and reaching this
+ * endpoint already expressed explicit intent (CLI, dashboard, script); there
+ * is no LLM in the loop to trick. The MCP surface adds `confirm`/`dry_run` on
+ * top of `devicesdk_send_command` because an agent can chain a destructive
+ * command from untrusted context. The real control stays the scope check
+ * (`hardware`) applied by the route-scope middleware above.
+ */
 export class SendDeviceCommand extends BaseRoute {
 	public schema = {
 		tags: ["Devices"],

@@ -23,6 +23,24 @@ const ok = <T extends z.ZodType>(result: T) =>
 	z.object({ success: z.literal(true), result });
 
 /**
+ * A tool that can answer with a plan instead of executing (F2.3): dry_run and
+ * a missing `confirm` both return this shape. `executed` is always false, so a
+ * plan can never be mistaken for a completed action.
+ */
+const actionPlan = z.object({
+	requires_confirmation: z.boolean(),
+	dry_run: z.boolean(),
+	executed: z.literal(false),
+	plan: z.record(z.string(), z.unknown()),
+	validation: z.record(z.string(), z.unknown()),
+	how_to_confirm: z.string(),
+});
+
+/** A tool whose success may be either the real result or a plan. */
+const okOrPlan = <T extends z.ZodType>(result: T) =>
+	z.object({ success: z.literal(true), result: z.union([result, actionPlan]) });
+
+/**
  * Lenient by design. These schemas exist so clients can discover the shape and
  * so the server can reject a truly malformed result, not to pin the REST
  * contract: the SDK validates `structuredContent` AFTER the handler ran, so a
@@ -263,7 +281,7 @@ export const TOOL_OUTPUT_SCHEMAS = {
 			.passthrough(),
 	),
 	// The firmware echoes whatever payload it likes; only id/type are reliable.
-	devicesdk_send_command: ok(
+	devicesdk_send_command: okOrPlan(
 		z
 			.object({
 				id: z.string().optional(),
@@ -272,7 +290,7 @@ export const TOOL_OUTPUT_SCHEMAS = {
 			})
 			.passthrough(),
 	),
-	devicesdk_upload_script: ok(
+	devicesdk_upload_script: okOrPlan(
 		z
 			.object({
 				version_id: z.string(),
@@ -285,7 +303,7 @@ export const TOOL_OUTPUT_SCHEMAS = {
 			})
 			.passthrough(),
 	),
-	devicesdk_deploy_version: ok(
+	devicesdk_deploy_version: okOrPlan(
 		z
 			.object({
 				version_id: z.string(),

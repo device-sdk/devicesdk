@@ -251,6 +251,84 @@ describe("init command", () => {
 		);
 	});
 
+	it("json mode requires an explicit project id", async () => {
+		const stdoutSpy = vi
+			.spyOn(process.stdout, "write")
+			.mockImplementation(() => true);
+
+		await expect(init(undefined, { json: true, yes: true })).rejects.toThrow(
+			/exit:2/,
+		);
+
+		const payload = JSON.parse(
+			stdoutSpy.mock.calls
+				.map((c) => String(c[0]))
+				.join("")
+				.trim(),
+		);
+		expect(payload).toMatchObject({
+			ok: false,
+			error: { code: "missing_project_id" },
+		});
+		expect(payload.error.hint).toContain("--yes --json");
+		expect(apiMocks.createProject).not.toHaveBeenCalled();
+		stdoutSpy.mockRestore();
+	});
+
+	it("json mode requires --yes", async () => {
+		const stdoutSpy = vi
+			.spyOn(process.stdout, "write")
+			.mockImplementation(() => true);
+
+		await expect(init("my-app", { json: true })).rejects.toThrow(/exit:2/);
+
+		const payload = JSON.parse(
+			stdoutSpy.mock.calls
+				.map((c) => String(c[0]))
+				.join("")
+				.trim(),
+		);
+		expect(payload.error).toMatchObject({ code: "confirmation_required" });
+		expect(apiMocks.createProject).not.toHaveBeenCalled();
+		stdoutSpy.mockRestore();
+	});
+
+	it("json mode emits events plus a success envelope", async () => {
+		const stdoutSpy = vi
+			.spyOn(process.stdout, "write")
+			.mockImplementation(() => true);
+		const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+
+		await init("my-app", { json: true, yes: true, noGit: true });
+
+		const docs = stdoutSpy.mock.calls
+			.map((c) => String(c[0]))
+			.join("")
+			.split("\n")
+			.filter(Boolean)
+			.map((line) => JSON.parse(line));
+		const envelope = docs.at(-1) as {
+			ok: boolean;
+			command: string;
+			data: { files: string[]; projectId: string };
+		};
+		expect(envelope).toMatchObject({
+			ok: true,
+			command: "devicesdk",
+			data: { projectId: "my-app" },
+		});
+		expect(envelope.data.files).toEqual(
+			expect.arrayContaining([
+				"devicesdk.ts",
+				"AGENTS.md",
+				".mcp.json",
+				"opencode.json",
+			]),
+		);
+		expect(logSpy).not.toHaveBeenCalled();
+		stdoutSpy.mockRestore();
+	});
+
 	it("does not overwrite an existing .mcp.json", async () => {
 		accessSpy.mockImplementation(async (p: Parameters<typeof fs.access>[0]) => {
 			if (String(p).endsWith(".mcp.json")) return undefined; // already exists

@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { hashToken } from "../../src/foundation/tokenHash";
 import { TestServer } from "../harness";
 
 // The register/login/cli rate limiters key on client IP and share a
@@ -520,6 +521,36 @@ describe("cli-auth: refresh / revoke error branches", () => {
 		const res = await srv.post("/v1/cli/auth/refresh", {
 			headers: freshIpHeaders(),
 			body: { refresh_token: "dsdk_refresh_deadbeef" },
+		});
+		expect(res.status).toBe(401);
+		expect((res.body as { error: string }).error).toBe("invalid_refresh_token");
+	});
+
+	test("refresh with a scopeless CLI row -> 401 invalid_refresh_token", async () => {
+		const refresh = `dsdk_refresh_${crypto.randomUUID().replaceAll("-", "")}`;
+		const refreshHash = await hashToken(
+			refresh,
+			srv.services.config.apiTokenSecret,
+		);
+		const userRow = srv.db
+			.query("SELECT user_id FROM user_sessions LIMIT 1")
+			.get() as { user_id: string };
+		srv.db
+			.query(
+				"INSERT INTO cli_tokens (id, user_id, access_token_hash, refresh_token_hash, created_at, expires_at, scope) VALUES (?, ?, ?, ?, ?, ?, NULL)",
+			)
+			.run(
+				crypto.randomUUID(),
+				userRow.user_id,
+				"unused-access-hash",
+				refreshHash,
+				Date.now(),
+				Date.now() + 60_000,
+			);
+
+		const res = await srv.post("/v1/cli/auth/refresh", {
+			headers: freshIpHeaders(),
+			body: { refresh_token: refresh },
 		});
 		expect(res.status).toBe(401);
 		expect((res.body as { error: string }).error).toBe("invalid_refresh_token");

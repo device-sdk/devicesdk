@@ -39,6 +39,13 @@ export async function refreshToken(c: AppContext) {
 		return c.json({ success: false, error: "invalid_refresh_token" }, 401);
 	}
 
+	// A CLI row with no scope predates the scopes migration (or was written
+	// outside the API). Refreshing would only mint another unusable token, so
+	// reject it with the same error as an unknown refresh token.
+	if (!cliToken.scope) {
+		return c.json({ success: false, error: "invalid_refresh_token" }, 401);
+	}
+
 	const newAccessToken = generateAccessToken();
 	const newRefreshToken = generateRefreshToken();
 	// Advertised refresh interval (24h); the stored row keeps the real 30-day

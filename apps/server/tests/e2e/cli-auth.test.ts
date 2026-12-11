@@ -383,6 +383,27 @@ describe("cli-auth: full approve -> poll -> use -> refresh -> revoke", () => {
 		expect(me.status).toBe(200);
 		expect((me.body as { success: boolean }).success).toBe(true);
 
+		// last_used_at is stamped, but the write is throttled: a second call
+		// immediately after must not rewrite it (once per 5 minutes).
+		const stampAfterFirst = (
+			srv.db
+				.query(
+					"SELECT last_used_at FROM cli_tokens ORDER BY created_at DESC, rowid DESC LIMIT 1",
+				)
+				.get() as { last_used_at: number | null } | null
+		)?.last_used_at;
+		expect(stampAfterFirst).toBeGreaterThan(0);
+		const meAgain = await srv.get("/v1/user/me", { token: accessToken });
+		expect(meAgain.status).toBe(200);
+		const stampAfterSecond = (
+			srv.db
+				.query(
+					"SELECT last_used_at FROM cli_tokens ORDER BY created_at DESC, rowid DESC LIMIT 1",
+				)
+				.get() as { last_used_at: number | null } | null
+		)?.last_used_at;
+		expect(stampAfterSecond).toBe(stampAfterFirst);
+
 		// polling the same device_code again -> the code row was consumed (deleted)
 		const pollAgain = await srv.post("/v1/cli/auth/poll", {
 			headers: freshIpHeaders(),

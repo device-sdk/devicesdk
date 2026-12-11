@@ -358,6 +358,13 @@ describe("oauth: full authorization code + PKCE flow", () => {
 		expect(tokenBody.expires_in).toBe(2592000);
 		expect(typeof tokenBody.access_token).toBe("string");
 
+		// The successful exchange stamps last_used_at so the janitor does not
+		// sweep an actively used client as stale.
+		const clientRow = srv.db
+			.query("SELECT last_used_at FROM oauth_clients WHERE id = ?")
+			.get(client.client_id) as { last_used_at: number | null } | null;
+		expect(clientRow?.last_used_at).toBeGreaterThan(0);
+
 		const mcpRes = await srv.post("/mcp", {
 			token: tokenBody.access_token,
 			body: {
@@ -432,6 +439,47 @@ describe("oauth: full authorization code + PKCE flow", () => {
 		expect((res.body as { error: string }).error).toBe("invalid_grant");
 	});
 
+	test("code_verifier shorter than 43 characters -> invalid_request", async () => {
+		const { challenge } = await generatePkcePair();
+		const auth = await driveAuthorize(srv, user.token, {
+			clientId: client.client_id,
+			redirectUri,
+			codeChallenge: challenge,
+		});
+		const code = codeFromLocation(auth.location);
+
+		const res = await exchangeCode(srv, {
+			code,
+			redirectUri,
+			clientId: client.client_id,
+			codeVerifier: "too-short",
+		});
+		expect(res.status).toBe(400);
+		expect((res.body as { error: string }).error).toBe("invalid_request");
+		expect(
+			(res.body as { error_description: string }).error_description,
+		).toContain("between 43 and 128");
+	});
+
+	test("code_verifier longer than 128 characters -> invalid_request", async () => {
+		const { challenge } = await generatePkcePair();
+		const auth = await driveAuthorize(srv, user.token, {
+			clientId: client.client_id,
+			redirectUri,
+			codeChallenge: challenge,
+		});
+		const code = codeFromLocation(auth.location);
+
+		const res = await exchangeCode(srv, {
+			code,
+			redirectUri,
+			clientId: client.client_id,
+			codeVerifier: "a".repeat(129),
+		});
+		expect(res.status).toBe(400);
+		expect((res.body as { error: string }).error).toBe("invalid_request");
+	});
+
 	test("wrong code_verifier -> invalid_grant", async () => {
 		const { challenge } = await generatePkcePair();
 		const auth = await driveAuthorize(srv, user.token, {
@@ -445,7 +493,8 @@ describe("oauth: full authorization code + PKCE flow", () => {
 			code,
 			redirectUri,
 			clientId: client.client_id,
-			codeVerifier: "totally-the-wrong-verifier-value-12345-padding",
+			// 43+ chars so it passes the RFC length check and fails the hash.
+			codeVerifier: "totally-the-wrong-verifier-value-1234567890abcd",
 		});
 		expect(res.status).toBe(400);
 		expect((res.body as { error: string }).error).toBe("invalid_grant");

@@ -10,10 +10,11 @@ export function getToken(c: AppContext): null | string {
 	const authCookie = getCookie(c, SESSION_COOKIE_NAME);
 
 	if (authHeader) {
-		if (authHeader.toLowerCase().substring(0, 6) !== "bearer") {
-			return null;
-		}
-		return authHeader.substring(6).trim();
+		// RFC 7235 scheme syntax: whitespace between the scheme and the
+		// credentials is required, so "Bearerfoo" is not a bearer credential.
+		const match = authHeader.match(/^Bearer\s+(\S+)$/i);
+		if (!match) return null;
+		return match[1];
 	}
 
 	if (!authCookie) {
@@ -183,8 +184,9 @@ export async function authenticateUser(c: AppContext, next: Next) {
 				verified_email: number;
 				onboarding_completed: number;
 				user_created_at: number;
+				last_used_at: number | null;
 			}>({
-				query: `SELECT ct.id, u.id as user_id, u.name, u.email, u.picture, u.verified_email, u.onboarding_completed, u.created_at as user_created_at
+				query: `SELECT ct.id, u.id as user_id, u.name, u.email, u.picture, u.verified_email, u.onboarding_completed, u.created_at as user_created_at, ct.last_used_at
 				 FROM cli_tokens ct
 				 JOIN user u ON ct.user_id = u.id
 				 WHERE ct.access_token_hash = ?1 AND ct.expires_at > ?2`,
@@ -208,13 +210,20 @@ export async function authenticateUser(c: AppContext, next: Next) {
 			);
 		}
 
-		await c
-			.get("qb")
-			.raw({
-				query: "UPDATE cli_tokens SET last_used_at = ?1 WHERE id = ?2",
-				args: [Date.now(), cliToken.results.id],
-			})
-			.execute();
+		// Throttle the last_used_at write to at most once per 5 minutes - an
+		// unconditional UPDATE would fire on every authenticated CLI request.
+		if (
+			cliToken.results.last_used_at === null ||
+			Date.now() - cliToken.results.last_used_at > 5 * 60 * 1000
+		) {
+			await c
+				.get("qb")
+				.raw({
+					query: "UPDATE cli_tokens SET last_used_at = ?1 WHERE id = ?2",
+					args: [Date.now(), cliToken.results.id],
+				})
+				.execute();
+		}
 
 		const cliUser: tableUser = {
 			id: cliToken.results.user_id,

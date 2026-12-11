@@ -38,7 +38,6 @@ const sessionTokenHash = createHmac("sha256", secret)
 // Foreign keys are left off for the seed connection so the delete/insert order
 // is the only thing keeping referential integrity - which it does.
 const statements = [
-  "DELETE FROM rate_limits;",
   "DELETE FROM device_scripts;",
   "DELETE FROM devices;",
   "DELETE FROM tokens;",

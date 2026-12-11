@@ -96,6 +96,15 @@ export async function handleTokenExchange(c: AppContext) {
 			"code, redirect_uri, client_id, and code_verifier are all required.",
 		);
 	}
+	// RFC 7636 section 4.1: code_verifier is 43..128 unreserved characters.
+	if (codeVerifier.length < 43 || codeVerifier.length > 128) {
+		return oauthJsonError(
+			c,
+			400,
+			"invalid_request",
+			"code_verifier must be between 43 and 128 characters.",
+		);
+	}
 
 	const client = await getClient(c, clientId);
 	if (!client) {
@@ -164,6 +173,16 @@ export async function handleTokenExchange(c: AppContext) {
 				description,
 				expires_at: now + ACCESS_TOKEN_TTL_MS,
 			},
+		})
+		.execute();
+
+	// Successful exchange: stamp the client so the janitor does not sweep an
+	// actively used registration as stale.
+	await c
+		.get("qb")
+		.raw({
+			query: "UPDATE oauth_clients SET last_used_at = ?1 WHERE id = ?2",
+			args: [now, client.id],
 		})
 		.execute();
 

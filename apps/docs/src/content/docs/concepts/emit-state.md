@@ -8,7 +8,7 @@ sidebar:
 
 ## Overview
 
-`this.env.DEVICE.emitState(entityId, value)` publishes a structured state update from a device script. Every subscriber on the device's [watch WebSocket](/guides/real-time-watch/) receives the value as a `state` event. Home Assistant uses these events to update the matching entity in real time.
+`this.env.DEVICE.emitState(entityId, value)` publishes a structured state update from a device script. Every subscriber on the device's [watch WebSocket](/guides/real-time-watch/) receives the value as a `state` event. The planned Home Assistant integration will use these events to update the matching entity in real time; the integration is not available yet, so today `emitState` is consumed by the dashboard and any direct watch subscriber.
 
 Use `emitState` for anything you want exposed as an entity that isn't one of the built-in hardware signals (GPIO input, onboard temperature, analog reads, which are broadcast automatically).
 

@@ -27,6 +27,11 @@ If you ran `devicesdk init` recently, you already have a `.mcp.json` in your pro
 
 For an existing project, drop that into `.mcp.json` at the project root - swap in your server's actual host if `devicesdk.local` doesn't resolve on your network (see [mDNS](#mdns) below). Claude Code and Cursor both read this same `mcpServers` block automatically.
 
+On a plain-HTTP LAN this block also needs an `Authorization: Bearer <api-token>`
+header, because OAuth disclosure is HTTPS-only - `devicesdk init` generates that
+automatically and the [Authentication](#authentication) section has the exact
+shape and why.
+
 ### Claude Code
 
 ```bash
@@ -86,15 +91,27 @@ Any MCP-aware client that supports the Streamable HTTP transport will work - poi
 
 ## Authentication
 
-### OAuth (recommended)
+### OAuth (HTTPS or localhost only)
 
 The first connection triggers OAuth automatically: your MCP host opens a browser, you log into the DeviceSDK dashboard if you aren't already, and a consent screen asks you to approve access for that client. Approving mints an API token - visible and revocable anytime in the dashboard's **Tokens** page - that expires automatically after 30 days. When it expires, the host simply re-prompts for consent; there's no refresh token to manage or lose track of.
 
-Hosts with native MCP OAuth support (Claude Code, Cursor, VS Code, OpenCode, and others) handle the whole flow without any extra configuration - the plain `.mcp.json` blocks above are enough.
+**OAuth and MCP discovery require HTTPS.** This server refuses
+`/.well-known/oauth-*`, `/oauth/register`, `/oauth/authorize` and
+`/oauth/token` with `403 oauth_requires_https` on plain HTTP when the host is not
+loopback (the MCP spec's localhost exception). Hosts with native MCP OAuth
+support (Claude Code, Cursor, VS Code, OpenCode, and others) handle the whole
+flow without extra configuration over HTTPS - the plain `.mcp.json` blocks above
+are enough. On a plain-HTTP LAN, use a static API token instead (next section);
+a `401` from `/mcp` on HTTP deliberately advertises only `Bearer`, without the
+OAuth discovery pointer.
 
-### API token (alternative - e.g. headless setups)
+### API token (the HTTP LAN path, and for headless setups)
 
-If your host doesn't support OAuth, or you want a static credential (CI, headless agents, hosts without a browser), create an API token in the dashboard's Tokens page - unlike OAuth-minted tokens, these never expire - and pass it as a Bearer header:
+On plain HTTP - the normal self-hosted LAN case - the supported path is a
+**scoped static API token**: create one in the dashboard's Tokens page
+(`read` + `write` by default; add `hardware` for physical commands) and pass it
+as a Bearer header. These never expire, so they work for CI, headless agents,
+hosts without a browser, and HTTP LAN servers:
 
 ```json
 {
@@ -108,7 +125,17 @@ If your host doesn't support OAuth, or you want a static credential (CI, headles
 }
 ```
 
-**Troubleshooting**: some MCP hosts refuse to run OAuth discovery against a plain-`http://` (non-TLS) authorization server unless the host is `localhost`. If the OAuth prompt never appears against a LAN server, use the Bearer-header method above, or put the server behind TLS.
+`devicesdk init` generates exactly this shape for an HTTP host (an
+`Authorization: Bearer ${DEVICESDK_API_TOKEN}` placeholder - replace it with the
+token, or set that environment variable if your MCP host expands `${VAR}`). For
+an HTTPS or `localhost` host it generates the plain URL and lets the client run
+OAuth.
+
+**Troubleshooting**: if the OAuth prompt never appears against a LAN server,
+check whether you are on plain HTTP - that is expected, and the Bearer-header
+method above is the fix. To use OAuth on the LAN, put the server behind TLS
+(reverse proxy, Tailscale, or a certificate on the server). There is no
+environment variable to force OAuth over insecure HTTP.
 
 ## Tools
 

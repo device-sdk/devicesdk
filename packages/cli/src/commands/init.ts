@@ -382,6 +382,20 @@ alwaysApply: true
 }
 
 /**
+ * True for hosts where the MCP spec allows OAuth over plain HTTP (loopback).
+ * Mirrors apps/server/src/foundation/https.ts.
+ */
+function isLoopbackHost(hostname: string): boolean {
+	const host = hostname.replace(/^\[|\]$/g, "").toLowerCase();
+	return (
+		host === "localhost" ||
+		host.endsWith(".localhost") ||
+		host === "::1" ||
+		/^127(\.\d{1,3}){3}$/.test(host)
+	);
+}
+
+/**
  * Scaffolds .mcp.json pointing at this server's own bundled /mcp endpoint
  * (Streamable HTTP - no npm package to install, no separate process). By the
  * time this is called in init(), createProject() has already resolved and
@@ -389,15 +403,37 @@ alwaysApply: true
  * ~/.devicesdk/credentials.json), so this reuses that resolution instead of
  * re-triggering mDNS discovery. Falls back to the default mDNS hostname if,
  * for any reason, no host could be determined.
+ *
+ * OAuth discovery is HTTPS-only on this server (F1.4), so on plain-HTTP LAN
+ * hosts the generated config carries an Authorization header placeholder
+ * instead of relying on the client's OAuth flow. HTTPS and loopback hosts keep
+ * the plain URL and let the MCP client run OAuth.
  */
 async function generateMcpJson(): Promise<string> {
 	const host = (await getApiUrl()) || "http://devicesdk.local:8080";
+	const url = `${host}/mcp`;
+	let oauthCapable = false;
+	try {
+		const parsed = new URL(url);
+		oauthCapable =
+			parsed.protocol === "https:" || isLoopbackHost(parsed.hostname);
+	} catch {
+		oauthCapable = false;
+	}
+
 	return JSON.stringify(
 		{
 			mcpServers: {
 				devicesdk: {
 					type: "http",
-					url: `${host}/mcp`,
+					url,
+					...(oauthCapable
+						? {}
+						: {
+								headers: {
+									Authorization: "Bearer ${DEVICESDK_API_TOKEN}",
+								},
+							}),
 				},
 			},
 		},

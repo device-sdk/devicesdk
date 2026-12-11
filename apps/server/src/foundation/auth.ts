@@ -3,6 +3,7 @@ import { getCookie, setCookie } from "hono/cookie";
 import { FetchTypes } from "workers-qb";
 import type { AppContext, tableUser, tableUserSessions } from "../types";
 import { SESSION_COOKIE_NAME, SESSION_DURATION_MS } from "./consts";
+import { requestUsesHttps } from "./https";
 import { logger } from "./logger";
 import { matchRouteScope } from "./routeScopes";
 import {
@@ -175,12 +176,15 @@ export async function mcpAuth(c: AppContext, next: Next) {
 
 	if (response instanceof Response) {
 		if (response.status === 401) {
-			const origin = new URL(c.req.url).origin;
+			// Discovery can only help over HTTPS (or loopback). On plain HTTP
+			// LAN, advertising resource_metadata would send MCP clients into an
+			// OAuth flow that is refused - point them at static Bearer tokens
+			// instead by announcing the bare scheme.
+			const www = requestUsesHttps(c)
+				? `Bearer resource_metadata="${new URL(c.req.url).origin}/.well-known/oauth-protected-resource"`
+				: "Bearer";
 			const headers = new Headers(response.headers);
-			headers.set(
-				"WWW-Authenticate",
-				`Bearer resource_metadata="${origin}/.well-known/oauth-protected-resource"`,
-			);
+			headers.set("WWW-Authenticate", www);
 			return new Response(response.body, { status: 401, headers });
 		}
 		return response;

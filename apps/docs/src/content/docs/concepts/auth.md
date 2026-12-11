@@ -57,6 +57,19 @@ A device token is a leaf credential, not an account token:
   migration deletes them, so firmware flashed earlier must be reflashed (or its
   token rotated and reflashed) to connect again.
 
+## OAuth requires HTTPS
+
+Discovery and the OAuth endpoints exist only on a secure transport: `https:`, a
+trusted proxy (`TRUST_PROXY=true` + `X-Forwarded-Proto: https`), or loopback
+(the MCP spec exempts `localhost`). On plain HTTP to a LAN host,
+`/.well-known/oauth-*`, `/oauth/register`, `/oauth/authorize` and `/oauth/token`
+return **`403 oauth_requires_https`**, and a `401` from `/mcp` advertises only
+`Bearer` so clients fall back to a static scoped API token instead of entering a
+discovery flow that cannot work. There is deliberately no override to force
+OAuth over insecure HTTP; see the
+[self-hosting guide](/guides/self-hosting/#mcp-over-the-lan-static-token-or-https)
+for both options.
+
 ## Surfaces outside `/v1`
 
 The route table covers every `/v1` endpoint. The remaining surfaces have an

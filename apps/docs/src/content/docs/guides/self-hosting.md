@@ -125,6 +125,55 @@ certbot certonly --standalone -d devicesdk.example.com
 
 Then reference the generated files from your nginx/Apache config. Certbot renews certificates automatically via a systemd timer or cron job.
 
+## MCP over the LAN: static token or HTTPS
+
+OAuth 2.1 and the MCP authorization spec require HTTPS for the authorization
+server (only `localhost` is exempt). DeviceSDK enforces this: on plain HTTP to
+a non-loopback host, `/.well-known/oauth-authorization-server`,
+`/.well-known/oauth-protected-resource*`, `/oauth/register`,
+`/oauth/authorize` and `/oauth/token` return `403 oauth_requires_https`, and a
+`401` from `/mcp` announces only `Bearer` (no OAuth discovery pointer). There is
+no override to force OAuth over insecure HTTP.
+
+**Option 1 - plain HTTP LAN (static token, recommended default).** Create an API
+token on the dashboard's **Tokens** page with the scopes the agent needs
+(`read` + `write` by default; add `hardware` for device commands) and point the
+MCP client at it:
+
+```json
+{
+  "mcpServers": {
+    "devicesdk": {
+      "type": "http",
+      "url": "http://devicesdk.local:8080/mcp",
+      "headers": { "Authorization": "Bearer <your-api-token>" }
+    }
+  }
+}
+```
+
+`devicesdk init` writes this shape (with a
+`Bearer ${DEVICESDK_API_TOKEN}` placeholder) when the host is HTTP and not
+loopback; HTTPS and `localhost` hosts get the plain URL so the MCP client can
+run OAuth.
+
+**Option 2 - HTTPS (OAuth works).** Terminate TLS at a reverse proxy (Caddy,
+nginx, Traefik), with Tailscale, or on the server itself, and set:
+
+```bash
+TRUST_PROXY=true      # trusted X-Forwarded-Proto enables the secure path
+SECURE_COOKIES=true   # session/consent cookies get the Secure flag
+```
+
+The proxy must send `X-Forwarded-Proto: https` for OAuth discovery to be
+enabled; the header is ignored while `TRUST_PROXY` is off, so a client cannot
+forge it on plain HTTP. With HTTPS in place the normal OAuth consent flow works
+and the `.mcp.json` needs no `Authorization` header.
+
+If you front the server with the Cloudflare tunnel (this machine's setup),
+requests arrive on loopback, which counts as secure, and the tunnel already
+validates Access/JWT at the edge.
+
 ## Backups
 
 All persistent state lives in `DATA_DIR` (default `./data`). A hot SQLite backup is safe to take while the server is running:

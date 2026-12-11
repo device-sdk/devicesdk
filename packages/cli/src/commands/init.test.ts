@@ -204,17 +204,37 @@ describe("init command", () => {
 		);
 		expect(call).toBeDefined();
 		const content = JSON.parse(String(call?.[1]));
+		// Plain-HTTP LAN: OAuth is disabled server-side, so the generated
+		// config carries a bearer placeholder for a scoped API token.
 		expect(content).toEqual({
 			mcpServers: {
 				devicesdk: {
 					type: "http",
 					url: "http://devicesdk.example:8080/mcp",
+					headers: {
+						Authorization: "Bearer ${DEVICESDK_API_TOKEN}",
+					},
 				},
 			},
 		});
 		// No more npx/@devicesdk/mcp - that package is removed.
 		expect(String(call?.[1])).not.toContain("@devicesdk/mcp");
 		expect(String(call?.[1])).not.toContain("npx");
+	});
+
+	it("keeps OAuth (no auth header) for HTTPS and loopback hosts", async () => {
+		for (const host of ["https://devicesdk.example", "http://localhost:8080"]) {
+			apiMocks.getApiUrl.mockResolvedValue(host);
+			writeFileSpy.mockClear();
+			await init();
+
+			const call = writeFileSpy.mock.calls.find(([p]) =>
+				String(p).endsWith(".mcp.json"),
+			);
+			const content = JSON.parse(String(call?.[1]));
+			expect(content.mcpServers.devicesdk.url).toBe(`${host}/mcp`);
+			expect(content.mcpServers.devicesdk.headers).toBeUndefined();
+		}
 	});
 
 	it("falls back to the default mDNS hostname if getApiUrl() resolves empty", async () => {

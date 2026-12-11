@@ -33,6 +33,7 @@ import {
 	handleLogout,
 	mcpAuth,
 } from "./foundation/auth";
+import { requireHttpsForOAuth } from "./foundation/https";
 import { logger } from "./foundation/logger";
 import { rateLimitMiddleware } from "./foundation/rateLimit";
 import { createMcpPostRoute, mcpMethodNotAllowed } from "./mcp/route";
@@ -178,6 +179,17 @@ app.delete("/mcp", mcpMethodNotAllowed);
 // /oauth/authorize requires a dashboard session (cliAuthUser redirects to
 // login otherwise, exactly like /cli/auth above); /oauth/register and
 // /oauth/token are unauthenticated but rate-limited.
+//
+// F1.4: OAuth/MCP discovery is HTTPS-only outside loopback. On plain HTTP the
+// operator/client must use a scoped static API token in Authorization instead;
+// the middleware returns an actionable `oauth_requires_https` error.
+app.use("/.well-known/oauth-protected-resource", requireHttpsForOAuth);
+app.use("/.well-known/oauth-protected-resource/mcp", requireHttpsForOAuth);
+app.use("/.well-known/oauth-authorization-server", requireHttpsForOAuth);
+app.use("/oauth/register", requireHttpsForOAuth);
+app.use("/oauth/authorize", requireHttpsForOAuth);
+app.use("/oauth/token", requireHttpsForOAuth);
+
 app.get("/.well-known/oauth-protected-resource", protectedResourceMetadata);
 // RFC 9728 section 3 path-suffixed form, for clients that request the
 // metadata document scoped to the specific resource path.

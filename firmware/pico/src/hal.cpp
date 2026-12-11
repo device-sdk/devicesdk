@@ -127,9 +127,23 @@ uint16_t hal_get_gpio_analog(uint8_t pin) {
 }
 
 void hal_set_pwm(uint8_t pin, uint32_t frequency, float duty_cycle) {
+    if (!is_valid_gpio(pin)) {
+        printf("Invalid PWM pin: %d\n", pin);
+        return;
+    }
     if (pin == 99) {
         printf("PWM not supported on onboard LED\n");
         return;
+    }
+    if (frequency == 0) {
+        printf("Invalid PWM frequency: 0\n");
+        return;
+    }
+    // Clamp duty cycle to [0.0, 1.0]; NaN maps to 0.
+    if (!(duty_cycle >= 0.0f)) {
+        duty_cycle = 0.0f;
+    } else if (duty_cycle > 1.0f) {
+        duty_cycle = 1.0f;
     }
 
     gpio_set_function(pin, GPIO_FUNC_PWM);

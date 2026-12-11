@@ -224,6 +224,10 @@ void devicesdk_hal_set_gpio(uint8_t pin, gpio_state_t state) {
 }
 
 bool devicesdk_hal_get_gpio_digital(uint8_t pin) {
+    if (pin >= GPIO_NUM_MAX) {
+        ESP_LOGE(TAG, "Invalid GPIO pin: %d", pin);
+        return false;
+    }
     // Only initialize the pin if not already configured as input
     if (!(gpio_input_configured_mask & (1ULL << pin))) {
         gpio_config_t io_conf = {
@@ -287,6 +291,10 @@ uint16_t devicesdk_hal_get_gpio_analog(uint8_t pin) {
 }
 
 void devicesdk_hal_configure_gpio_input(uint8_t pin, gpio_pull_t pull) {
+    if (pin >= GPIO_NUM_MAX) {
+        ESP_LOGE(TAG, "Invalid GPIO pin: %d", pin);
+        return;
+    }
     gpio_config_t io_conf = {
         .pin_bit_mask = (1ULL << pin),
         .mode = GPIO_MODE_INPUT,
@@ -299,6 +307,20 @@ void devicesdk_hal_configure_gpio_input(uint8_t pin, gpio_pull_t pull) {
 }
 
 void devicesdk_hal_set_pwm(uint8_t pin, uint32_t frequency, float duty_cycle) {
+    if (pin >= GPIO_NUM_MAX) {
+        ESP_LOGE(TAG, "Invalid PWM pin: %d", pin);
+        return;
+    }
+    if (frequency == 0) {
+        ESP_LOGE(TAG, "Invalid PWM frequency: 0");
+        return;
+    }
+    // Clamp duty cycle to [0.0, 1.0]; NaN maps to 0.
+    if (!(duty_cycle >= 0.0f)) {
+        duty_cycle = 0.0f;
+    } else if (duty_cycle > 1.0f) {
+        duty_cycle = 1.0f;
+    }
     // Assign a LEDC channel to this pin if not already assigned
     if (ledc_channel_map[pin] < 0) {
         if (ledc_next_channel >= LEDC_CHANNEL_MAX) {

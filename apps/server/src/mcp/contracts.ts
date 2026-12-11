@@ -169,6 +169,14 @@ export const TOOL_OUTPUT_SCHEMAS = {
 					})
 					.nullable()
 					.optional(),
+				last_error: z
+					.object({
+						message: z.string().optional(),
+						kind: z.string().optional(),
+						at: z.number().optional(),
+					})
+					.nullable()
+					.optional(),
 			})
 			.passthrough(),
 	),
@@ -289,6 +297,14 @@ export const TOOL_OUTPUT_SCHEMAS = {
 							})
 							.passthrough(),
 					)
+					.optional(),
+				last_error: z
+					.object({
+						message: z.string().optional(),
+						kind: z.string().optional(),
+						at: z.number().optional(),
+					})
+					.nullable()
 					.optional(),
 				metrics: z.record(z.string(), z.unknown()).optional(),
 				warnings: z.array(z.string()).optional(),

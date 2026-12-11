@@ -71,6 +71,12 @@ export interface DeviceStatus {
 	current_version_id: string | null;
 	firmware_version: string | null;
 	device_type: string | null;
+	/** Last user-code error recorded for the device (plans/016 F3.6). */
+	last_error?: {
+		message: string;
+		kind: string;
+		at: number;
+	} | null;
 }
 
 export async function getDeviceStatus(

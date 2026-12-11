@@ -26,6 +26,17 @@ export const LOG_MAX_STORED = 1_000;
 export const LOG_CLEANUP_INTERVAL = 100;
 export const LOG_CLEANUP_MIN_INTERVAL_MS = 6 * 60 * 60 * 1000; // 6 hours
 
+// Observable script errors (plans/016 F3.6). User-code failures are persisted
+// to device_logs and summarized in devices.last_error_*; the stack is cut to
+// a few frames and stripped of server paths so it stays actionable without
+// leaking the install layout. The per-device rate limit matches the crash
+// isolation policy (#253): 10 error lines per second plus one suppression
+// summary when the next window opens.
+export const SCRIPT_ERROR_MAX_LENGTH = 2_000;
+export const SCRIPT_ERROR_MAX_FRAMES = 5;
+export const SCRIPT_ERROR_MAX_PER_WINDOW = 10;
+export const SCRIPT_ERROR_WINDOW_MS = 1_000;
+
 export const JS_IDENTIFIER_REGEX = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
 
 // Canonical platform limit lives in @devicesdk/core; re-exported here so API

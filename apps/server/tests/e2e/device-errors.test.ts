@@ -1,0 +1,259 @@
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { TestServer } from "../harness";
+
+// Plans/016 F3.6: user-code failures must be observable without the server
+// journal - a device_logs error line plus `last_error` on the device row,
+// exposed by GET /status and the watcher status event.
+
+const BROKEN_IMPORT_SCRIPT = `
+throw new Error("import-explosion");
+export class Broken {}
+`;
+
+const BOOM_SCRIPT = `
+export class Boom {
+	constructor(ctx, env) { this.env = env; }
+	async onDeviceConnect() { console.log("boom connected"); }
+	async onDeviceDisconnect() {}
+	async onMessage(message) {
+		if (message.type === "explode") throw new Error("handler-explosion");
+	}
+}
+`;
+
+let srv: TestServer;
+
+beforeAll(async () => {
+	srv = await TestServer.start();
+});
+afterAll(() => srv.stop());
+
+interface StatusBody {
+	result: {
+		connected: boolean;
+		last_error: {
+			message: string;
+			kind: string;
+			at: number;
+		} | null;
+	};
+}
+
+async function deploy(
+	token: string,
+	projectSlug: string,
+	script: string,
+	entrypoint: string,
+): Promise<void> {
+	const res = await srv.put(`/v1/projects/${projectSlug}/devices/dev/script`, {
+		token,
+		body: { script, entrypoint },
+	});
+	if (res.status !== 201) throw new Error(`deploy failed: ${res.text}`);
+}
+
+/** UUID of the scaffolded device (device_logs.device_id is the UUID). */
+function deviceUuid(projectSlug: string): string {
+	const row = srv.db
+		.query(
+			`SELECT d.id AS id FROM devices d JOIN projects p ON p.id = d.project_id
+			 WHERE p.project_slug = ?1 AND d.device_slug = 'dev'`,
+		)
+		.get(projectSlug) as { id: string } | null;
+	if (!row) throw new Error(`device not found for project ${projectSlug}`);
+	return row.id;
+}
+
+async function waitForLogged(
+	watcher: Awaited<ReturnType<TestServer["connectWatcher"]>>,
+	text: string,
+) {
+	return watcher.waitFor(
+		(event) =>
+			event.event === "log" && JSON.stringify(event.data).includes(text),
+	);
+}
+
+describe("observable script errors", () => {
+	test("a bundle import failure is logged as kind load and stored as last_error", async () => {
+		const { auth, projectSlug } = await srv.scaffold({
+			projectSlug: "errload",
+		});
+		await deploy(auth.token, projectSlug, BROKEN_IMPORT_SCRIPT, "Broken");
+
+		const watcher = await srv.connectWatcher(auth.token, projectSlug, "dev");
+		const device = await srv.connectDevice(auth.token, projectSlug, "dev");
+		device.sendConnected();
+
+		const logged = await waitForLogged(watcher, "import-explosion");
+		const logData = logged.data as { level: string; message: string };
+		expect(logData.level).toBe("error");
+		expect(logData.message).toContain("[load]");
+		expect(logData.message).not.toContain("/srv");
+
+		// The watcher status frame carries the new lastError without a reconnect.
+		const statusEvent = await watcher.waitFor(
+			(event) =>
+				event.event === "status" &&
+				(event.data as { lastError?: { kind?: string } }).lastError?.kind ===
+					"load",
+		);
+		expect(
+			(statusEvent.data as { lastError: { message: string } }).lastError
+				.message,
+		).toContain("import-explosion");
+
+		const status = await srv.get(
+			`/v1/projects/${projectSlug}/devices/dev/status`,
+			{ token: auth.token },
+		);
+		const body = status.body as StatusBody;
+		expect(body.result.last_error).toMatchObject({ kind: "load" });
+		expect(body.result.last_error?.message).toContain("import-explosion");
+		expect(body.result.last_error?.message).not.toContain("/srv");
+		expect(body.result.last_error?.at).toBeGreaterThan(0);
+
+		// Persisted in device_logs, not just on the row.
+		const rows = srv.db
+			.query("SELECT level, message FROM device_logs WHERE device_id = ?1")
+			.all(deviceUuid(projectSlug)) as { level: string; message: string }[];
+		expect(
+			rows.some(
+				(row) => row.level === "error" && row.message.includes("[load]"),
+			),
+		).toBe(true);
+
+		watcher.close();
+		await device.close();
+	});
+
+	test("a throwing onMessage handler is logged, updates status and is rate limited", async () => {
+		const { auth, projectSlug } = await srv.scaffold({
+			projectSlug: "errhandler",
+		});
+		await deploy(auth.token, projectSlug, BOOM_SCRIPT, "Boom");
+
+		const watcher = await srv.connectWatcher(auth.token, projectSlug, "dev");
+		const device = await srv.connectDevice(auth.token, projectSlug, "dev");
+		device.sendConnected();
+		await watcher.waitFor(
+			(event) =>
+				event.event === "status" &&
+				(event.data as { connected: boolean }).connected,
+		);
+
+		device.send({ type: "explode", payload: {} });
+		const logged = await waitForLogged(watcher, "handler-explosion");
+		expect((logged.data as { level: string }).level).toBe("error");
+		expect((logged.data as { message: string }).message).toContain(
+			"[onMessage]",
+		);
+
+		const status = await srv.get(
+			`/v1/projects/${projectSlug}/devices/dev/status`,
+			{ token: auth.token },
+		);
+		expect((status.body as StatusBody).result.last_error).toMatchObject({
+			kind: "onMessage",
+		});
+
+		// Flood: the per-device limit (10 lines/s) keeps device_logs bounded.
+		for (let i = 0; i < 15; i++) {
+			device.send({ type: "explode", payload: {} });
+		}
+		await Bun.sleep(400);
+		const rows = srv.db
+			.query(
+				"SELECT COUNT(*) AS n FROM device_logs WHERE device_id = ?1 AND message LIKE '%handler-explosion%'",
+			)
+			.get(deviceUuid(projectSlug)) as { n: number };
+		expect(rows.n).toBeLessThanOrEqual(10);
+
+		watcher.close();
+		await device.close();
+	});
+	test("a new deploy and a successful handshake clear last_error", async () => {
+		const { auth, projectSlug } = await srv.scaffold({
+			projectSlug: "errclear",
+		});
+		await deploy(auth.token, projectSlug, BOOM_SCRIPT, "Boom");
+
+		const watcher = await srv.connectWatcher(auth.token, projectSlug, "dev");
+		const device = await srv.connectDevice(auth.token, projectSlug, "dev");
+		device.sendConnected();
+		await watcher.waitFor(
+			(event) =>
+				event.event === "status" &&
+				(event.data as { connected: boolean }).connected,
+		);
+		device.send({ type: "explode", payload: {} });
+		await waitForLogged(watcher, "handler-explosion");
+		expect(
+			(
+				await srv.get(`/v1/projects/${projectSlug}/devices/dev/status`, {
+					token: auth.token,
+				})
+			).body.result.last_error,
+		).not.toBeNull();
+
+		// A new deploy replaces the failing script: last_error is cleared.
+		await deploy(auth.token, projectSlug, BOOM_SCRIPT, "Boom");
+		expect(
+			(
+				await srv.get(`/v1/projects/${projectSlug}/devices/dev/status`, {
+					token: auth.token,
+				})
+			).body.result.last_error,
+		).toBeNull();
+
+		// The next successful handshake after an error also clears it.
+		device.send({ type: "explode", payload: {} });
+		await Bun.sleep(150);
+		const reconnect = await srv.connectDevice(auth.token, projectSlug, "dev");
+		reconnect.sendConnected();
+		const deadline = Date.now() + 3000;
+		let lastError: unknown = "not-cleared";
+		while (Date.now() < deadline) {
+			const status = await srv.get(
+				`/v1/projects/${projectSlug}/devices/dev/status`,
+				{ token: auth.token },
+			);
+			lastError = status.body.result.last_error;
+			if (lastError === null) break;
+			await Bun.sleep(25);
+		}
+		expect(lastError).toBeNull();
+
+		watcher.close();
+		await device.close();
+		await reconnect.close();
+	});
+
+	test("the suppression summary appears even after the flood stops", async () => {
+		const { auth, projectSlug } = await srv.scaffold({
+			projectSlug: "errsuppress",
+		});
+		await deploy(auth.token, projectSlug, BOOM_SCRIPT, "Boom");
+		const watcher = await srv.connectWatcher(auth.token, projectSlug, "dev");
+		const device = await srv.connectDevice(auth.token, projectSlug, "dev");
+		device.sendConnected();
+		await watcher.waitFor(
+			(event) =>
+				event.event === "status" &&
+				(event.data as { connected: boolean }).connected,
+		);
+		for (let i = 0; i < 15; i++) {
+			device.send({ type: "explode", payload: {} });
+		}
+		const summary = await watcher.waitFor(
+			(event) =>
+				event.event === "log" &&
+				JSON.stringify(event.data).includes("suppressed"),
+			6000,
+		);
+		expect(JSON.stringify(summary.data)).toContain("script error(s)");
+
+		watcher.close();
+		await device.close();
+	});
+});

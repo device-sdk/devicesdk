@@ -44,6 +44,12 @@ import {
 	type LogStreamState,
 	persistAndBroadcastLog,
 } from "./logStore";
+import {
+	emitSuppressionSummary,
+	persistScriptError,
+	type ScriptErrorSink,
+	type ScriptErrorWindow,
+} from "./scriptErrors";
 import { type BridgeFn, loadUserWorker } from "./scriptHost";
 import type { DeviceMeta, IUserDeviceWorker, RuntimeSocket } from "./types";
 
@@ -149,6 +155,34 @@ export class DeviceSession {
 	private pendingCommands = new Map<string, PendingCommand>();
 	private logStream: LogStreamState = { logWriteCount: 0, lastLogCleanupAt: 0 };
 
+	/**
+	 * Per-device rate-limit window for user-code errors (F3.6), mirroring the
+	 * crash isolation policy: 10 persisted lines per second plus a summary.
+	 */
+	private errorWindow: ScriptErrorWindow = {
+		windowStart: 0,
+		count: 0,
+		suppressed: 0,
+	};
+
+	/** Last recorded user-code error, mirrored on the device row. */
+	private lastError: {
+		message: string;
+		kind: string;
+		at: number;
+	} | null = null;
+
+	/** Last time a persisted error pushed a status event to watchers. */
+	private lastErrorStatusAt = 0;
+
+	/**
+	 * Short timer that flushes the suppression summary even if the script
+	 * stops throwing right after the rate limit kicked in (no next error would
+	 * otherwise open a new window).
+	 */
+	private suppressionTimer: ReturnType<typeof setTimeout> | null = null;
+	private suppressedKind = "script";
+
 	// FIFO chain serializing user-handler dispatch - preserves the ordering
 	// guarantee the DO's alarm-drained event queue provided.
 	private dispatchChain: Promise<void> = Promise.resolve();
@@ -173,16 +207,30 @@ export class DeviceSession {
 		try {
 			const row = deps.db
 				.query(
-					`SELECT protocol, capabilities, limits, firmware_version, device_type
+					`SELECT protocol, capabilities, limits, firmware_version, device_type,
+					        last_error_message, last_error_kind, last_error_at
 					 FROM devices WHERE id = ?1`,
 				)
-				.get(deviceId) as Parameters<typeof matrixFromDeviceRow>[0];
+				.get(deviceId) as
+				| (Parameters<typeof matrixFromDeviceRow>[0] & {
+						last_error_message?: string | null;
+						last_error_kind?: string | null;
+						last_error_at?: number | null;
+				  })
+				| null;
 			this.capabilities = matrixFromDeviceRow(row);
 			if (row) {
 				this.firmwareInfo = {
 					firmwareVersion: row?.firmware_version ?? null,
 					deviceType: (row?.device_type as DeviceType | null) ?? null,
 				};
+				if (row.last_error_message && row.last_error_at != null) {
+					this.lastError = {
+						message: row.last_error_message,
+						kind: row.last_error_kind ?? "error",
+						at: row.last_error_at,
+					};
+				}
 			}
 		} catch (err) {
 			this.deps.logger.warn("capability matrix load failed (degraded)", {
@@ -341,6 +389,10 @@ export class DeviceSession {
 			});
 		}
 
+		// A successful handshake means the bundle loaded and the script is
+		// live: the previous load/handler error is no longer the current state.
+		this.clearLastError();
+
 		emitStatusEvent(this.watchers, this.buildStatusEvent());
 		return true;
 	}
@@ -387,6 +439,7 @@ export class DeviceSession {
 		protocol: number | null;
 		capabilities: string[];
 		limits: FirmwareLimits | null;
+		lastError: { message: string; kind: string; at: number } | null;
 	} {
 		return {
 			connected: this.deviceWs !== null,
@@ -396,6 +449,7 @@ export class DeviceSession {
 			protocol: this.capabilities?.protocol ?? null,
 			capabilities: this.capabilities?.capabilities ?? [],
 			limits: this.capabilities?.limits ?? null,
+			lastError: this.lastError,
 		};
 	}
 
@@ -593,10 +647,108 @@ export class DeviceSession {
 				return runWithLogCapture(this, fn);
 			})
 			.catch((error) => {
+				this.recordUserError(label, error);
 				this.deps.logger.error(error, `Error in user worker ${label}`, {
 					deviceId: this.deviceId,
 				});
 			});
+	}
+
+	/**
+	 * Persists a user-code failure to device_logs and the device row, then
+	 * pushes a status event so attached watchers see `lastError` without
+	 * waiting for a reconnect. Rate limited in persistScriptError. Never
+	 * throws: this runs inside the dispatch chain's catch, and a second failure
+	 * there would become an unhandled rejection.
+	 */
+	private recordUserError(label: string, error: unknown): void {
+		if (this.disposed) return;
+		try {
+			const code = (error as { code?: unknown } | null)?.code;
+			const kind = code === "script_load_failed" ? "load" : label;
+			const now = Date.now();
+			const result = persistScriptError(this.errorSink(), kind, error, now);
+			if (result.suppressed) {
+				this.suppressedKind = kind;
+				this.scheduleSuppressionSummary(now);
+				return;
+			}
+			if (!result.persisted) return;
+			if (result.lastErrorStored) {
+				const changed =
+					this.lastError === null ||
+					this.lastError.kind !== kind ||
+					this.lastError.message !== result.message;
+				this.lastError = { message: result.message, kind, at: now };
+				// Only push a status event when watchers would actually see a
+				// different lastError; a script repeating the same failure must
+				// not emit one status frame per error.
+				if (changed && now - this.lastErrorStatusAt >= 1_000) {
+					this.lastErrorStatusAt = now;
+					emitStatusEvent(this.watchers, this.buildStatusEvent());
+				}
+			}
+		} catch (failure) {
+			this.deps.logger.warn("Failed to record user script error", {
+				deviceId: this.deviceId,
+				error: failure instanceof Error ? failure.message : "unknown",
+			});
+		}
+	}
+
+	private errorSink(): ScriptErrorSink {
+		return {
+			db: this.deps.db,
+			deviceId: this.deviceId,
+			watchers: this.watchers,
+			logStream: this.logStream,
+			window: this.errorWindow,
+			redactPrefixes: [this.deps.scripts.rootDir()],
+		};
+	}
+
+	/**
+	 * Schedules the "N suppressed" summary for when the current 1 s window
+	 * ends. One timer per session; a second suppressed error reuses it.
+	 */
+	private scheduleSuppressionSummary(now: number): void {
+		if (this.suppressionTimer) return;
+		const delay = Math.max(0, this.errorWindow.windowStart + 1_000 - now) + 50;
+		this.suppressionTimer = setTimeout(() => {
+			this.suppressionTimer = null;
+			if (this.disposed) return;
+			try {
+				emitSuppressionSummary(this.errorSink(), this.suppressedKind);
+			} catch {
+				// Best-effort summary.
+			}
+		}, delay);
+		this.suppressionTimer.unref?.();
+	}
+
+	/**
+	 * Clears the stored last error after a successful capabilities handshake:
+	 * the script that failed is now loaded and running, so the previous error
+	 * is stale. Watchers see the cleared value in the status event.
+	 */
+	clearLastError(): void {
+		if (!this.lastError) return;
+		this.lastError = null;
+		try {
+			this.deps.db
+				.query(
+					`UPDATE devices
+					 SET last_error_message = NULL, last_error_kind = NULL, last_error_at = NULL
+					 WHERE id = ?1`,
+				)
+				.run(this.deviceId);
+		} catch (error) {
+			this.deps.logger.warn("last_error clear failed (degraded)", {
+				deviceId: this.deviceId,
+				error: (error as Error).message,
+			});
+		}
+		emitStatusEvent(this.watchers, this.buildStatusEvent());
 	}
 
 	/** Awaitable view of the dispatch chain (used by RPC + command endpoints). */
@@ -624,13 +776,22 @@ export class DeviceSession {
 		const scriptPath = this.deps.scripts.filePath(scriptKey);
 
 		const sender = new LocalDeviceSender(this);
-		const instance = await loadUserWorker({
-			scriptPath,
-			entrypointName: meta.entrypointName,
-			sender,
-			bridge: this.deps.makeBridge(meta),
-			getEnvVars: () => this.readEnvVars(meta.projectId),
-		});
+		let instance: IUserDeviceWorker;
+		try {
+			instance = await loadUserWorker({
+				scriptPath,
+				entrypointName: meta.entrypointName,
+				sender,
+				bridge: this.deps.makeBridge(meta),
+				getEnvVars: () => this.readEnvVars(meta.projectId),
+			});
+		} catch (error) {
+			// Tag import/export failures so the error is recorded as `load`
+			// (F3.6) instead of the caller's handler label.
+			const wrapped = error instanceof Error ? error : new Error(String(error));
+			(wrapped as Error & { code?: string }).code = "script_load_failed";
+			throw wrapped;
+		}
 
 		this.worker = { versionId: meta.versionId, instance };
 		if (!this.meta) this.meta = meta;
@@ -713,6 +874,7 @@ export class DeviceSession {
 		protocol: number | null;
 		capabilities: string[];
 		limits: FirmwareLimits | null;
+		lastError: { message: string; kind: string; at: number } | null;
 	}> {
 		return {
 			connected: this.deviceWs !== null,
@@ -722,6 +884,7 @@ export class DeviceSession {
 			protocol: this.capabilities?.protocol ?? null,
 			capabilities: this.capabilities?.capabilities ?? [],
 			limits: this.capabilities?.limits ?? null,
+			lastError: this.lastError,
 		};
 	}
 
@@ -869,12 +1032,19 @@ export class DeviceSession {
 		// error (or constructor throw) during an RPC is script code and must be
 		// attributed to this device instead of escaping as a server error.
 		return runWithLogCapture(this, async () => {
-			const worker = await this.getWorkerForMeta(meta);
-			return worker.callMethod(
-				request.methodName,
-				request.args,
-				request.callDepth,
-			);
+			try {
+				const worker = await this.getWorkerForMeta(meta);
+				return await worker.callMethod(
+					request.methodName,
+					request.args,
+					request.callDepth,
+				);
+			} catch (error) {
+				// A remote method that throws (or fails to load) is this device's
+				// error: persist it here, then let the caller see the rejection.
+				this.recordUserError("rpc", error);
+				throw error;
+			}
 		});
 	}
 
@@ -953,6 +1123,10 @@ export class DeviceSession {
 
 		this.clearCronTimer();
 		this.clearUsageTick();
+		if (this.suppressionTimer) {
+			clearTimeout(this.suppressionTimer);
+			this.suppressionTimer = null;
+		}
 		this.dispatchChain = Promise.resolve();
 
 		const closeSocket = (ws: RuntimeSocket | null) => {
@@ -1191,6 +1365,7 @@ export class DeviceSession {
 				try {
 					await worker.onCron(name);
 				} catch (error) {
+					this.recordUserError("onCron", error);
 					this.deps.logger.error(error, "Error in user worker onCron", {
 						cronName: name.slice(0, 64),
 						deviceId: this.deviceId,

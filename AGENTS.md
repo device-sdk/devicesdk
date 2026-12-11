@@ -145,7 +145,9 @@ image never 404s on first boot.
 - **Watch protocol** (unchanged from the cloud era, dashboard + CLI depend on
   it): frames `{event: "log"|"status"|"state"|"history_complete", data,
   replay?}`; `?backfillLimit=N&backfillLevel=warn` replays history oldest-first
-  then `history_complete`.
+  then `history_complete`. `status` frames also carry `lastError`
+  (`{message, kind, at}` or null; F3.6) so a subscriber sees the last script
+  error without reading logs.
 - **Metrics**: `src/foundation/usageMetrics.ts` - 5-minute SQLite buckets in
   `device_usage`; windows 1h/12h/7d. No cost estimation (that was a
   cloud-billing concept).

@@ -153,6 +153,7 @@ export default async function status(
 					currentVersionId: statuses[i].current_version_id,
 					firmwareVersion: statuses[i].firmware_version,
 					deviceType: statuses[i].device_type,
+					lastError: statuses[i].last_error ?? null,
 					statusError: statusErrors[i] || undefined,
 				})),
 			});
@@ -211,6 +212,20 @@ export default async function status(
 			console.log(
 				`  ${device.device_id.padEnd(maxDeviceLen)}  ${dot}  ${version}  ${firmware}  ${lastSeen}`,
 			);
+		}
+
+		// Surface the last script error for each device that has one. The
+		// message is already sanitized and truncated by the server, so print it
+		// verbatim (indented) instead of re-formatting it.
+		for (let i = 0; i < devicesToShow.length; i++) {
+			const lastError = statuses[i].last_error;
+			if (!lastError) continue;
+			console.log(
+				`\n  Last error on ${devicesToShow[i].device_id} (${lastError.kind}, ${formatRelativeTime(lastError.at)}):`,
+			);
+			for (const line of lastError.message.split("\n")) {
+				console.log(`    ${line}`);
+			}
 		}
 
 		console.log("");

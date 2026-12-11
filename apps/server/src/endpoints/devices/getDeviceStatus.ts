@@ -40,6 +40,13 @@ export class GetDeviceStatus extends BaseRoute {
 									max_command_payload_bytes: z.number(),
 								})
 								.nullable(),
+							last_error: z
+								.object({
+									message: z.string(),
+									kind: z.string(),
+									at: z.number(),
+								})
+								.nullable(),
 						}),
 					}),
 				),
@@ -95,6 +102,18 @@ export class GetDeviceStatus extends BaseRoute {
 			device.id,
 		);
 
+		// Fallback to the persisted columns when the session is not live (same
+		// value the session seeds itself from on construction).
+		const lastError =
+			liveStatus.lastError ??
+			(device.last_error_message && device.last_error_at != null
+				? {
+						message: device.last_error_message,
+						kind: device.last_error_kind ?? "error",
+						at: device.last_error_at,
+					}
+				: null);
+
 		return c.json({
 			success: true,
 			result: {
@@ -114,6 +133,7 @@ export class GetDeviceStatus extends BaseRoute {
 						? liveStatus.capabilities
 						: parsePersistedCapabilities(device.capabilities),
 				limits: liveStatus.limits ?? parsePersistedLimits(device.limits),
+				last_error: lastError,
 			},
 		});
 	}

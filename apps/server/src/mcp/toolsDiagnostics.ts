@@ -59,6 +59,8 @@ export function registerDiagnosticsTools(
 				"One-call triage for a device: connection state, firmware version, protocol, " +
 					"capabilities, the deployed script version, the 10 most recent error lines, the " +
 					"10 most recent warning lines and usage metrics for the window (default 1h). " +
+					"`last_error` is the last script error (kind + sanitized message) recorded for " +
+					"the device, even if it is older than the recent_lines window. " +
 					"`telemetry` (heap/RSSI/uptime/reset reason/queue depth) is null until firmware " +
 					"telemetry lands in F4. It aggregates 5 REST reads, so it spends 1 read unit for " +
 					"the status plus 1 per extra read (5 total); use devicesdk_device_logs or " +
@@ -212,10 +214,12 @@ export function registerDiagnosticsTools(
 							: null,
 						recent_errors: errors?.logs ?? [],
 						recent_warnings: warnings_?.logs ?? [],
+						last_error: status.last_error ?? null,
 						content_trust: "untrusted",
 						untrusted_fields: [
 							"recent_errors[].message",
 							"recent_warnings[].message",
+							"last_error.message",
 						],
 						read_units: 5,
 						metrics: {

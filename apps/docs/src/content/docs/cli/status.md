@@ -28,6 +28,12 @@ The `status` command shows the live connection status of all devices in your pro
 - **FIRMWARE** - the firmware version reported by the device, with the device type in parentheses (e.g. `0.4.0 (pico-w)`), or `unknown` until the device completes the capabilities handshake (older firmware is rejected on connect and must be reflashed)
 - **LAST SEEN** - how long ago the device last connected (or "never" if it has never connected)
 
+When the device's script has thrown an error, a **Last error** block is printed
+after the table with the error kind (`onMessage`, `onCron`, `load`, `rpc`, ...),
+how long ago it happened and the sanitized message with up to five stack frames.
+The same value is available as `last_error` from `GET /status` and in the
+`--json` output (`devices[].lastError`).
+
 Device status is read in real time from your server - there is no caching.
 
 ## Examples

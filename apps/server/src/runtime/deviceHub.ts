@@ -18,11 +18,14 @@ export interface DeviceHandle {
 		protocol: number | null;
 		capabilities: string[];
 		limits: FirmwareLimits | null;
+		lastError: { message: string; kind: string; at: number } | null;
 	}>;
 	handleCommand(
 		command: Omit<DeviceCommand, "id">,
 	): Promise<{ status: number; body: string }>;
 	triggerRebootForDeploy(): Promise<{ rebooted: boolean; reason: string }>;
+	/** Clears the stored last script error (new deploy / successful handshake). */
+	clearLastError(): void;
 }
 
 export interface DeviceHubDeps {

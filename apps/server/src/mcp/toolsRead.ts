@@ -114,7 +114,8 @@ export function registerReadTools(
 				"devicesdk_device_status",
 				"Get a device's live WebSocket connection status: connected, connected_since, " +
 					"last_connected_at, the currently deployed script version, firmware_version, " +
-					"and the capabilities the firmware announced in its handshake.",
+					"the capabilities the firmware announced in its handshake, and last_error " +
+					"(the last script error: kind, sanitized message, timestamp).",
 			),
 			inputSchema: { projectId: projectIdParam, deviceId: deviceIdParam },
 			outputSchema: TOOL_OUTPUT_SCHEMAS.devicesdk_device_status,

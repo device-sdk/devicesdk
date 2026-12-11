@@ -87,6 +87,12 @@ export type tableDevices = {
 	capabilities?: string | null;
 	/** JSON object with the firmware limits (max frame/payload bytes). */
 	limits?: string | null;
+	/** Sanitized/truncated message of the last user-code error (F3.6). */
+	last_error_message?: string | null;
+	/** Where the last error happened: onMessage, onCron, load, rpc, ... */
+	last_error_kind?: string | null;
+	/** Epoch ms of the last recorded user-code error. */
+	last_error_at?: number | null;
 	created_at: number;
 	updated_at: number;
 };

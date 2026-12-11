@@ -31,6 +31,11 @@ export class FsBlobStore {
 		mkdirSync(this.root, { recursive: true });
 	}
 
+	/** Absolute root directory (used to redact paths from error messages). */
+	rootDir(): string {
+		return this.root;
+	}
+
 	/** Resolves a key to an absolute path, rejecting traversal outside root. */
 	filePath(key: string): string {
 		const abs = resolve(this.root, key);

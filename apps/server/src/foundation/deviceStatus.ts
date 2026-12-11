@@ -11,6 +11,8 @@ export interface DeviceStatusResult {
 	protocol: number | null;
 	capabilities: string[];
 	limits: FirmwareLimits | null;
+	/** Last user-code error recorded for this device (plans/016 F3.6). */
+	lastError: { message: string; kind: string; at: number } | null;
 }
 
 /**
@@ -42,6 +44,7 @@ export async function getDeviceConnectionStatus(
 			protocol: null,
 			capabilities: [],
 			limits: null,
+			lastError: null,
 		};
 	}
 }

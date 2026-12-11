@@ -226,6 +226,41 @@ describe("status command", () => {
 		}
 	});
 
+	it("includes lastError in JSON output and prints it in human mode", async () => {
+		const stdoutSpy = vi
+			.spyOn(process.stdout, "write")
+			.mockImplementation(() => true);
+		apiMocks.listDevices.mockResolvedValue([makeDevice("sensor-1")]);
+		apiMocks.getDeviceStatus.mockResolvedValue(
+			makeStatus({
+				last_error: {
+					message: "Error: boom\n    at onMessage (bundle.js:3:1)",
+					kind: "onMessage",
+					at: Date.now() - 60_000,
+				},
+			}),
+		);
+
+		try {
+			await status({ json: true });
+
+			const written = stdoutSpy.mock.calls.map((c) => String(c[0])).join("");
+			const parsed = JSON.parse(written) as {
+				data: {
+					devices: Array<{
+						lastError: { message: string; kind: string; at: number } | null;
+					}>;
+				};
+			};
+			expect(parsed.data.devices[0].lastError).toMatchObject({
+				kind: "onMessage",
+			});
+			expect(parsed.data.devices[0].lastError?.message).toContain("boom");
+		} finally {
+			stdoutSpy.mockRestore();
+		}
+	});
+
 	it("filters by --device flag", async () => {
 		apiMocks.listDevices.mockResolvedValue([
 			makeDevice("sensor-1"),

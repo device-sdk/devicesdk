@@ -36,13 +36,18 @@ export async function createSession(
 ): Promise<{ token: string; expiresAt: number }> {
 	const now = Date.now();
 	const expiresAt = now + SESSION_DURATION_MS;
+	const rawToken = generateSessionToken();
+	// Store only an HMAC-SHA256 hash, like CLI and API tokens, so a database
+	// dump cannot be replayed as live sessions. The raw token only ever lives
+	// in the user's cookie.
+	const tokenHash = await hashToken(rawToken, c.env.config.apiTokenSecret);
 	const session = await c
 		.get("qb")
 		.insert<tableUserSessions>({
 			tableName: "user_sessions",
 			data: {
 				user_id: userId,
-				token: generateSessionToken(),
+				token: tokenHash,
 				expires_at: expiresAt,
 				created_at: now,
 			},
@@ -53,7 +58,7 @@ export async function createSession(
 	if (!session.results) {
 		throw new Error("unable to create a new user session");
 	}
-	return { token: session.results.token, expiresAt };
+	return { token: rawToken, expiresAt };
 }
 
 export function setSessionCookie(
@@ -227,6 +232,7 @@ export async function authenticateUser(c: AppContext, next: Next) {
 		return;
 	}
 
+	const sessionTokenHash = await hashToken(token, c.env.config.apiTokenSecret);
 	const session = await c
 		.get("qb")
 		.fetchOne<tableUser>({
@@ -238,7 +244,7 @@ export async function authenticateUser(c: AppContext, next: Next) {
 			},
 			where: {
 				conditions: ["us.token = ?1", "us.expires_at > ?2"],
-				params: [token, Date.now()],
+				params: [sessionTokenHash, Date.now()],
 			},
 		})
 		.execute();
@@ -293,16 +299,18 @@ export async function authenticateUser(c: AppContext, next: Next) {
 }
 
 export async function handleLogout(c: AppContext) {
-	// Delete session from database
+	// Delete the session from the database. Sessions are stored hashed, so
+	// hash the presented cookie token before matching.
 	const token = getCookie(c, SESSION_COOKIE_NAME);
 	if (token) {
+		const tokenHash = await hashToken(token, c.env.config.apiTokenSecret);
 		await c
 			.get("qb")
 			.delete({
 				tableName: "user_sessions",
 				where: {
 					conditions: ["token = ?1"],
-					params: [token],
+					params: [tokenHash],
 				},
 			})
 			.execute();

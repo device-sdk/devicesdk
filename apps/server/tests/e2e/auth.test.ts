@@ -350,6 +350,33 @@ describe("auth middleware: authenticateUser", () => {
 		expect(res.status).toBe(200);
 	});
 
+	test("session tokens are stored hashed, never raw", async () => {
+		const email = uniqueEmail("hashed");
+		const session = await registerFresh(srv, email);
+		const row = srv.db
+			.query(
+				"SELECT token FROM user_sessions WHERE user_id = (SELECT id FROM user WHERE email = ?)",
+			)
+			.get(email) as { token: string } | null;
+		expect(row).not.toBeNull();
+		expect(row?.token).not.toBe(session);
+		expect(row?.token).toMatch(/^[0-9a-f]{64}$/);
+	});
+
+	test("a raw session token from the database does not authenticate", async () => {
+		// If the stored value were usable as a credential, hashing would be
+		// pointless. Present the stored hash as a bearer token: it must fail.
+		const email = uniqueEmail("raw-hash");
+		await registerFresh(srv, email);
+		const row = srv.db
+			.query(
+				"SELECT token FROM user_sessions WHERE user_id = (SELECT id FROM user WHERE email = ?)",
+			)
+			.get(email) as { token: string } | null;
+		const res = await srv.get("/v1/user/me", { token: row?.token ?? "" });
+		expect(res.status).toBe(401);
+	});
+
 	test("bogus dsdk_ CLI token -> 401 invalid_cli_token", async () => {
 		const res = await srv.get("/v1/user/me", {
 			token: "dsdk_deadbeefdeadbeefdeadbeefdeadbeef",

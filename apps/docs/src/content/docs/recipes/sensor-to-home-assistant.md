@@ -8,9 +8,9 @@ sidebar:
 
 > **Not available yet.** The DeviceSDK Home Assistant integration has not been released, so this recipe cannot be completed end-to-end today. It shows the intended setup: the entity declarations and `emitState` calls below are valid now and the values are available to any watch WebSocket subscriber, but Home Assistant will only see them once the integration ships.
 
-DeviceSDK can publish state directly into Home Assistant without an MQTT broker or a custom add-on. Declare the entities in `devicesdk.ts`; emit values with `this.env.DEVICE.emitState`; install the DeviceSDK Home Assistant integration to subscribe.
+Once the integration ships, DeviceSDK will publish state directly into Home Assistant without an MQTT broker or a custom add-on. The intended flow is to declare the entities in `devicesdk.ts`, emit values with `this.env.DEVICE.emitState`, and install the DeviceSDK Home Assistant integration to subscribe.
 
-This recipe wires the Pico's onboard temperature sensor as a `sensor` entity in HA.
+This recipe shows the intended setup for wiring the Pico's onboard temperature sensor as a `sensor` entity in HA.
 
 ## `devicesdk.ts`
 

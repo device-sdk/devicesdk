@@ -8,6 +8,7 @@ import { registerDiagnosticsTools } from "./toolsDiagnostics";
 import { registerProjectTools } from "./toolsProjects";
 import { registerReadTools } from "./toolsRead";
 import { registerReadMoreTools } from "./toolsReadMore";
+import { registerSimulateTool } from "./toolsSimulate";
 import { registerWriteTools } from "./toolsWrite";
 
 /**
@@ -29,6 +30,7 @@ export function registerTools(server: McpServer, deps: ToolDeps): void {
 	registerReadMoreTools(server, helpers, deps);
 	registerProjectTools(server, helpers, deps);
 	registerWriteTools(server, helpers, deps);
+	registerSimulateTool(server, helpers, deps);
 	registerAdminTools(server, helpers, deps);
 	registerDiagnosticsTools(server, helpers, deps);
 	registerResources(server, helpers, deps);

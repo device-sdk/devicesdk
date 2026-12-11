@@ -51,10 +51,12 @@ for it.
 
 Scripts: devicesdk_list_versions lists versions, devicesdk_get_script_version
 reads one (or the current script), devicesdk_upload_script/deploy_version/
-deploy_batch publish. devicesdk_metrics takes a deviceId for one device or
-omits it for the project. devicesdk_diagnostics is the one-call triage.
-devicesdk_device_state reads persisted entity state: last-known value per
-entity, or one entity's history from DEVICE.emitState.
+deploy_batch publish. devicesdk_simulate runs the current (or a new) bundle in
+an isolated harness with no hardware, network or database and returns its logs,
+commands, state and KV - use it before deploying. devicesdk_metrics takes a
+deviceId for one device or omits it for the project. devicesdk_diagnostics is
+the one-call triage. devicesdk_device_state reads persisted entity state:
+last-known value per entity, or one entity's history from DEVICE.emitState.
 
 Context: MCP resources expose devicesdk://projects/{slug},
 devicesdk://projects/{slug}/devices/{slug} and devicesdk://firmware/targets

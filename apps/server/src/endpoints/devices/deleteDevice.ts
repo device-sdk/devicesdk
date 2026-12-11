@@ -37,24 +37,38 @@ export class DeleteDevice extends BaseRoute {
 
 	public async handle(c: AppContext) {
 		const user = c.get("user");
-		const qb = c.get("qb");
 		const data = await this.getValidatedData<typeof this.schema>();
 		const { projectId, deviceId } = data.params;
 
 		const resolved = await resolveProjectAndDevice(c, projectId, deviceId);
 		if (resolved instanceof Response) return resolved;
-		const { device } = resolved;
+		const { project, device } = resolved;
 
-		// Delete the device (cascades to device_scripts via FK)
-		await qb
-			.delete({
-				tableName: "devices",
-				where: {
-					conditions: ["id = ?1"],
-					params: [device.id],
-				},
-			})
-			.execute();
+		// Stop the live session first: close its sockets, timers and pending
+		// commands so an in-flight script cannot keep logging/writing KV/usage
+		// after the rows below are deleted.
+		c.env.DEVICE.destroy(project.id, device.id);
+
+		const tokenDescription = `${project.id}:${device.id} authentication token`;
+
+		// device_kv/device_logs/device_usage have no FK to devices, so deleting
+		// the device row alone leaves them orphaned forever. Delete the scoped
+		// rows, the managed firmware token and the device in one transaction.
+		await c.env.DB.batch([
+			c.env.DB.prepare("DELETE FROM device_kv WHERE device_id = ?").bind(
+				device.id,
+			),
+			c.env.DB.prepare("DELETE FROM device_logs WHERE device_id = ?").bind(
+				device.id,
+			),
+			c.env.DB.prepare("DELETE FROM device_usage WHERE device_id = ?").bind(
+				device.id,
+			),
+			c.env.DB.prepare(
+				"DELETE FROM tokens WHERE user_id = ? AND managed = 1 AND description = ?",
+			).bind(user.id, tokenDescription),
+			c.env.DB.prepare("DELETE FROM devices WHERE id = ?").bind(device.id),
+		]);
 
 		// Best-effort blob cleanup - DB delete already committed. list() pages
 		// at 1000 keys, so follow the cursor until every page is drained.

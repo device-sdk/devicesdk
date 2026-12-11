@@ -308,6 +308,129 @@ describe("device delete", () => {
 		expect(get.status).toBe(404);
 	});
 
+	test("deletes device_kv, device_logs and device_usage rows (no orphans)", async () => {
+		const create = await srv.post(devicesPath(), {
+			token: userA.token,
+			body: { device_id: "orphans" },
+		});
+		expect(create.status).toBe(201);
+		const deviceId = (create.body as { result: { id: string } }).result.id;
+		const projectId = (
+			srv.db
+				.query("SELECT project_id FROM devices WHERE id = ?")
+				.get(deviceId) as {
+				project_id: string;
+			}
+		).project_id;
+
+		// These tables have no FK to devices - deletion must remove them.
+		srv.db
+			.query(
+				"INSERT INTO device_kv (device_id, key, value, updated_at) VALUES (?, ?, ?, ?)",
+			)
+			.run(deviceId, "k", "1", Date.now());
+		srv.db
+			.query(
+				"INSERT INTO device_logs (id, device_id, level, message, created_at) VALUES (?, ?, 'info', 'm', ?)",
+			)
+			.run(crypto.randomUUID(), deviceId, Date.now());
+		srv.db
+			.query(
+				"INSERT INTO device_usage (device_id, project_id, bucket_ts, messages_in) VALUES (?, ?, ?, 1)",
+			)
+			.run(deviceId, projectId, Date.now());
+
+		// Managed firmware tokens are keyed by project:device UUIDs.
+		const tokenDescription = `${projectId}:${deviceId} authentication token`;
+		srv.db
+			.query(
+				"INSERT INTO tokens (id, user_id, token_hash, last_four, created_at, description, managed) VALUES (?, ?, ?, 'abcd', ?, ?, 1)",
+			)
+			.run(
+				crypto.randomUUID(),
+				userA.user.id,
+				`hash-${crypto.randomUUID()}`,
+				Date.now(),
+				tokenDescription,
+			);
+
+		const del = await srv.delete(`${devicesPath()}/orphans`, {
+			token: userA.token,
+		});
+		expect(del.status).toBe(200);
+
+		const tokenRow = srv.db
+			.query("SELECT COUNT(*) as c FROM tokens WHERE description = ?")
+			.get(tokenDescription) as { c: number };
+		expect(tokenRow.c).toBe(0);
+
+		for (const table of ["device_kv", "device_logs", "device_usage"]) {
+			const row = srv.db
+				.query(`SELECT COUNT(*) as c FROM ${table} WHERE device_id = ?`)
+				.get(deviceId) as { c: number };
+			expect(row.c).toBe(0);
+		}
+	});
+
+	test("deleting a device with an open session blocks late writes and leaves no rows", async () => {
+		const create = await srv.post(devicesPath(), {
+			token: userA.token,
+			body: { device_id: "dispose" },
+		});
+		expect(create.status).toBe(201);
+		const deviceId = (create.body as { result: { id: string } }).result.id;
+
+		const script = `
+export class Slow {
+	constructor(ctx, env) { this.env = env; }
+	async onMessage(message) {
+		if (message.type === "slow") {
+			await new Promise((resolve) => setTimeout(resolve, 400));
+			console.log("late-write");
+			await this.env.DEVICE.kv.put("late", 1);
+		}
+	}
+}
+`;
+		const up = await srv.put(`${devicesPath()}/dispose/script`, {
+			token: userA.token,
+			body: { script, entrypoint: "Slow" },
+		});
+		expect(up.status).toBe(201);
+
+		const device = await srv.connectDevice(userA.token, projectSlug, "dispose");
+		device.sendConnected();
+		await Bun.sleep(100);
+		device.send({ type: "slow", payload: {} });
+		await Bun.sleep(50); // handler is now sleeping inside dispatch
+
+		const del = await srv.delete(`${devicesPath()}/dispose`, {
+			token: userA.token,
+		});
+		expect(del.status).toBe(200);
+
+		// The socket is closed and later frames/writes cannot recreate rows.
+		await Bun.sleep(600);
+		try {
+			device.send({ type: "slow", payload: {} });
+		} catch {
+			/* socket already closed */
+		}
+		await Bun.sleep(100);
+		expect(device.closed).toBe(true);
+
+		for (const table of ["device_kv", "device_logs", "device_usage"]) {
+			const row = srv.db
+				.query(`SELECT COUNT(*) as c FROM ${table} WHERE device_id = ?`)
+				.get(deviceId) as { c: number };
+			expect(row.c).toBe(0);
+		}
+		const devRow = srv.db
+			.query("SELECT COUNT(*) as c FROM devices WHERE id = ?")
+			.get(deviceId) as { c: number };
+		expect(devRow.c).toBe(0);
+	}, 15000);
+
 	test("returns 404 deleting unknown device", async () => {
 		const res = await srv.delete(`${devicesPath()}/missing-device`, {
 			token: userA.token,

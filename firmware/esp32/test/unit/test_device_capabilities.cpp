@@ -27,10 +27,17 @@ TEST(DeviceCapabilities, CoversImplementedSurfaceAndExcludesMissingHandlers) {
                                  "uart_read", "display_update"}) {
         EXPECT_TRUE(devicesdk_command_is_supported(required)) << required;
     }
-    // No firmware implements set_pin_config yet; pio_ws2812_* is Pico-only.
+    // No firmware implements set_pin_config yet. pio_ws2812_* is only present
+    // when the addressable-LED build flag is set; the table is the source of
+    // truth for both the handshake and the dispatcher gate.
     EXPECT_FALSE(devicesdk_command_is_supported("set_pin_config"));
+#ifdef CONFIG_DEVICESDK_LED_IS_ADDRESSABLE
+    EXPECT_TRUE(devicesdk_command_is_supported("pio_ws2812_configure"));
+    EXPECT_TRUE(devicesdk_command_is_supported("pio_ws2812_update"));
+#else
     EXPECT_FALSE(devicesdk_command_is_supported("pio_ws2812_configure"));
     EXPECT_FALSE(devicesdk_command_is_supported("pio_ws2812_update"));
+#endif
     EXPECT_FALSE(devicesdk_command_is_supported("definitely_not_a_command"));
     EXPECT_FALSE(devicesdk_command_is_supported(NULL));
 }
@@ -55,7 +62,7 @@ TEST(DeviceCapabilities, UnknownCommandIsRejectedByTheGate) {
 }
 
 TEST(DeviceCapabilities, ConnectedMessageCarriesProtocolCapabilitiesAndLimits) {
-    char buf[768];
+    char buf[DEVICESDK_CONNECTED_MESSAGE_MAX_LEN];
     ASSERT_TRUE(devicesdk_build_connected_message("9.9.9", "esp32c61", buf,
                                                   sizeof(buf)));
 

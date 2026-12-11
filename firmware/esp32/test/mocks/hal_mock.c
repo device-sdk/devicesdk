@@ -15,6 +15,8 @@ void hal_mock_reset(void) {
     g_hal_mock.dht_read_return = DHT_READ_OK;
     g_hal_mock.dht_celsius = 21.5f;
     g_hal_mock.dht_humidity_pct = 45.0f;
+    g_hal_mock.led_strip_configure_return = true;
+    g_hal_mock.led_strip_update_return = true;
 }
 
 void devicesdk_hal_init(void) {
@@ -62,6 +64,27 @@ void devicesdk_hal_set_pwm(uint8_t pin, uint32_t frequency, float duty_cycle) {
         g_hal_mock.pwm_set_calls[idx].frequency = frequency;
         g_hal_mock.pwm_set_calls[idx].duty_cycle = duty_cycle;
     }
+}
+
+bool devicesdk_hal_led_strip_configure(uint8_t pin, uint16_t num_leds) {
+    if (g_hal_mock.led_strip_configure_call_count < MAX_MOCK_CALLS) {
+        int idx = g_hal_mock.led_strip_configure_call_count++;
+        g_hal_mock.led_strip_configure_calls[idx].pin = pin;
+        g_hal_mock.led_strip_configure_calls[idx].num_leds = num_leds;
+    }
+    return g_hal_mock.led_strip_configure_return;
+}
+
+bool devicesdk_hal_led_strip_update(const uint8_t *rgb, size_t num_pixels) {
+    if (g_hal_mock.led_strip_update_call_count < MAX_MOCK_CALLS) {
+        int idx = g_hal_mock.led_strip_update_call_count++;
+        g_hal_mock.led_strip_update_calls[idx].num_pixels = num_pixels;
+        g_hal_mock.led_strip_update_calls[idx].data_len = num_pixels * 3;
+        size_t copy_len = num_pixels * 3;
+        if (copy_len > MAX_MOCK_WRITE_DATA) copy_len = MAX_MOCK_WRITE_DATA;
+        if (rgb) memcpy(g_hal_mock.led_strip_update_calls[idx].data, rgb, copy_len);
+    }
+    return g_hal_mock.led_strip_update_return;
 }
 
 bool devicesdk_hal_i2c_configure(uint8_t bus, uint8_t sda_pin, uint8_t scl_pin, uint32_t frequency) {

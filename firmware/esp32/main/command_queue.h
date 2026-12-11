@@ -5,6 +5,8 @@
 #include <stddef.h>
 #include <stdbool.h>
 
+#include "device_capabilities.h"
+
 // Maximum sizes for variable-length data in commands
 #define MAX_MESSAGE_ID_LEN 64
 #define MAX_I2C_DATA_LEN  256
@@ -14,6 +16,16 @@
 #define MAX_ONEWIRE_ROMS 8
 #define MAX_SPI_DATA_LEN  4096
 #define MAX_UART_DATA_LEN 4096
+// Addressable-LED updates carry num_leds * 3 bytes inline. The real ceiling is
+// the server's 4096-byte command-payload limit, not the queue buffer: the
+// worst-case JSON for one pixel is "[255,255,255]" (13 bytes) plus a comma,
+// and the {"pixels":[]} wrapper adds 13 more. (4096 - 13) / 14 = 291, so a
+// larger strip would be silently unreachable through the server. Deriving the
+// value here keeps the parser, HAL and buffer in sync.
+#define LED_STRIP_PIXEL_MAX_JSON_BYTES 14
+#define LED_STRIP_PAYLOAD_JSON_OVERHEAD 13
+#define MAX_LED_STRIP_PIXELS \
+    ((DEVICESDK_MAX_COMMAND_PAYLOAD_BYTES - LED_STRIP_PAYLOAD_JSON_OVERHEAD) / LED_STRIP_PIXEL_MAX_JSON_BYTES)
 
 // Command types for worker task
 typedef enum {
@@ -60,6 +72,10 @@ typedef enum {
 
     // Display commands (uses shared buffer for large framebuffer data)
     CMD_DISPLAY_UPDATE,
+
+    // Addressable LED (WS2812) commands
+    CMD_LED_STRIP_CONFIGURE,
+    CMD_LED_STRIP_UPDATE,
 
     // System commands
     CMD_REBOOT
@@ -213,6 +229,18 @@ typedef struct {
     bool init;
 } display_update_payload_t;
 
+// Addressable LED configuration payload
+typedef struct {
+    uint8_t pin;
+    uint16_t num_leds;
+} led_strip_configure_payload_t;
+
+// Addressable LED pixel payload: num_pixels * 3 bytes (R,G,B per pixel)
+typedef struct {
+    uint8_t data[MAX_LED_STRIP_PIXELS * 3];
+    size_t data_len;
+} led_strip_update_payload_t;
+
 // Union of all payloads
 typedef union {
     gpio_payload_t gpio;
@@ -232,6 +260,8 @@ typedef union {
     onewire_read_temp_payload_t onewire_read_temp;
     dht_read_payload_t dht_read;
     display_update_payload_t display;
+    led_strip_configure_payload_t led_strip_configure;
+    led_strip_update_payload_t led_strip_update;
 } command_payload_t;
 
 // Worker command structure

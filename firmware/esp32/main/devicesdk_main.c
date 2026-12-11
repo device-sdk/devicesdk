@@ -404,6 +404,18 @@ static void process_worker_responses(void) {
                     cJSON_AddStringToObject(payload_obj, "status", "success");
                     break;
 
+                case CMD_LED_STRIP_CONFIGURE:
+                    cJSON_AddStringToObject(response, "type", "command_ack");
+                    cJSON_AddStringToObject(payload_obj, "command", "pio_ws2812_configure");
+                    cJSON_AddStringToObject(payload_obj, "status", "success");
+                    break;
+
+                case CMD_LED_STRIP_UPDATE:
+                    cJSON_AddStringToObject(response, "type", "command_ack");
+                    cJSON_AddStringToObject(payload_obj, "command", "pio_ws2812_update");
+                    cJSON_AddStringToObject(payload_obj, "status", "success");
+                    break;
+
                 case CMD_REBOOT:
                     cJSON_AddStringToObject(response, "type", "command_ack");
                     cJSON_AddStringToObject(payload_obj, "command", "reboot");
@@ -610,7 +622,7 @@ static void websocket_event_handler(void *handler_args, esp_event_base_t base, i
                 // Capabilities handshake: protocol version, identity, the
                 // command table this firmware implements (single source of
                 // truth in device_capabilities.c) and its frame limits.
-                char conn_msg[768];
+                char conn_msg[DEVICESDK_CONNECTED_MESSAGE_MAX_LEN];
                 if (devicesdk_build_connected_message(
                         DEVICESDK_FIRMWARE_VERSION, DEVICESDK_DEVICE_TYPE,
                         conn_msg, sizeof(conn_msg))) {

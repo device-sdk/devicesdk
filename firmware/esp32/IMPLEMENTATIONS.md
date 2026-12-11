@@ -61,7 +61,9 @@ Frames are JSON objects of the shape `{ "type": <string>, "payload": <object> }`
 `i2c_configure` / `i2c_scan` / `i2c_probe` / `i2c_write` / `i2c_read` / `i2c_batch_write`,
 `spi_configure` / `spi_transfer` / `spi_write` / `spi_read`,
 `uart_configure` / `uart_write` / `uart_read`,
-`get_temperature`, `watchdog_configure` / `watchdog_feed`, `reboot`.
+`get_temperature`, `watchdog_configure` / `watchdog_feed`, `reboot`, and (on
+`CONFIG_DEVICESDK_LED_IS_ADDRESSABLE` builds) `pio_ws2812_configure` /
+`pio_ws2812_update`.
 
 **Device → server responses/events** (built in `devicesdk_main.c`):
 `command_ack` (with the acked command), `command_error`, `pin_state_update` (monitored
@@ -70,7 +72,14 @@ input changes), and typed results `i2c_scan_result`, `i2c_read_result`,
 device also sends `device connect` on connect and periodic pings.
 
 The onboard LED is exposed as virtual **pin 99** so `set_gpio_state { "pin": 99, "state":
-"high" | "low" }` controls it once the device is connected.
+"high" | "low" }` controls it once the device is connected. Addressable builds also
+accept `pio_ws2812_configure` / `pio_ws2812_update` (see `hal_led_strip_*`), which is
+how a device script sets real RGB colours; those builds announce the two commands
+in the capability handshake. Virtual pin 99 aliases the strip only while the strip
+is configured on `CONFIG_DEVICESDK_LED_PIN`; after reconfiguring another pin the
+physical configured pin still drives the strip, but 99 falls through as an invalid
+GPIO. The HAL serializes init/blink (main task) and configure/update/set_gpio
+(worker task) with a mutex.
 
 ## Hardware abstraction layer
 

@@ -67,6 +67,16 @@ app into the per-target `<target>-client.bin` artifacts the CLI flashes (bootloa
 - **3 blinks** - connected to the DeviceSDK server.
 
 After connecting, the LED (virtual **pin 99**) is available for remote control.
+On builds with `CONFIG_DEVICESDK_LED_IS_ADDRESSABLE` (default on the ESP32-C61
+DevKitC-1 and ESP32-C3 DevKitM-1, GPIO 8; default off on the classic ESP32) the
+strip also implements `pio_ws2812_configure` (`{pin, num_leds}`) and
+`pio_ws2812_update` (`{pixels: [[r,g,b], ...]}`) - the commands behind
+`this.env.DEVICE.pioWs2812Configure/Update`. Those commands are advertised in the
+handshake only on such builds; otherwise the server reports
+`command_not_supported`. The C61 has no RMT, so the `led_strip` SPI backend
+drives the data line; the C3 uses RMT. At most 291 pixels fit in one update
+(the server's 4096-byte payload cap). Virtual pin 99 keeps aliasing the onboard
+LED only while the strip is configured on the onboard pin.
 
 ### OLED (boards with the built-in display)
 

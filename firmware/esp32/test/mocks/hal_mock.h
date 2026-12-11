@@ -67,6 +67,19 @@ typedef struct {
     float duty_cycle;
 } mock_pwm_set_call_t;
 
+// Addressable LED configure call record
+typedef struct {
+    uint8_t pin;
+    uint16_t num_leds;
+} mock_led_strip_configure_call_t;
+
+// Addressable LED update call record
+typedef struct {
+    size_t num_pixels;
+    size_t data_len;
+    uint8_t data[MAX_MOCK_WRITE_DATA];
+} mock_led_strip_update_call_t;
+
 // Mock state
 typedef struct {
     // GPIO set tracking
@@ -84,6 +97,14 @@ typedef struct {
     // PWM tracking
     mock_pwm_set_call_t pwm_set_calls[MAX_MOCK_CALLS];
     int pwm_set_call_count;
+
+    // Addressable LED (WS2812) tracking
+    mock_led_strip_configure_call_t led_strip_configure_calls[MAX_MOCK_CALLS];
+    int led_strip_configure_call_count;
+    mock_led_strip_update_call_t led_strip_update_calls[MAX_MOCK_CALLS];
+    int led_strip_update_call_count;
+    bool led_strip_configure_return;
+    bool led_strip_update_return;
 
     // I2C configure tracking
     mock_i2c_configure_call_t i2c_configure_calls[MAX_MOCK_CALLS];

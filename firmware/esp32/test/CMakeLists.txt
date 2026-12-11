@@ -57,28 +57,37 @@ set(TEST_SOURCES
     unit/test_sensor_utils.cpp
 )
 
-add_executable(run_tests
-    ${TESTABLE_SOURCES}
-    ${MOCK_SOURCES}
-    ${TEST_SOURCES}
-)
+function(add_devicesdk_test_target target_name)
+    add_executable(${target_name}
+        ${TESTABLE_SOURCES}
+        ${MOCK_SOURCES}
+        ${TEST_SOURCES}
+    )
 
-target_include_directories(run_tests PRIVATE
-    ${CMAKE_CURRENT_SOURCE_DIR}/../main
-    ${CMAKE_CURRENT_SOURCE_DIR}/mocks
-    ${cjson_SOURCE_DIR}
-)
+    target_include_directories(${target_name} PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/../main
+        ${CMAKE_CURRENT_SOURCE_DIR}/mocks
+        ${cjson_SOURCE_DIR}
+    )
 
-# Define UNIT_TEST to enable mock implementations
-target_compile_definitions(run_tests PRIVATE
-    UNIT_TEST=1
-)
+    # Define UNIT_TEST to enable mock implementations. The second target also
+    # enables the addressable-LED branch so the capability table, handshake and
+    # command dispatch are exercised with CONFIG_DEVICESDK_LED_IS_ADDRESSABLE.
+    target_compile_definitions(${target_name} PRIVATE
+        UNIT_TEST=1
+        ${ARGN}
+    )
 
-target_link_libraries(run_tests
-    gtest_main
-    gmock
-    cjson
-)
+    target_link_libraries(${target_name}
+        gtest_main
+        gmock
+        cjson
+    )
+endfunction()
+
+add_devicesdk_test_target(run_tests)
+add_devicesdk_test_target(run_tests_addressable CONFIG_DEVICESDK_LED_IS_ADDRESSABLE=1)
 
 include(GoogleTest)
 gtest_discover_tests(run_tests)
+gtest_discover_tests(run_tests_addressable)

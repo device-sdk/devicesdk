@@ -155,9 +155,44 @@ environment variable to force OAuth over insecure HTTP.
 | `devicesdk_deploy_version` | Activate a previously-uploaded version (rollback or promote). |
 | `devicesdk_send_command` | Send a hardware command (GPIO, I2C, SPI, UART, display, reboot, ...) to a connected device and wait for its response. |
 | `devicesdk_device_logs` | Point-in-time page of persisted device logs, newest first, with cursor pagination and level filtering. For live tailing, use the dashboard's log view (backed by the watcher WebSocket) instead. |
-| `devicesdk_docs_search` | Full-text search over an **offline** copy of these docs matching your server's version - no internet call, so results can lag the live site until your server image is updated. |
+| `devicesdk_docs_search` | Full-text search over an **offline** copy of these docs matching your server's version - no internet call, so results can lag the live site until your server image is updated. Returns doc **sections** with path, anchor, heading, snippet and score. |
+| `devicesdk_docs_read` | Read one docs page or section from the same offline index, by `path` and optional `anchor`. |
 
 Every tool returns the same `{ success, result | error, code? }` shape the REST API does; the MCP result's `isError` mirrors `success`.
+
+## Docs search and reading
+
+The server ships a compact SQLite FTS5 index built from the docs that match its
+own version. It is chunked **by section** (every h2 and h3), so a hit points at
+the heading that answers the question instead of a whole page:
+
+- `devicesdk_docs_search({ query, limit?, offset? })` returns up to `limit`
+  sections (1-20, default 8) with `path`, `anchor`, `url`, `title`, `heading`,
+  `snippet` and a positive BM25 `score`, plus `total` for simple `offset`
+  pagination. Ranking weights the section heading over the page title over the
+  body, and identifiers such as `device_id`, `set_gpio_state` and `setGpioState`
+  are indexed in every form, so snake_case, camelCase and "set gpio state" all
+  find the same section.
+- `devicesdk_docs_read({ path, anchor? })` returns the original markdown of one
+  section (with its heading line) or of the whole page when `anchor` is
+  omitted. Output is capped at 32,000 characters with a truncation notice.
+  Unknown paths/anchors return an actionable error with suggested paths or
+  anchors.
+- Redirects and "Related"/"See also" link lists are not searchable results;
+  they stay readable through `docs_read` if you need them.
+
+Two MCP **resources** expose the same index without a tool call:
+`devicesdk://docs/index` is a JSON map of `path -> title -> sections`, and
+`devicesdk://docs/{path}` returns a page's markdown (for example
+`devicesdk://docs/guides/using-i2c/`). Both are read-only and require the
+`read` scope.
+
+Queries that return nothing are counted and logged once per normalised query
+every five minutes as a structured `docs_search_zero_results` line in the
+server log (`$DATA_DIR/server.log`, default `/data/server.log` in Docker), with
+the query lowercased, whitespace-collapsed and truncated to 80 characters. Use
+it to spot missing docs topics; it carries no tokens, user data or document
+content.
 
 **Building and deploying TypeScript stays in the CLI.** The server cannot bundle a local TypeScript project - `devicesdk_upload_script` takes already-bundled JavaScript. Run `devicesdk build` / `devicesdk deploy` (or have the agent run them) for anything that starts from `devicesdk.ts` and `src/devices/*.ts`.
 

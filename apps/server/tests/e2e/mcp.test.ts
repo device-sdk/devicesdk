@@ -236,6 +236,104 @@ describe("POST /mcp: tools/call", () => {
 		);
 	});
 
+	test("devicesdk_env_delete rejects env keys outside the allowed charset", async () => {
+		// Every value outside the env-key charset must be rejected at the zod
+		// boundary, before it can be used to build an in-process request path.
+		await srv.post("/v1/projects", {
+			token: owner.token,
+			body: { project_slug: "mcp-x", name: "X" },
+		});
+		await srv.put("/v1/projects/mcp-x/env", {
+			token: owner.token,
+			body: { vars: { KEEP: "me" } },
+		});
+
+		const hostileKeys = [
+			"..",
+			".",
+			"a/b",
+			"%2e%2e",
+			"..\\..",
+			"KEEP\u0000",
+			"?x",
+		];
+		for (const key of hostileKeys) {
+			const res = await srv.post("/mcp", {
+				token: owner.token,
+				body: toolCall("devicesdk_env_delete", { projectId: "mcp-x", key }),
+				headers: MCP_HEADERS,
+			});
+			expect(res.status).toBe(200);
+			const body = res.body as McpEnvelope<ToolCallResult>;
+			expect(body.result?.isError).toBe(true);
+			expect(body.result?.content[0]?.text ?? "").toContain(
+				"Invalid arguments for tool devicesdk_env_delete",
+			);
+		}
+
+		// The project and its env var are untouched.
+		const list = await srv.get("/v1/projects", { token: owner.token });
+		const projects = (
+			list.body as {
+				result: { items: { project_slug: string }[] };
+			}
+		).result.items;
+		expect(projects.some((p) => p.project_slug === "mcp-x")).toBe(true);
+
+		const env = await srv.get("/v1/projects/mcp-x/env", { token: owner.token });
+		const vars = (env.body as { result: { vars: { key: string }[] } }).result
+			.vars;
+		expect(vars.some((v) => v.key === "KEEP")).toBe(true);
+	});
+
+	test("slug params outside the slug charset are rejected at the boundary", async () => {
+		// projectId and deviceId are URL path segments in the loopback and are
+		// validated against the same charset the REST endpoints enforce.
+		const hostileSlugs = [
+			"../mcp-x",
+			"a/b",
+			"..",
+			".",
+			"%2e%2e",
+			"..\\..",
+			"mcp-x\u0000",
+		];
+		for (const projectId of hostileSlugs) {
+			const res = await srv.post("/mcp", {
+				token: owner.token,
+				body: toolCall("devicesdk_list_devices", { projectId }),
+				headers: MCP_HEADERS,
+			});
+			expect(res.status).toBe(200);
+			const body = res.body as McpEnvelope<ToolCallResult>;
+			expect(body.result?.isError).toBe(true);
+			expect(body.result?.content[0]?.text ?? "").toContain(
+				"Invalid arguments for tool devicesdk_list_devices",
+			);
+		}
+		for (const deviceId of hostileSlugs) {
+			const res = await srv.post("/mcp", {
+				token: owner.token,
+				body: toolCall("devicesdk_device_status", {
+					projectId: "mcp-x",
+					deviceId,
+				}),
+				headers: MCP_HEADERS,
+			});
+			const body = res.body as McpEnvelope<ToolCallResult>;
+			expect(body.result?.isError).toBe(true);
+		}
+
+		// Still intact after all the attempts.
+		const list = await srv.get("/v1/projects", { token: owner.token });
+		const projects = (
+			list.body as {
+				result: { items: { project_slug: string }[] };
+			}
+		).result.items;
+		expect(projects.some((p) => p.project_slug === "mcp-x")).toBe(true);
+	});
+
 	test("devicesdk_send_command against an unconnected device -> isError (503)", async () => {
 		await srv.post("/v1/projects", {
 			token: owner.token,

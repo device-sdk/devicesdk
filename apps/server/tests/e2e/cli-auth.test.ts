@@ -59,8 +59,9 @@ async function startFlow(srv: TestServer): Promise<StartResult> {
 }
 
 /**
- * Drives the approval page: GET it (authenticated) to obtain a CSRF token +
- * cookie, then POST the approve/deny form with matching CSRF.
+ * Drives the approval flow the way a user does: GET the entry form (obtains
+ * the CSRF cookie), POST the typed code to render the approval page, then
+ * POST the approve/deny action with the same CSRF.
  */
 async function approve(
 	srv: TestServer,
@@ -68,18 +69,23 @@ async function approve(
 	userCode: string,
 	action: "approve" | "deny" = "approve",
 ): Promise<void> {
-	const page = await srv.get("/cli/auth", {
+	const entry = await srv.get("/cli/auth", { token });
+	expect(entry.status).toBe(200);
+	const csrf = csrfCookie(entry.headers);
+	const headers = {
+		"Content-Type": "application/x-www-form-urlencoded",
+		Cookie: `cli_csrf=${csrf}`,
+	};
+	const lookup = await srv.post("/cli/auth", {
 		token,
-		query: { code: userCode },
+		headers,
+		rawBody: form({ code: userCode, csrf_token: csrf, action: "lookup" }),
 	});
-	expect(page.status).toBe(200);
-	const csrf = csrfCookie(page.headers);
+	expect(lookup.status).toBe(200);
+	expect(lookup.text).toContain("Verification Code");
 	const post = await srv.post("/cli/auth", {
 		token,
-		headers: {
-			"Content-Type": "application/x-www-form-urlencoded",
-			Cookie: `cli_csrf=${csrf}`,
-		},
+		headers,
 		rawBody: form({ code: userCode, csrf_token: csrf, action }),
 	});
 	expect(post.status).toBe(200);
@@ -128,13 +134,22 @@ describe("cli-auth: poll before/around approval", () => {
 		);
 	});
 
-	test("poll without device_code -> 400 missing_device_code", async () => {
+	test("poll without device_code -> 400 Invalid request body", async () => {
 		const res = await srv.post("/v1/cli/auth/poll", {
 			headers: freshIpHeaders(),
 			body: {},
 		});
 		expect(res.status).toBe(400);
-		expect((res.body as { error: string }).error).toBe("missing_device_code");
+		expect((res.body as { error: string }).error).toBe("Invalid request body.");
+	});
+
+	test("poll with a non-string device_code -> 400 Invalid request body", async () => {
+		const res = await srv.post("/v1/cli/auth/poll", {
+			headers: freshIpHeaders(),
+			body: { device_code: 12345 },
+		});
+		expect(res.status).toBe(400);
+		expect((res.body as { error: string }).error).toBe("Invalid request body.");
 	});
 
 	test("poll with unknown device_code -> 400 invalid_device_code", async () => {
@@ -164,40 +179,116 @@ describe("cli-auth: approval page (auth gating)", () => {
 		expect(res.headers.get("location")).toContain("/login");
 	});
 
-	test("GET /cli/auth without code renders the code-entry page", async () => {
+	test("GET /cli/auth without code renders the code-entry page + CSRF cookie", async () => {
 		const res = await srv.get("/cli/auth", { token });
 		expect(res.status).toBe(200);
 		expect(res.text).toContain("Enter the code");
+		const cookie = res.headers.get("set-cookie") ?? "";
+		expect(cookie).toContain("cli_csrf=");
+		expect(cookie).toContain("HttpOnly");
+		expect(cookie).toContain("SameSite=Strict");
 	});
 
-	test("GET /cli/auth with a valid code renders the approval page + CSRF cookie", async () => {
+	test("GET /cli/auth with a code never renders the approval page (phishing defense)", async () => {
 		const { user_code } = await startFlow(srv);
 		const res = await srv.get("/cli/auth", {
 			token,
 			query: { code: user_code },
 		});
 		expect(res.status).toBe(200);
-		expect(res.text).toContain("Verification Code");
-		expect(res.text).toContain(user_code);
-		expect(res.headers.get("set-cookie")).toContain("cli_csrf=");
+		expect(res.text).toContain("Enter the code");
+		expect(res.text).not.toContain("Verification Code");
+		expect(res.text).not.toContain(user_code);
 	});
 
-	test("GET /cli/auth with an unknown code renders an error page", async () => {
-		const res = await srv.get("/cli/auth", {
+	test("following the same code-bearing link twice still renders the entry page", async () => {
+		// A cookie set by the first visit must not turn a later click on an
+		// attacker-supplied link into an approval page; the code has to be
+		// typed and submitted.
+		const { user_code } = await startFlow(srv);
+		const first = await srv.get("/cli/auth", {
 			token,
-			query: { code: "ZZZZ-9999" },
+			query: { code: user_code },
+		});
+		const csrf = csrfCookie(first.headers);
+		const second = await srv.get("/cli/auth", {
+			token,
+			query: { code: user_code },
+			headers: { Cookie: `cli_csrf=${csrf}` },
+		});
+		expect(second.status).toBe(200);
+		expect(second.text).toContain("Enter the code");
+		expect(second.text).not.toContain("Verification Code");
+	});
+
+	test("POST /cli/auth lookup with a typed valid code renders the approval page", async () => {
+		const { user_code } = await startFlow(srv);
+		const entry = await srv.get("/cli/auth", { token });
+		const csrf = csrfCookie(entry.headers);
+		const res = await srv.post("/cli/auth", {
+			token,
+			headers: {
+				"Content-Type": "application/x-www-form-urlencoded",
+				Cookie: `cli_csrf=${csrf}`,
+			},
+			rawBody: form({ code: user_code, csrf_token: csrf, action: "lookup" }),
+		});
+		expect(res.status).toBe(200);
+		expect(res.text).toContain("Verification Code");
+		expect(res.text).toContain(user_code);
+	});
+
+	test("POST /cli/auth lookup with an unknown code renders an error page", async () => {
+		const entry = await srv.get("/cli/auth", { token });
+		const csrf = csrfCookie(entry.headers);
+		const res = await srv.post("/cli/auth", {
+			token,
+			headers: {
+				"Content-Type": "application/x-www-form-urlencoded",
+				Cookie: `cli_csrf=${csrf}`,
+			},
+			rawBody: form({
+				code: "ZZZZ-9999",
+				csrf_token: csrf,
+				action: "lookup",
+			}),
 		});
 		expect(res.status).toBe(200);
 		expect(res.text).toContain("Invalid or expired code");
 	});
 
+	test("concurrent approvals of the same code apply exactly one decision", async () => {
+		const { user_code } = await startFlow(srv);
+		const entry = await srv.get("/cli/auth", { token });
+		const csrf = csrfCookie(entry.headers);
+		const headers = {
+			"Content-Type": "application/x-www-form-urlencoded",
+			Cookie: `cli_csrf=${csrf}`,
+		};
+		const posts = await Promise.all([
+			srv.post("/cli/auth", {
+				token,
+				headers,
+				rawBody: form({ code: user_code, csrf_token: csrf, action: "approve" }),
+			}),
+			srv.post("/cli/auth", {
+				token,
+				headers,
+				rawBody: form({ code: user_code, csrf_token: csrf, action: "approve" }),
+			}),
+		]);
+		const approved = posts.filter((r) => r.text.includes("CLI login approved"));
+		const refused = posts.filter((r) =>
+			r.text.includes("Invalid or expired code"),
+		);
+		expect(approved).toHaveLength(1);
+		expect(refused).toHaveLength(1);
+	});
+
 	test("POST /cli/auth with mismatched CSRF -> 403", async () => {
 		const { user_code } = await startFlow(srv);
-		// fetch page to set a real cookie, then post a wrong csrf_token
-		const page = await srv.get("/cli/auth", {
-			token,
-			query: { code: user_code },
-		});
+		// fetch the entry page to set a real cookie, then post a wrong csrf_token
+		const page = await srv.get("/cli/auth", { token });
 		const csrf = csrfCookie(page.headers);
 		const res = await srv.post("/cli/auth", {
 			token,
@@ -262,11 +353,23 @@ describe("cli-auth: full approve -> poll -> use -> refresh -> revoke", () => {
 					access_token: string;
 					refresh_token: string;
 					token_type: string;
+					expires_in: number;
 					user: { email: string } | null;
 				};
 			}
 		).result;
 		expect(result.status).toBe("approved");
+		// expires_in is the refresh interval (24h); the row itself lives 30d.
+		expect(result.expires_in).toBe(86_400);
+		const stored = srv.db
+			.query(
+				"SELECT expires_at FROM cli_tokens ORDER BY created_at DESC, rowid DESC LIMIT 1",
+			)
+			.get() as { expires_at: number } | null;
+		const thirtyDays = 30 * 24 * 60 * 60 * 1000;
+		expect(stored?.expires_at ?? 0).toBeGreaterThan(
+			Date.now() + thirtyDays - 60_000,
+		);
 		expect(result.token_type).toBe("Bearer");
 		expect(result.access_token).toMatch(/^dsdk_[0-9a-f]{64}$/);
 		expect(result.refresh_token).toMatch(/^dsdk_refresh_[0-9a-f]{64}$/);
@@ -319,9 +422,14 @@ describe("cli-auth: full approve -> poll -> use -> refresh -> revoke", () => {
 		expect(refresh.status).toBe(200);
 		const refreshed = (
 			refresh.body as {
-				result: { access_token: string; refresh_token: string };
+				result: {
+					access_token: string;
+					refresh_token: string;
+					expires_in: number;
+				};
 			}
 		).result;
+		expect(refreshed.expires_in).toBe(86_400);
 		expect(refreshed.access_token).toMatch(/^dsdk_[0-9a-f]{64}$/);
 		expect(refreshed.access_token).not.toBe(accessToken);
 		expect(refreshed.refresh_token).not.toBe(refreshToken);
@@ -390,13 +498,22 @@ describe("cli-auth: refresh / revoke error branches", () => {
 	});
 	afterAll(() => srv.stop());
 
-	test("refresh without a token -> 400 missing_refresh_token", async () => {
+	test("refresh without a token -> 400 Invalid request body", async () => {
 		const res = await srv.post("/v1/cli/auth/refresh", {
 			headers: freshIpHeaders(),
 			body: {},
 		});
 		expect(res.status).toBe(400);
-		expect((res.body as { error: string }).error).toBe("missing_refresh_token");
+		expect((res.body as { error: string }).error).toBe("Invalid request body.");
+	});
+
+	test("refresh with a non-string token -> 400 Invalid request body", async () => {
+		const res = await srv.post("/v1/cli/auth/refresh", {
+			headers: freshIpHeaders(),
+			body: { refresh_token: 42 },
+		});
+		expect(res.status).toBe(400);
+		expect((res.body as { error: string }).error).toBe("Invalid request body.");
 	});
 
 	test("refresh with an unknown token -> 401 invalid_refresh_token", async () => {
@@ -415,20 +532,21 @@ describe("cli-auth: refresh / revoke error branches", () => {
 		expect(res.status).toBe(401);
 	});
 
-	test("revoke with no refresh_token is a no-op success", async () => {
+	test("revoke without a refresh_token -> 400 Invalid request body", async () => {
 		const res = await srv.post("/v1/cli/auth/revoke", { token, body: {} });
-		expect(res.status).toBe(200);
-		expect((res.body as { result: { revoked: boolean } }).result.revoked).toBe(
-			true,
-		);
+		expect(res.status).toBe(400);
+		expect((res.body as { error: string }).error).toBe("Invalid request body.");
 	});
 
-	test("revoke an unknown token still succeeds (idempotent)", async () => {
+	test("revoke an unknown token reports revoked: false", async () => {
 		const res = await srv.post("/v1/cli/auth/revoke", {
 			token,
 			body: { refresh_token: "dsdk_refresh_unknown" },
 		});
 		expect(res.status).toBe(200);
+		expect((res.body as { result: { revoked: boolean } }).result.revoked).toBe(
+			false,
+		);
 	});
 
 	test("revoke is scoped to the authenticated user", async () => {

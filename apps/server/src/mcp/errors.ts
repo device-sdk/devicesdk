@@ -126,12 +126,12 @@ const ERROR_SPECS: Record<McpErrorCode, ErrorSpec> = {
 	},
 	docs_index_missing: {
 		retryable: false,
-		docs: `${SITE}/mcp/#docs-search`,
+		docs: `${SITE}/mcp/`,
 		hint: "The server has no docs index. Run the server build (`pnpm build` or `bun run scripts/build-docs-index.ts` in apps/server) or set DOCS_INDEX_PATH, then restart the server.",
 	},
 	missing_query: {
 		retryable: false,
-		docs: `${SITE}/mcp/#docs-search`,
+		docs: `${SITE}/mcp/`,
 		hint: "Pass a non-empty search query.",
 	},
 	internal_error: {

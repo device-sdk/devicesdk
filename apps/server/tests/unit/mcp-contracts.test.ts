@@ -78,6 +78,18 @@ describe("MCP tool contracts", () => {
 		}
 	});
 
+	test("mutating tools that mint new state are not idempotent", () => {
+		// Rotating mints a new credential every call; a batch deploy creates a
+		// new version per device. Deleting twice converges, so deletes stay
+		// idempotent.
+		expect(TOOL_ANNOTATIONS.devicesdk_device_token_rotate.idempotentHint).toBe(
+			false,
+		);
+		expect(TOOL_ANNOTATIONS.devicesdk_deploy_batch.idempotentHint).toBe(false);
+		expect(TOOL_ANNOTATIONS.devicesdk_update_project.idempotentHint).toBe(true);
+		expect(TOOL_ANNOTATIONS.devicesdk_update_device.idempotentHint).toBe(true);
+	});
+
 	test("exactly the catalogue's tools are destructive", () => {
 		const destructive = names.filter(
 			(n) => TOOL_ANNOTATIONS[n].destructiveHint,

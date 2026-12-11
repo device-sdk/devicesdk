@@ -60,6 +60,7 @@ noisy client never starves another token.
 | read tools | 120/min | `MCP_RATE_LIMIT_READ_PER_MIN` |
 | write tools | 30/min | `MCP_RATE_LIMIT_WRITE_PER_MIN` |
 | hardware tools | 20/min | `MCP_RATE_LIMIT_HARDWARE_PER_MIN` |
+| admin tools (token rotation) | 10/min | `MCP_RATE_LIMIT_ADMIN_PER_MIN` |
 | `/mcp` requests | 240/min | `MCP_RATE_LIMIT_REQUESTS_PER_MIN` |
 
 Set a variable to `0` to disable that bucket. A tool call over budget returns

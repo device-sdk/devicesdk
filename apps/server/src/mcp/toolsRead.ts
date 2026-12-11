@@ -182,6 +182,14 @@ export function registerReadTools(
 					"GET",
 					["v1", "projects", projectId, "devices", deviceId, "logs"],
 					{ query: { cursor, limit, level } },
+					(body) => ({
+						...body,
+						result: {
+							...(body.result as Record<string, unknown>),
+							content_trust: "untrusted",
+							untrusted_fields: ["logs[].message"],
+						},
+					}),
 				),
 		),
 	);

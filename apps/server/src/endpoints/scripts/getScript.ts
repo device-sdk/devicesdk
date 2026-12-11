@@ -79,7 +79,13 @@ export class GetScript extends BaseRoute {
 
 		if (!scriptObj) {
 			return c.json(
-				{ success: false, error: "No script uploaded for this device" },
+				{
+					success: false,
+					error: "No script uploaded for this device",
+					// Stable code: MCP maps this 404 to a successful empty script
+					// instead of a not_found, without matching on the message.
+					code: "no_script_uploaded",
+				},
 				404,
 			);
 		}

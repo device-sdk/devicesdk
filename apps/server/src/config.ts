@@ -12,6 +12,8 @@ export interface McpRateLimits {
 	writePerMinute: number;
 	/** Tool calls that command the physical device (scope `hardware`). */
 	hardwarePerMinute: number;
+	/** Credential-lifecycle calls (scope `admin`, e.g. token rotation). */
+	adminPerMinute: number;
 }
 
 export interface ServerConfig {
@@ -169,6 +171,11 @@ export function loadConfig(
 				env.MCP_RATE_LIMIT_HARDWARE_PER_MIN,
 				20,
 				"MCP_RATE_LIMIT_HARDWARE_PER_MIN",
+			),
+			adminPerMinute: parseCount(
+				env.MCP_RATE_LIMIT_ADMIN_PER_MIN,
+				10,
+				"MCP_RATE_LIMIT_ADMIN_PER_MIN",
 			),
 		},
 		apiTokenSecret: loadOrCreateApiTokenSecret(env, dataDir),

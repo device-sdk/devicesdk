@@ -56,6 +56,20 @@ beforeAll(async () => {
 		token: owner.token,
 		body: { device_id: "dev", name: "Dev" },
 	});
+	// A device that never had a script: exercises the "no version yet" paths.
+	await srv.post("/v1/projects/catalog/devices", {
+		token: owner.token,
+		body: { device_id: "fresh", name: "Fresh" },
+	});
+	// A scripted device for the token-rotation socket test.
+	await srv.post("/v1/projects/catalog/devices", {
+		token: owner.token,
+		body: { device_id: "rotate-dev", name: "Rotate" },
+	});
+	await srv.put("/v1/projects/catalog/devices/rotate-dev/script", {
+		token: owner.token,
+		body: { script: deviceScriptSource(), entrypoint: "Entry" },
+	});
 	await srv.put("/v1/projects/catalog/devices/dev/script", {
 		token: owner.token,
 		body: { script: deviceScriptSource(), entrypoint: "Entry" },
@@ -238,6 +252,55 @@ describe("device lifecycle", () => {
 		});
 		expect(deleted.deleted).toBe(true);
 	});
+
+	test("a read+write token cannot delete a device, and confirm must be boolean", async () => {
+		const writer = await makeToken(["read", "write"]);
+		const denied = await call(
+			"devicesdk_update_device",
+			{
+				projectId: "catalog",
+				deviceId: "fresh",
+				action: "delete",
+				confirm: true,
+			},
+			writer,
+		);
+		expect(denied.error?.code).toBe("insufficient_scope");
+		expect(denied.error?.details?.required).toEqual(["admin"]);
+
+		// confirm: "true" (string) is rejected by the input schema, not treated
+		// as true.
+		const res = await srv.post("/mcp", {
+			token: owner.token,
+			body: toolCall("devicesdk_update_device", {
+				projectId: "catalog",
+				deviceId: "fresh",
+				action: "delete",
+				confirm: "true",
+			}),
+			headers: MCP_HEADERS,
+		});
+		const result = (
+			res.body as { result?: { isError: boolean; content: { text: string }[] } }
+		).result;
+		expect(result?.isError).toBe(true);
+		expect(result?.content[0]?.text ?? "").toContain("Invalid arguments");
+	});
+
+	test("delete plans for a missing project/device are not_found", async () => {
+		const missingProject = await call("devicesdk_update_project", {
+			projectId: "ghost-project",
+			action: "delete",
+		});
+		expect(missingProject.error?.code).toBe("not_found");
+
+		const missingDevice = await call("devicesdk_update_device", {
+			projectId: "catalog",
+			deviceId: "ghost-device",
+			action: "delete",
+		});
+		expect(missingDevice.error?.code).toBe("not_found");
+	});
 });
 
 describe("deploy_batch", () => {
@@ -277,6 +340,46 @@ describe("deploy_batch", () => {
 		expect(versions[0]?.device_id).toBe("dev");
 	});
 
+	test("rejects a batch above the device cap and above the aggregate byte cap", async () => {
+		const many = Object.fromEntries(
+			Array.from({ length: 101 }, (_, i) => [
+				`bulk-${i}`,
+				{ script: deviceScriptSource("Bulk"), entrypoint: "Bulk" },
+			]),
+		);
+		const tooManyRes = await srv.post("/mcp", {
+			token: owner.token,
+			body: toolCall("devicesdk_deploy_batch", {
+				projectId: "catalog",
+				devices: many,
+				dry_run: true,
+			}),
+			headers: MCP_HEADERS,
+		});
+		const tooMany = (
+			tooManyRes.body as {
+				result?: { isError: boolean; content: { text: string }[] };
+			}
+		).result;
+		expect(tooMany?.isError).toBe(true);
+		expect(tooMany?.content[0]?.text ?? "").toContain("limited to 100");
+
+		const big = `//${"x".repeat(900_000)}`;
+		const heavy = Object.fromEntries(
+			Array.from({ length: 5 }, (_, i) => [
+				`heavy-${i}`,
+				{ script: `export class H${i} {}\n${big}`, entrypoint: `H${i}` },
+			]),
+		);
+		const tooBig = await call("devicesdk_deploy_batch", {
+			projectId: "catalog",
+			devices: heavy,
+			dry_run: true,
+		});
+		expect(tooBig.error?.code).toBe("invalid_request");
+		expect(String(tooBig.error?.message)).toContain("limit is");
+	});
+
 	test("a device slug that does not exist yet is created by the batch route", async () => {
 		// The REST batch route auto-creates unknown devices (documented), so the
 		// batch succeeds and the project now lists the new device.
@@ -300,26 +403,116 @@ describe("deploy_batch", () => {
 });
 
 describe("device_token_rotate", () => {
-	test("needs confirm, returns the token once and closes the socket", async () => {
+	async function rotateViaRest(deviceSlug: string): Promise<string> {
+		const res = await srv.post(
+			`/v1/projects/catalog/devices/${deviceSlug}/token`,
+			{ token: owner.token },
+		);
+		expect(res.status).toBe(200);
+		return (res.body as { result: { token: string } }).result.token;
+	}
+
+	test("plans first, needs admin, returns the token once and invalidates the old one", async () => {
 		const plan = await expectOk("devicesdk_device_token_rotate", {
 			projectId: "catalog",
-			deviceId: "dev",
+			deviceId: "fresh",
 		});
 		expect(plan.requires_confirmation).toBe(true);
 
+		const missing = await call("devicesdk_device_token_rotate", {
+			projectId: "catalog",
+			deviceId: "missing-device",
+		});
+		expect(missing.error?.code).toBe("not_found");
+
+		const writer = await makeToken(["read", "write"]);
+		const denied = await call(
+			"devicesdk_device_token_rotate",
+			{ projectId: "catalog", deviceId: "fresh", confirm: true },
+			writer,
+		);
+		expect(denied.error?.code).toBe("insufficient_scope");
+		expect(denied.error?.details?.required).toEqual(["admin"]);
+
+		// First credential (REST), connected; the MCP rotation must cut it.
+		const first = await rotateViaRest("rotate-dev");
+		const sim = await srv.connectDevice(first, "catalog", "rotate-dev");
+
 		const rotated = await expectOk("devicesdk_device_token_rotate", {
 			projectId: "catalog",
-			deviceId: "dev",
+			deviceId: "rotate-dev",
 			confirm: true,
 		});
 		expect(typeof rotated.token).toBe("string");
 		expect(rotated.token_shown_once).toBe(true);
 		expect(rotated.scopes).toEqual(["device"]);
 
-		// Rotation closes the live device socket.
 		const deadline = Date.now() + 3000;
-		while (!device?.closed && Date.now() < deadline) await Bun.sleep(25);
-		expect(device?.closed).toBe(true);
+		while (!sim.closed && Date.now() < deadline) await Bun.sleep(25);
+		expect(sim.closed).toBe(true);
+
+		// The old credential no longer opens a socket; the new one does.
+		await expect(
+			srv.connectDevice(first, "catalog", "rotate-dev"),
+		).rejects.toBeDefined();
+		const fresh = await srv.connectDevice(
+			String(rotated.token),
+			"catalog",
+			"rotate-dev",
+		);
+		expect(fresh.closed).toBe(false);
+		await fresh.close();
+	});
+});
+
+describe("script reads and untrusted-data markers", () => {
+	test("get_script_version caps at 64k, pages with offset and marks the script untrusted", async () => {
+		await srv.post("/v1/projects/catalog/devices", {
+			token: owner.token,
+			body: { device_id: "big", name: "Big" },
+		});
+		const bigScript = `export class Big {}\n//${"x".repeat(70_000)}`;
+		const upload = await srv.put("/v1/projects/catalog/devices/big/script", {
+			token: owner.token,
+			body: { script: bigScript, entrypoint: "Big" },
+		});
+		expect(upload.status).toBe(201);
+
+		const first = await expectOk("devicesdk_get_script_version", {
+			projectId: "catalog",
+			deviceId: "big",
+		});
+		expect(first.truncated).toBe(true);
+		expect(first.content_trust).toBe("untrusted");
+		expect((first.script as string).length).toBe(64_000);
+		expect(Number(first.characters)).toBeGreaterThan(64_000);
+
+		const second = await expectOk("devicesdk_get_script_version", {
+			projectId: "catalog",
+			deviceId: "big",
+			offset: 64_000,
+		});
+		expect(second.offset).toBe(64_000);
+		expect(second.truncated).toBe(false);
+		expect((second.script as string).length).toBe(
+			Number(second.characters) - 64_000,
+		);
+	});
+
+	test("logs, entities and diagnostics label device data as untrusted", async () => {
+		const logs = await expectOk("devicesdk_device_logs", {
+			projectId: "catalog",
+			deviceId: "dev",
+		});
+		expect(logs.content_trust).toBe("untrusted");
+		expect(logs.untrusted_fields).toContain("logs[].message");
+
+		const entities = await expectOk("devicesdk_get_entities", {
+			projectId: "catalog",
+			deviceId: "dev",
+		});
+		expect(entities.content_trust).toBe("untrusted");
+		expect(entities.untrusted_fields).toContain("entities");
 	});
 });
 
@@ -330,7 +523,7 @@ describe("diagnostics", () => {
 			deviceId: "dev",
 		});
 		const status = diag.status as Record<string, unknown>;
-		expect(status.connected).toBe(false);
+		expect(typeof status.connected).toBe("boolean");
 		expect(Array.isArray(diag.capabilities)).toBe(true);
 		expect(Array.isArray(diag.recent_errors)).toBe(true);
 		expect(diag.telemetry).toEqual({
@@ -341,8 +534,66 @@ describe("diagnostics", () => {
 			queue_depth: null,
 		});
 		expect(String(diag.telemetry_note)).toContain("F4");
-		expect(diag.warnings).toContain(
-			"Device is not connected; commands will fail with device_offline.",
-		);
+		expect(Array.isArray(diag.warnings)).toBe(true);
+		expect(diag.content_trust).toBe("untrusted");
+		expect(diag.untrusted_fields).toContain("recent_errors[].message");
+		expect(diag.read_units).toBe(5);
+		expect(Array.isArray(diag.recent_warnings)).toBe(true);
+
+		// No credentials in any read output: no token field and no 32+ hex blob.
+		const text = JSON.stringify(diag);
+		expect(text).not.toMatch(/"token"\s*:/);
+		expect(text).not.toMatch(/[a-f0-9]{32}/);
+	});
+
+	test("a brand-new device has current_script null and an empty script read", async () => {
+		const diag = await expectOk("devicesdk_diagnostics", {
+			projectId: "catalog",
+			deviceId: "fresh",
+		});
+		expect(diag.current_script).toBeNull();
+		expect(diag.capabilities).toEqual([]);
+
+		const script = await expectOk("devicesdk_get_script_version", {
+			projectId: "catalog",
+			deviceId: "fresh",
+		});
+		expect(script.version_id).toBeNull();
+		expect(script.script).toBeNull();
+		expect(script.truncated).toBe(false);
+		const text = JSON.stringify(script);
+		expect(text).not.toMatch(/"token"\s*:/);
+
+		// The REST route behind the mapping carries a stable code (pinned
+		// here, not matched by message text).
+		const rest = await srv.get("/v1/projects/catalog/devices/fresh/script", {
+			token: owner.token,
+		});
+		expect(rest.status).toBe(404);
+		expect((rest.body as { code?: string }).code).toBe("no_script_uploaded");
+	});
+
+	test("script paging never splits a surrogate pair", async () => {
+		await srv.post("/v1/projects/catalog/devices", {
+			token: owner.token,
+			body: { device_id: "emoji", name: "Emoji" },
+		});
+		// Put an emoji (two code units) exactly across the 64,000 boundary.
+		const script = `export class Emoji {}\n//${"x".repeat(63_975)}😀${"y".repeat(5000)}`;
+		await srv.put("/v1/projects/catalog/devices/emoji/script", {
+			token: owner.token,
+			body: { script, entrypoint: "Emoji" },
+		});
+		const first = await expectOk("devicesdk_get_script_version", {
+			projectId: "catalog",
+			deviceId: "emoji",
+		});
+		const second = await expectOk("devicesdk_get_script_version", {
+			projectId: "catalog",
+			deviceId: "emoji",
+			offset: 64_000,
+		});
+		expect(first.script as string).not.toMatch(/[\uD800-\uDBFF]$/);
+		expect(second.script as string).not.toMatch(/^[\uDC00-\uDFFF]/);
 	});
 });

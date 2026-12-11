@@ -6,7 +6,11 @@ import {
 	MAX_COMMAND_PAYLOAD_BYTES,
 } from "../foundation/commandPayload";
 import { requiresConfirmation } from "../foundation/commandSafety";
-import { MAX_SCRIPT_SIZE_BYTES } from "../foundation/consts";
+import {
+	JS_IDENTIFIER_REGEX,
+	MAX_SCRIPT_SIZE_BYTES,
+	RESOURCE_LIMITS,
+} from "../foundation/consts";
 import { hasScope } from "../foundation/scopes";
 import { validateUserScript } from "../foundation/scriptValidator";
 import {
@@ -25,6 +29,11 @@ import {
 	type ToolDeps,
 	type ToolHelpers,
 } from "./toolHelpers";
+
+/** Hard cap per batch call: the project's device limit, whichever is lower. */
+const MAX_BATCH_DEVICES = RESOURCE_LIMITS.maxDevicesPerProject;
+/** Aggregate script size per batch call (bounded memory for validation). */
+const MAX_BATCH_SCRIPT_BYTES = 4 * 1024 * 1024;
 
 /**
  * Mutating and physical tools (scopes `write` and `hardware`). The action
@@ -517,8 +526,21 @@ export function registerWriteTools(
 						z.string().regex(slugRegex),
 						z.object({
 							script: z.string().min(1).describe("Bundled JavaScript source."),
-							entrypoint: z.string().min(1).max(255),
+							entrypoint: z
+								.string()
+								.min(1)
+								.max(255)
+								.regex(
+									JS_IDENTIFIER_REGEX,
+									"Entrypoint must be a valid JavaScript identifier",
+								),
 						}),
+					)
+					.refine(
+						(devices) => Object.keys(devices).length <= MAX_BATCH_DEVICES,
+						{
+							message: `devices is limited to ${MAX_BATCH_DEVICES} per call`,
+						},
 					)
 					.describe("Map of device slug to {script, entrypoint}."),
 				message: z
@@ -558,6 +580,24 @@ export function registerWriteTools(
 					return errorResult(
 						errorEnvelope("invalid_request", {
 							message: "`devices` must contain at least one device.",
+						}),
+					);
+				}
+
+				// Aggregate size gate before any per-script parsing: a batch of
+				// 100 large bundles must not be validated (or buffered) first.
+				const totalBytes = Object.values(devices).reduce(
+					(sum, entry) => sum + Buffer.byteLength(entry.script, "utf8"),
+					0,
+				);
+				if (totalBytes > MAX_BATCH_SCRIPT_BYTES) {
+					return errorResult(
+						errorEnvelope("invalid_request", {
+							message: `Batch scripts total ${totalBytes} bytes; the limit is ${MAX_BATCH_SCRIPT_BYTES}.`,
+							details: {
+								total_bytes: totalBytes,
+								max_total_bytes: MAX_BATCH_SCRIPT_BYTES,
+							},
 						}),
 					);
 				}

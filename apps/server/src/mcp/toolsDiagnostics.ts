@@ -2,6 +2,8 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { scopedDescription } from "./catalog";
 import { TOOL_ANNOTATIONS, TOOL_OUTPUT_SCHEMAS } from "./contracts";
 import {
+	errorEnvelope,
+	errorResult,
 	type LoopbackResult,
 	successResult,
 	toolResultFromLoopback,
@@ -43,9 +45,10 @@ function resultOf(result: LoopbackResult): Record<string, unknown> | null {
 export function registerDiagnosticsTools(
 	server: McpServer,
 	helpers: ToolHelpers,
-	_deps: ToolDeps,
+	deps: ToolDeps,
 ): void {
 	const { rest, guarded } = helpers;
+	const consumeRead = deps.consumeRateLimit;
 
 	server.registerTool(
 		"devicesdk_diagnostics",
@@ -54,10 +57,12 @@ export function registerDiagnosticsTools(
 			description: scopedDescription(
 				"devicesdk_diagnostics",
 				"One-call triage for a device: connection state, firmware version, protocol, " +
-					"capabilities, the deployed script version, the most recent error/warn log lines " +
-					"and 1h usage metrics. `telemetry` (heap/RSSI/uptime/reset reason/queue depth) is " +
-					"null until firmware telemetry lands in F4. Use devicesdk_device_logs or " +
-					"devicesdk_metrics for more than this snapshot.",
+					"capabilities, the deployed script version, the 10 most recent error lines, the " +
+					"10 most recent warning lines and usage metrics for the window (default 1h). " +
+					"`telemetry` (heap/RSSI/uptime/reset reason/queue depth) is null until firmware " +
+					"telemetry lands in F4. It aggregates 5 REST reads, so it spends 1 read unit for " +
+					"the status plus 1 per extra read (5 total); use devicesdk_device_logs or " +
+					"devicesdk_metrics when you need more than this snapshot.",
 			),
 			inputSchema: {
 				projectId: projectIdParam,
@@ -94,17 +99,46 @@ export function registerDiagnosticsTools(
 				}
 				const status = resultOf(statusResult) ?? {};
 
-				const [logsResult, metricsResult, versionsResult] = await Promise.all([
-					rest("devicesdk_diagnostics", "GET", [...base, "logs"], {
-						query: { level: "error", limit: 10 },
-					}),
-					rest("devicesdk_diagnostics", "GET", [...base, "metrics"], {
-						query: { window },
-					}),
-					rest("devicesdk_diagnostics", "GET", [...base, "script", "versions"]),
-				]);
+				// Four extra REST reads: charge one read unit each so diagnostics
+				// is not a cheap way to bypass the read budget.
+				for (let i = 0; i < 4; i++) {
+					const decision = consumeRead("read");
+					if (!decision.ok) {
+						return errorResult(
+							errorEnvelope("rate_limited", {
+								message:
+									"Rate limit exceeded for read tools on this token (diagnostics reads 5 resources).",
+								details: {
+									bucket: "read",
+									retry_after_seconds: decision.retryAfterSeconds,
+								},
+							}),
+						);
+					}
+				}
 
-				const logs = resultOf(logsResult) as {
+				const [errorResult_, warningResult, metricsResult, versionsResult] =
+					await Promise.all([
+						rest("devicesdk_diagnostics", "GET", [...base, "logs"], {
+							query: { level: "error", limit: 10 },
+						}),
+						rest("devicesdk_diagnostics", "GET", [...base, "logs"], {
+							query: { level: "warn", limit: 10 },
+						}),
+						rest("devicesdk_diagnostics", "GET", [...base, "metrics"], {
+							query: { window },
+						}),
+						rest("devicesdk_diagnostics", "GET", [
+							...base,
+							"script",
+							"versions",
+						]),
+					]);
+
+				const errors = resultOf(errorResult_) as {
+					logs?: Record<string, unknown>[];
+				} | null;
+				const warnings_ = resultOf(warningResult) as {
 					logs?: Record<string, unknown>[];
 				} | null;
 				const metrics = resultOf(metricsResult) as {
@@ -176,7 +210,14 @@ export function registerDiagnosticsTools(
 									created_at: currentVersion.created_at ?? null,
 								}
 							: null,
-						recent_errors: logs?.logs ?? [],
+						recent_errors: errors?.logs ?? [],
+						recent_warnings: warnings_?.logs ?? [],
+						content_trust: "untrusted",
+						untrusted_fields: [
+							"recent_errors[].message",
+							"recent_warnings[].message",
+						],
+						read_units: 5,
 						metrics: {
 							window: metrics?.window ?? window ?? "1h",
 							bucket_seconds: metrics?.bucket_seconds ?? null,
@@ -186,7 +227,9 @@ export function registerDiagnosticsTools(
 						telemetry: TELEMETRY_NULL,
 						telemetry_note: TELEMETRY_NOTE,
 						degraded: {
-							logs: logsResult.status !== 200 ? logsResult.status : false,
+							logs: errorResult_.status !== 200 ? errorResult_.status : false,
+							warnings:
+								warningResult.status !== 200 ? warningResult.status : false,
 							metrics:
 								metricsResult.status !== 200 ? metricsResult.status : false,
 							versions:

@@ -188,6 +188,8 @@ export const TOOL_OUTPUT_SCHEMAS = {
 					)
 					.optional(),
 				cursor: z.string().nullable().optional(),
+				content_trust: str,
+				untrusted_fields: z.array(z.string()).optional(),
 			})
 			.passthrough(),
 	),
@@ -222,8 +224,14 @@ export const TOOL_OUTPUT_SCHEMAS = {
 			.object({
 				version_id: z.string().nullable(),
 				message: z.string().nullable().optional(),
-				script: z.string(),
-				created_at: num,
+				// null when nothing is deployed yet (no version to read).
+				script: z.string().nullable(),
+				characters: num,
+				offset: num,
+				truncated: z.boolean().optional(),
+				created_at: z.number().nullable().optional(),
+				content_trust: str,
+				untrusted_fields: z.array(z.string()).optional(),
 			})
 			.passthrough(),
 	),
@@ -231,6 +239,8 @@ export const TOOL_OUTPUT_SCHEMAS = {
 		z
 			.object({
 				entities: z.array(z.record(z.string(), z.unknown())).optional(),
+				content_trust: str,
+				untrusted_fields: z.array(z.string()).optional(),
 			})
 			.passthrough(),
 	),
@@ -248,14 +258,15 @@ export const TOOL_OUTPUT_SCHEMAS = {
 						current_version_id: z.string().nullable().optional(),
 					})
 					.passthrough(),
-				capabilities: z.array(z.string()).optional(),
+				capabilities: z.array(z.string()).nullable().optional(),
 				current_script: z
 					.object({
 						version_id: z.string().nullable().optional(),
 						message: z.string().nullable().optional(),
-						created_at: num,
+						created_at: z.number().nullable().optional(),
 					})
 					.passthrough()
+					.nullable()
 					.optional(),
 				recent_errors: z
 					.array(
@@ -268,7 +279,23 @@ export const TOOL_OUTPUT_SCHEMAS = {
 							.passthrough(),
 					)
 					.optional(),
+				recent_warnings: z
+					.array(
+						z
+							.object({
+								level: z.string().optional(),
+								message: z.string(),
+								created_at: num,
+							})
+							.passthrough(),
+					)
+					.optional(),
 				metrics: z.record(z.string(), z.unknown()).optional(),
+				warnings: z.array(z.string()).optional(),
+				degraded: z.record(z.string(), z.unknown()).optional(),
+				read_units: num,
+				content_trust: str,
+				untrusted_fields: z.array(z.string()).optional(),
 				// F4: heap/RSSI/uptime/reset reason/queue depth are not
 				// collected yet; always null with a note so agents do not treat
 				// the absence as "device healthy".
@@ -480,11 +507,22 @@ export const TOOL_ANNOTATIONS = {
 	// code - even though it creates a new version row each time.
 	devicesdk_upload_script: writeTool("Upload a script version", true),
 	devicesdk_deploy_version: writeTool("Deploy a script version", true),
-	devicesdk_deploy_batch: writeTool("Deploy scripts to many devices", true),
+	// Not idempotent: each call creates a new version per device.
+	devicesdk_deploy_batch: writeTool(
+		"Deploy scripts to many devices",
+		true,
+		false,
+	),
 
 	// DEST: rotation revokes the previous device token and closes the live
 	// device socket, so the device must be reflashed with the new credential.
-	devicesdk_device_token_rotate: writeTool("Rotate a device token", true),
+	// Not idempotent: every call mints a different credential and cuts the
+	// previous one, so repeating it has a new effect each time.
+	devicesdk_device_token_rotate: writeTool(
+		"Rotate a device token",
+		true,
+		false,
+	),
 } as const satisfies Record<ToolName, ToolAnnotations>;
 
 function readTool(title: string): ToolAnnotations {
@@ -497,12 +535,16 @@ function readTool(title: string): ToolAnnotations {
 	};
 }
 
-function writeTool(title: string, destructive: boolean): ToolAnnotations {
+function writeTool(
+	title: string,
+	destructive: boolean,
+	idempotent = true,
+): ToolAnnotations {
 	return {
 		title,
 		readOnlyHint: false,
 		destructiveHint: destructive,
-		idempotentHint: true,
+		idempotentHint: idempotent,
 		openWorldHint: false,
 	};
 }

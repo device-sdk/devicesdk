@@ -60,15 +60,17 @@ export type ToolName = keyof typeof TOOL_SCOPES;
 export const COMMAND_TYPES = DEVICE_COMMAND_TYPES;
 
 /** Rate-limit class of a tool, derived from its required scope. */
-export type ToolClass = "read" | "write" | "hardware";
+export type ToolClass = "read" | "write" | "hardware" | "admin";
 
 export function toolClass(name: ToolName): ToolClass {
 	const scope = TOOL_SCOPES[name];
 	if (scope === "read") return "read";
 	if (scope === "write") return "write";
-	// admin tools are rare (token rotation) and talk to credentials, not the
-	// device; charge them to the write bucket rather than inventing a class.
-	if (scope === "admin") return "write";
+	// Credential lifecycle is rare and dangerous: its own, much lower bucket.
+	// (The delete branches of update_project/update_device stay in `write`,
+	// because the tool's declared scope is write; they are still gated by the
+	// admin scope check and confirm.)
+	if (scope === "admin") return "admin";
 	return "hardware";
 }
 
@@ -186,6 +188,8 @@ export const TOOL_EXTRA_ROUTES = {
 			path: "/v1/projects/:projectId",
 			policy: "admin",
 		},
+		// Existence check before returning a delete plan.
+		{ method: "GET", path: "/v1/projects/:projectId", policy: "read" },
 	],
 	devicesdk_update_device: [
 		{

@@ -8,9 +8,9 @@ import type { ToolClass } from "./catalog";
  * A runaway agent can generate tool calls faster than the server or a device
  * can answer. The limiter is an in-process fixed one-minute window per
  * credential and bucket: one bucket per tool class (`read`, `write`,
- * `hardware`) plus one for every POST /mcp request. Limits come from
- * `MCP_RATE_LIMIT_*_PER_MIN` (0 disables a bucket); defaults are 120/30/20 and
- * 240 requests.
+ * `hardware`, `admin` for credential lifecycle) plus one for every POST /mcp
+ * request. Limits come from `MCP_RATE_LIMIT_*_PER_MIN` (0 disables a bucket);
+ * defaults are 120/30/20/10 and 240 requests.
  *
  * Identity is the credential, not the IP: API/OAuth tokens are keyed by their
  * token row id, so rotating a token starts a fresh budget while a second
@@ -95,6 +95,8 @@ function limitFor(bucket: RateLimitBucket, limits: McpRateLimits): number {
 			return limits.writePerMinute;
 		case "hardware":
 			return limits.hardwarePerMinute;
+		case "admin":
+			return limits.adminPerMinute;
 	}
 }
 

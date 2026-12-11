@@ -11,6 +11,7 @@ const LIMITS = {
 	readPerMinute: 2,
 	writePerMinute: 1,
 	hardwarePerMinute: 1,
+	adminPerMinute: 1,
 };
 
 const T0 = 1_700_000_000_000;
@@ -37,6 +38,14 @@ describe("MCP rate limiter", () => {
 		expect(
 			consumeRateLimit(key, "read", LIMITS, T0 + MCP_RATE_LIMIT_WINDOW_MS).ok,
 		).toBe(true);
+	});
+
+	test("admin tools get their own, lower bucket", () => {
+		const key = identity();
+		expect(consumeRateLimit(key, "admin", LIMITS, T0).ok).toBe(true);
+		expect(consumeRateLimit(key, "admin", LIMITS, T0).ok).toBe(false);
+		// Write tools are unaffected by an exhausted admin budget.
+		expect(consumeRateLimit(key, "write", LIMITS, T0).ok).toBe(true);
 	});
 
 	test("buckets are per class and per identity", () => {
@@ -108,6 +117,7 @@ describe("MCP rate limiter", () => {
 			readPerMinute: 120,
 			writePerMinute: 30,
 			hardwarePerMinute: 20,
+			adminPerMinute: 10,
 		});
 
 		const custom = loadConfig({
@@ -115,12 +125,14 @@ describe("MCP rate limiter", () => {
 			MCP_RATE_LIMIT_READ_PER_MIN: "0",
 			MCP_RATE_LIMIT_WRITE_PER_MIN: "5",
 			MCP_RATE_LIMIT_HARDWARE_PER_MIN: "2",
+			MCP_RATE_LIMIT_ADMIN_PER_MIN: "1",
 		}).mcpRateLimits;
 		expect(custom).toEqual({
 			requestsPerMinute: 1000,
 			readPerMinute: 0,
 			writePerMinute: 5,
 			hardwarePerMinute: 2,
+			adminPerMinute: 1,
 		});
 
 		expect(() => loadConfig({ MCP_RATE_LIMIT_READ_PER_MIN: "-1" })).toThrow(

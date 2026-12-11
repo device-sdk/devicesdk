@@ -3,12 +3,27 @@ import { z } from "zod";
 import { confirmationPlan } from "./actionPlans";
 import { scopedDescription } from "./catalog";
 import { TOOL_ANNOTATIONS, TOOL_OUTPUT_SCHEMAS } from "./contracts";
+import { errorEnvelope, errorResult, toolResultFromLoopback } from "./errors";
 import {
 	deviceIdParam,
 	projectIdParam,
 	type ToolDeps,
 	type ToolHelpers,
 } from "./toolHelpers";
+
+/** What a delete actually removes (mirrors deleteProject/deleteDevice). */
+const PROJECT_DELETE_EFFECTS = [
+	"Deletes the project row and every device under it (devices cascade).",
+	"In the same transaction: the devices' KV, logs and usage rows, and their managed firmware tokens.",
+	"Live device sessions are destroyed, so the devices stop connecting.",
+	"Script blobs under the project prefix are deleted best-effort after the commit; a storage failure can leave orphaned blobs (the database rows are already gone).",
+];
+
+const DEVICE_DELETE_EFFECTS = [
+	"Deletes the device row, its KV, logs and usage rows, and its managed firmware token in one transaction.",
+	"Destroys the live device session, so the device stops connecting.",
+	"Script blobs for this device are deleted best-effort after the commit; a storage failure can leave orphaned blobs (the database rows are already gone).",
+];
 
 /**
  * Project and device lifecycle (plans/016 catalogue #3, #4, #6, #7).
@@ -37,7 +52,7 @@ export function registerProjectTools(
 	helpers: ToolHelpers,
 	_deps: ToolDeps,
 ): void {
-	const { call, guarded, denyUnlessScope } = helpers;
+	const { call, rest, guarded, denyUnlessScope, fetchDeviceSnapshot } = helpers;
 
 	server.registerTool(
 		"devicesdk_create_project",
@@ -126,15 +141,40 @@ export function registerProjectTools(
 				if (action === "delete") {
 					const denied = denyUnlessScope("admin");
 					if (denied) return denied;
+					// Do not hand back a plan for something that does not exist:
+					// probe with the caller's own credential when it can read.
+					const probe = await rest("devicesdk_update_project", "GET", [
+						"v1",
+						"projects",
+						projectId,
+					]);
+					if (probe.status === 404) {
+						return errorResult(
+							errorEnvelope("not_found", {
+								message: `Project '${projectId}' not found.`,
+								details: { projectId },
+							}),
+						);
+					}
+					if (probe.status !== 200 && probe.status !== 403) {
+						return toolResultFromLoopback(probe, ["v1", "projects", projectId]);
+					}
+					const exists = probe.status === 200;
 					if (confirm !== true) {
 						return confirmationPlan({
 							tool: "devicesdk_update_project",
 							plan: {
 								action: "delete",
 								projectId,
-								effects: [
-									"Deletes the project and, in the same transaction, every device, script version, log, KV entry and token under it. Devices stop being able to connect.",
-								],
+								exists,
+								effects: PROJECT_DELETE_EFFECTS,
+							},
+							validation: {
+								exists: exists ? true : null,
+								existence_check:
+									probe.status === 200
+										? "verified"
+										: "not verified (token has no read scope)",
 							},
 							howToConfirm:
 								'Show this plan to the user, then call devicesdk_update_project again with action: "delete" and confirm: true.',
@@ -263,6 +303,15 @@ export function registerProjectTools(
 				if (action === "delete") {
 					const denied = denyUnlessScope("admin");
 					if (denied) return denied;
+					const { lookup } = await fetchDeviceSnapshot(projectId, deviceId);
+					if (lookup === "not_found") {
+						return errorResult(
+							errorEnvelope("not_found", {
+								message: "Project or device not found.",
+								details: { projectId, deviceId },
+							}),
+						);
+					}
 					if (confirm !== true) {
 						return confirmationPlan({
 							tool: "devicesdk_update_device",
@@ -270,9 +319,15 @@ export function registerProjectTools(
 								action: "delete",
 								projectId,
 								deviceId,
-								effects: [
-									"Deletes the device with its script versions, logs, KV entries, entities and token, and closes its WebSocket.",
-								],
+								exists: lookup === "ok" ? true : null,
+								effects: DEVICE_DELETE_EFFECTS,
+							},
+							validation: {
+								exists: lookup === "ok" ? true : null,
+								existence_check:
+									lookup === "ok"
+										? "verified"
+										: "not verified (token has no read scope)",
 							},
 							howToConfirm:
 								'Show this plan to the user, then call devicesdk_update_device again with action: "delete" and confirm: true.',

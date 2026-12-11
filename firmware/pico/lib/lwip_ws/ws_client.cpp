@@ -15,6 +15,8 @@
 // strings, so 4 KB leaves comfortable headroom.
 #define BUF_SIZE 4096
 #define MAX_RX_BUFFER_SIZE 16384
+static_assert(MAX_RX_BUFFER_SIZE == WS_CLIENT_MAX_RX_FRAME_BYTES,
+              "announced max_frame_bytes must match the WS rx buffer limit");
 #define MAX_TX_QUEUE_SIZE 10
 
 WebsocketClient::WebsocketClient() : tls_pcb(nullptr), tls_config(nullptr), use_tls(true), port(443), connected_state(0), http_response_complete(false), in_callback(false) {}

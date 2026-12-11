@@ -4,7 +4,7 @@
 #include "pico/util/queue.h"
 #include "ws_client.h"
 #include "websocket_handler.h"
-#include "src/device_capabilities.h"
+#include "device_capabilities.h"
 #include "multicore/command_queue.h"
 #include "multicore/response_queue.h"
 #include "multicore/shared_buffers.h"

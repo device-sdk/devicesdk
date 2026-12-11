@@ -106,6 +106,8 @@ static volatile bool ws_rate_limit_stop_requested = false;
 // runtime DEVICE.sendCommand path is not capped, and such frames go through
 // the oversize drop + command_error path below.
 #define WS_RX_FRAME_MAX 4608
+_Static_assert(WS_RX_FRAME_MAX == DEVICESDK_MAX_FRAME_BYTES,
+               "announced max_frame_bytes must match the WS reassembly buffer");
 static char s_ws_rx_frame[WS_RX_FRAME_MAX];
 static size_t s_ws_rx_frame_len = 0;
 static bool s_ws_rx_frame_dropped = false;

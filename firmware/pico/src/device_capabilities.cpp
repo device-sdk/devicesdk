@@ -3,6 +3,10 @@
 #include <cstring>
 
 #include "picojson.h"
+#include "ws_client.h"
+
+static_assert(DEVICESDK_MAX_FRAME_BYTES == WS_CLIENT_MAX_RX_FRAME_BYTES,
+              "announced max_frame_bytes must match the WS rx buffer limit");
 
 /**
  * Keep this list in sync with `handle_websocket_message()`: it is the

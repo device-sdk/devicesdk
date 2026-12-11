@@ -14,8 +14,13 @@
 /** Wire protocol version announced in the handshake (must match the server). */
 static constexpr int DEVICESDK_PROTOCOL_VERSION = 1;
 
-/** Largest WS frame this firmware processes; documented protocol bound. */
-static constexpr int DEVICESDK_MAX_FRAME_BYTES = 4096;
+/**
+ * Largest incoming WS frame this firmware buffers. Must stay equal to
+ * WS_CLIENT_MAX_RX_FRAME_BYTES (ws_client.h); device_capabilities.cpp asserts
+ * it. The follow-up reassembly work in #259 will change this value together
+ * with the client buffer.
+ */
+static constexpr int DEVICESDK_MAX_FRAME_BYTES = 16384;
 
 /** Largest command payload accepted by the server and firmware (bytes). */
 static constexpr int DEVICESDK_MAX_COMMAND_PAYLOAD_BYTES = 4096;

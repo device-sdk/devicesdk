@@ -18,7 +18,7 @@ handler runs.
 | CLI token (`devicesdk login`, starts with `dsdk_`) | Device-code flow | `admin` (it is the user's own machine) |
 | API token | Dashboard **Tokens** page or `POST /v1/tokens` | Chosen by the user, default `read` + `write` |
 | OAuth / MCP token | OAuth 2.1 + PKCE authorization code | The scopes the user grants on the consent screen (default `read` + `write`) |
-| Device firmware token | Issued when firmware is downloaded | `hardware` only (it exists to connect that device) |
+| Device firmware token | Issued when firmware is downloaded | `hardware` only, valid for the whole account until F1.2 binds it to one device; every download rotates it |
 
 `admin` implies every other scope. It is never granted to OAuth clients: the
 authorization server rejects an `admin` scope request with `invalid_scope`, and
@@ -29,12 +29,27 @@ the consent screen only offers `read`, `write` and `hardware`.
 | Scope | Allows |
 | --- | --- |
 | `read` | `GET`/`HEAD`: projects, devices, status, logs, metrics, entities, scripts and env var keys. |
-| `write` | Creating/updating projects, devices, env vars and script versions, uploading and deploying scripts. |
+| `write` | Creating/updating projects, devices, env vars and script versions, uploading and deploying scripts. **Scripts run on your devices, so `write` is code execution on your hardware** - grant it only to agents you trust with your scripts. |
 | `hardware` | Anything that reaches the physical device: `POST .../command` (GPIO, I2C, reboot, ...) and firmware downloads (which also rotate the device token). |
 | `admin` | Everything above, plus deleting projects/devices/account, managing tokens and changing the password. |
 
 Uploading and deploying a script needs `write`, not `hardware`: it is the normal
-agent workflow, and it restarts the device with the new script.
+agent workflow. It also restarts the device with the new script, and the script
+itself can command hardware, so `write` is not a "safe" scope. Pick `read` for
+a monitoring agent and add `write` only when it must publish code.
+
+## Surfaces outside `/v1`
+
+The route table covers every `/v1` endpoint. The remaining surfaces have an
+explicit policy:
+
+| Surface | Policy |
+| --- | --- |
+| `POST /mcp` | Any valid token; each tool re-enters a `/v1` route whose scope applies (and `devicesdk_docs_search` checks `read` locally). |
+| `GET`/`DELETE /mcp` | 405 without credentials (stateless server). |
+| `GET`/`POST /cli/auth`, `GET`/`POST /oauth/authorize` | **Dashboard session only.** These pages mint CLI tokens (admin) and OAuth tokens, so a Bearer API/OAuth/CLI/firmware token is refused with `403 session_required`; a browser without a session is redirected to the dashboard login. |
+| `POST /oauth/register`, `POST /oauth/token`, `/.well-known/*` | Public per the OAuth spec (rate-limited where they allocate state). |
+| `/health`, `/ready`, `/api-docs`, `/redocs`, `/openapi.*`, SPA shell | Public, read-only; no account data. |
 
 ## Creating a scoped API token
 

@@ -119,7 +119,8 @@ export const ROUTE_SCOPES: readonly RouteScopeRule[] = [
 		path: "/v1/projects/:projectId/devices/:deviceId/command",
 		policy: "hardware",
 	},
-	// The firmware connects with its own device token (scope `hardware`).
+	// The firmware connects with its own device token (scope `hardware`, still
+	// valid for the whole account until F1.2 binds it to a single device).
 	{
 		method: "GET",
 		path: "/v1/projects/:projectId/devices/:deviceId/connect/websocket",
@@ -171,6 +172,73 @@ export const ROUTE_SCOPES: readonly RouteScopeRule[] = [
 		path: "/v1/projects/:projectId/devices/:deviceId/logs",
 		policy: "read",
 	},
+];
+
+/**
+ * Policy for every route outside /v1. Those routes do not go through the
+ * route-scope middleware, so their access rule is decided explicitly here:
+ *
+ * - `public`: no credentials (health, discovery, API schema, SPA shell).
+ * - `session`: only a dashboard session (`auth.kind === "session"`); used by
+ *   /cli/auth and /oauth/authorize because both mint broader credentials.
+ * - `any-token`: any valid credential; the route itself is not scope-gated,
+ *   either because it is just a 405 (GET/DELETE /mcp) or because the per-call
+ *   scope is enforced inside (POST /mcp tools re-enter /v1 routes).
+ *
+ * `tests/unit/route-scopes.test.ts` asserts this table matches the routes the
+ * app actually registers, so a new non-/v1 surface cannot skip the decision.
+ */
+export type NonV1Policy = "public" | "session" | "any-token";
+
+export interface NonV1RoutePolicy {
+	method: string;
+	path: string;
+	policy: NonV1Policy;
+}
+
+export const NON_V1_ROUTE_POLICIES: readonly NonV1RoutePolicy[] = [
+	// API schema/docs: static, no tenant data.
+	{ method: "GET", path: "/api-docs", policy: "public" },
+	{ method: "GET", path: "/redocs", policy: "public" },
+	{ method: "GET", path: "/openapi.json", policy: "public" },
+	{ method: "GET", path: "/openapi.yaml", policy: "public" },
+
+	// Credential-minting pages: a dashboard session is mandatory.
+	{ method: "GET", path: "/cli/auth", policy: "session" },
+	{ method: "POST", path: "/cli/auth", policy: "session" },
+	{ method: "GET", path: "/oauth/authorize", policy: "session" },
+	{ method: "POST", path: "/oauth/authorize", policy: "session" },
+
+	// MCP: any valid token may connect; each tool re-enters /v1, whose route
+	// scope (or the docs_search local check) decides per call.
+	{ method: "POST", path: "/mcp", policy: "any-token" },
+	{ method: "GET", path: "/mcp", policy: "public" }, // 405, no auth needed
+	{ method: "DELETE", path: "/mcp", policy: "public" }, // 405
+
+	// OAuth discovery + protocol endpoints (spec-mandated unauthenticated,
+	// rate-limited where they allocate state).
+	{
+		method: "GET",
+		path: "/.well-known/oauth-protected-resource",
+		policy: "public",
+	},
+	{
+		method: "GET",
+		path: "/.well-known/oauth-protected-resource/mcp",
+		policy: "public",
+	},
+	{
+		method: "GET",
+		path: "/.well-known/oauth-authorization-server",
+		policy: "public",
+	},
+	{ method: "POST", path: "/oauth/register", policy: "public" },
+	{ method: "POST", path: "/oauth/token", policy: "public" },
+
+	// Probes and the dashboard SPA shell (API data behind it stays authed).
+	{ method: "GET", path: "/health", policy: "public" },
+	{ method: "GET", path: "/ready", policy: "public" },
+	{ method: "GET", path: "/*", policy: "public" },
 ];
 
 interface CompiledRule {

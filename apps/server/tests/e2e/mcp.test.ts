@@ -156,6 +156,11 @@ describe("POST /mcp: tools/list", () => {
 				`Requires the \`${scope}\` token scope.`,
 			);
 		}
+		const upload = tools.find((t) => t.name === "devicesdk_upload_script");
+		const deploy = tools.find((t) => t.name === "devicesdk_deploy_version");
+		for (const tool of [upload, deploy]) {
+			expect(tool?.description).toContain("can run code on your devices");
+		}
 	});
 });
 
@@ -180,6 +185,24 @@ describe("POST /mcp: tools/call", () => {
 		};
 		expect(parsed.success).toBe(true);
 		expect(parsed.result.email).toBe(owner.user.email);
+	});
+
+	test("a read-only token can call a read tool (POST /mcp accepts any valid token)", async () => {
+		const created = await srv.post("/v1/tokens", {
+			token: owner.token,
+			body: { scopes: ["read"], description: "mcp read only" },
+		});
+		const readToken = (created.body as { result: { token: string } }).result
+			.token;
+		const res = await srv.post("/mcp", {
+			token: readToken,
+			body: toolCall("devicesdk_whoami"),
+			headers: MCP_HEADERS,
+		});
+		expect(res.status).toBe(200);
+		expect((res.body as McpEnvelope<ToolCallResult>).result?.isError).toBe(
+			false,
+		);
 	});
 
 	test("a read-only token calling a hardware tool gets an actionable scope error", async () => {
@@ -212,6 +235,31 @@ describe("POST /mcp: tools/call", () => {
 		expect(parsed.required).toEqual(["hardware"]);
 		expect(parsed.hint).toContain("hardware");
 		expect(parsed.hint).toContain("Tokens");
+	});
+
+	test("a hardware-only token cannot call devicesdk_docs_search (read enforced locally)", async () => {
+		const created = await srv.post("/v1/tokens", {
+			token: owner.token,
+			body: { scopes: ["hardware"], description: "mcp hardware only" },
+		});
+		expect(created.status).toBe(201);
+		const hwToken = (created.body as { result: { token: string } }).result
+			.token;
+
+		const res = await srv.post("/mcp", {
+			token: hwToken,
+			body: toolCall("devicesdk_docs_search", { query: "device" }),
+			headers: MCP_HEADERS,
+		});
+		expect(res.status).toBe(200);
+		const callResult = (res.body as McpEnvelope<ToolCallResult>).result;
+		expect(callResult?.isError).toBe(true);
+		const parsed = parseToolBody(res.body as McpEnvelope<ToolCallResult>) as {
+			code: string;
+			required: string[];
+		};
+		expect(parsed.code).toBe("insufficient_scope");
+		expect(parsed.required).toEqual(["read"]);
 	});
 
 	test("devicesdk_list_projects returns a project created via REST", async () => {

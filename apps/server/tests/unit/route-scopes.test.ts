@@ -1,44 +1,101 @@
 import { describe, expect, test } from "bun:test";
+import { Hono } from "hono";
+import { authorizeRequestScope } from "../../src/foundation/auth";
 import {
 	matchRouteScope,
+	NON_V1_ROUTE_POLICIES,
 	ROUTE_SCOPES,
 } from "../../src/foundation/routeScopes";
 import { TOKEN_SCOPES } from "../../src/foundation/scopes";
 import { app } from "../../src/index";
+import type { Env, Variables } from "../../src/types";
 
-/**
- * The route table must stay complete: a new `/v1` endpoint with no declared
- * scope would fail closed at runtime (403 route_scope_undeclared), and this
- * test turns that into a build failure instead.
- */
-describe("route scopes: coverage", () => {
-	const registered = new Set(
+/** Replaces `:param` segments with a concrete value (the router matches any). */
+function concretePath(path: string): string {
+	return path.replace(/:[^/]+/g, "concrete-value");
+}
+
+const registeredV1 = [
+	...new Set(
 		app.routes
 			.filter((route) => route.path.startsWith("/v1/"))
 			.filter((route) => route.method !== "ALL")
 			.map((route) => `${route.method} ${route.path}`),
-	);
-	const declared = new Set(
-		ROUTE_SCOPES.map((rule) => `${rule.method} ${rule.path}`),
-	);
+	),
+];
+const declaredV1 = new Set(
+	ROUTE_SCOPES.map((rule) => `${rule.method} ${rule.path}`),
+);
 
+const registeredNonV1 = [
+	...new Set(
+		app.routes
+			.filter((route) => !route.path.startsWith("/v1/"))
+			.filter((route) => route.method !== "ALL")
+			.map((route) => `${route.method} ${route.path}`),
+	),
+];
+const declaredNonV1 = new Set(
+	NON_V1_ROUTE_POLICIES.map((rule) => `${rule.method} ${rule.path}`),
+);
+
+/**
+ * The route tables must stay complete: a new endpoint (inside or outside /v1)
+ * with no declared policy fails closed at runtime, and this test turns that
+ * into a build failure instead.
+ */
+describe("route scopes: coverage", () => {
 	test("every registered /v1 route has exactly one declared scope", () => {
-		const missing = [...registered].filter((key) => !declared.has(key));
+		const missing = registeredV1.filter((key) => !declaredV1.has(key));
 		expect(missing).toEqual([]);
 	});
 
-	test("every declared rule still matches a registered route", () => {
-		const stale = [...declared].filter((key) => !registered.has(key));
+	test("every declared /v1 rule still matches a registered route", () => {
+		const stale = [...declaredV1].filter((key) => !registeredV1.includes(key));
 		expect(stale).toEqual([]);
 	});
 
-	test("no duplicate method+path rules", () => {
-		expect(ROUTE_SCOPES.length).toBe(declared.size);
+	test("no duplicate method+path /v1 rules", () => {
+		expect(ROUTE_SCOPES.length).toBe(declaredV1.size);
 	});
 
-	test("every policy is a known scope or public", () => {
+	test("every registered /v1 route resolves to its own rule (no shadowing)", () => {
+		for (const route of app.routes) {
+			if (!route.path.startsWith("/v1/")) continue;
+			if (route.method === "ALL") continue;
+			const declared = ROUTE_SCOPES.find(
+				(rule) => rule.method === route.method && rule.path === route.path,
+			);
+			expect(declared).toBeDefined();
+			// Identity, not a copy: a broader/sibling rule must not capture it.
+			expect(matchRouteScope(route.method, concretePath(route.path))).toBe(
+				declared,
+			);
+		}
+	});
+
+	test("every registered non-/v1 route has an explicit policy", () => {
+		const missing = registeredNonV1.filter((key) => !declaredNonV1.has(key));
+		expect(missing).toEqual([]);
+	});
+
+	test("every declared non-/v1 policy still matches a registered route", () => {
+		const stale = [...declaredNonV1].filter(
+			(key) => !registeredNonV1.includes(key),
+		);
+		expect(stale).toEqual([]);
+	});
+
+	test("every /v1 policy is a known scope or public", () => {
 		const allowed = new Set<string>([...TOKEN_SCOPES, "public"]);
 		for (const rule of ROUTE_SCOPES) {
+			expect(allowed.has(rule.policy)).toBe(true);
+		}
+	});
+
+	test("non-/v1 policies are declared explicitly", () => {
+		const allowed = new Set(["public", "session", "any-token"]);
+		for (const rule of NON_V1_ROUTE_POLICIES) {
 			expect(allowed.has(rule.policy)).toBe(true);
 		}
 	});
@@ -96,6 +153,10 @@ describe("route scopes: resolution", () => {
 		expect(matchRouteScope("HEAD", "/v1/projects")?.policy).toBe("read");
 	});
 
+	test("OPTIONS has no rule and fails closed (CORS preflight is handled earlier)", () => {
+		expect(matchRouteScope("OPTIONS", "/v1/projects")).toBeNull();
+	});
+
 	test("public pre-auth routes are declared public", () => {
 		expect(matchRouteScope("POST", "/v1/auth/login")?.policy).toBe("public");
 		expect(matchRouteScope("GET", "/v1/auth/status")?.policy).toBe("public");
@@ -111,5 +172,68 @@ describe("route scopes: resolution", () => {
 		expect(matchRouteScope("DELETE", "/v1/projects/my-project/")?.policy).toBe(
 			"admin",
 		);
+	});
+});
+
+/**
+ * Exercises the middleware itself: a declared route resolves to its rule, a
+ * route missing from the table is refused (not silently allowed), and a scope
+ * mismatch returns the actionable 403.
+ */
+describe("route scopes: middleware", () => {
+	function scratchApp(auth: Variables["auth"]) {
+		const scratch = new Hono<{ Bindings: Env; Variables: Variables }>();
+		scratch.use("/v1/*", async (c, next) => {
+			c.set("auth", auth);
+			await next();
+		});
+		scratch.use("/v1/*", authorizeRequestScope);
+		scratch.get("/v1/projects", (c) => c.json({ success: true }));
+		scratch.get("/v1/tokens", (c) => c.json({ success: true }));
+		scratch.get("/v1/undeclared-route", (c) => c.json({ success: true }));
+		return scratch;
+	}
+
+	test("allows a declared route when the scope is present", async () => {
+		const res = await scratchApp({
+			kind: "api",
+			scopes: ["read"],
+		}).request("/v1/projects");
+		expect(res.status).toBe(200);
+	});
+
+	test("refuses a declared route without the scope (403 + headers)", async () => {
+		const res = await scratchApp({
+			kind: "api",
+			scopes: ["write"],
+		}).request("/v1/projects");
+		expect(res.status).toBe(403);
+		const body = (await res.json()) as {
+			code: string;
+			required: string[];
+		};
+		expect(body.code).toBe("insufficient_scope");
+		expect(body.required).toEqual(["read"]);
+		expect(res.headers.get("www-authenticate")).toContain(
+			'error="insufficient_scope"',
+		);
+	});
+
+	test("refuses admin routes for non-admin tokens", async () => {
+		const res = await scratchApp({
+			kind: "api",
+			scopes: ["read", "write"],
+		}).request("/v1/tokens");
+		expect(res.status).toBe(403);
+	});
+
+	test("fails closed for a route missing from the table", async () => {
+		const res = await scratchApp({
+			kind: "session",
+			scopes: ["admin"],
+		}).request("/v1/undeclared-route");
+		expect(res.status).toBe(403);
+		const body = (await res.json()) as { code: string };
+		expect(body.code).toBe("route_scope_undeclared");
 	});
 });

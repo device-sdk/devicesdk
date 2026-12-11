@@ -98,10 +98,15 @@ export function hasScope(granted: readonly Scope[], required: Scope): boolean {
 /** Human-readable hint appended to a 403 so agents know how to unblock. */
 export function scopeHint(required: Scope, granted: readonly Scope[]): string {
 	const have = granted.length > 0 ? granted.join(", ") : "none";
+	const ask =
+		required === "admin"
+			? "Only the account owner can grant `admin`: use the dashboard (a browser session) " +
+				"or create an API token with the `admin` scope on the dashboard's Tokens page. " +
+				"OAuth can never grant admin."
+			: `Create an API token with the \`${required}\` scope on the dashboard's Tokens page, ` +
+				`or, for MCP, restart the OAuth flow and grant \`${required}\` on the consent screen.`;
 	return (
 		`This token has the scopes [${have}] but this action needs \`${required}\`. ` +
-		`Create a new API token with the \`${required}\` scope on the dashboard's ` +
-		"Tokens page, run `devicesdk login` (CLI tokens are admin), or, for MCP, " +
-		`restart the OAuth flow and grant \`${required}\` on the consent screen.`
+		`${ask} Prefer a token scoped to this task over an admin token.`
 	);
 }

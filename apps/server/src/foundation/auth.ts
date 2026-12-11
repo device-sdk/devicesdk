@@ -124,15 +124,37 @@ function getLoginRedirectUrl(returnUrl: string, c: AppContext): string {
 }
 
 export async function cliAuthUser(c: AppContext, next: Next) {
-	// Call the regular authenticateUser middleware
-	const response = await authenticateUser(c, next);
+	const response = await resolveAuthentication(c);
 
-	// If authenticateUser returned a response (auth failed), redirect instead
+	// Unauthenticated browsers should land on the dashboard login page; every
+	// other failure mode below is a deliberate refusal (not a redirect).
 	if (response instanceof Response) {
-		const currentUrl = c.req.url;
-		const loginUrl = getLoginRedirectUrl(currentUrl, c);
-		return c.redirect(loginUrl);
+		if (response.status === 401) {
+			return c.redirect(getLoginRedirectUrl(c.req.url, c));
+		}
+		return response;
 	}
+
+	// Approving a CLI login or an OAuth consent grants admin / new token
+	// scopes, so only a real dashboard session may do it. Every other
+	// credential is a Bearer API/OAuth/CLI/firmware token that must never mint
+	// a broader credential - otherwise a read or hardware token could escalate
+	// itself to admin through this page.
+	if (c.get("auth")?.kind !== "session") {
+		return c.json(
+			{
+				success: false,
+				error:
+					"Approving CLI logins or OAuth consents requires a dashboard session.",
+				code: "session_required",
+				hint: "Open the URL in a browser signed in to the DeviceSDK dashboard. API, OAuth, CLI and device tokens cannot approve credentials.",
+				docs: "https://docs.devicesdk.com/concepts/auth/",
+			},
+			403,
+		);
+	}
+
+	await next();
 }
 
 /**
@@ -262,7 +284,15 @@ function insufficientScopeResponse(
 	);
 }
 
-export async function authenticateUser(c: AppContext, next: Next) {
+/**
+ * Resolves the credential on the request into `c.var.user` + `c.var.auth`,
+ * or returns the 401 response to send. Callers that need to inspect the
+ * credential kind (cliAuthUser requires a session) use this directly;
+ * `authenticateUser` is the middleware wrapper that then calls `next()`.
+ */
+export async function resolveAuthentication(
+	c: AppContext,
+): Promise<Response | null> {
 	const token = getToken(c);
 
 	if (!token) {
@@ -359,8 +389,7 @@ export async function authenticateUser(c: AppContext, next: Next) {
 			created_at: cliToken.results.user_created_at,
 		};
 		c.set("user", cliUser);
-		await next();
-		return;
+		return null;
 	}
 
 	const sessionTokenHash = await hashToken(token, c.env.config.apiTokenSecret);
@@ -426,8 +455,7 @@ export async function authenticateUser(c: AppContext, next: Next) {
 		}
 
 		c.set("user", tokenUserRow);
-		await next();
-		return;
+		return null;
 	}
 
 	if (!setAuth(c, { kind: "session", scopes: ["admin"] })) {
@@ -435,6 +463,12 @@ export async function authenticateUser(c: AppContext, next: Next) {
 	}
 
 	c.set("user", session.results);
+	return null;
+}
+
+export async function authenticateUser(c: AppContext, next: Next) {
+	const response = await resolveAuthentication(c);
+	if (response) return response;
 	await next();
 }
 

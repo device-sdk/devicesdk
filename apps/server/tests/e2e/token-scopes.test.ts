@@ -193,6 +193,93 @@ describe("token scopes: enforcement", () => {
 	});
 });
 
+describe("token scopes: credential-minting pages require a dashboard session", () => {
+	async function expectSessionRequired(res: { status: number; body: unknown }) {
+		expect(res.status).toBe(403);
+		const body = res.body as { code: string; hint: string };
+		expect(body.code).toBe("session_required");
+		expect(body.hint).toContain("browser");
+	}
+
+	test("GET/POST /cli/auth refuse read and hardware tokens", async () => {
+		const readToken = await createToken(["read"]);
+		const hwToken = await createToken(["hardware"]);
+
+		for (const token of [readToken.token, hwToken.token]) {
+			await expectSessionRequired(await srv.get("/cli/auth", { token }));
+			await expectSessionRequired(
+				await srv.post("/cli/auth", {
+					token,
+					body: { code: "ABCD-1234", action: "approve" },
+				}),
+			);
+		}
+	});
+
+	test("GET/POST /oauth/authorize refuse read and hardware tokens", async () => {
+		const readToken = await createToken(["read"]);
+		const hwToken = await createToken(["hardware"]);
+		const query = {
+			response_type: "code",
+			client_id: "whatever",
+			redirect_uri: "http://localhost:9999/cb",
+			code_challenge: "x".repeat(43),
+			code_challenge_method: "S256",
+		};
+
+		for (const token of [readToken.token, hwToken.token]) {
+			await expectSessionRequired(
+				await srv.get("/oauth/authorize", { token, query }),
+			);
+			await expectSessionRequired(
+				await srv.post("/oauth/authorize", {
+					token,
+					body: { ...query, action: "approve" },
+				}),
+			);
+		}
+	});
+
+	test("a dashboard session still reaches the CLI approval page", async () => {
+		const res = await srv.get("/cli/auth", { token: owner.token });
+		expect(res.status).toBe(200);
+	});
+
+	test("WebSockets enforce the route scope before upgrading", async () => {
+		const readToken = await createToken(["read"]);
+		const hwToken = await createToken(["hardware"]);
+
+		const connect = await srv.get(
+			"/v1/projects/p/devices/d/connect/websocket",
+			{ token: readToken.token, headers: { Upgrade: "websocket" } },
+		);
+		expect(connect.status).toBe(403);
+		expect((connect.body as { required: string[] }).required).toEqual([
+			"hardware",
+		]);
+
+		const watch = await srv.get("/v1/projects/p/devices/d/watch", {
+			token: hwToken.token,
+			headers: { Upgrade: "websocket" },
+		});
+		expect(watch.status).toBe(403);
+		expect((watch.body as { required: string[] }).required).toEqual(["read"]);
+	});
+
+	test("CORS preflight is handled before auth and still works", async () => {
+		const res = await srv.request("OPTIONS", "/v1/projects", {
+			headers: {
+				Origin: "http://localhost:9000",
+				"Access-Control-Request-Method": "GET",
+			},
+		});
+		expect([200, 204]).toContain(res.status);
+		expect(res.headers.get("access-control-allow-origin")).toBe(
+			"http://localhost:9000",
+		);
+	});
+});
+
 describe("token scopes: legacy / scopeless credentials", () => {
 	test("an API token row with no scope -> 401 token_scope_missing + hint", async () => {
 		const raw = crypto.randomUUID().replaceAll("-", "");

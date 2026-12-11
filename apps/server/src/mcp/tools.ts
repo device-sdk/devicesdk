@@ -2,7 +2,7 @@ import { ENV_VAR_KEY_REGEX } from "@devicesdk/core";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
-import type { Scope } from "../foundation/scopes";
+import { hasScope, type Scope, scopeHint } from "../foundation/scopes";
 import { searchDocs } from "./docsSearch";
 
 /**
@@ -34,6 +34,97 @@ export const TOOL_SCOPES = {
 } as const satisfies Record<string, Scope>;
 
 type ToolName = keyof typeof TOOL_SCOPES;
+
+/**
+ * The REST route each tool re-enters, used by the route-scope test to prove
+ * the tool's declared scope matches the route's declared scope. `local` marks
+ * a tool that does not loop back (devicesdk_docs_search reads the local FTS
+ * index and checks `read` itself).
+ *
+ * The runtime `rest` helper asserts every call against this table, so a tool
+ * whose handler drifts to another path fails loudly instead of silently
+ * depending on a different scope.
+ */
+type ToolRoute = { method: string; path: string } | { local: true };
+
+export const TOOL_ROUTES = {
+	devicesdk_whoami: { method: "GET", path: "/v1/user/me" },
+	devicesdk_list_projects: { method: "GET", path: "/v1/projects" },
+	devicesdk_list_devices: {
+		method: "GET",
+		path: "/v1/projects/:projectId/devices",
+	},
+	devicesdk_device_status: {
+		method: "GET",
+		path: "/v1/projects/:projectId/devices/:deviceId/status",
+	},
+	devicesdk_device_logs: {
+		method: "GET",
+		path: "/v1/projects/:projectId/devices/:deviceId/logs",
+	},
+	devicesdk_device_metrics: {
+		method: "GET",
+		path: "/v1/projects/:projectId/devices/:deviceId/metrics",
+	},
+	devicesdk_project_metrics: {
+		method: "GET",
+		path: "/v1/projects/:projectId/metrics",
+	},
+	devicesdk_env_list: {
+		method: "GET",
+		path: "/v1/projects/:projectId/env",
+	},
+	devicesdk_list_script_versions: {
+		method: "GET",
+		path: "/v1/projects/:projectId/devices/:deviceId/script/versions",
+	},
+	devicesdk_docs_search: { local: true },
+	devicesdk_env_set: {
+		method: "PUT",
+		path: "/v1/projects/:projectId/env",
+	},
+	devicesdk_env_delete: {
+		method: "DELETE",
+		path: "/v1/projects/:projectId/env/:key",
+	},
+	devicesdk_send_command: {
+		method: "POST",
+		path: "/v1/projects/:projectId/devices/:deviceId/command",
+	},
+	devicesdk_upload_script: {
+		method: "PUT",
+		path: "/v1/projects/:projectId/devices/:deviceId/script",
+	},
+	devicesdk_deploy_version: {
+		method: "POST",
+		path: "/v1/projects/:projectId/devices/:deviceId/script/versions/:versionId/deploy",
+	},
+} as const satisfies Record<ToolName, ToolRoute>;
+
+/** Shape check: the concrete segments must match the declared template. */
+function assertToolRoute(
+	name: ToolName,
+	method: string,
+	segments: string[],
+): void {
+	const route = TOOL_ROUTES[name];
+	if ("local" in route) {
+		throw new Error(`Tool ${name} is local and must not re-enter REST`);
+	}
+	const expected = route.path.split("/").filter(Boolean);
+	const drifted =
+		route.method !== method ||
+		expected.length !== segments.length ||
+		expected.some(
+			(segment, index) =>
+				!segment.startsWith(":") && segment !== segments[index],
+		);
+	if (drifted) {
+		throw new Error(
+			`Tool ${name} re-entered ${method} /${segments.join("/")} but TOOL_ROUTES declares ${route.method} ${route.path}`,
+		);
+	}
+}
 
 /**
  * Appends the required scope to a tool description. A tool registered without
@@ -74,6 +165,8 @@ export interface ToolDeps {
 	loopback: LoopbackFn;
 	/** Path to the build-time SQLite FTS5 docs index (see ../config.ts). */
 	docsIndexPath: string;
+	/** Scopes of the credential that authenticated the /mcp request. */
+	scopes: readonly Scope[];
 }
 
 interface ApiEnvelope {
@@ -165,7 +258,45 @@ const COMMAND_TYPES = [
 
 /** Registers every devicesdk_* tool on `server`, wired to the given loopback. */
 export function registerTools(server: McpServer, deps: ToolDeps): void {
-	const { loopback, docsIndexPath } = deps;
+	const { loopback, docsIndexPath, scopes } = deps;
+
+	/**
+	 * Re-enters REST on behalf of a tool while asserting the call still matches
+	 * the route declared in TOOL_ROUTES (and therefore the scope the slash
+	 * route enforces).
+	 */
+	const rest = (
+		name: ToolName,
+		method: string,
+		segments: string[],
+		opts?: Parameters<LoopbackFn>[2],
+	) => {
+		assertToolRoute(name, method, segments);
+		return loopback(method, segments, opts);
+	};
+
+	/** Actionable 403 body as a tool error (same shape as the REST route). */
+	const scopeDenied = (required: Scope): CallToolResult => ({
+		content: [
+			{
+				type: "text",
+				text: JSON.stringify(
+					{
+						success: false,
+						error: `This tool needs the \`${required}\` scope.`,
+						code: "insufficient_scope",
+						required: [required],
+						granted: scopes,
+						hint: scopeHint(required, scopes),
+						docs: "https://docs.devicesdk.com/errors/insufficient_scope/",
+					},
+					null,
+					2,
+				),
+			},
+		],
+		isError: true,
+	});
 
 	// --- Read-only tools -----------------------------------------------
 
@@ -180,7 +311,8 @@ export function registerTools(server: McpServer, deps: ToolDeps): void {
 			inputSchema: {},
 			annotations: { readOnlyHint: true, title: "Who am I" },
 		},
-		async () => toToolResult(await loopback("GET", ["v1", "user", "me"])),
+		async () =>
+			toToolResult(await rest("devicesdk_whoami", "GET", ["v1", "user", "me"])),
 	);
 
 	server.registerTool(
@@ -201,7 +333,7 @@ export function registerTools(server: McpServer, deps: ToolDeps): void {
 		},
 		async ({ page, per_page }) =>
 			toToolResult(
-				await loopback("GET", ["v1", "projects"], {
+				await rest("devicesdk_list_projects", "GET", ["v1", "projects"], {
 					query: { page, per_page },
 				}),
 			),
@@ -226,9 +358,14 @@ export function registerTools(server: McpServer, deps: ToolDeps): void {
 		},
 		async ({ projectId, page, per_page }) =>
 			toToolResult(
-				await loopback("GET", ["v1", "projects", projectId, "devices"], {
-					query: { page, per_page },
-				}),
+				await rest(
+					"devicesdk_list_devices",
+					"GET",
+					["v1", "projects", projectId, "devices"],
+					{
+						query: { page, per_page },
+					},
+				),
 			),
 	);
 
@@ -246,7 +383,7 @@ export function registerTools(server: McpServer, deps: ToolDeps): void {
 		},
 		async ({ projectId, deviceId }) =>
 			toToolResult(
-				await loopback("GET", [
+				await rest("devicesdk_device_status", "GET", [
 					"v1",
 					"projects",
 					projectId,
@@ -279,7 +416,8 @@ export function registerTools(server: McpServer, deps: ToolDeps): void {
 		},
 		async ({ projectId, deviceId, cursor, limit, level }) =>
 			toToolResult(
-				await loopback(
+				await rest(
+					"devicesdk_device_logs",
 					"GET",
 					["v1", "projects", projectId, "devices", deviceId, "logs"],
 					{ query: { cursor, limit, level } },
@@ -304,7 +442,8 @@ export function registerTools(server: McpServer, deps: ToolDeps): void {
 		},
 		async ({ projectId, deviceId, window }) =>
 			toToolResult(
-				await loopback(
+				await rest(
+					"devicesdk_device_metrics",
 					"GET",
 					["v1", "projects", projectId, "devices", deviceId, "metrics"],
 					{ query: { window } },
@@ -325,9 +464,14 @@ export function registerTools(server: McpServer, deps: ToolDeps): void {
 		},
 		async ({ projectId, window }) =>
 			toToolResult(
-				await loopback("GET", ["v1", "projects", projectId, "metrics"], {
-					query: { window },
-				}),
+				await rest(
+					"devicesdk_project_metrics",
+					"GET",
+					["v1", "projects", projectId, "metrics"],
+					{
+						query: { window },
+					},
+				),
 			),
 	);
 
@@ -344,7 +488,14 @@ export function registerTools(server: McpServer, deps: ToolDeps): void {
 			annotations: { readOnlyHint: true, title: "List env var keys" },
 		},
 		async ({ projectId }) =>
-			toToolResult(await loopback("GET", ["v1", "projects", projectId, "env"])),
+			toToolResult(
+				await rest("devicesdk_env_list", "GET", [
+					"v1",
+					"projects",
+					projectId,
+					"env",
+				]),
+			),
 	);
 
 	server.registerTool(
@@ -361,7 +512,7 @@ export function registerTools(server: McpServer, deps: ToolDeps): void {
 		},
 		async ({ projectId, deviceId }) =>
 			toToolResult(
-				await loopback("GET", [
+				await rest("devicesdk_list_script_versions", "GET", [
 					"v1",
 					"projects",
 					projectId,
@@ -387,6 +538,9 @@ export function registerTools(server: McpServer, deps: ToolDeps): void {
 			annotations: { readOnlyHint: true, title: "Search DeviceSDK docs" },
 		},
 		async ({ query }) => {
+			// docs_search never leaves the process, so no /v1 route enforces its
+			// scope for it - check `read` here explicitly.
+			if (!hasScope(scopes, "read")) return scopeDenied("read");
 			const result = searchDocs(query, docsIndexPath);
 			return {
 				content: [{ type: "text", text: JSON.stringify(result, null, 2) }],
@@ -416,9 +570,14 @@ export function registerTools(server: McpServer, deps: ToolDeps): void {
 		},
 		async ({ projectId, vars }) =>
 			toToolResult(
-				await loopback("PUT", ["v1", "projects", projectId, "env"], {
-					body: { vars },
-				}),
+				await rest(
+					"devicesdk_env_set",
+					"PUT",
+					["v1", "projects", projectId, "env"],
+					{
+						body: { vars },
+					},
+				),
 			),
 	);
 
@@ -442,7 +601,13 @@ export function registerTools(server: McpServer, deps: ToolDeps): void {
 		},
 		async ({ projectId, key }) =>
 			toToolResult(
-				await loopback("DELETE", ["v1", "projects", projectId, "env", key]),
+				await rest("devicesdk_env_delete", "DELETE", [
+					"v1",
+					"projects",
+					projectId,
+					"env",
+					key,
+				]),
 			),
 	);
 
@@ -471,7 +636,8 @@ export function registerTools(server: McpServer, deps: ToolDeps): void {
 		},
 		async ({ projectId, deviceId, type, payload }) =>
 			toToolResult(
-				await loopback(
+				await rest(
+					"devicesdk_send_command",
 					"POST",
 					["v1", "projects", projectId, "devices", deviceId, "command"],
 					{ body: { type, payload: payload ?? {} } },
@@ -489,7 +655,9 @@ export function registerTools(server: McpServer, deps: ToolDeps): void {
 					"restarts the device, which reconnects and runs the new script. `script` " +
 					"must be already-bundled JavaScript (a single file, no bare imports) - build " +
 					"TypeScript device projects with `devicesdk build` or the CLI deploy flow first; " +
-					"this tool cannot bundle TypeScript itself.",
+					"this tool cannot bundle TypeScript itself. Writing a script needs only the " +
+					"`write` scope, and `write` can run code on your devices - grant it only to " +
+					"agents you trust with your scripts.",
 			),
 			inputSchema: {
 				projectId: projectIdParam,
@@ -514,7 +682,8 @@ export function registerTools(server: McpServer, deps: ToolDeps): void {
 		},
 		async ({ projectId, deviceId, script, entrypoint, message }) =>
 			toToolResult(
-				await loopback(
+				await rest(
+					"devicesdk_upload_script",
 					"PUT",
 					["v1", "projects", projectId, "devices", deviceId, "script"],
 					{ body: { script, entrypoint, message } },
@@ -530,7 +699,9 @@ export function registerTools(server: McpServer, deps: ToolDeps): void {
 				"devicesdk_deploy_version",
 				"Activate a previously-uploaded script version on a device (rollback or " +
 					"promote); this restarts the device with the selected version - the version " +
-					"must already exist per devicesdk_list_script_versions.",
+					"must already exist per devicesdk_list_script_versions. Deploying needs only " +
+					"`write`, and `write` can run code on your devices - grant it only to agents " +
+					"you trust with your scripts.",
 			),
 			inputSchema: {
 				projectId: projectIdParam,
@@ -546,7 +717,7 @@ export function registerTools(server: McpServer, deps: ToolDeps): void {
 		},
 		async ({ projectId, deviceId, versionId }) =>
 			toToolResult(
-				await loopback("POST", [
+				await rest("devicesdk_deploy_version", "POST", [
 					"v1",
 					"projects",
 					projectId,

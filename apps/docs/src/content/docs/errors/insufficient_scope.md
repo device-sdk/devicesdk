@@ -35,7 +35,7 @@ WWW-Authenticate: Bearer error="insufficient_scope", scope="hardware", resource_
 | Action | Scope |
 | --- | --- |
 | Read projects/devices/logs/metrics/scripts/env keys | `read` |
-| Create or update projects, devices, env vars, upload/deploy scripts | `write` |
+| Create or update projects, devices, env vars, upload/deploy scripts | `write` (scripts run on your devices, so this can execute code) |
 | Send device commands (`POST .../command`) or download firmware | `hardware` |
 | Delete a project/device/account, manage tokens, change password | `admin` |
 
@@ -49,7 +49,12 @@ WWW-Authenticate: Bearer error="insufficient_scope", scope="hardware", resource_
   scope.
 - **MCP/OAuth:** restart the authorization flow and grant the missing scope on
   the consent screen. `admin` can never be granted through OAuth - use an API
-  token or the CLI for admin-only operations.
+  token or the dashboard for admin-only operations.
+
+A related refusal is `403 session_required` from `/cli/auth` or
+`/oauth/authorize`: those pages mint credentials (CLI admin tokens and OAuth
+tokens), so they only accept a dashboard session. A Bearer token cannot approve
+its own escalation - sign in to the dashboard in a browser instead.
 
 ## Related
 

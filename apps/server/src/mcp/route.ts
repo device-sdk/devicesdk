@@ -95,6 +95,8 @@ export function createMcpPostRoute(appLike: AppRequester) {
 		const server = buildMcpServer({
 			loopback,
 			docsIndexPath: c.env.config.docsIndexPath,
+			// mcpAuth resolved the credential; tools enforce scopes per call.
+			scopes: c.get("auth").scopes,
 		});
 		const transport = new StreamableHTTPTransport({
 			// Stateless mode (MCP SDK): no session id is generated or validated.

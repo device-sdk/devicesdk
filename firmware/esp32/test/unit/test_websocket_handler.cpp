@@ -426,3 +426,90 @@ TEST_F(WebSocketHandlerTest, DhtReadRejectsMissingModel) {
     handle_websocket_message(msg);
     EXPECT_EQ(test_get_last_queued_command(), nullptr);
 }
+
+// ==================== INPUT VALIDATION / RESPONSE CONTRACT ====================
+
+TEST_F(WebSocketHandlerTest, SetGpioStateRejectsUnknownState) {
+    test_reset_last_queued_command();
+    const char *msg = "{\"type\":\"set_gpio_state\",\"id\":\"msg-st\","
+                      "\"payload\":{\"pin\":5,\"state\":\"medium\"}}";
+    EXPECT_TRUE(handle_websocket_message(msg));
+    EXPECT_EQ(test_get_last_queued_command(), nullptr);
+}
+
+TEST_F(WebSocketHandlerTest, ConfigureGpioInputDisableQueuesDisableCommand) {
+    test_reset_last_queued_command();
+    const char *msg = "{\"type\":\"configure_gpio_input_monitoring\",\"id\":\"msg-md\","
+                      "\"payload\":{\"pin\":15,\"enable\":false}}";
+    EXPECT_TRUE(handle_websocket_message(msg));
+
+    const worker_command_t *last = test_get_last_queued_command();
+    ASSERT_NE(last, nullptr);
+    EXPECT_EQ(last->type, CMD_GPIO_DISABLE_MONITORING);
+    EXPECT_EQ(last->payload.gpio.pin, 15);
+}
+
+TEST_F(WebSocketHandlerTest, I2cWriteRejectsTrailingGarbageInAddress) {
+    test_reset_last_queued_command();
+    const char *msg = "{\"type\":\"i2c_write\","
+                      "\"payload\":{\"bus\":0,\"address\":\"0x3Cgarbage\",\"data\":[\"0x01\"]}}";
+    EXPECT_TRUE(handle_websocket_message(msg));
+    EXPECT_EQ(test_get_last_queued_command(), nullptr);
+}
+
+TEST_F(WebSocketHandlerTest, I2cWriteRejectsInvalidHexByte) {
+    test_reset_last_queued_command();
+    const char *msg = "{\"type\":\"i2c_write\","
+                      "\"payload\":{\"bus\":0,\"address\":\"0x3C\",\"data\":[\"nope\"]}}";
+    EXPECT_TRUE(handle_websocket_message(msg));
+    EXPECT_EQ(test_get_last_queued_command(), nullptr);
+}
+
+TEST_F(WebSocketHandlerTest, I2cBatchWriteRejectsOutOfRangeAddress) {
+    test_reset_last_queued_command();
+    const char *msg = "{\"type\":\"i2c_batch_write\","
+                      "\"payload\":{\"bus\":0,\"address\":\"0x01\",\"writes\":[[\"0x01\"]]}}";
+    EXPECT_TRUE(handle_websocket_message(msg));
+    EXPECT_EQ(test_get_last_queued_command(), nullptr);
+}
+
+TEST_F(WebSocketHandlerTest, I2cBatchWriteAcceptsSevenBitAddress) {
+    test_reset_last_queued_command();
+    const char *msg = "{\"type\":\"i2c_batch_write\","
+                      "\"payload\":{\"bus\":0,\"address\":\"0x50\",\"writes\":[[\"0x01\"]]}}";
+    EXPECT_TRUE(handle_websocket_message(msg));
+
+    const worker_command_t *last = test_get_last_queued_command();
+    ASSERT_NE(last, nullptr);
+    EXPECT_EQ(last->type, CMD_I2C_WRITE);
+    EXPECT_EQ(last->payload.i2c_write.address, 0x50);
+}
+
+// The worker's response buffer is 256 bytes; larger reads can never succeed.
+TEST_F(WebSocketHandlerTest, SpiReadRejectsRequestLargerThanResponseBuffer) {
+    test_reset_last_queued_command();
+    const char *msg = "{\"type\":\"spi_read\","
+                      "\"payload\":{\"bus\":0,\"bytes_to_read\":257}}";
+    EXPECT_TRUE(handle_websocket_message(msg));
+    EXPECT_EQ(test_get_last_queued_command(), nullptr);
+}
+
+TEST_F(WebSocketHandlerTest, SpiReadAcceptsMaxResponseBuffer) {
+    test_reset_last_queued_command();
+    const char *msg = "{\"type\":\"spi_read\","
+                      "\"payload\":{\"bus\":0,\"bytes_to_read\":256}}";
+    EXPECT_TRUE(handle_websocket_message(msg));
+
+    const worker_command_t *last = test_get_last_queued_command();
+    ASSERT_NE(last, nullptr);
+    EXPECT_EQ(last->type, CMD_SPI_READ);
+    EXPECT_EQ(last->payload.spi_read.length, 256u);
+}
+
+TEST_F(WebSocketHandlerTest, UartReadRejectsRequestLargerThanResponseBuffer) {
+    test_reset_last_queued_command();
+    const char *msg = "{\"type\":\"uart_read\","
+                      "\"payload\":{\"port\":1,\"bytes_to_read\":257}}";
+    EXPECT_TRUE(handle_websocket_message(msg));
+    EXPECT_EQ(test_get_last_queued_command(), nullptr);
+}

@@ -236,11 +236,9 @@ describe("POST /mcp: tools/call", () => {
 		);
 	});
 
-	test("devicesdk_env_delete rejects traversal/query-injection keys without touching other routes", async () => {
-		// Pre-fix, path segments were interpolated unencoded: a slug with "/"
-		// or ".." normalized into a different route (key ".." deleted the
-		// project). The env key itself was encodeURIComponent'd, but the
-		// slug params (projectId/deviceId/versionId) were raw.
+	test("devicesdk_env_delete rejects env keys outside the allowed charset", async () => {
+		// Every value outside the env-key charset must be rejected at the zod
+		// boundary, before it can be used to build an in-process request path.
 		await srv.post("/v1/projects", {
 			token: owner.token,
 			body: { project_slug: "mcp-x", name: "X" },
@@ -250,10 +248,6 @@ describe("POST /mcp: tools/call", () => {
 			body: { vars: { KEEP: "me" } },
 		});
 
-		// ".." previously normalized to DELETE /v1/projects/P (deleting the
-		// whole project); "?x" truncated the path and injected a query into
-		// another route. Every value outside the env-key charset must now be
-		// rejected at the zod boundary.
 		const hostileKeys = [
 			"..",
 			".",
@@ -292,10 +286,9 @@ describe("POST /mcp: tools/call", () => {
 		expect(vars.some((v) => v.key === "KEEP")).toBe(true);
 	});
 
-	test("slug params with traversal separators are rejected at the boundary, never routed", async () => {
-		// projectId and deviceId are URL path segments in the loopback; a
-		// "/" or ".." in either must fail validation rather than re-route the
-		// in-process request.
+	test("slug params outside the slug charset are rejected at the boundary", async () => {
+		// projectId and deviceId are URL path segments in the loopback and are
+		// validated against the same charset the REST endpoints enforce.
 		const hostileSlugs = [
 			"../mcp-x",
 			"a/b",

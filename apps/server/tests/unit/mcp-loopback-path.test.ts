@@ -22,10 +22,10 @@ describe("joinLoopbackPath", () => {
 		expect(joinLoopbackPath(["v1", "a\u0000b", "c"])).toBe("/v1/a%00b/c");
 	});
 
-	test("refuses dot segments that URL normalization would collapse", () => {
+	test("refuses dot segments that URL normalization would rewrite", () => {
 		// encodeURIComponent leaves "." and ".." untouched, so these are the
 		// one class of value the per-segment encoding cannot neutralize.
-		// They must be rejected instead of silently re-routing in-process.
+		// They must be rejected instead of silently resolving to another path.
 		expect(() => joinLoopbackPath(["v1", "projects", "..", "env"])).toThrow(
 			/Unsafe loopback path/,
 		);

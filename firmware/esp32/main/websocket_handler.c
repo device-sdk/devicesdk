@@ -1,5 +1,6 @@
 #include "websocket_handler.h"
 #include "command_queue.h"
+#include "response_queue.h"
 #include "shared_buffers.h"
 #include "base64.h"
 #include "cJSON.h"

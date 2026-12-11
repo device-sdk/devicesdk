@@ -409,3 +409,41 @@ TEST_F(WorkerCommandTest, DhtReadFailureMentionsTimeoutOrChecksum) {
     EXPECT_EQ(resp.status, RESPONSE_ERROR);
     EXPECT_NE(strstr(resp.error_msg, "checksum"), nullptr);
 }
+
+// The server contract (packages/core/src/responses.ts) requires the bus/port
+// in SPI and UART read results, so the worker response must carry them through
+// from the HAL.
+TEST_F(WorkerCommandTest, SpiTransferResponseCarriesBus) {
+    worker_command_t cmd = make_cmd(CMD_SPI_TRANSFER);
+    cmd.payload.spi_data.bus = 1;
+    cmd.payload.spi_data.data[0] = 0x5A;
+    cmd.payload.spi_data.data_len = 1;
+
+    worker_response_t resp = worker_execute_command(&cmd);
+
+    EXPECT_EQ(resp.status, RESPONSE_SUCCESS);
+    EXPECT_EQ(resp.data.spi.bus, 1);
+}
+
+TEST_F(WorkerCommandTest, SpiReadResponseCarriesBus) {
+    worker_command_t cmd = make_cmd(CMD_SPI_READ);
+    cmd.payload.spi_read.bus = 1;
+    cmd.payload.spi_read.length = 4;
+
+    worker_response_t resp = worker_execute_command(&cmd);
+
+    EXPECT_EQ(resp.status, RESPONSE_SUCCESS);
+    EXPECT_EQ(resp.data.spi.bus, 1);
+}
+
+TEST_F(WorkerCommandTest, UartReadResponseCarriesPort) {
+    worker_command_t cmd = make_cmd(CMD_UART_READ);
+    cmd.payload.uart_read.port = 1;
+    cmd.payload.uart_read.bytes_to_read = 4;
+    cmd.payload.uart_read.timeout_ms = 100;
+
+    worker_response_t resp = worker_execute_command(&cmd);
+
+    EXPECT_EQ(resp.status, RESPONSE_SUCCESS);
+    EXPECT_EQ(resp.data.uart_read.port, 1);
+}

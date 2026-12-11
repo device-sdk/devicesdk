@@ -138,10 +138,12 @@ bool devicesdk_hal_spi_configure(uint8_t bus, uint8_t clk_pin, uint8_t mosi_pin,
 }
 
 spi_transfer_result_t devicesdk_hal_spi_transfer(uint8_t bus, const uint8_t *data, size_t len) {
-    (void)data; (void)len;
     spi_transfer_result_t result;
     memset(&result, 0, sizeof(result));
     result.bus = bus;
+    if (len > sizeof(result.data)) len = sizeof(result.data);
+    for (size_t i = 0; i < len; i++) result.data[i] = data ? data[i] : 0;
+    result.len = len;
     return result;
 }
 
@@ -151,10 +153,11 @@ bool devicesdk_hal_spi_write(uint8_t bus, const uint8_t *data, size_t len) {
 }
 
 spi_transfer_result_t devicesdk_hal_spi_read(uint8_t bus, size_t len) {
-    (void)len;
     spi_transfer_result_t result;
     memset(&result, 0, sizeof(result));
     result.bus = bus;
+    if (len > sizeof(result.data)) len = sizeof(result.data);
+    result.len = len;
     return result;
 }
 

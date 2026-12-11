@@ -1,5 +1,6 @@
 #include <stdio.h>
 #include <stdbool.h>
+#include <stdlib.h>
 #include <string.h>
 #include "sdkconfig.h"
 #include "freertos/FreeRTOS.h"
@@ -94,6 +95,7 @@ static uint32_t rate_limit_reconnect_at_ms = 0;
 static int ws_auth_failure_count = 0;
 static bool ws_stop_requested = false;
 static bool ws_permanently_stopped = false;
+static bool ws_rate_limit_stop_requested = false;
 #define WS_MAX_AUTH_FAILURES 5
 
 // Reassembly buffer for WS frames larger than the client's rx buffer
@@ -108,6 +110,28 @@ static bool s_ws_rx_frame_dropped = false;
 QueueHandle_t cmd_queue;
 QueueHandle_t response_queue;
 QueueHandle_t gpio_notification_queue;
+
+// Best-effort id extraction from a truncated frame: cJSON cannot parse the
+// partial JSON, but command envelopes carry `"id":"..."` early, so an oversize
+// frame can still be answered with a command_error that resolves the pending
+// server command instead of letting it time out.
+static void extract_partial_message_id(const char *buf, char *out, size_t out_len) {
+    out[0] = '\0';
+    const char *p = strstr(buf, "\"id\"");
+    if (!p) return;
+    p += 4;
+    while (*p == ' ' || *p == '\t') p++;
+    if (*p != ':') return;
+    p++;
+    while (*p == ' ' || *p == '\t') p++;
+    if (*p != '"') return;
+    p++;
+    size_t i = 0;
+    while (*p && *p != '"' && i + 1 < out_len) {
+        out[i++] = *p++;
+    }
+    out[i] = '\0';
+}
 
 static void ws_send_text(const char *text) {
     if (ws_client && ws_connected) {
@@ -268,6 +292,7 @@ static void process_worker_responses(void) {
 
                 case CMD_SPI_TRANSFER: {
                     cJSON_AddStringToObject(response, "type", "spi_transfer_result");
+                    cJSON_AddNumberToObject(payload_obj, "bus", resp.data.spi.bus);
                     cJSON *spi_data = cJSON_CreateArray();
                     for (size_t i = 0; i < resp.data.spi.data_len; i++) {
                         char hex_str[8];
@@ -275,7 +300,6 @@ static void process_worker_responses(void) {
                         cJSON_AddItemToArray(spi_data, cJSON_CreateString(hex_str));
                     }
                     cJSON_AddItemToObject(payload_obj, "data", spi_data);
-                    cJSON_AddNumberToObject(payload_obj, "length", resp.data.spi.data_len);
                     break;
                 }
 
@@ -287,6 +311,7 @@ static void process_worker_responses(void) {
 
                 case CMD_SPI_READ: {
                     cJSON_AddStringToObject(response, "type", "spi_read_result");
+                    cJSON_AddNumberToObject(payload_obj, "bus", resp.data.spi.bus);
                     cJSON *spi_read_data = cJSON_CreateArray();
                     for (size_t i = 0; i < resp.data.spi.data_len; i++) {
                         char hex_str[8];
@@ -294,7 +319,6 @@ static void process_worker_responses(void) {
                         cJSON_AddItemToArray(spi_read_data, cJSON_CreateString(hex_str));
                     }
                     cJSON_AddItemToObject(payload_obj, "data", spi_read_data);
-                    cJSON_AddNumberToObject(payload_obj, "length", resp.data.spi.data_len);
                     break;
                 }
 
@@ -312,6 +336,7 @@ static void process_worker_responses(void) {
 
                 case CMD_UART_READ: {
                     cJSON_AddStringToObject(response, "type", "uart_read_result");
+                    cJSON_AddNumberToObject(payload_obj, "port", resp.data.uart_read.port);
                     cJSON *uart_data = cJSON_CreateArray();
                     for (size_t i = 0; i < resp.data.uart_read.data_len; i++) {
                         char hex_str[8];
@@ -599,7 +624,8 @@ static void websocket_event_handler(void *handler_args, esp_event_base_t base, i
                 ESP_LOGW(TAG, "Rate limited: waiting %lu ms before reconnecting",
                          (unsigned long)rate_limit_retry_after_ms);
                 rate_limit_retry_after_ms = 0;
-                esp_websocket_client_stop(ws_client);
+                // Stop from the websocket task, not inside the event handler.
+                ws_rate_limit_stop_requested = true;
             }
             break;
         case WEBSOCKET_EVENT_DATA:
@@ -614,9 +640,22 @@ static void websocket_event_handler(void *handler_args, esp_event_base_t base, i
                 if (s_ws_rx_frame_dropped) {
                     break;  // skip the rest of an oversize frame
                 }
+                if ((size_t)data->payload_offset != s_ws_rx_frame_len) {
+                    ESP_LOGE(TAG, "WS frame chunk out of order (offset=%d, expected=%u), dropping",
+                             data->payload_offset, (unsigned)s_ws_rx_frame_len);
+                    s_ws_rx_frame_len = 0;
+                    s_ws_rx_frame_dropped = true;
+                    break;
+                }
                 if (data->data_len > (int)(sizeof(s_ws_rx_frame) - 1 - s_ws_rx_frame_len)) {
                     ESP_LOGE(TAG, "WS frame exceeds %u bytes, dropping",
                              (unsigned)sizeof(s_ws_rx_frame));
+                    // Answer with a command_error if the partial frame already
+                    // carries the message id, so the server does not wait 5 s.
+                    s_ws_rx_frame[s_ws_rx_frame_len] = '\0';
+                    char partial_id[MAX_MESSAGE_ID_LEN];
+                    extract_partial_message_id(s_ws_rx_frame, partial_id, sizeof(partial_id));
+                    devicesdk_ws_send_error(partial_id, "Message too large");
                     s_ws_rx_frame_len = 0;
                     s_ws_rx_frame_dropped = true;
                     break;
@@ -762,6 +801,13 @@ static void websocket_task(void *pvParameters) {
                 ws_send_text("{\"type\":\"ping\"}");
                 last_ping_time = now;
             }
+        }
+
+        // Stop the client after a rate-limit disconnect. The event handler
+        // only sets the flag; esp_websocket_client_stop() runs here.
+        if (ws_rate_limit_stop_requested && !ws_permanently_stopped) {
+            ws_rate_limit_stop_requested = false;
+            esp_websocket_client_stop(ws_client);
         }
 
         // Stop the client for good after repeated auth rejections (HTTP 401).

@@ -407,7 +407,7 @@ const dev = async (options: { config?: string; port?: string }) => {
 				console.error(error);
 			}
 			console.error(
-				"\nThis may be a bug. Please open an issue at: https://github.com/device-sdk/devicekit/issues/new",
+				"\nThis may be a bug. Please open an issue at: https://github.com/device-sdk/devicesdk/issues/new",
 			);
 			process.exitCode = 1;
 		}

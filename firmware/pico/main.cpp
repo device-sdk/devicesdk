@@ -4,6 +4,7 @@
 #include "pico/util/queue.h"
 #include "ws_client.h"
 #include "websocket_handler.h"
+#include "src/device_capabilities.h"
 #include "multicore/command_queue.h"
 #include "multicore/response_queue.h"
 #include "multicore/shared_buffers.h"
@@ -14,6 +15,7 @@
 #include "lwip/ip4_addr.h"
 #include "backoff.h"
 #include <cstring>
+#include <string>
 
 // mbedTLS platform time function (required by MBEDTLS_PLATFORM_MS_TIME_ALT)
 extern "C" {
@@ -477,11 +479,12 @@ int main() {
 
             if (!initial_message_sent) {
                 blink(3); // 3. WebSocket connected blink
-                char conn_msg[160];
-                snprintf(conn_msg, sizeof(conn_msg),
-                    "{\"type\":\"device_connected\",\"payload\":{\"firmware_version\":\"%s\",\"device_type\":\"%s\"}}",
+                // Capabilities handshake: protocol version, identity, the
+                // command table this firmware implements (single source of
+                // truth in src/device_capabilities.cpp) and its frame limits.
+                std::string conn_msg = devicesdk_build_connected_message(
                     DEVICESDK_FIRMWARE_VERSION, DEVICESDK_DEVICE_TYPE);
-                client.send_text(conn_msg);
+                client.send_text(conn_msg.c_str());
                 initial_message_sent = true;
                 last_ping_time = now;
             }

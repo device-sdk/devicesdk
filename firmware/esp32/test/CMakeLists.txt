@@ -35,6 +35,7 @@ set(TESTABLE_SOURCES
     ../main/base64.c
     ../main/worker_task.c
     ../main/websocket_handler.c
+    ../main/device_capabilities.c
     ../main/shared_buffers.c
     ../main/sensor_utils.c
 )
@@ -50,6 +51,7 @@ set(TEST_SOURCES
     unit/test_base64.cpp
     unit/test_worker_commands.cpp
     unit/test_websocket_handler.cpp
+    unit/test_device_capabilities.cpp
     unit/test_display_segment.cpp
     unit/test_ws_frame_tail.cpp
     unit/test_sensor_utils.cpp

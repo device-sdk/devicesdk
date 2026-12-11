@@ -23,6 +23,7 @@
 #include "display.h"
 #include "ws_frame_tail.h"
 #include "websocket_handler.h"
+#include "device_capabilities.h"
 #include "command_queue.h"
 #include "response_queue.h"
 #include "shared_buffers.h"
@@ -604,12 +605,20 @@ static void websocket_event_handler(void *handler_args, esp_event_base_t base, i
             display_boot_text("Connected");
             devicesdk_hal_blink_led(3);
             {
-                char conn_msg[160];
-                snprintf(conn_msg, sizeof(conn_msg),
-                         "{\"type\":\"device_connected\",\"payload\":{\"firmware_version\":\"%s\",\"device_type\":\"%s\"}}",
-                         DEVICESDK_FIRMWARE_VERSION, DEVICESDK_DEVICE_TYPE);
-                esp_websocket_client_send_text(ws_client, conn_msg, strlen(conn_msg), portMAX_DELAY);
-                ESP_LOGI(TAG, "Sent device_connected message");
+                // Capabilities handshake: protocol version, identity, the
+                // command table this firmware implements (single source of
+                // truth in device_capabilities.c) and its frame limits.
+                char conn_msg[768];
+                if (devicesdk_build_connected_message(
+                        DEVICESDK_FIRMWARE_VERSION, DEVICESDK_DEVICE_TYPE,
+                        conn_msg, sizeof(conn_msg))) {
+                    esp_websocket_client_send_text(ws_client, conn_msg, strlen(conn_msg), portMAX_DELAY);
+                    ESP_LOGI(TAG, "Sent device_connected handshake (protocol %d, %u capabilities)",
+                             DEVICESDK_PROTOCOL_VERSION,
+                             (unsigned)DEVICESDK_COMMAND_CAPABILITY_COUNT);
+                } else {
+                    ESP_LOGE(TAG, "Failed to build device_connected handshake (buffer too small)");
+                }
             }
             last_ping_time = xTaskGetTickCount() * portTICK_PERIOD_MS;
             break;

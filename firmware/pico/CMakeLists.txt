@@ -54,6 +54,7 @@ add_executable(devicesdk-client
         lib/lwip_ws/ws_client.cpp
         src/backoff.cpp
         src/websocket_handler.cpp
+        src/device_capabilities.cpp
         src/hal.cpp
         src/hal_onewire_dht.cpp
         src/utils/base64.cpp

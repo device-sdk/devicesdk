@@ -21,6 +21,8 @@ bool handle_websocket_message(const char *message);
 // of pushing to FreeRTOS, so tests can assert on what would have been queued.
 const worker_command_t *test_get_last_queued_command(void);
 void test_reset_last_queued_command(void);
+// Whether the last handled message was rejected by the capability gate.
+bool test_last_message_unknown(void);
 #endif
 
 #endif // WEBSOCKET_HANDLER_H

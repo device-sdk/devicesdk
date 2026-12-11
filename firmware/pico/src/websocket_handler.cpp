@@ -1,4 +1,5 @@
 #include "websocket_handler.h"
+#include "device_capabilities.h"
 #include "multicore/command_queue.h"
 #include "multicore/response_queue.h"
 #include "multicore/shared_buffers.h"
@@ -104,6 +105,14 @@ void handle_websocket_message(const picojson::value& v) {
     auto payload_it = obj.find("payload");
     if (payload_it != obj.end() && payload_it->second.is<picojson::object>()) {
         payload = payload_it->second.get<picojson::object>();
+    }
+
+    // Fail closed on anything the capability table does not list. The table is
+    // also what the device_connected handshake advertises, so a client is
+    // never told "supported" for a command this dispatcher would silently drop.
+    if (!devicesdk_command_is_supported(type.c_str())) {
+        send_error("Unknown command type");
+        return true;
     }
 
     worker_command_t cmd;

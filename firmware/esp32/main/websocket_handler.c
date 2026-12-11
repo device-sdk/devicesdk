@@ -1,4 +1,5 @@
 #include "websocket_handler.h"
+#include "device_capabilities.h"
 #include "command_queue.h"
 #include "response_queue.h"
 #include "shared_buffers.h"
@@ -31,6 +32,7 @@ static uint32_t s_sequence_counter = 0;
 #ifdef UNIT_TEST
 static worker_command_t s_test_last_cmd;
 static bool s_test_last_cmd_valid = false;
+static bool s_test_last_message_unknown = false;
 
 void test_reset_last_queued_command(void) {
     memset(&s_test_last_cmd, 0, sizeof(s_test_last_cmd));
@@ -39,6 +41,10 @@ void test_reset_last_queued_command(void) {
 
 const worker_command_t *test_get_last_queued_command(void) {
     return s_test_last_cmd_valid ? &s_test_last_cmd : NULL;
+}
+
+bool test_last_message_unknown(void) {
+    return s_test_last_message_unknown;
 }
 #endif
 
@@ -149,6 +155,9 @@ bool handle_websocket_message(const char *message) {
         cJSON_Delete(json);
         return false;
     }
+#ifdef UNIT_TEST
+    s_test_last_message_unknown = false;
+#endif
 
     const char *type = type_obj->valuestring;
 
@@ -158,6 +167,17 @@ bool handle_websocket_message(const char *message) {
 
     // Get payload (may be absent for some commands)
     cJSON *payload = cJSON_GetObjectItem(json, "payload");
+
+    // Fail closed on anything the capability table does not list. The table is
+    // also what the device_connected handshake advertises, so a client is
+    // never told "supported" for a command this dispatcher would silently drop.
+    if (!devicesdk_command_is_supported(type)) {
+#ifdef UNIT_TEST
+        s_test_last_message_unknown = true;
+#endif
+        send_command_error(msg_id, "Unknown command type");
+        goto done;
+    }
 
     worker_command_t cmd;
     memset(&cmd, 0, sizeof(cmd));

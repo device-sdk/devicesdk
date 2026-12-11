@@ -248,6 +248,34 @@ describe("cli-auth: approval page (auth gating)", () => {
 		expect(res.text).toContain("Invalid or expired code");
 	});
 
+	test("concurrent approvals of the same code apply exactly one decision", async () => {
+		const { user_code } = await startFlow(srv);
+		const entry = await srv.get("/cli/auth", { token });
+		const csrf = csrfCookie(entry.headers);
+		const headers = {
+			"Content-Type": "application/x-www-form-urlencoded",
+			Cookie: `cli_csrf=${csrf}`,
+		};
+		const posts = await Promise.all([
+			srv.post("/cli/auth", {
+				token,
+				headers,
+				rawBody: form({ code: user_code, csrf_token: csrf, action: "approve" }),
+			}),
+			srv.post("/cli/auth", {
+				token,
+				headers,
+				rawBody: form({ code: user_code, csrf_token: csrf, action: "approve" }),
+			}),
+		]);
+		const approved = posts.filter((r) => r.text.includes("CLI login approved"));
+		const refused = posts.filter((r) =>
+			r.text.includes("Invalid or expired code"),
+		);
+		expect(approved).toHaveLength(1);
+		expect(refused).toHaveLength(1);
+	});
+
 	test("POST /cli/auth with mismatched CSRF -> 403", async () => {
 		const { user_code } = await startFlow(srv);
 		// fetch the entry page to set a real cookie, then post a wrong csrf_token

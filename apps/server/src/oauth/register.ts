@@ -32,6 +32,8 @@ const RegisterSchema = z.object({
  * Rejected:
  * - scriptable/embedding schemes (`javascript:`, `data:`, `vbscript:`,
  *   `file:`, `about:`) that would execute or inline the authorization code
+ * - non-navigational schemes that cannot receive a browser redirect
+ *   (`ws:`, `wss:`, `ftp:`, `blob:`, `filesystem:`, `view-source:`, `intent:`)
  * - `http` on public hosts and userinfo in any http(s) URI (host confusion)
  */
 const DANGEROUS_REDIRECT_SCHEMES = new Set([
@@ -40,6 +42,13 @@ const DANGEROUS_REDIRECT_SCHEMES = new Set([
 	"vbscript:",
 	"file:",
 	"about:",
+	"ws:",
+	"wss:",
+	"ftp:",
+	"blob:",
+	"filesystem:",
+	"view-source:",
+	"intent:",
 ]);
 
 function isLoopbackHost(host: string): boolean {

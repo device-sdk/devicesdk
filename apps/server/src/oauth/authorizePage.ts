@@ -1,6 +1,7 @@
 import { getCookie, setCookie } from "hono/cookie";
 import { html, raw } from "hono/html";
 import type { AppContext } from "../types";
+import { isValidRedirectUri } from "./register";
 import { getClient, insertAuthCode, type OauthClient } from "./store";
 
 function escapeHtml(s: string): string {
@@ -228,8 +229,15 @@ async function validateAuthorizeRequest(
 	if (!clientId || !redirectUri) return { kind: "client_error" };
 	const client = await getClient(c, clientId);
 	if (!client) return { kind: "client_error" };
-	if (!client.redirect_uris.includes(redirectUri))
+	// Re-check the policy at authorization time as well as at registration:
+	// a client row stored before the allowlist existed must not be able to
+	// deliver a code to a now-disallowed target.
+	if (
+		!client.redirect_uris.includes(redirectUri) ||
+		!isValidRedirectUri(redirectUri)
+	) {
 		return { kind: "client_error" };
+	}
 
 	if (params.response_type !== "code") {
 		return {

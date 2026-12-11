@@ -309,11 +309,18 @@ export async function handleApproval(c: AppContext) {
 
 	const newStatus = action === "approve" ? "approved" : "denied";
 
-	await c.env.DB.prepare(
-		"UPDATE cli_auth_codes SET status = ?, user_id = ? WHERE id = ?",
+	// The status predicate makes the transition single-shot: a concurrent
+	// approval/denial of the same code changes zero rows here instead of
+	// overwriting the winner's decision.
+	const updated = await c.env.DB.prepare(
+		"UPDATE cli_auth_codes SET status = ?, user_id = ? WHERE id = ? AND status = 'pending'",
 	)
 		.bind(newStatus, action === "approve" ? user.id : null, authCode.id)
 		.run();
+
+	if (updated.meta.changes !== 1) {
+		return c.html(renderErrorPage("Invalid or expired code"));
+	}
 
 	if (action === "approve") {
 		return c.html(

@@ -232,6 +232,13 @@ describe("oauth: dynamic client registration", () => {
 			"vbscript:msgbox(1)",
 			"file:///etc/passwd",
 			"about:blank",
+			"ws://example.com/cb",
+			"wss://example.com/cb",
+			"ftp://example.com/cb",
+			"blob:https://example.com/1234",
+			"filesystem:https://example.com/temporary/x",
+			"view-source:https://example.com/",
+			"intent://scan/#Intent;scheme=zxing;end",
 		]) {
 			const res = await srv.post("/oauth/register", {
 				body: { client_name: "xss", redirect_uris: [uri] },
@@ -567,6 +574,31 @@ describe("oauth: full authorization code + PKCE flow", () => {
 				response_type: "code",
 				client_id: "00000000-0000-0000-0000-000000000000",
 				redirect_uri: redirectUri,
+				code_challenge: "x".repeat(43),
+				code_challenge_method: "S256",
+			},
+		});
+		expect(res.status).toBe(400);
+		expect(res.headers.get("location")).toBeNull();
+	});
+
+	test("a stored redirect URI that is no longer allowed is refused at authorize time", async () => {
+		// Simulate a client row created before the allowlist existed: the
+		// registration endpoint would reject this URI today, and authorize
+		// must not deliver a code to it either.
+		const legacyId = crypto.randomUUID();
+		const legacyRedirect = "http://example.com/cb";
+		srv.db.run(
+			"INSERT INTO oauth_clients (id, client_name, redirect_uris, created_at) VALUES (?1, ?2, ?3, ?4)",
+			[legacyId, "legacy client", JSON.stringify([legacyRedirect]), Date.now()],
+		);
+
+		const res = await srv.get("/oauth/authorize", {
+			token: user.token,
+			query: {
+				response_type: "code",
+				client_id: legacyId,
+				redirect_uri: legacyRedirect,
 				code_challenge: "x".repeat(43),
 				code_challenge_method: "S256",
 			},

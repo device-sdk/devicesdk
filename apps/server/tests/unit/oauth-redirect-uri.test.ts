@@ -85,4 +85,18 @@ describe("oauth redirect_uri validation", () => {
 			expect(isValidRedirectUri(uri)).toBe(false);
 		}
 	});
+
+	test("non-navigational schemes are rejected as redirect targets", () => {
+		for (const uri of [
+			"ws://example.com/cb",
+			"wss://example.com/cb",
+			"ftp://example.com/cb",
+			"blob:https://example.com/1234",
+			"filesystem:https://example.com/temporary/x",
+			"view-source:https://example.com/",
+			"intent://scan/#Intent;scheme=zxing;end",
+		]) {
+			expect(isValidRedirectUri(uri)).toBe(false);
+		}
+	});
 });

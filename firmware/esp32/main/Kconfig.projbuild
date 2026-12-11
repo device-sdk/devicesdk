@@ -15,7 +15,7 @@ menu "DeviceSDK Configuration"
         help
             Enable if the onboard LED is an addressable RGB LED (WS2812).
             Per-board defaults (override via CONFIG_DEVICESDK_LED_PIN in the matching
-            sdkconfig.defaults.<target> file): ESP32-C61-DevKitC-1 uses GPIO 5;
-            ESP32-C3-DevKitM-1 uses GPIO 8.
+            sdkconfig.defaults.<target> file): ESP32-C61-DevKitC-1 uses GPIO 8;
+            ESP32-C3-DevKitM-1 uses GPIO 8 as well; ESP32 DevKit uses GPIO 2.
 
 endmenu

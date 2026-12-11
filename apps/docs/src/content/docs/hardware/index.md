@@ -33,7 +33,7 @@ DeviceSDK runs on low-cost WiFi-capable microcontrollers. Pick the board closest
 | Watchdog timer | ✅ non-disablable | ✅ non-disablable | ✅ | ✅ | ✅ |
 | Addressable LEDs (WS2812) | ✅ PIO | ✅ PIO | ❌ | ✅ RMT | ✅ SPI backend |
 | Device reboot | ✅ | ✅ | ✅ | ✅ | ✅ |
-| Onboard LED | GP25 mono | GP25 mono | GPIO 2 mono | GPIO 8 WS2812 | GPIO 5 WS2812 |
+| Onboard LED | GP25 mono | GP25 mono | GPIO 2 mono | GPIO 8 WS2812 | GPIO 8 WS2812 |
 
 "Simulated" features in the local simulator return mock responses without real hardware.
 

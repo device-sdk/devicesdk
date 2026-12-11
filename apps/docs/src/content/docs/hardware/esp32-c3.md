@@ -27,10 +27,14 @@ The ESP32-C3 is Espressif's budget single-core RISC-V chip - cheap, low-power, a
 Standard GPIO pin numbers. The ESP32-C3-DevKitM-1 reference board has its onboard WS2812 LED on **GPIO 8**.
 
 ```typescript
-// ESP32-C3-DevKitM-1 onboard WS2812 LED - use the addressable-LED API, not setGpioState
-await this.env.DEVICE.pioWs2812Configure(8, 1);
-await this.env.DEVICE.pioWs2812Update([[0, 64, 0]]); // dim green
+import { OnboardLED } from "@devicesdk/core";
+
+// ESP32-C3-DevKitM-1 onboard WS2812 LED (virtual pin 99)
+await this.env.DEVICE.setGpioState(OnboardLED, "high"); // LED on
+await this.env.DEVICE.setGpioState(OnboardLED, "low");  // LED off
 ```
+
+The ESP32 firmware exposes the onboard addressable LED as on/off only; the Pico-only `pioWs2812*` API is not available on ESP32 targets.
 
 Pin availability varies slightly by module - the DevKitM-1 exposes GPIO 0–10 and GPIO 18–21. Check your board's pinout diagram before wiring up peripherals.
 

@@ -317,9 +317,9 @@ Call the server's tool catalog (\`tools/list\`) to discover the current
 deploy pre-bundled JavaScript with \`devicesdk build\` / \`devicesdk deploy\`, or
 upload an already-built bundle through the MCP tool.
 
-Docs are searchable offline from the server through its docs-search tool
-(\`devicesdk_docs_search\` in the current catalog; check \`tools/list\`), and the
-full docs are at \`https://docs.devicesdk.com/llms.txt\` / \`llms-full.txt\`.
+Docs are searchable offline from the server through its docs tools
+(\`devicesdk_docs_search\` and \`devicesdk_docs_read\` in the current catalog; check
+\`tools/list\` because it can change), and the full docs are at \`https://docs.devicesdk.com/llms.txt\` / \`llms-full.txt\`.
 Every docs page also has a Markdown mirror at \`<page>/index.md\`.
 
 ## Untrusted data

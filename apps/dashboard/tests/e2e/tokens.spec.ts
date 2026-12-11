@@ -25,6 +25,13 @@ test.describe("Tokens page", () => {
     await expect(page.getByText("Create API Token")).toBeVisible();
     await expect(page.getByText("What are API tokens?")).toBeVisible();
 
+    // Scopes default to read + write; hardware/admin are opt-in.
+    await expect(page.locator('input[data-scope="read"]')).toBeChecked();
+    await expect(page.locator('input[data-scope="write"]')).toBeChecked();
+    await expect(page.locator('input[data-scope="hardware"]')).not.toBeChecked();
+    await expect(page.locator('input[data-scope="admin"]')).not.toBeChecked();
+    await expect(page.getByText("Can actuate physical hardware.")).toBeVisible();
+
     await page.keyboard.press("Escape");
   });
 

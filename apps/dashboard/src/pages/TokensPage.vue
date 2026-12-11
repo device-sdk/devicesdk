@@ -87,6 +87,9 @@
                   <span class="font-mono">****{{ props.row.last_four }}</span>
                 </q-chip>
               </q-td>
+              <q-td key="scopes" :props="props">
+                <TokenScopeChips :scopes="props.row.scopes" />
+              </q-td>
               <q-td key="created_at" :props="props">
                 <div class="text-grey-8">
                   {{ new Date(props.row.created_at).toLocaleDateString() }}
@@ -284,6 +287,7 @@
 import { ref, onMounted } from 'vue';
 import { useQuasar } from 'quasar';
 import { tokenService, type Token, type CliToken } from '@/services/api.service';
+import TokenScopeChips from '@/components/TokenScopeChips.vue';
 import CreateTokenDialog from '@/components/CreateTokenDialog.vue';
 
 const $q = useQuasar();
@@ -316,6 +320,12 @@ const columns = [
     name: 'last_four',
     label: 'Last Four',
     field: 'last_four',
+    align: 'left' as const,
+  },
+  {
+    name: 'scopes',
+    label: 'Scopes',
+    field: 'scopes',
     align: 'left' as const,
   },
   {

@@ -31,6 +31,52 @@ describe("CreateTokenDialog", () => {
     expect(html).toContain('label="Generate Token"');
   });
 
+  it("defaults to read+write scopes with hardware/admin off", () => {
+    const wrapper = mountDialog();
+    const checked = (scope: string) =>
+      (wrapper.find(`input[data-scope="${scope}"]`).element as HTMLInputElement)
+        .checked;
+
+    expect(checked("read")).toBe(true);
+    expect(checked("write")).toBe(true);
+    expect(checked("hardware")).toBe(false);
+    expect(checked("admin")).toBe(false);
+    expect(wrapper.text()).toContain("Can actuate physical hardware.");
+    expect(wrapper.text()).toContain("Full account control.");
+  });
+
+  it("sends the selected scope list when creating a token", async () => {
+    vi.mocked(tokenService.create).mockClear();
+    vi.mocked(tokenService.create).mockResolvedValue({
+      id: "tok-1",
+      token: "dsdk_test_abc123",
+      created_at: Date.now(),
+      scopes: ["read", "write", "hardware"],
+    });
+
+    const wrapper = mountDialog();
+    await wrapper.find('input[data-scope="hardware"]').setValue(true);
+    await wrapper.find("q-form").trigger("submit");
+    await flushPromises();
+
+    expect(vi.mocked(tokenService.create)).toHaveBeenCalledWith(
+      expect.objectContaining({ scopes: ["read", "write", "hardware"] }),
+    );
+  });
+
+  it("refuses to submit with no scopes selected", async () => {
+    vi.mocked(tokenService.create).mockClear();
+    const wrapper = mountDialog();
+    await wrapper.find('input[data-scope="read"]').setValue(false);
+    await wrapper.find('input[data-scope="write"]').setValue(false);
+
+    expect(wrapper.text()).toContain("Select at least one scope.");
+    await wrapper.find("q-form").trigger("submit");
+    await flushPromises();
+
+    expect(vi.mocked(tokenService.create)).not.toHaveBeenCalled();
+  });
+
   it("shows success state after token creation", async () => {
     const mockToken = "dsdk_test_abc123";
     vi.mocked(tokenService.create).mockResolvedValue({

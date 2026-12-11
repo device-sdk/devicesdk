@@ -1,6 +1,7 @@
 import { contentJson } from "chanfana";
 import { z } from "zod";
 import { BaseRoute } from "../../foundation/baseRoute";
+import { parseScopeList } from "../../foundation/scopes";
 import type { AppContext, tableTokens } from "../../types";
 
 export class ListApiTokens extends BaseRoute {
@@ -29,6 +30,7 @@ export class ListApiTokens extends BaseRoute {
 									last_four: z.string(),
 									description: z.string().nullable().optional(),
 									managed: z.boolean().optional(),
+									scopes: z.array(z.string()),
 								}),
 							),
 							page: z.number().int(),
@@ -50,7 +52,14 @@ export class ListApiTokens extends BaseRoute {
 		const { results: tokens } = await qb
 			.fetchAll<tableTokens>({
 				tableName: "tokens",
-				fields: ["id", "created_at", "last_four", "description", "managed"],
+				fields: [
+					"id",
+					"created_at",
+					"last_four",
+					"description",
+					"managed",
+					"scope",
+				],
 				where: {
 					conditions: ["user_id = ?1"],
 					params: [user.id],
@@ -84,6 +93,7 @@ export class ListApiTokens extends BaseRoute {
 						last_four: t.last_four ?? "????",
 						description: t.description ?? null,
 						managed: t.managed === 1,
+						scopes: parseScopeList(t.scope),
 					})),
 					page,
 					per_page,

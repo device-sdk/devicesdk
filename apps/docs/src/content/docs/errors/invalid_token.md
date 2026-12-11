@@ -11,8 +11,13 @@ sidebar:
 The API recognised that the request had a token, but couldn't find a matching account in any of:
 
 - Active dashboard sessions in the `user_sessions` table.
-- Hashed API tokens in the `tokens` table.
-- Legacy unhashed tokens in the same table (now migrated on read).
+- Hashed API or OAuth tokens in the `tokens` table.
+- Hashed CLI tokens in the `cli_tokens` table.
+
+Since the token-scopes migration, every token issued before scopes existed was
+deleted, so reusing an old raw value lands here. Create a new token (or run
+`devicesdk login`) instead of retrying the old one. See
+[Authentication and token scopes](/concepts/auth/).
 
 This is distinct from [`invalid_cli_token`](../invalid_cli_token/), which fires for CLI tokens specifically (those start with `dsdk_`).
 

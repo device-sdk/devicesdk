@@ -2,13 +2,25 @@ import { ApiException, contentJson } from "chanfana";
 import { z } from "zod";
 import { BaseRoute } from "../../foundation/baseRoute";
 import { RESOURCE_LIMITS } from "../../foundation/consts";
+import {
+	DEFAULT_API_TOKEN_SCOPES,
+	normalizeScopes,
+	TOKEN_SCOPES,
+} from "../../foundation/scopes";
 import { hashToken } from "../../foundation/tokenHash";
 import type { AppContext, tableTokens } from "../../types";
+
+const scopeSchema = z.enum(TOKEN_SCOPES);
 
 export class CreateApiToken extends BaseRoute {
 	public schema = {
 		tags: ["Tokens"],
 		summary: "Create a new API token",
+		description:
+			"Creates a personal API token. `scopes` defaults to read+write. Only a token " +
+			"with the `admin` scope (a dashboard session or a CLI token) can create tokens. " +
+			"`admin` implies every other scope. `hardware` lets the token command physical " +
+			"devices and download firmware; grant it deliberately.",
 		operationId: "tokens-create",
 		request: {
 			body: {
@@ -16,6 +28,7 @@ export class CreateApiToken extends BaseRoute {
 					"application/json": {
 						schema: z.object({
 							description: z.string().max(100).optional(),
+							scopes: z.array(scopeSchema).min(1).max(4).optional(),
 						}),
 					},
 				},
@@ -33,6 +46,7 @@ export class CreateApiToken extends BaseRoute {
 							token: z.string(),
 							created_at: z.number(),
 							description: z.string().nullable().optional(),
+							scopes: z.array(scopeSchema),
 						}),
 					}),
 				),
@@ -48,6 +62,9 @@ export class CreateApiToken extends BaseRoute {
 		const qb = c.get("qb");
 		const data = await this.getValidatedData<typeof this.schema>();
 		const description = data.body?.description;
+		const scopes = normalizeScopes(
+			data.body?.scopes ?? DEFAULT_API_TOKEN_SCOPES,
+		);
 
 		const { results: countResult } = await qb
 			.fetchOne<{ count: number }>({
@@ -84,6 +101,7 @@ export class CreateApiToken extends BaseRoute {
 					token_hash: tokenHash,
 					last_four: lastFour,
 					created_at: Date.now(),
+					scope: scopes.join(","),
 					...(description ? { description } : {}),
 				},
 				returning: ["id", "created_at", "description"],
@@ -101,6 +119,7 @@ export class CreateApiToken extends BaseRoute {
 				result: {
 					...newApiToken,
 					token: rawToken,
+					scopes,
 				},
 			},
 			201,

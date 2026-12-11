@@ -15,6 +15,7 @@ export function protectedResourceMetadata(c: AppContext) {
 		resource: `${origin}/mcp`,
 		authorization_servers: [origin],
 		bearer_methods_supported: ["header"],
+		scopes_supported: ["read", "write", "hardware"],
 	});
 }
 
@@ -34,5 +35,8 @@ export function authorizationServerMetadata(c: AppContext) {
 		grant_types_supported: ["authorization_code"],
 		code_challenge_methods_supported: ["S256"],
 		token_endpoint_auth_methods_supported: ["none"],
+		// `admin` is intentionally absent: OAuth tokens can never be admin and
+		// the consent screen refuses to grant more than these.
+		scopes_supported: ["read", "write", "hardware"],
 	});
 }

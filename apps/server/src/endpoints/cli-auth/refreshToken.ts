@@ -16,6 +16,7 @@ type CliToken = {
 	created_at: number;
 	expires_at: number;
 	last_used_at: number | null;
+	scope: string | null;
 };
 
 export async function refreshToken(c: AppContext) {
@@ -48,8 +49,8 @@ export async function refreshToken(c: AppContext) {
 	await c.env.DB.batch([
 		c.env.DB.prepare("DELETE FROM cli_tokens WHERE id = ?").bind(cliToken.id),
 		c.env.DB.prepare(
-			`INSERT INTO cli_tokens (id, user_id, access_token_hash, refresh_token_hash, created_at, expires_at)
-			 VALUES (?, ?, ?, ?, ?, ?)`,
+			`INSERT INTO cli_tokens (id, user_id, access_token_hash, refresh_token_hash, created_at, expires_at, scope)
+			 VALUES (?, ?, ?, ?, ?, ?, ?)`,
 		).bind(
 			crypto.randomUUID(),
 			cliToken.user_id,
@@ -57,6 +58,8 @@ export async function refreshToken(c: AppContext) {
 			await hashToken(newRefreshToken, secret),
 			currentMs,
 			currentMs + CLI_TOKEN_TTL_SECONDS * 1000,
+			// Rotating a session keeps its scope set (CLI rows are admin).
+			cliToken.scope,
 		),
 	]);
 

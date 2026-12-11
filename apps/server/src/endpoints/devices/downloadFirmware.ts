@@ -140,6 +140,9 @@ export class DownloadFirmware extends BaseRoute {
 					created_at: Date.now(),
 					description: tokenDescription,
 					managed: 1,
+					// Device firmware tokens only connect the device socket (a
+					// `hardware` route). F1.2 narrows this to the single device.
+					scope: "hardware",
 				},
 			})
 			.execute();

@@ -344,7 +344,7 @@ describe("device delete", () => {
 		const tokenDescription = `${projectId}:${deviceId} authentication token`;
 		srv.db
 			.query(
-				"INSERT INTO tokens (id, user_id, token_hash, last_four, created_at, description, managed) VALUES (?, ?, ?, 'abcd', ?, ?, 1)",
+				"INSERT INTO tokens (id, user_id, token_hash, last_four, created_at, description, managed, scope) VALUES (?, ?, ?, 'abcd', ?, ?, 1, 'hardware')",
 			)
 			.run(
 				crypto.randomUUID(),

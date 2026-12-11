@@ -3,6 +3,7 @@ import type { Context } from "hono";
 import type { ServerConfig } from "./config";
 import type { BunSqliteQB } from "./db/bunSqliteQB";
 import type { D1CompatDatabase } from "./db/d1Compat";
+import type { RequestAuth } from "./foundation/scopes";
 import type { DeviceHub } from "./runtime/deviceHub";
 import type { FsBlobStore } from "./storage/fsBlobStore";
 
@@ -97,6 +98,11 @@ export type tableTokens = {
 	last_four?: string;
 	/** NULL = never expires (all pre-existing and dashboard-created tokens). */
 	expires_at?: number | null;
+	/**
+	 * Comma-separated scope set (see foundation/scopes.ts). NULL/empty rows are
+	 * rejected with 401 `token_scope_missing` - there is no legacy default.
+	 */
+	scope?: string | null;
 };
 
 export type tableOauthClients = {
@@ -118,6 +124,8 @@ export type tableOauthAuthCodes = {
 	code_challenge: string;
 	created_at: number;
 	expires_at: number;
+	/** Comma-separated scopes granted on the consent screen. */
+	scope?: string | null;
 };
 
 export type tableProjectEnvVars = {
@@ -141,6 +149,8 @@ export type tableDeviceEntityConfigs = {
 export interface Variables {
 	user: tableUser;
 	qb: BunSqliteQB;
+	/** Credential kind + scopes resolved by authenticateUser (foundation/auth.ts). */
+	auth: RequestAuth;
 }
 
 export type AppContext = Context<{ Bindings: Env; Variables: Variables }>;

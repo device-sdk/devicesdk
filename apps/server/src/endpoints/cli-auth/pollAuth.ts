@@ -72,8 +72,8 @@ export async function pollAuth(c: AppContext) {
 		const secret = c.env.config.apiTokenSecret;
 
 		await c.env.DB.prepare(
-			`INSERT INTO cli_tokens (id, user_id, access_token_hash, refresh_token_hash, created_at, expires_at)
-			 VALUES (?, ?, ?, ?, ?, ?)`,
+			`INSERT INTO cli_tokens (id, user_id, access_token_hash, refresh_token_hash, created_at, expires_at, scope)
+			 VALUES (?, ?, ?, ?, ?, ?, ?)`,
 		)
 			.bind(
 				crypto.randomUUID(),
@@ -82,6 +82,8 @@ export async function pollAuth(c: AppContext) {
 				await hashToken(refreshToken, secret),
 				currentMs,
 				currentMs + CLI_TOKEN_TTL_SECONDS * 1000,
+				// CLI tokens belong to the user's own machine; they are admin.
+				"admin",
 			)
 			.run();
 

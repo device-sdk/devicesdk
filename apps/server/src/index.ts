@@ -28,6 +28,7 @@ import { tokensRouter } from "./endpoints/tokens/router";
 import { userRouter } from "./endpoints/user/router";
 import {
 	authenticateUser,
+	authorizeRequestScope,
 	cliAuthUser,
 	handleLogout,
 	mcpAuth,
@@ -65,6 +66,13 @@ export const app = fromHono(
 app.registry.registerComponent("securitySchemes", "bearerAuth", {
 	type: "http",
 	scheme: "bearer",
+	description:
+		"Bearer credential: a dashboard session cookie, a CLI token, or an API/OAuth token. " +
+		"Every token carries scopes (read, write, hardware, admin). GET/HEAD need `read`; " +
+		"mutations need `write`; device commands and firmware downloads need `hardware`; " +
+		"deleting resources, managing tokens and changing the password need `admin`. " +
+		"A request without the required scope returns 403 `insufficient_scope` and a " +
+		"`WWW-Authenticate` header naming the missing scope.",
 });
 app.onError((err, c) => {
 	if (err instanceof ApiException) {
@@ -216,6 +224,9 @@ app.get("/ready", async (c) => {
 
 // 2. Authentication middleware for the API
 app.use("/v1/*", authenticateUser);
+// 2b. Token scope enforcement: route -> required scope is declared in exactly
+// one place (foundation/routeScopes.ts) and fails closed for undeclared routes.
+app.use("/v1/*", authorizeRequestScope);
 
 // 3. Endpoints that require auth
 registerDeviceWsRoutes(app);

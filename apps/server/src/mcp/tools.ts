@@ -2,7 +2,47 @@ import { ENV_VAR_KEY_REGEX } from "@devicesdk/core";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
+import type { Scope } from "../foundation/scopes";
 import { searchDocs } from "./docsSearch";
+
+/**
+ * Required token scope for every tool, in one place (plans/016 F1.1). The
+ * scope is enforced by the REST route each tool re-enters (the loopback call
+ * forwards the caller's own credential), so this table is documentation plus
+ * the guard that every registered tool declares something.
+ *
+ * Hardware scope is required only for tools that command the physical device;
+ * `upload_script` and `deploy_version` restart the device but are the normal
+ * agent write flow, so they need `write` (their descriptions say so).
+ */
+export const TOOL_SCOPES = {
+	devicesdk_whoami: "read",
+	devicesdk_list_projects: "read",
+	devicesdk_list_devices: "read",
+	devicesdk_device_status: "read",
+	devicesdk_device_logs: "read",
+	devicesdk_device_metrics: "read",
+	devicesdk_project_metrics: "read",
+	devicesdk_env_list: "read",
+	devicesdk_list_script_versions: "read",
+	devicesdk_docs_search: "read",
+	devicesdk_env_set: "write",
+	devicesdk_env_delete: "write",
+	devicesdk_send_command: "hardware",
+	devicesdk_upload_script: "write",
+	devicesdk_deploy_version: "write",
+} as const satisfies Record<string, Scope>;
+
+type ToolName = keyof typeof TOOL_SCOPES;
+
+/**
+ * Appends the required scope to a tool description. A tool registered without
+ * going through this helper would document no scope, and the MCP test asserts
+ * every tools/list entry names its scope.
+ */
+function scopedDescription(name: ToolName, description: string): string {
+	return `${description} Requires the \`${TOOL_SCOPES[name]}\` token scope.`;
+}
 
 /** Result of an in-process loopback call against the REST API. */
 export interface LoopbackResult {
@@ -133,8 +173,10 @@ export function registerTools(server: McpServer, deps: ToolDeps): void {
 		"devicesdk_whoami",
 		{
 			title: "Who am I",
-			description:
+			description: scopedDescription(
+				"devicesdk_whoami",
 				"Show the currently-authenticated DeviceSDK user: id, email, name, plan limits, and usage.",
+			),
 			inputSchema: {},
 			annotations: { readOnlyHint: true, title: "Who am I" },
 		},
@@ -145,10 +187,12 @@ export function registerTools(server: McpServer, deps: ToolDeps): void {
 		"devicesdk_list_projects",
 		{
 			title: "List projects",
-			description:
+			description: scopedDescription(
+				"devicesdk_list_projects",
 				"List every project owned by the authenticated user, paginated. Each item's " +
-				"project_slug is what you pass as projectId to every other tool - id is an " +
-				"internal UUID, not usable elsewhere.",
+					"project_slug is what you pass as projectId to every other tool - id is an " +
+					"internal UUID, not usable elsewhere.",
+			),
 			inputSchema: {
 				page: z.coerce.number().int().min(1).optional(),
 				per_page: z.coerce.number().int().min(1).max(100).optional(),
@@ -167,10 +211,12 @@ export function registerTools(server: McpServer, deps: ToolDeps): void {
 		"devicesdk_list_devices",
 		{
 			title: "List devices",
-			description:
+			description: scopedDescription(
+				"devicesdk_list_devices",
 				"List devices in a project, paginated. Each item's device_id field is the " +
-				"device's slug (what you pass as deviceId to other tools) - id is an internal " +
-				"UUID, not usable elsewhere.",
+					"device's slug (what you pass as deviceId to other tools) - id is an internal " +
+					"UUID, not usable elsewhere.",
+			),
 			inputSchema: {
 				projectId: projectIdParam,
 				page: z.coerce.number().int().min(1).optional(),
@@ -190,9 +236,11 @@ export function registerTools(server: McpServer, deps: ToolDeps): void {
 		"devicesdk_device_status",
 		{
 			title: "Device connection status",
-			description:
+			description: scopedDescription(
+				"devicesdk_device_status",
 				"Get a device's live WebSocket connection status: connected, connected_since, " +
-				"last_connected_at, and the currently deployed script version.",
+					"last_connected_at, and the currently deployed script version.",
+			),
 			inputSchema: { projectId: projectIdParam, deviceId: deviceIdParam },
 			annotations: { readOnlyHint: true, title: "Device connection status" },
 		},
@@ -213,11 +261,13 @@ export function registerTools(server: McpServer, deps: ToolDeps): void {
 		"devicesdk_device_logs",
 		{
 			title: "Device logs",
-			description:
+			description: scopedDescription(
+				"devicesdk_device_logs",
 				"Fetch a page of persisted device logs, newest first. Optionally filter by " +
-				"level and page backwards in time with the returned cursor. For live tailing, " +
-				"use the watcher WebSocket (/v1/projects/:projectId/devices/:deviceId/watch) " +
-				"instead - this tool is a point-in-time snapshot.",
+					"level and page backwards in time with the returned cursor. For live tailing, " +
+					"use the watcher WebSocket (/v1/projects/:projectId/devices/:deviceId/watch) " +
+					"instead - this tool is a point-in-time snapshot.",
+			),
 			inputSchema: {
 				projectId: projectIdParam,
 				deviceId: deviceIdParam,
@@ -241,8 +291,10 @@ export function registerTools(server: McpServer, deps: ToolDeps): void {
 		"devicesdk_device_metrics",
 		{
 			title: "Device usage metrics",
-			description:
+			description: scopedDescription(
+				"devicesdk_device_metrics",
 				"Get time-bucketed usage metrics (messages, bytes, commands) for a single device.",
+			),
 			inputSchema: {
 				projectId: projectIdParam,
 				deviceId: deviceIdParam,
@@ -264,8 +316,10 @@ export function registerTools(server: McpServer, deps: ToolDeps): void {
 		"devicesdk_project_metrics",
 		{
 			title: "Project usage metrics",
-			description:
+			description: scopedDescription(
+				"devicesdk_project_metrics",
 				"Get aggregated usage metrics for every device in a project, plus project totals.",
+			),
 			inputSchema: { projectId: projectIdParam, window: windowParam },
 			annotations: { readOnlyHint: true, title: "Project usage metrics" },
 		},
@@ -281,9 +335,11 @@ export function registerTools(server: McpServer, deps: ToolDeps): void {
 		"devicesdk_env_list",
 		{
 			title: "List env var keys",
-			description:
+			description: scopedDescription(
+				"devicesdk_env_list",
 				"List environment variable keys set on a project. Values are never returned by " +
-				"the API (for security) - only keys and their last-updated timestamps.",
+					"the API (for security) - only keys and their last-updated timestamps.",
+			),
 			inputSchema: { projectId: projectIdParam },
 			annotations: { readOnlyHint: true, title: "List env var keys" },
 		},
@@ -295,9 +351,11 @@ export function registerTools(server: McpServer, deps: ToolDeps): void {
 		"devicesdk_list_script_versions",
 		{
 			title: "List script versions",
-			description:
+			description: scopedDescription(
+				"devicesdk_list_script_versions",
 				"List every uploaded script version for a device, newest first, flagging which " +
-				"one is currently deployed (is_current).",
+					"one is currently deployed (is_current).",
+			),
 			inputSchema: { projectId: projectIdParam, deviceId: deviceIdParam },
 			annotations: { readOnlyHint: true, title: "List script versions" },
 		},
@@ -319,10 +377,12 @@ export function registerTools(server: McpServer, deps: ToolDeps): void {
 		"devicesdk_docs_search",
 		{
 			title: "Search DeviceSDK docs",
-			description:
+			description: scopedDescription(
+				"devicesdk_docs_search",
 				"Full-text search over a local, offline copy of the DeviceSDK docs matching " +
-				"this server's version (no internet call; results can lag the live site until " +
-				"the server is updated). Returns ranked { path, url, title, snippet } rows.",
+					"this server's version (no internet call; results can lag the live site until " +
+					"the server is updated). Returns ranked { path, url, title, snippet } rows.",
+			),
 			inputSchema: { query: z.string().min(1) },
 			annotations: { readOnlyHint: true, title: "Search DeviceSDK docs" },
 		},
@@ -341,9 +401,11 @@ export function registerTools(server: McpServer, deps: ToolDeps): void {
 		"devicesdk_env_set",
 		{
 			title: "Set env vars",
-			description:
+			description: scopedDescription(
+				"devicesdk_env_set",
 				"Set one or more environment variables on a project. Values become visible to " +
-				"the device script via this.env.VARS.get(key).",
+					"the device script via this.env.VARS.get(key).",
+			),
 			inputSchema: {
 				projectId: projectIdParam,
 				vars: z
@@ -364,7 +426,10 @@ export function registerTools(server: McpServer, deps: ToolDeps): void {
 		"devicesdk_env_delete",
 		{
 			title: "Delete an env var",
-			description: "Delete a single environment variable key from a project.",
+			description: scopedDescription(
+				"devicesdk_env_delete",
+				"Delete a single environment variable key from a project.",
+			),
 			inputSchema: {
 				projectId: projectIdParam,
 				// Same charset the REST endpoint enforces (ENV_VAR_KEY_REGEX in
@@ -385,10 +450,12 @@ export function registerTools(server: McpServer, deps: ToolDeps): void {
 		"devicesdk_send_command",
 		{
 			title: "Send a device command",
-			description:
+			description: scopedDescription(
+				"devicesdk_send_command",
 				"Send a hardware command to a connected device and wait for its response " +
-				"(GPIO, PWM, I2C, SPI, UART, display, watchdog, reboot, ...). Fails with 503 if " +
-				"the device isn't currently connected, 504 if it doesn't answer in time.",
+					"(GPIO, PWM, I2C, SPI, UART, display, watchdog, reboot, ...). Fails with 503 if " +
+					"the device isn't currently connected, 504 if it doesn't answer in time.",
+			),
 			inputSchema: {
 				projectId: projectIdParam,
 				deviceId: deviceIdParam,
@@ -416,11 +483,14 @@ export function registerTools(server: McpServer, deps: ToolDeps): void {
 		"devicesdk_upload_script",
 		{
 			title: "Upload a script version",
-			description:
-				"Upload a new script version for a device and deploy it immediately. `script` " +
-				"must be already-bundled JavaScript (a single file, no bare imports) - build " +
-				"TypeScript device projects with `devicesdk build` or the CLI deploy flow first; " +
-				"this tool cannot bundle TypeScript itself.",
+			description: scopedDescription(
+				"devicesdk_upload_script",
+				"Upload a new script version for a device and deploy it immediately; this " +
+					"restarts the device, which reconnects and runs the new script. `script` " +
+					"must be already-bundled JavaScript (a single file, no bare imports) - build " +
+					"TypeScript device projects with `devicesdk build` or the CLI deploy flow first; " +
+					"this tool cannot bundle TypeScript itself.",
+			),
 			inputSchema: {
 				projectId: projectIdParam,
 				deviceId: deviceIdParam,
@@ -456,9 +526,12 @@ export function registerTools(server: McpServer, deps: ToolDeps): void {
 		"devicesdk_deploy_version",
 		{
 			title: "Deploy a script version",
-			description:
+			description: scopedDescription(
+				"devicesdk_deploy_version",
 				"Activate a previously-uploaded script version on a device (rollback or " +
-				"promote) - the version must already exist per devicesdk_list_script_versions.",
+					"promote); this restarts the device with the selected version - the version " +
+					"must already exist per devicesdk_list_script_versions.",
+			),
 			inputSchema: {
 				projectId: projectIdParam,
 				deviceId: deviceIdParam,

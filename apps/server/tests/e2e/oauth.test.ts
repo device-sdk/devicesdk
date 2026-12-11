@@ -69,6 +69,10 @@ async function driveAuthorize(
 		redirectUri: string;
 		codeChallenge: string;
 		state?: string;
+		/** Requested scopes (space-delimited, as on the wire). */
+		scope?: string;
+		/** Scopes the user ticks on the consent form. Defaults to read+write. */
+		grantedScopes?: string[];
 	},
 	action: "approve" | "deny" = "approve",
 ): Promise<{ status: number; location: string | null; bodyText: string }> {
@@ -80,12 +84,32 @@ async function driveAuthorize(
 		code_challenge_method: "S256",
 	};
 	if (params.state !== undefined) query.state = params.state;
+	if (params.scope !== undefined) query.scope = params.scope;
 
 	const page = await srv.get("/oauth/authorize", { token, query });
 	if (page.status !== 200) {
-		return { status: page.status, location: null, bodyText: page.text };
+		return {
+			status: page.status,
+			location: page.headers.get("location"),
+			bodyText: page.text,
+		};
 	}
 	const csrf = oauthCsrfCookie(page.headers);
+
+	const body = new URLSearchParams({
+		...query,
+		requested_scope: params.scope ?? "read write",
+		csrf_token: csrf,
+		action,
+	});
+	// The server rebuilds the consent form from `requested_scope`, not from the
+	// original query string.
+	body.delete("scope");
+	if (action === "approve") {
+		for (const scope of params.grantedScopes ?? ["read", "write"]) {
+			body.append("scope", scope);
+		}
+	}
 
 	const post = await srv.post("/oauth/authorize", {
 		token,
@@ -93,7 +117,7 @@ async function driveAuthorize(
 			"Content-Type": "application/x-www-form-urlencoded",
 			Cookie: `oauth_csrf=${csrf}`,
 		},
-		rawBody: form({ ...query, csrf_token: csrf, action }),
+		rawBody: body.toString(),
 	});
 	return {
 		status: post.status,
@@ -114,6 +138,7 @@ interface TokenResponse {
 	access_token: string;
 	token_type: string;
 	expires_in: number;
+	scope?: string;
 }
 
 async function exchangeCode(
@@ -806,5 +831,208 @@ describe("oauth: token expiry regression (authenticateUser WHERE change)", () =>
 
 		const res = await srv.get("/v1/projects", { token: rawToken });
 		expect(res.status).toBe(200);
+	});
+});
+
+describe("oauth: token scopes", () => {
+	let srv: TestServer;
+	let user: TestUser;
+	let client: RegisteredClient;
+	const redirectUri = "http://localhost:9999/cb";
+
+	beforeAll(async () => {
+		srv = await TestServer.start();
+		user = await srv.register({
+			email: `oauth-scopes-${crypto.randomUUID()}@example.com`,
+		});
+		client = await registerClient(srv, redirectUri, "scope client");
+	});
+	afterAll(() => srv.stop());
+
+	async function mintToken(opts: {
+		scope?: string;
+		grantedScopes?: string[];
+	}): Promise<{ response: TokenResponse; verifier: string }> {
+		const { verifier, challenge } = await generatePkcePair();
+		const auth = await driveAuthorize(
+			srv,
+			user.token,
+			{
+				clientId: client.client_id,
+				redirectUri,
+				codeChallenge: challenge,
+				scope: opts.scope,
+				grantedScopes: opts.grantedScopes,
+			},
+			"approve",
+		);
+		expect(auth.status).toBe(302);
+		const tokenRes = await exchangeCode(srv, {
+			code: codeFromLocation(auth.location),
+			redirectUri,
+			clientId: client.client_id,
+			codeVerifier: verifier,
+		});
+		expect(tokenRes.status).toBe(200);
+		return { response: tokenRes.body as TokenResponse, verifier };
+	}
+
+	test("no scope requested -> read+write token; write works, admin-only actions do not", async () => {
+		const { response } = await mintToken({});
+		expect(response.scope).toBe("read write");
+
+		const read = await srv.get("/v1/projects", {
+			token: response.access_token,
+		});
+		expect(read.status).toBe(200);
+
+		const create = await srv.post("/v1/projects", {
+			token: response.access_token,
+			body: { project_slug: "oauth-write", name: "OAuth" },
+		});
+		expect(create.status).toBe(201);
+
+		const del = await srv.delete("/v1/projects/oauth-write", {
+			token: response.access_token,
+		});
+		expect(del.status).toBe(403);
+		expect((del.body as { required: string[] }).required).toEqual(["admin"]);
+	});
+
+	test("hardware requested but not granted: token has only read+write", async () => {
+		const { response } = await mintToken({
+			scope: "read write hardware",
+			grantedScopes: ["read", "write"],
+		});
+		expect(response.scope).toBe("read write");
+
+		const cmd = await srv.post("/v1/projects/missing/devices/missing/command", {
+			token: response.access_token,
+			body: { type: "reboot", payload: {} },
+		});
+		expect(cmd.status).toBe(403);
+		expect((cmd.body as { required: string[] }).required).toEqual(["hardware"]);
+	});
+
+	test("granting hardware mints a token that can reach the command route", async () => {
+		const { response } = await mintToken({
+			scope: "read hardware",
+			grantedScopes: ["read", "hardware"],
+		});
+		expect(response.scope).toBe("read hardware");
+
+		const cmd = await srv.post("/v1/projects/missing/devices/missing/command", {
+			token: response.access_token,
+			body: { type: "reboot", payload: {} },
+		});
+		expect(cmd.status).not.toBe(403);
+		expect((cmd.body as { code?: string }).code).not.toBe("insufficient_scope");
+	});
+
+	test("admin is never grantable through OAuth -> invalid_scope redirect", async () => {
+		const { challenge } = await generatePkcePair();
+		const auth = await driveAuthorize(srv, user.token, {
+			clientId: client.client_id,
+			redirectUri,
+			codeChallenge: challenge,
+			scope: "read admin",
+		});
+		expect(auth.status).toBe(302);
+		const location = new URL(auth.location ?? "");
+		expect(location.searchParams.get("error")).toBe("invalid_scope");
+		expect(location.searchParams.get("code")).toBeNull();
+	});
+
+	test("consent page lists requested scopes: read/write pre-checked, hardware not", async () => {
+		const { challenge } = await generatePkcePair();
+		const res = await srv.get("/oauth/authorize", {
+			token: user.token,
+			query: {
+				response_type: "code",
+				client_id: client.client_id,
+				redirect_uri: redirectUri,
+				code_challenge: challenge,
+				code_challenge_method: "S256",
+				scope: "read write hardware",
+			},
+		});
+		expect(res.status).toBe(200);
+		expect(res.text).toContain('value="read" checked');
+		expect(res.text).toContain('value="write" checked');
+		expect(res.text).toContain('value="hardware" />');
+		expect(res.text).not.toContain('value="hardware" checked');
+		expect(res.text).toContain("Permissions requested by this client");
+	});
+
+	test("granting a scope the client did not request -> invalid_scope redirect", async () => {
+		const { challenge } = await generatePkcePair();
+		const query: Record<string, string> = {
+			response_type: "code",
+			client_id: client.client_id,
+			redirect_uri: redirectUri,
+			code_challenge: challenge,
+			code_challenge_method: "S256",
+			scope: "read",
+		};
+		const page = await srv.get("/oauth/authorize", {
+			token: user.token,
+			query,
+		});
+		const csrf = oauthCsrfCookie(page.headers);
+		const body = new URLSearchParams({
+			response_type: "code",
+			client_id: client.client_id,
+			redirect_uri: redirectUri,
+			code_challenge: challenge,
+			code_challenge_method: "S256",
+			requested_scope: "read",
+			csrf_token: csrf,
+			action: "approve",
+		});
+		body.append("scope", "read");
+		body.append("scope", "write"); // not in requested_scope
+		const post = await srv.post("/oauth/authorize", {
+			token: user.token,
+			headers: {
+				"Content-Type": "application/x-www-form-urlencoded",
+				Cookie: `oauth_csrf=${csrf}`,
+			},
+			rawBody: body.toString(),
+		});
+		expect(post.status).toBe(302);
+		const location = new URL(post.headers.get("location") ?? "");
+		expect(location.searchParams.get("error")).toBe("invalid_scope");
+	});
+
+	test("approving with no scope ticked is a 400, not an empty token", async () => {
+		const { challenge } = await generatePkcePair();
+		const query: Record<string, string> = {
+			response_type: "code",
+			client_id: client.client_id,
+			redirect_uri: redirectUri,
+			code_challenge: challenge,
+			code_challenge_method: "S256",
+		};
+		const page = await srv.get("/oauth/authorize", {
+			token: user.token,
+			query,
+		});
+		const csrf = oauthCsrfCookie(page.headers);
+		const post = await srv.post("/oauth/authorize", {
+			token: user.token,
+			headers: {
+				"Content-Type": "application/x-www-form-urlencoded",
+				Cookie: `oauth_csrf=${csrf}`,
+			},
+			rawBody: form({ ...query, csrf_token: csrf, action: "approve" }),
+		});
+		expect(post.status).toBe(400);
+		expect(post.text).toContain("Select at least one");
+	});
+
+	test("scopes_supported advertises read/write/hardware but never admin", async () => {
+		const res = await srv.get("/.well-known/oauth-authorization-server");
+		const body = res.body as { scopes_supported: string[] };
+		expect(body.scopes_supported).toEqual(["read", "write", "hardware"]);
 	});
 });

@@ -1,5 +1,13 @@
 import { getCookie, setCookie } from "hono/cookie";
 import { html, raw } from "hono/html";
+import {
+	DEFAULT_OAUTH_SCOPES,
+	isOauthScope,
+	OAUTH_GRANTABLE_SCOPES,
+	type OauthScope,
+	SCOPE_DESCRIPTIONS,
+	serializeScopes,
+} from "../foundation/scopes";
 import type { AppContext } from "../types";
 import { isValidRedirectUri } from "./register";
 import { getClient, insertAuthCode, type OauthClient } from "./store";
@@ -11,6 +19,25 @@ function escapeHtml(s: string): string {
 		.replace(/>/g, "&gt;")
 		.replace(/"/g, "&quot;")
 		.replace(/'/g, "&#39;");
+}
+
+/**
+ * Parses the `scope` authorize parameter (space-delimited, RFC 6749). Missing
+ * or empty means the default read+write. `admin` is never grantable through
+ * OAuth, so it (like any unknown value) is rejected with `invalid_scope`.
+ */
+function requestedScopesFromParam(
+	raw: string | undefined,
+): OauthScope[] | null {
+	if (raw === undefined || raw.trim() === "") return [...DEFAULT_OAUTH_SCOPES];
+	const seen = new Set<OauthScope>();
+	for (const part of raw.split(/\s+/)) {
+		if (!part) continue;
+		if (!isOauthScope(part)) return null;
+		seen.add(part);
+	}
+	if (seen.size === 0) return null;
+	return OAUTH_GRANTABLE_SCOPES.filter((scope) => seen.has(scope));
 }
 
 function renderPage(title: string, content: string) {
@@ -69,6 +96,18 @@ function renderPage(title: string, content: string) {
 					.actions {
 						display: flex;
 						gap: 12px;
+					}
+					.scope-row {
+						display: flex;
+						gap: 8px;
+						align-items: flex-start;
+						font-size: 14px;
+						color: #4a5568;
+						line-height: 1.4;
+						margin-bottom: 6px;
+					}
+					.scope-row input {
+						margin-top: 3px;
 					}
 					button {
 						flex: 1;
@@ -131,6 +170,8 @@ interface ConsentFields {
 	codeChallenge: string;
 	codeChallengeMethod: string;
 	state: string | undefined;
+	/** Scopes the client asked for; the user may only grant a subset. */
+	scopes: OauthScope[];
 }
 
 function hiddenField(name: string, value: string): string {
@@ -150,9 +191,22 @@ function renderConsentPage(
 		hiddenField("redirect_uri", fields.redirectUri),
 		hiddenField("code_challenge", fields.codeChallenge),
 		hiddenField("code_challenge_method", fields.codeChallengeMethod),
+		hiddenField("requested_scope", fields.scopes.join(" ")),
 		fields.state !== undefined ? hiddenField("state", fields.state) : "",
 		hiddenField("csrf_token", csrfToken),
 	].join("\n");
+
+	// `read`/`write` start granted; `hardware` is never pre-selected (it can
+	// command physical devices), so the user has to opt in deliberately.
+	const scopeCheckboxes = fields.scopes
+		.map((scope) => {
+			const checked = scope === "read" || scope === "write";
+			return `<label class="scope-row">
+        <input type="checkbox" name="scope" value="${scope}"${checked ? " checked" : ""} />
+        <span><strong>${scope}</strong> - ${escapeHtml(SCOPE_DESCRIPTIONS[scope])}</span>
+      </label>`;
+		})
+		.join("\n");
 
 	// Show where the authorization code will actually be delivered. The host
 	// is what a user can judge at a glance; the full URI disambiguates hosts
@@ -180,8 +234,11 @@ function renderConsentPage(
     </div>
 
     <div class="note">
-      Approving creates an API token you can revoke anytime in the dashboard's
-      Tokens page. It expires automatically after 30 days.
+      <p><strong>Permissions requested by this client</strong></p>
+      ${raw(scopeCheckboxes)}
+      <p style="margin-top: 8px;">Uncheck anything you do not want to grant. A token cannot
+      exceed what the client asked for, and the dashboard's Tokens page can revoke it at any
+      time. It expires automatically after 30 days.</p>
     </div>
 
     <form method="POST" action="${escapeHtml(formAction)}">
@@ -265,6 +322,18 @@ async function validateAuthorizeRequest(
 		};
 	}
 
+	// Unknown scopes (including `admin`, which OAuth never grants) are a
+	// redirectable `invalid_scope`, not a client error.
+	const scopes = requestedScopesFromParam(params.scope);
+	if (!scopes) {
+		return {
+			kind: "redirect_error",
+			redirectUri,
+			state,
+			error: "invalid_scope",
+		};
+	}
+
 	return {
 		kind: "valid",
 		client,
@@ -274,6 +343,7 @@ async function validateAuthorizeRequest(
 		codeChallenge,
 		codeChallengeMethod: "S256",
 		state,
+		scopes,
 	};
 }
 
@@ -331,10 +401,17 @@ export async function getAuthorizePage(c: AppContext) {
 /** POST /oauth/authorize - mounted behind cliAuthUser; approve/deny the consent form. */
 export async function postAuthorizeAction(c: AppContext) {
 	const user = c.get("user");
-	const formData = await c.req.parseBody();
+	// `all: true` keeps repeated fields as arrays (the consent form submits one
+	// `scope` checkbox per granted scope).
+	const formData = await c.req.parseBody({ all: true });
 	const field = (key: string): string | undefined => {
 		const value = formData[key];
-		return typeof value === "string" ? value : undefined;
+		if (typeof value === "string") return value;
+		if (Array.isArray(value)) {
+			const first = value[0];
+			return typeof first === "string" ? first : undefined;
+		}
+		return undefined;
 	};
 
 	const csrfFromForm = field("csrf_token");
@@ -349,6 +426,7 @@ export async function postAuthorizeAction(c: AppContext) {
 		redirect_uri: field("redirect_uri"),
 		code_challenge: field("code_challenge"),
 		code_challenge_method: field("code_challenge_method"),
+		scope: field("requested_scope"),
 		state: field("state"),
 	});
 
@@ -373,11 +451,48 @@ export async function postAuthorizeAction(c: AppContext) {
 		});
 	}
 
+	// The user can only grant what the client requested (the consent page only
+	// renders checkboxes for requested scopes), and at least one scope must be
+	// selected - "no access" is expressed by Deny, not by an empty token.
+	// Hono's all:true parse keeps repeated `scope` fields as an array.
+	const rawScopeFields = formData.scope;
+	const grantedRaw = Array.isArray(rawScopeFields)
+		? rawScopeFields.filter(
+				(value): value is string => typeof value === "string",
+			)
+		: typeof rawScopeFields === "string"
+			? [rawScopeFields]
+			: [];
+	if (grantedRaw.length === 0) {
+		return c.html(
+			renderErrorPage(
+				"Select at least one permission to approve, or press Deny.",
+			),
+			400,
+		);
+	}
+	const grantedSet = new Set(grantedRaw);
+	const grantedValid = [...grantedSet].every(
+		(scope) => isOauthScope(scope) && validation.scopes.includes(scope),
+	);
+	if (!grantedValid) {
+		return redirectWithError(c, {
+			kind: "redirect_error",
+			redirectUri: validation.redirectUri,
+			state: validation.state,
+			error: "invalid_scope",
+		});
+	}
+	const granted = OAUTH_GRANTABLE_SCOPES.filter((scope) =>
+		grantedSet.has(scope),
+	);
+
 	const code = await insertAuthCode(c, {
 		clientId: validation.clientId,
 		userId: user.id,
 		redirectUri: validation.redirectUri,
 		codeChallenge: validation.codeChallenge,
+		scope: serializeScopes(granted),
 	});
 
 	const url = new URL(validation.redirectUri);

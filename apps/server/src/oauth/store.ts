@@ -81,6 +81,8 @@ export interface StoredAuthCode {
 	user_id: string;
 	redirect_uri: string;
 	code_challenge: string;
+	/** Comma-separated scopes the user approved on the consent screen. */
+	scope: string;
 }
 
 /** Mints a fresh authorization code (10 min TTL) and stores only its HMAC hash. */
@@ -91,6 +93,7 @@ export async function insertAuthCode(
 		userId: string;
 		redirectUri: string;
 		codeChallenge: string;
+		scope: string;
 	},
 ): Promise<string> {
 	const rawCode = crypto.randomUUID().replaceAll("-", "");
@@ -107,6 +110,7 @@ export async function insertAuthCode(
 				user_id: params.userId,
 				redirect_uri: params.redirectUri,
 				code_challenge: params.codeChallenge,
+				scope: params.scope,
 				created_at: now,
 				expires_at: now + AUTH_CODE_TTL_MS,
 			},
@@ -144,6 +148,7 @@ export async function findAuthCodeByRawCode(
 		user_id: res.results.user_id,
 		redirect_uri: res.results.redirect_uri,
 		code_challenge: res.results.code_challenge,
+		scope: res.results.scope ?? "",
 	};
 }
 

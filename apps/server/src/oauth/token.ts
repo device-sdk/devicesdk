@@ -1,3 +1,4 @@
+import { formatScopeListForWire, parseScopeList } from "../foundation/scopes";
 import { hashToken } from "../foundation/tokenHash";
 import type { AppContext, tableTokens } from "../types";
 import {
@@ -140,6 +141,16 @@ export async function handleTokenExchange(c: AppContext) {
 			"code_verifier does not match code_challenge.",
 		);
 	}
+	// A code minted before the scopes migration carries no scope set; there is
+	// no legacy default, the client has to restart the flow.
+	if (!authCode.scope) {
+		return oauthJsonError(
+			c,
+			400,
+			"invalid_grant",
+			"Authorization code has no scopes. Restart the authorization flow.",
+		);
+	}
 
 	// Every check passed - consume the code atomically before minting. Two
 	// concurrent exchanges of the same code both reach this line; only one
@@ -158,6 +169,7 @@ export async function handleTokenExchange(c: AppContext) {
 	const tokenHash = await hashToken(rawToken, c.env.config.apiTokenSecret);
 	const now = Date.now();
 	const description = `MCP: ${client.client_name}`.slice(0, 100);
+	const scopes = parseScopeList(authCode.scope);
 
 	await c
 		.get("qb")
@@ -171,6 +183,7 @@ export async function handleTokenExchange(c: AppContext) {
 				created_at: now,
 				managed: 1,
 				description,
+				scope: scopes.join(","),
 				expires_at: now + ACCESS_TOKEN_TTL_MS,
 			},
 		})
@@ -190,5 +203,9 @@ export async function handleTokenExchange(c: AppContext) {
 		access_token: rawToken,
 		token_type: "Bearer",
 		expires_in: ACCESS_TOKEN_TTL_SECONDS,
+		// RFC 6749 section 5.1: scope is space-delimited, and only required when
+		// it differs from what the client requested - always sending it is
+		// clearer for agents and MCP clients.
+		scope: formatScopeListForWire(scopes),
 	});
 }

@@ -3,6 +3,15 @@ import { getCookie, setCookie } from "hono/cookie";
 import { FetchTypes } from "workers-qb";
 import type { AppContext, tableUser, tableUserSessions } from "../types";
 import { SESSION_COOKIE_NAME, SESSION_DURATION_MS } from "./consts";
+import { logger } from "./logger";
+import { matchRouteScope } from "./routeScopes";
+import {
+	hasScope,
+	parseScopeList,
+	type RequestAuth,
+	type Scope,
+	scopeHint,
+} from "./scopes";
 import { hashToken } from "./tokenHash";
 
 export function getToken(c: AppContext): null | string {
@@ -150,6 +159,109 @@ export async function mcpAuth(c: AppContext, next: Next) {
 	return response;
 }
 
+/**
+ * 401 for a token row that predates scopes (or was written outside the API).
+ * There is no legacy path that grants a default scope set: the caller has to
+ * mint a new credential.
+ */
+function missingScopesResponse() {
+	return Response.json(
+		{
+			success: false,
+			error:
+				"Token has no scopes. Tokens issued before the scopes upgrade were invalidated.",
+			code: "token_scope_missing",
+			hint:
+				"Create a new API token on the dashboard's Tokens page (choose its scopes), " +
+				"or run `devicesdk login` for a CLI token. OAuth clients must restart the " +
+				"authorization flow.",
+			docs: "https://docs.devicesdk.com/errors/token_scope_missing/",
+		},
+		{ status: 401 },
+	);
+}
+
+function setAuth(c: AppContext, auth: RequestAuth): boolean {
+	if (auth.scopes.length === 0) return false;
+	c.set("auth", auth);
+	return true;
+}
+
+/**
+ * Route-level scope enforcement (plans/016 F1.1). Mounted after
+ * authenticateUser on /v1/*: every route resolves to exactly one required
+ * scope through the central table in routeScopes.ts. Fails closed when a route
+ * has no declared scope so a forgotten endpoint cannot become world-writable.
+ */
+export async function authorizeRequestScope(c: AppContext, next: Next) {
+	const rule = matchRouteScope(c.req.method, c.req.path);
+
+	if (!rule) {
+		logger.error(
+			new Error("Undeclared route scope"),
+			"Route has no declared scope",
+			{ method: c.req.method, path: c.req.path },
+		);
+		return c.json(
+			{
+				success: false,
+				error: "This route has no declared token scope; refusing the request.",
+				code: "route_scope_undeclared",
+			},
+			403,
+		);
+	}
+
+	if (rule.policy === "public") return next();
+
+	const auth = c.get("auth");
+	if (!auth) {
+		// authenticateUser always sets `auth` on success; treat a missing value
+		// as unauthenticated rather than assuming a permissive default.
+		return Response.json(
+			{
+				success: false,
+				error: "Missing credentials.",
+				code: "missing_credentials",
+			},
+			{ status: 401 },
+		);
+	}
+
+	if (!hasScope(auth.scopes, rule.policy)) {
+		return insufficientScopeResponse(c, rule.policy, auth);
+	}
+
+	await next();
+}
+
+function insufficientScopeResponse(
+	c: AppContext,
+	required: Scope,
+	auth: RequestAuth,
+) {
+	const origin = new URL(c.req.url).origin;
+	// RFC 6750 section 3.1: `scope` is the space-delimited set of scopes needed
+	// for this request; `resource_metadata` lets MCP/OAuth clients rediscover
+	// how to obtain a broader token.
+	c.header(
+		"WWW-Authenticate",
+		`Bearer error="insufficient_scope", error_description="This token lacks the ${required} scope.", scope="${required}", resource_metadata="${origin}/.well-known/oauth-protected-resource"`,
+	);
+	return c.json(
+		{
+			success: false,
+			error: `This request needs the \`${required}\` scope.`,
+			code: "insufficient_scope",
+			required: [required],
+			granted: auth.scopes,
+			hint: scopeHint(required, auth.scopes),
+			docs: "https://docs.devicesdk.com/errors/insufficient_scope/",
+		},
+		403,
+	);
+}
+
 export async function authenticateUser(c: AppContext, next: Next) {
 	const token = getToken(c);
 
@@ -185,8 +297,9 @@ export async function authenticateUser(c: AppContext, next: Next) {
 				onboarding_completed: number;
 				user_created_at: number;
 				last_used_at: number | null;
+				scope: string | null;
 			}>({
-				query: `SELECT ct.id, u.id as user_id, u.name, u.email, u.picture, u.verified_email, u.onboarding_completed, u.created_at as user_created_at, ct.last_used_at
+				query: `SELECT ct.id, u.id as user_id, u.name, u.email, u.picture, u.verified_email, u.onboarding_completed, u.created_at as user_created_at, ct.last_used_at, ct.scope
 				 FROM cli_tokens ct
 				 JOIN user u ON ct.user_id = u.id
 				 WHERE ct.access_token_hash = ?1 AND ct.expires_at > ?2`,
@@ -208,6 +321,15 @@ export async function authenticateUser(c: AppContext, next: Next) {
 					status: 401,
 				},
 			);
+		}
+
+		if (
+			!setAuth(c, {
+				kind: "cli",
+				scopes: parseScopeList(cliToken.results.scope),
+			})
+		) {
+			return missingScopesResponse();
 		}
 
 		// Throttle the last_used_at write to at most once per 5 minutes - an
@@ -264,9 +386,9 @@ export async function authenticateUser(c: AppContext, next: Next) {
 
 		const tokenUser = await c
 			.get("qb")
-			.fetchOne<tableUser>({
+			.fetchOne<tableUser & { token_scope: string | null }>({
 				tableName: "tokens t",
-				fields: "u.*",
+				fields: "u.*, t.scope as token_scope",
 				join: {
 					table: "user u",
 					on: "t.user_id = u.id",
@@ -298,9 +420,18 @@ export async function authenticateUser(c: AppContext, next: Next) {
 			);
 		}
 
-		c.set("user", tokenUser.results);
+		const { token_scope, ...tokenUserRow } = tokenUser.results;
+		if (!setAuth(c, { kind: "api", scopes: parseScopeList(token_scope) })) {
+			return missingScopesResponse();
+		}
+
+		c.set("user", tokenUserRow);
 		await next();
 		return;
+	}
+
+	if (!setAuth(c, { kind: "session", scopes: ["admin"] })) {
+		return missingScopesResponse();
 	}
 
 	c.set("user", session.results);

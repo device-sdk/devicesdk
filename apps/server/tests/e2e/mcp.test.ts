@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { TOOL_SCOPES } from "../../src/mcp/tools";
 import { TestServer, type TestUser } from "../harness";
 
 const SCRIPT_PATH = new URL(
@@ -132,6 +133,30 @@ describe("POST /mcp: tools/list", () => {
 		const names = (body.result?.tools ?? []).map((t) => t.name).sort();
 		expect(names).toEqual(EXPECTED_TOOLS);
 	});
+
+	test("every tool declares its required scope in the description", async () => {
+		const res = await srv.post("/mcp", {
+			token: owner.token,
+			body: rpc("tools/list", {}),
+			headers: MCP_HEADERS,
+		});
+		const body = res.body as McpEnvelope<{
+			tools: { name: string; description?: string }[];
+		}>;
+		const tools = body.result?.tools ?? [];
+		// No registered tool may be missing from the scope table.
+		expect(tools.map((t) => t.name).sort()).toEqual(
+			Object.keys(TOOL_SCOPES).sort(),
+		);
+		for (const tool of tools) {
+			const scope = TOOL_SCOPES[
+				tool.name as keyof typeof TOOL_SCOPES
+			] as string;
+			expect(tool.description).toContain(
+				`Requires the \`${scope}\` token scope.`,
+			);
+		}
+	});
 });
 
 describe("POST /mcp: tools/call", () => {
@@ -155,6 +180,38 @@ describe("POST /mcp: tools/call", () => {
 		};
 		expect(parsed.success).toBe(true);
 		expect(parsed.result.email).toBe(owner.user.email);
+	});
+
+	test("a read-only token calling a hardware tool gets an actionable scope error", async () => {
+		const created = await srv.post("/v1/tokens", {
+			token: owner.token,
+			body: { scopes: ["read"], description: "mcp read only" },
+		});
+		expect(created.status).toBe(201);
+		const readToken = (created.body as { result: { token: string } }).result
+			.token;
+
+		const res = await srv.post("/mcp", {
+			token: readToken,
+			body: toolCall("devicesdk_send_command", {
+				projectId: "missing-proj",
+				deviceId: "missing-device",
+				type: "reboot",
+			}),
+			headers: MCP_HEADERS,
+		});
+		expect(res.status).toBe(200);
+		const callResult = (res.body as McpEnvelope<ToolCallResult>).result;
+		expect(callResult?.isError).toBe(true);
+		const parsed = parseToolBody(res.body as McpEnvelope<ToolCallResult>) as {
+			code: string;
+			required: string[];
+			hint: string;
+		};
+		expect(parsed.code).toBe("insufficient_scope");
+		expect(parsed.required).toEqual(["hardware"]);
+		expect(parsed.hint).toContain("hardware");
+		expect(parsed.hint).toContain("Tokens");
 	});
 
 	test("devicesdk_list_projects returns a project created via REST", async () => {

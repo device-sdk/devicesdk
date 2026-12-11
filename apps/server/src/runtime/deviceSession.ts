@@ -787,6 +787,7 @@ export class DeviceSession {
 	}
 
 	private internalKvPut(key: string, value: unknown): void {
+		if (this.disposed) return;
 		this.deps.db
 			.query(
 				`INSERT INTO device_kv (device_id, key, value, updated_at)
@@ -797,6 +798,7 @@ export class DeviceSession {
 	}
 
 	private internalKvDelete(key: string): void {
+		if (this.disposed) return;
 		this.deps.db
 			.query("DELETE FROM device_kv WHERE device_id = ?1 AND key = ?2")
 			.run(this.deviceId, key);
@@ -814,6 +816,7 @@ export class DeviceSession {
 	 */
 	private async initializeCrons(worker: IUserDeviceWorker): Promise<void> {
 		const crons = await worker.getCrons();
+		if (this.disposed) return;
 
 		if (!crons || Object.keys(crons).length === 0) {
 			this.internalKvDelete(CRON_STORAGE_KEY);
@@ -882,6 +885,7 @@ export class DeviceSession {
 	}
 
 	private armCronTimer(target: number): void {
+		if (this.disposed) return;
 		this.clearCronTimer();
 		if (!Number.isFinite(target)) return;
 		const delay = Math.min(
@@ -970,6 +974,8 @@ export class DeviceSession {
 					});
 				}
 			}
+
+			if (this.disposed) return;
 
 			if (Object.keys(updated).length > 0) {
 				this.internalKvPut(CRON_STORAGE_KEY, updated);

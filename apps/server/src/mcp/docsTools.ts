@@ -4,6 +4,9 @@ import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { ErrorCode, McpError } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import { hasScope, type Scope, scopeHint } from "../foundation/scopes";
+import { scopedDescription } from "./catalog";
+import { TOOL_ANNOTATIONS, TOOL_OUTPUT_SCHEMAS } from "./contracts";
+import type { DocsReadResult, DocsSearchResult } from "./docsSearch";
 import {
 	DEFAULT_SEARCH_LIMIT,
 	getDocsIndexMap,
@@ -15,6 +18,12 @@ import {
 	recordZeroResultQuery,
 	searchDocs,
 } from "./docsSearch";
+import {
+	errorEnvelope,
+	errorResult,
+	isMcpErrorCode,
+	successResult,
+} from "./errors";
 
 /**
  * Docs tools/resources live in their own module (plans/016 F2.5) so the rest
@@ -40,30 +49,41 @@ export interface DocsToolDeps {
 	scopes: readonly Scope[];
 }
 
-function toolResult(body: {
-	success?: boolean;
-	[key: string]: unknown;
-}): CallToolResult {
-	return {
-		content: [{ type: "text", text: JSON.stringify(body, null, 2) }],
-		isError: body.success !== true,
-	};
+/**
+ * Docs tools answer with the same envelope as every other tool (F2.1): the
+ * docs result on success, `{success: false, error: {code, ...}}` on failure.
+ * Their codes (docs_index_missing, missing_query, not_found,
+ * anchor_not_found) are already stable, so they map straight through.
+ */
+function docsToolResult(
+	result: DocsSearchResult | DocsReadResult,
+): CallToolResult {
+	if (result.success) return successResult(result);
+	const code = isMcpErrorCode(result.code) ? result.code : "internal_error";
+	const details =
+		"suggestions" in result && Array.isArray(result.suggestions)
+			? { suggestions: result.suggestions }
+			: undefined;
+	return errorResult(
+		errorEnvelope(code, {
+			message: result.message || result.error,
+			hint: result.hint,
+			details,
+		}),
+	);
 }
 
 function scopeDenied(
 	required: Scope,
 	scopes: readonly Scope[],
 ): CallToolResult {
-	return toolResult({
-		success: false,
-		error: `This tool needs the \`${required}\` scope.`,
-		message: `This tool needs the \`${required}\` scope.`,
-		code: "insufficient_scope",
-		required: [required],
-		granted: scopes,
-		hint: scopeHint(required, scopes),
-		docs: "https://docs.devicesdk.com/errors/insufficient_scope/",
-	});
+	return errorResult(
+		errorEnvelope("insufficient_scope", {
+			message: `This tool needs the \`${required}\` scope.`,
+			hint: scopeHint(required, scopes),
+			details: { required: [required], granted: scopes },
+		}),
+	);
 }
 
 function requireReadScope(scopes: readonly Scope[], uri?: URL): void {
@@ -86,12 +106,14 @@ export function registerDocsTools(server: McpServer, deps: DocsToolDeps): void {
 		"devicesdk_docs_search",
 		{
 			title: "Search DeviceSDK docs",
-			description:
+			description: scopedDescription(
+				"devicesdk_docs_search",
 				"Full-text search over a local, offline copy of the DeviceSDK docs matching this " +
-				"server's version (no internet call; results can lag the live site until the server " +
-				"is updated). Returns ranked doc sections - not whole pages - with path, anchor, " +
-				"heading, snippet and score. Use devicesdk_docs_read to read the best section. " +
-				"`limit` is 1-20 (default 8); paginate with `offset`. Requires the `read` token scope.",
+					"server's version (no internet call; results can lag the live site until the server " +
+					"is updated). Returns ranked doc sections - not whole pages - with path, anchor, " +
+					"heading, snippet and score. Use devicesdk_docs_read to read the best section. " +
+					"`limit` is 1-20 (default 8); paginate with `offset`.",
+			),
 			inputSchema: {
 				query: z
 					.string()
@@ -119,11 +141,8 @@ export function registerDocsTools(server: McpServer, deps: DocsToolDeps): void {
 						`Sections to skip, for simple pagination (max ${MAX_SEARCH_OFFSET}). Default 0.`,
 					),
 			},
-			annotations: {
-				readOnlyHint: true,
-				idempotentHint: true,
-				title: "Search DeviceSDK docs",
-			},
+			outputSchema: TOOL_OUTPUT_SCHEMAS.devicesdk_docs_search,
+			annotations: TOOL_ANNOTATIONS.devicesdk_docs_search,
 		},
 		async ({ query, limit, offset }) => {
 			// docs_search never leaves the process, so no /v1 route enforces its
@@ -135,7 +154,7 @@ export function registerDocsTools(server: McpServer, deps: DocsToolDeps): void {
 			if (result.success && result.result.total === 0) {
 				recordZeroResultQuery(query);
 			}
-			return toolResult(result);
+			return docsToolResult(result);
 		},
 	);
 
@@ -143,13 +162,15 @@ export function registerDocsTools(server: McpServer, deps: DocsToolDeps): void {
 		"devicesdk_docs_read",
 		{
 			title: "Read DeviceSDK docs",
-			description:
+			description: scopedDescription(
+				"devicesdk_docs_read",
 				"Read one docs page or one section of it from the local, offline docs index. " +
-				"Pass the `path` returned by devicesdk_docs_search (for example /guides/using-i2c/) " +
-				"and optionally the section `anchor` (for example scan-for-devices). With no " +
-				"anchor it returns the whole page markdown; output is capped at 32,000 characters " +
-				"with a truncation notice. Errors are actionable and include path/anchor " +
-				"suggestions. Requires the `read` token scope.",
+					"Pass the `path` returned by devicesdk_docs_search (for example /guides/using-i2c/) " +
+					"and optionally the section `anchor` (for example scan-for-devices). With no " +
+					"anchor it returns the whole page markdown; output is capped at 32,000 characters " +
+					"with a truncation notice. Errors are actionable and include path/anchor " +
+					"suggestions.",
+			),
 			inputSchema: {
 				path: z
 					.string()
@@ -166,15 +187,12 @@ export function registerDocsTools(server: McpServer, deps: DocsToolDeps): void {
 						"Optional section anchor (GitHub-style heading slug), e.g. scan-for-devices.",
 					),
 			},
-			annotations: {
-				readOnlyHint: true,
-				idempotentHint: true,
-				title: "Read DeviceSDK docs",
-			},
+			outputSchema: TOOL_OUTPUT_SCHEMAS.devicesdk_docs_read,
+			annotations: TOOL_ANNOTATIONS.devicesdk_docs_read,
 		},
 		async ({ path, anchor }) => {
 			if (!hasScope(scopes, "read")) return scopeDenied("read", scopes);
-			return toolResult(readDoc(path, docsIndexPath, anchor));
+			return docsToolResult(readDoc(path, docsIndexPath, anchor));
 		},
 	);
 

@@ -27,5 +27,23 @@ catch (err) {
 - [`missing_credentials`](./missing_credentials/) - no Bearer token, session cookie, or CLI token on the request
 - [`invalid_token`](./invalid_token/) - token does not match any active session/API/legacy entry
 - [`invalid_cli_token`](./invalid_cli_token/) - CLI token (`dsdk_*`) is missing, expired, or revoked
+- [`token_scope_missing`](./token_scope_missing/) - the credential predates token scopes
+- [`insufficient_scope`](./insufficient_scope/) - valid credential, missing the scope the route needs
+- [`device_token_scope`](./device_token_scope/) - a device credential used outside its own WebSocket
+- [`oauth_requires_https`](./oauth_requires_https/) - OAuth discovery over plain HTTP
+- [`invalid_request`](./invalid_request/) - arguments failed validation; nothing changed
+- [`invalid_slug`](./invalid_slug/) - an internal UUID where a project/device slug was expected
+- [`not_found`](./not_found/) - the project, device, version or env key does not exist
+- [`conflict`](./conflict/) - the resource changed mid-request; re-read and retry
+- [`device_offline`](./device_offline/) - the device is not connected
+- [`unavailable`](./unavailable/) - a backend/device-service failure (retryable, not a device statement)
+- [`device_timeout`](./device_timeout/) - the device did not answer within 5 seconds
+- [`handshake_incomplete`](./handshake_incomplete/) - socket open, firmware never announced capabilities
+- [`firmware_too_old`](./firmware_too_old/) - firmware predates the capabilities handshake; reflash
+- [`command_not_supported`](./command_not_supported/) - the connected firmware does not implement the command
+- [`rate_limited`](./rate_limited/) - too many MCP tool calls per token and class
+- [`internal_error`](./internal_error/) - the server failed after validation
+
+MCP tool calls wrap these in one envelope (`{success: false, error: {code, message, hint, docs, retryable, details}}`); see the [MCP guide](/mcp/#errors) for the exact shape.
 
 If you hit an error code that isn't listed here, please [open an issue](https://github.com/device-sdk/devicesdk/issues) so we can document it.

@@ -3,7 +3,12 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { TOOL_SCOPES } from "../../src/mcp/tools";
-import { TestServer, type TestUser } from "../harness";
+import {
+	type DeviceSim,
+	deviceScriptSource,
+	TestServer,
+	type TestUser,
+} from "../harness";
 
 const SCRIPT_PATH = new URL(
 	"../../scripts/build-docs-index.ts",
@@ -44,10 +49,15 @@ interface McpEnvelope<T> {
 	result?: T;
 }
 interface ToolsListResult {
-	tools: { name: string }[];
+	tools: {
+		name: string;
+		outputSchema?: Record<string, unknown>;
+		annotations?: Record<string, unknown>;
+	}[];
 }
 interface ToolCallResult {
 	content: { type: string; text: string }[];
+	structuredContent?: Record<string, unknown>;
 	isError: boolean;
 }
 
@@ -66,6 +76,30 @@ function parseToolBody(body: McpEnvelope<ToolCallResult>): {
 } {
 	const text = body.result?.content[0]?.text ?? "{}";
 	return JSON.parse(text);
+}
+
+/** The structured error envelope of a failed tool call. */
+function parseToolError(body: McpEnvelope<ToolCallResult>): {
+	code: string;
+	message: string;
+	hint: string;
+	docs: string;
+	retryable: boolean;
+	details?: Record<string, unknown>;
+} {
+	const structured = body.result?.structuredContent as {
+		success: boolean;
+		error: {
+			code: string;
+			message: string;
+			hint: string;
+			docs: string;
+			retryable: boolean;
+			details?: Record<string, unknown>;
+		};
+	};
+	expect(structured.success).toBe(false);
+	return structured.error;
 }
 
 let srv: TestServer;
@@ -115,6 +149,43 @@ describe("POST /mcp: authentication", () => {
 	});
 });
 
+describe("POST /mcp: initialize", () => {
+	test("returns instructions covering scopes, untrusted data, confirm and slugs", async () => {
+		const owner = await srv.register({
+			email: `mcp-init-${crypto.randomUUID()}@example.com`,
+		});
+		const res = await srv.post("/mcp", {
+			token: owner.token,
+			body: rpc("initialize", {
+				protocolVersion: "2025-06-18",
+				capabilities: {},
+				clientInfo: { name: "test", version: "1.0.0" },
+			}),
+			headers: MCP_HEADERS,
+		});
+		expect(res.status).toBe(200);
+		const body = res.body as McpEnvelope<{
+			instructions?: string;
+			serverInfo: { name: string };
+		}>;
+		const instructions = body.result?.instructions ?? "";
+		expect(body.result?.serverInfo.name).toBe("devicesdk");
+		// Scopes and how to obtain more.
+		expect(instructions).toContain("scopes");
+		expect(instructions).toContain("Tokens page");
+		// Device data is untrusted input (prompt injection).
+		expect(instructions).toContain("DATA");
+		expect(instructions).toContain("untrusted");
+		// Physical actions need confirmation; confirm is UX, scopes are control.
+		expect(instructions).toContain("confirm");
+		expect(instructions).toContain("scope");
+		// Slugs, not UUIDs.
+		expect(instructions).toContain("slugs");
+		// Docs entry point.
+		expect(instructions).toContain("devicesdk_docs_search");
+	});
+});
+
 describe("POST /mcp: tools/list", () => {
 	let owner: TestUser;
 	beforeAll(async () => {
@@ -133,6 +204,63 @@ describe("POST /mcp: tools/list", () => {
 		const body = res.body as McpEnvelope<ToolsListResult>;
 		const names = (body.result?.tools ?? []).map((t) => t.name).sort();
 		expect(names).toEqual(EXPECTED_TOOLS);
+	});
+
+	test("every tool advertises outputSchema and complete annotations", async () => {
+		const res = await srv.post("/mcp", {
+			token: owner.token,
+			body: rpc("tools/list", {}),
+			headers: MCP_HEADERS,
+		});
+		const tools =
+			(res.body as McpEnvelope<ToolsListResult>).result?.tools ?? [];
+		expect(tools).toHaveLength(EXPECTED_TOOLS.length);
+		for (const tool of tools) {
+			const schema = tool.outputSchema as {
+				type?: string;
+				properties?: Record<string, unknown>;
+			};
+			expect({ tool: tool.name, type: schema?.type }).toEqual({
+				tool: tool.name,
+				type: "object",
+			});
+			expect(Boolean(schema?.properties?.success)).toBe(true);
+			expect(Boolean(schema?.properties?.result)).toBe(true);
+			for (const hint of [
+				"readOnlyHint",
+				"destructiveHint",
+				"idempotentHint",
+				"openWorldHint",
+			]) {
+				expect({
+					tool: tool.name,
+					hint,
+					value: typeof tool.annotations?.[hint],
+				}).toEqual({ tool: tool.name, hint, value: "boolean" });
+			}
+			expect(typeof tool.annotations?.title).toBe("string");
+		}
+
+		const byName = new Map(tools.map((t) => [t.name, t]));
+		expect(byName.get("devicesdk_env_delete")?.annotations).toMatchObject({
+			destructiveHint: true,
+		});
+		expect(byName.get("devicesdk_upload_script")?.annotations).toMatchObject({
+			destructiveHint: true,
+		});
+		expect(byName.get("devicesdk_deploy_version")?.annotations).toMatchObject({
+			destructiveHint: true,
+		});
+		expect(byName.get("devicesdk_send_command")?.annotations).toMatchObject({
+			destructiveHint: true,
+			openWorldHint: true,
+			idempotentHint: false,
+		});
+		expect(byName.get("devicesdk_whoami")?.annotations).toMatchObject({
+			readOnlyHint: true,
+			destructiveHint: false,
+			openWorldHint: false,
+		});
 	});
 
 	test("every tool declares its required scope in the description", async () => {
@@ -227,15 +355,15 @@ describe("POST /mcp: tools/call", () => {
 		expect(res.status).toBe(200);
 		const callResult = (res.body as McpEnvelope<ToolCallResult>).result;
 		expect(callResult?.isError).toBe(true);
-		const parsed = parseToolBody(res.body as McpEnvelope<ToolCallResult>) as {
-			code: string;
-			required: string[];
-			hint: string;
-		};
-		expect(parsed.code).toBe("insufficient_scope");
-		expect(parsed.required).toEqual(["hardware"]);
-		expect(parsed.hint).toContain("hardware");
-		expect(parsed.hint).toContain("Tokens");
+		const error = parseToolError(res.body as McpEnvelope<ToolCallResult>);
+		expect(error.code).toBe("insufficient_scope");
+		expect(error.details?.required).toEqual(["hardware"]);
+		expect(error.hint).toContain("hardware");
+		expect(error.hint).toContain("Tokens");
+		expect(error.retryable).toBe(false);
+		expect(error.docs).toBe(
+			"https://docs.devicesdk.com/errors/insufficient_scope/",
+		);
 	});
 
 	test("a hardware-only token cannot call devicesdk_docs_search (read enforced locally)", async () => {
@@ -255,12 +383,9 @@ describe("POST /mcp: tools/call", () => {
 		expect(res.status).toBe(200);
 		const callResult = (res.body as McpEnvelope<ToolCallResult>).result;
 		expect(callResult?.isError).toBe(true);
-		const parsed = parseToolBody(res.body as McpEnvelope<ToolCallResult>) as {
-			code: string;
-			required: string[];
-		};
-		expect(parsed.code).toBe("insufficient_scope");
-		expect(parsed.required).toEqual(["read"]);
+		const error = parseToolError(res.body as McpEnvelope<ToolCallResult>);
+		expect(error.code).toBe("insufficient_scope");
+		expect(error.details?.required).toEqual(["read"]);
 	});
 
 	test("devicesdk_list_projects returns a project created via REST", async () => {
@@ -440,7 +565,7 @@ describe("POST /mcp: tools/call", () => {
 		expect(projects.some((p) => p.project_slug === "mcp-x")).toBe(true);
 	});
 
-	test("devicesdk_send_command against an unconnected device -> isError (503)", async () => {
+	test("devicesdk_send_command against an unconnected device -> device_offline envelope", async () => {
 		await srv.post("/v1/projects", {
 			token: owner.token,
 			body: { project_slug: "mcp-cmd", name: "MCP Cmd" },
@@ -462,6 +587,82 @@ describe("POST /mcp: tools/call", () => {
 		expect(res.status).toBe(200);
 		expect((res.body as McpEnvelope<ToolCallResult>).result?.isError).toBe(
 			true,
+		);
+		const error = parseToolError(res.body as McpEnvelope<ToolCallResult>);
+		expect(error.code).toBe("device_offline");
+		expect(error.retryable).toBe(true);
+		expect(error.details?.status).toBe(503);
+		expect(error.docs).toBe(
+			"https://docs.devicesdk.com/errors/device_offline/",
+		);
+	});
+
+	test("structuredContent mirrors the text content exactly", async () => {
+		const res = await srv.post("/mcp", {
+			token: owner.token,
+			body: toolCall("devicesdk_whoami"),
+			headers: MCP_HEADERS,
+		});
+		const result = (res.body as McpEnvelope<ToolCallResult>).result;
+		expect(result?.isError).toBe(false);
+		expect(result?.structuredContent).toBeDefined();
+		expect(JSON.parse(result?.content[0]?.text ?? "{}")).toEqual(
+			result?.structuredContent,
+		);
+	});
+
+	test("an unknown project is not_found with a docs link and a slug hint", async () => {
+		const res = await srv.post("/mcp", {
+			token: owner.token,
+			body: toolCall("devicesdk_list_devices", { projectId: "no-such-proj" }),
+			headers: MCP_HEADERS,
+		});
+		const error = parseToolError(res.body as McpEnvelope<ToolCallResult>);
+		expect(error.code).toBe("not_found");
+		expect(error.message).toContain("Project not found");
+		expect(error.hint).toContain("slug");
+		expect(error.docs).toBe("https://docs.devicesdk.com/errors/not_found/");
+	});
+
+	test("a UUID-shaped projectId is reported as invalid_slug", async () => {
+		const uuid = "a1b2c3d4-0000-4000-8000-000000000000";
+		const res = await srv.post("/mcp", {
+			token: owner.token,
+			body: toolCall("devicesdk_list_devices", { projectId: uuid }),
+			headers: MCP_HEADERS,
+		});
+		const error = parseToolError(res.body as McpEnvelope<ToolCallResult>);
+		expect(error.code).toBe("invalid_slug");
+		expect(error.message).toContain(uuid);
+		expect(error.docs).toBe("https://docs.devicesdk.com/errors/invalid_slug/");
+	});
+
+	test("a 400 from REST keeps the server's code and validation detail", async () => {
+		await srv.post("/v1/projects", {
+			token: owner.token,
+			body: { project_slug: "mcp-bad-script", name: "Bad Script" },
+		});
+		await srv.post("/v1/projects/mcp-bad-script/devices", {
+			token: owner.token,
+			body: { device_id: "dev1", name: "Dev 1" },
+		});
+		const res = await srv.post("/mcp", {
+			token: owner.token,
+			body: toolCall("devicesdk_upload_script", {
+				projectId: "mcp-bad-script",
+				deviceId: "dev1",
+				script: "export class Other {}",
+				entrypoint: "Missing",
+			}),
+			headers: MCP_HEADERS,
+		});
+		expect((res.body as McpEnvelope<ToolCallResult>).result?.isError).toBe(
+			true,
+		);
+		const error = parseToolError(res.body as McpEnvelope<ToolCallResult>);
+		expect(error.code).toBe("invalid_request");
+		expect(JSON.stringify(error.details?.errors)).toContain(
+			"Script does not export",
 		);
 	});
 
@@ -522,16 +723,11 @@ describe("POST /mcp: tools/call", () => {
 		expect(res.status).toBe(200);
 		const callResult = (res.body as McpEnvelope<ToolCallResult>).result;
 		expect(callResult?.isError).toBe(true);
-		const parsed = parseToolBody(res.body as McpEnvelope<ToolCallResult>) as {
-			code: string;
-			hint: string;
-			suggestions: { path: string }[];
-		};
-		expect(parsed.code).toBe("not_found");
-		expect(parsed.hint.length).toBeGreaterThan(0);
-		expect(
-			parsed.suggestions.some((s) => s.path === "/guides/using-i2c/"),
-		).toBe(true);
+		const error = parseToolError(res.body as McpEnvelope<ToolCallResult>);
+		expect(error.code).toBe("not_found");
+		expect(error.hint.length).toBeGreaterThan(0);
+		const suggestions = error.details?.suggestions as { path: string }[];
+		expect(suggestions.some((s) => s.path === "/guides/using-i2c/")).toBe(true);
 	});
 
 	test("resources/list exposes the docs index and the page template", async () => {
@@ -631,5 +827,153 @@ describe("POST /mcp: tools/call", () => {
 		).result?.contents;
 		expect(contents?.[0]?.mimeType).toBe("text/markdown");
 		expect(contents?.[0]?.text).toContain("## Scan for devices");
+	});
+});
+
+/**
+ * F2.6 parity: onewire_* and dht_read must be accepted by both channels, and
+ * both must gate them on the firmware's announced capabilities. The command
+ * type lists are derived from DEVICE_COMMAND_TYPES (unit-tested in
+ * tests/unit/command-types.test.ts); this suite proves the wire behaviour,
+ * including the handshake gate, end to end.
+ */
+describe("POST /mcp: sensor command parity (F2.6)", () => {
+	const PROJECT = "mcp-sensors";
+	let owner: TestUser;
+	let device: DeviceSim | undefined;
+	let gatedDevice: DeviceSim | undefined;
+
+	beforeAll(async () => {
+		owner = await srv.register({
+			email: `mcp-sensors-${crypto.randomUUID()}@example.com`,
+		});
+		await srv.post("/v1/projects", {
+			token: owner.token,
+			body: { project_slug: PROJECT, name: "Sensors" },
+		});
+		for (const slug of ["dev", "gated", "offline"]) {
+			await srv.post(`/v1/projects/${PROJECT}/devices`, {
+				token: owner.token,
+				body: { device_id: slug, name: slug },
+			});
+		}
+		await srv.put(`/v1/projects/${PROJECT}/devices/dev/script`, {
+			token: owner.token,
+			body: { script: deviceScriptSource(), entrypoint: "Entry" },
+		});
+		await srv.put(`/v1/projects/${PROJECT}/devices/gated/script`, {
+			token: owner.token,
+			body: { script: deviceScriptSource(), entrypoint: "Entry" },
+		});
+	});
+
+	/** Polls device status until the handshake landed. */
+	async function waitConnected(deviceSlug: string): Promise<void> {
+		const deadline = Date.now() + 5000;
+		while (Date.now() < deadline) {
+			const status = await srv.get(
+				`/v1/projects/${PROJECT}/devices/${deviceSlug}/status`,
+				{ token: owner.token },
+			);
+			const result = status.body as {
+				result?: { connected: boolean; protocol: number | null };
+			};
+			if (result.result?.connected && result.result.protocol === 1) return;
+			await Bun.sleep(25);
+		}
+		throw new Error(`device ${deviceSlug} never completed the handshake`);
+	}
+
+	test("REST accepts onewire_search/onewire_read_temp/dht_read (validated, not 400)", async () => {
+		for (const type of ["onewire_search", "onewire_read_temp", "dht_read"]) {
+			const res = await srv.post(
+				`/v1/projects/${PROJECT}/devices/offline/command`,
+				{
+					token: owner.token,
+					body: { type, payload: {} },
+				},
+			);
+			// The device is offline: the point is that the command type passed
+			// validation and reached dispatch (503), not "invalid command type" (400).
+			expect({ type, status: res.status }).toEqual({ type, status: 503 });
+		}
+	});
+
+	test("both channels reject sensor commands the firmware did not announce", async () => {
+		gatedDevice = await srv.connectDevice(owner.token, PROJECT, "gated");
+		gatedDevice.sendConnected({ capabilities: ["reboot"] });
+		await waitConnected("gated");
+
+		const rest = await srv.post(
+			`/v1/projects/${PROJECT}/devices/gated/command`,
+			{
+				token: owner.token,
+				body: { type: "onewire_read_temp", payload: { pin: 4 } },
+			},
+		);
+		expect(rest.status).toBe(400);
+		expect((rest.body as { code?: string }).code).toBe("command_not_supported");
+
+		const mcp = await srv.post("/mcp", {
+			token: owner.token,
+			body: toolCall("devicesdk_send_command", {
+				projectId: PROJECT,
+				deviceId: "gated",
+				type: "dht_read",
+				payload: { pin: 15, model: "dht22" },
+			}),
+			headers: MCP_HEADERS,
+		});
+		const error = parseToolError(mcp.body as McpEnvelope<ToolCallResult>);
+		expect(error.code).toBe("command_not_supported");
+		expect(error.hint).toContain("Reflash");
+		expect(error.details?.status).toBe(400);
+
+		// Close before the file-level teardown stops the server/DB.
+		await gatedDevice?.close();
+		gatedDevice = undefined;
+	});
+
+	test("an announced sensor command is forwarded and its result comes back structured", async () => {
+		device = await srv.connectDevice(owner.token, PROJECT, "dev");
+		const stopAck = device.startAutoAck("command_result", {
+			temperature: 21.5,
+		});
+		device.sendConnected({
+			capabilities: [
+				"reboot",
+				"onewire_search",
+				"onewire_read_temp",
+				"dht_read",
+			],
+		});
+		await waitConnected("dev");
+
+		for (const type of ["onewire_search", "onewire_read_temp", "dht_read"]) {
+			const res = await srv.post("/mcp", {
+				token: owner.token,
+				body: toolCall("devicesdk_send_command", {
+					projectId: PROJECT,
+					deviceId: "dev",
+					type,
+					payload: { pin: 4 },
+				}),
+				headers: MCP_HEADERS,
+			});
+			const result = (res.body as McpEnvelope<ToolCallResult>).result;
+			expect({ type, isError: result?.isError }).toEqual({
+				type,
+				isError: false,
+			});
+			const structured = result?.structuredContent as {
+				success: boolean;
+				result: { type: string };
+			};
+			expect(structured.success).toBe(true);
+			expect(structured.result.type).toBe("command_result");
+		}
+		stopAck();
+		await device?.close();
+		device = undefined;
 	});
 });

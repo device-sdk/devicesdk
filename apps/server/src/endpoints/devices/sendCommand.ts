@@ -64,7 +64,7 @@ export class SendDeviceCommand extends BaseRoute {
 			},
 			"503": {
 				description:
-					"Device is not connected, or its socket never completed the capabilities handshake (code `handshake_incomplete`)",
+					"Device is not connected (code `device_offline`), its socket never completed the capabilities handshake (code `handshake_incomplete`), or the device service is temporarily unavailable",
 			},
 			"504": {
 				description: "Command timed out - no response from device",
@@ -122,7 +122,19 @@ export class SendDeviceCommand extends BaseRoute {
 					503,
 				);
 			}
-			return c.json({ success: false, error: "Device is not connected" }, 503);
+			// Stable code so MCP/CLI can tell "this device is offline" (actionable,
+			// retry when it reconnects) from a generic backend 503. The plain
+			// string body this replaces was the only 503 without a code.
+			return c.json(
+				{
+					success: false,
+					error: "Device is not connected",
+					code: "device_offline",
+					hint: "The device has no open WebSocket. Check its power/network and devicesdk_device_status, then retry once it reconnects.",
+					docs: "https://docs.devicesdk.com/errors/device_offline/",
+				},
+				503,
+			);
 		}
 
 		if (doResult.status === 504) {

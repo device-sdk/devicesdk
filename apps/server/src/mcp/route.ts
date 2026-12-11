@@ -38,11 +38,14 @@ export function joinLoopbackPath(segments: string[]): string {
 }
 
 function buildLoopback(appLike: AppRequester, c: AppContext): LoopbackFn {
-	// Forward whatever credential authenticated the outer /mcp call (Bearer
-	// token or, harmlessly, a same-origin session cookie) so the inner REST
-	// call authenticates as the same user.
+	// Forward exactly the credential that authenticated the outer /mcp call so
+	// the inner REST call authenticates as the same user: the Bearer token when
+	// present, otherwise the session cookie (a browser/embedded MCP client
+	// authenticated by cookie only). Never both - the cookie cannot add
+	// privilege the outer request did not already have, and forwarding it
+	// unnecessarily widens what an inner request carries.
 	const authHeader = c.req.header("Authorization");
-	const cookieHeader = c.req.header("Cookie");
+	const cookieHeader = authHeader ? undefined : c.req.header("Cookie");
 
 	return async (method, segments, opts) => {
 		// Belt-and-braces on top of the per-tool zod charset checks: ".."
@@ -79,7 +82,13 @@ function buildLoopback(appLike: AppRequester, c: AppContext): LoopbackFn {
 		} catch {
 			parsed = undefined;
 		}
-		return { status: res.status, body: parsed };
+		// Headers carry Retry-After (429) and other mapping hints into the MCP
+		// error envelope; the tool layer never sees the raw Response.
+		const responseHeaders: Record<string, string> = {};
+		res.headers.forEach((value, key) => {
+			responseHeaders[key.toLowerCase()] = value;
+		});
+		return { status: res.status, body: parsed, headers: responseHeaders };
 	};
 }
 

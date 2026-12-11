@@ -8,6 +8,7 @@ import {
 	parseDeviceHandshake,
 	parsePersistedCapabilities,
 	parsePersistedLimits,
+	unknownCapabilities,
 } from "./firmwareCapabilities";
 
 const CAPS = ["reboot", "set_gpio_state", "get_pin_state"] as const;
@@ -83,6 +84,37 @@ describe("parseDeviceHandshake", () => {
 		expect(result.ok).toBe(true);
 		if (!result.ok) return;
 		expect(result.matrix.capabilities).toContain("future_command");
+	});
+
+	test("accepts a newer firmware with up to 128 capabilities", () => {
+		const many = Array.from({ length: 128 }, (_, i) => `future_command_${i}`);
+		const result = parseDeviceHandshake(payload({ capabilities: many }));
+		expect(result.ok).toBe(true);
+		if (!result.ok) return;
+		expect(result.matrix.capabilities).toHaveLength(128);
+		const tooMany = Array.from({ length: 129 }, (_, i) => `future_${i}`);
+		expect(parseDeviceHandshake(payload({ capabilities: tooMany })).ok).toBe(
+			false,
+		);
+	});
+
+	test("deduplicates capability names", () => {
+		const result = parseDeviceHandshake(
+			payload({ capabilities: ["reboot", "reboot", "i2c_scan", "i2c_scan"] }),
+		);
+		expect(result.ok).toBe(true);
+		if (!result.ok) return;
+		expect(result.matrix.capabilities).toEqual(["reboot", "i2c_scan"]);
+	});
+
+	test("unknownCapabilities lists forward-compat names", () => {
+		const result = parseDeviceHandshake(
+			payload({ capabilities: ["reboot", "future_command"] }),
+		);
+		expect(result.ok).toBe(true);
+		if (!result.ok) return;
+		expect(unknownCapabilities(result.matrix)).toEqual(["future_command"]);
+		expect(unknownCapabilities(null)).toEqual([]);
 	});
 });
 

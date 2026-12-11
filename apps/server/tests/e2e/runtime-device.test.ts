@@ -299,6 +299,50 @@ describe("device session runtime", () => {
 		watcher.close();
 	});
 
+	test("commands fail clearly while the capabilities handshake is missing", async () => {
+		const token = await setupRig("fwnohello");
+		const device = await srv.connectDevice(token, "fwnohello", "dev");
+		// Socket open, but no device_connected yet: the server has no matrix.
+		await Bun.sleep(100);
+		const res = await srv.post("/v1/projects/fwnohello/devices/dev/command", {
+			token,
+			body: { type: "get_temperature", payload: {} },
+		});
+		expect(res.status).toBe(503);
+		expect((res.body as { code?: string }).code).toBe("handshake_incomplete");
+		expect((res.body as { error: string }).error).toContain("handshake");
+		await expectNoCommand(device);
+		await device.close();
+	});
+
+	test("firmware-too-old log lines are throttled to one per minute per device", async () => {
+		const token = await setupRig("fwthrottle");
+		const first = await srv.connectDevice(token, "fwthrottle", "dev");
+		first.sendLegacyConnected();
+		const deadline = Date.now() + 5000;
+		while (!first.closed && Date.now() < deadline) await Bun.sleep(25);
+		expect(first.closed).toBe(true);
+
+		// Immediate reconnect with the same old firmware: rejected again, but
+		// the device log must not gain a second line inside the throttle window.
+		const second = await srv.connectDevice(token, "fwthrottle", "dev");
+		second.sendLegacyConnected();
+		const deadline2 = Date.now() + 5000;
+		while (!second.closed && Date.now() < deadline2) await Bun.sleep(25);
+		expect(second.closed).toBe(true);
+
+		const count = srv.db
+			.query(
+				`SELECT COUNT(*) AS n FROM device_logs l
+				 JOIN devices d ON d.id = l.device_id
+				 JOIN projects p ON p.id = d.project_id
+				 WHERE p.project_slug = 'fwthrottle' AND d.device_slug = 'dev'
+				   AND l.message LIKE '%firmware too old%'`,
+			)
+			.get() as { n: number };
+		expect(count.n).toBe(1);
+	});
+
 	test("command the firmware did not announce fails with command_not_supported before the timeout", async () => {
 		const token = await setupRig("fwcaps");
 		const device = await srv.connectDevice(token, "fwcaps", "dev");

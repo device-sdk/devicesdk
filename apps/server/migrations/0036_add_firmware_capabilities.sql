@@ -1,4 +1,4 @@
--- Migration number: 0035    2026-12-11
+-- Migration number: 0036    2026-12-11
 -- Firmware capability handshake (F1.3): persist the protocol version, the
 -- command capabilities and the limits the firmware announced on connect, so
 -- the API/MCP/CLI can report and gate commands even while the device is

@@ -1,5 +1,5 @@
 // --- Device Responses ---
-import type { DeviceCommandType } from "./commands.js";
+import { DEVICE_COMMAND_TYPES, type DeviceCommandType } from "./commands.js";
 import type { DeviceType } from "./identity.js";
 
 interface BaseResponse {
@@ -35,6 +35,36 @@ export interface DeviceConnected extends BaseResponse {
 		/** Command type names this firmware actually implements. */
 		capabilities: DeviceCommandType[];
 		limits: FirmwareLimits;
+	};
+}
+
+/**
+ * Builds the mandatory capabilities handshake a device (or a simulator acting
+ * as one) sends as its first frame. Centralised so every emitter announces the
+ * same shape; a frame without `payload` is rejected by the server.
+ */
+export function buildDeviceConnectedFrame(input: {
+	firmwareVersion: string;
+	deviceType: DeviceType;
+	/** Commands the emitter really implements. Defaults to all known commands. */
+	capabilities?: readonly DeviceCommandType[];
+	limits?: FirmwareLimits;
+	protocol?: number;
+	id?: string;
+}): DeviceConnected {
+	return {
+		id: input.id ?? "",
+		type: "device_connected",
+		payload: {
+			protocol: input.protocol ?? DEVICE_PROTOCOL_VERSION,
+			firmware_version: input.firmwareVersion,
+			device_type: input.deviceType,
+			capabilities: [...(input.capabilities ?? DEVICE_COMMAND_TYPES)],
+			limits: input.limits ?? {
+				max_frame_bytes: 4608,
+				max_command_payload_bytes: 4096,
+			},
+		},
 	};
 }
 

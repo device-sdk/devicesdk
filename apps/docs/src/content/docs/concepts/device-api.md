@@ -191,7 +191,7 @@ The handshake is also the capability contract. The first frame after the WebSock
 
 - `protocol` is the wire protocol version the firmware speaks. A server that speaks a different version closes the connection instead of guessing.
 - `capabilities` lists exactly the command types that firmware implements. Each firmware derives the list from its own dispatch table, so it cannot drift from what the device actually runs. There is no platform-wide command list assumption: `pio_ws2812_*` exists only on Pico, `set_pin_config` is not implemented by any current firmware, and targets can gain or lose commands between releases.
-- `limits` lets the server size frames before sending them.
+- `limits` is informational for now: the server stores and reports it but does not size or split frames from it yet.
 
 The server persists the matrix (protocol, capabilities, limits) on the device, so `GET /v1/projects/<project>/devices/<device>/status` reports `protocol`, `capabilities` and `limits` even while the device is offline, and watchers receive them in the `status` event.
 

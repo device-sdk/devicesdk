@@ -19,6 +19,11 @@ export type JsonError = {
 	error: string;
 	code?: string;
 	docs?: string;
+	/**
+	 * Optional payload for commands that failed after partially succeeding
+	 * (e.g. `deploy` with some devices published). Omitted on total failure.
+	 */
+	result?: unknown;
 };
 
 export function isJsonMode(opts?: { json?: boolean }): boolean {

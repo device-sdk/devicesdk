@@ -1,8 +1,10 @@
 import fs from "node:fs/promises";
 import path from "node:path";
+import { MAX_SCRIPT_SIZE_BYTES } from "@devicesdk/core";
 import {
 	createProject,
 	DeviceSDKApiError,
+	getDeviceStatus,
 	getProject,
 	uploadScript,
 	uploadScriptsBatch,
@@ -10,7 +12,12 @@ import {
 } from "../api.js";
 import { requireAuth } from "../credentials.js";
 import { EXIT } from "../exitCodes.js";
-import { emitJsonError, emitJsonSuccess, isJsonMode } from "../output.js";
+import {
+	emitJson,
+	emitJsonError,
+	emitJsonSuccess,
+	isJsonMode,
+} from "../output.js";
 import { getConfigDir, loadConfig } from "../utils.js";
 import { buildDevice, formatSize } from "./build.js";
 
@@ -66,6 +73,10 @@ export default async function deploy(
 	options: DeployOptions = {},
 ): Promise<void> {
 	const json = isJsonMode(options);
+	// Batch deploys can partially fail: remember which devices failed so the
+	// entity upload above still runs for the ones that succeeded, and the
+	// published versions are reported before exiting non-zero.
+	let partialFailure: { failed: string[]; total: number } | null = null;
 	try {
 		const token = await requireAuth();
 		const config = await loadConfig(options.config);
@@ -151,6 +162,19 @@ export default async function deploy(
 					buildDir,
 					{},
 				);
+				// Catch oversized scripts locally with the same threshold the
+				// server enforces - uploading one would just round-trip to a
+				// 400 after a multi-minute upload on slow links.
+				if (size > MAX_SCRIPT_SIZE_BYTES) {
+					const msg = `${deviceId}: Script exceeds maximum size of ${formatSize(MAX_SCRIPT_SIZE_BYTES)} (${formatSize(size)})`;
+					if (json)
+						emitJsonError(msg, {
+							code: "script_too_large",
+							docs: DEPLOY_DOCS,
+						});
+					else console.error(`✗ ${msg}`);
+					process.exit(EXIT.BUILD_ERROR);
+				}
 				const script = await fs.readFile(outfile, "utf-8");
 				builtDevices.push({
 					deviceId,
@@ -203,6 +227,26 @@ export default async function deploy(
 			// Single device upload
 			const { deviceId, script, entrypointName } = builtDevices[0];
 			try {
+				// Derive created vs updated like the batch path: the single
+				// upload endpoint returns no status field, so a device with no
+				// current version yet gets "created", anything else "updated".
+				// The status call is cosmetic - never let it fail the deploy.
+				let status: "created" | "updated" = "updated";
+				try {
+					const currentStatus = await getDeviceStatus(
+						token,
+						config.projectId,
+						deviceId,
+					);
+					status = currentStatus.current_version_id ? "updated" : "created";
+				} catch (error) {
+					// A 404 means the device does not exist yet - the upload
+					// below creates it, so report "created". Other failures
+					// keep the cosmetic default.
+					if (error instanceof DeviceSDKApiError && error.statusCode === 404) {
+						status = "created";
+					}
+				}
 				const result = await uploadScript(
 					token,
 					config.projectId,
@@ -214,12 +258,13 @@ export default async function deploy(
 				deployedVersions.push({
 					deviceId,
 					versionId: result.version_id,
-					status: "updated",
+					status,
 					deviceRebooted: result.device_rebooted,
 					rebootReason: result.reboot_reason,
 				});
 				if (!json) {
-					console.log(`\n✓ ${deviceId}  ${result.version_id}  (updated)`);
+					const statusText = status === "created" ? "(created)" : "(updated)";
+					console.log(`\n✓ ${deviceId}  ${result.version_id}  ${statusText}`);
 					if (result.device_rebooted) {
 						console.log(`  Device rebooted: ${result.reboot_reason}`);
 					} else {
@@ -260,7 +305,19 @@ export default async function deploy(
 				);
 
 				if (!json) console.log("");
+				const failed: string[] = [];
 				for (const version of result.versions) {
+					if (version.status === "error") {
+						failed.push(
+							`${version.device_id}: ${version.error ?? "unknown error"}`,
+						);
+						if (!json) {
+							console.error(
+								`✗ ${version.device_id.padEnd(20)} ${version.error ?? "unknown error"}`,
+							);
+						}
+						continue;
+					}
 					deployedVersions.push({
 						deviceId: version.device_id,
 						versionId: version.version_id,
@@ -280,7 +337,14 @@ export default async function deploy(
 					}
 				}
 
-				if (!json) {
+				if (failed.length > 0) {
+					partialFailure = { failed, total: result.versions.length };
+					if (!json) {
+						console.error(
+							`\n✗ Deployed ${result.versions.length - failed.length} device(s) successfully, ${failed.length} failed`,
+						);
+					}
+				} else if (!json) {
 					console.log(
 						`\nDeployed ${result.versions.length} device${result.versions.length !== 1 ? "s" : ""} successfully`,
 					);
@@ -302,8 +366,12 @@ export default async function deploy(
 
 		// Upload Home Assistant entity declarations for any devices that declared them.
 		// Done after script deploy so a failed entity upload doesn't block the script.
+		// On a partial failure only the devices that actually received a
+		// version get their entities uploaded.
+		const published = new Set(deployedVersions.map((v) => v.deviceId));
 		const devicesWithEntities = builtDevices.filter(
-			(d) => d.haEntities && d.haEntities.length > 0,
+			(d) =>
+				d.haEntities && d.haEntities.length > 0 && published.has(d.deviceId),
 		);
 		const entityResults: Array<{
 			deviceId: string;
@@ -340,6 +408,26 @@ export default async function deploy(
 						console.error(`⚠ ${deviceId}: failed to upload entities - ${msg}`);
 				}
 			}
+		}
+
+		if (partialFailure) {
+			const { failed, total } = partialFailure;
+			if (json) {
+				// Partial success still reports the versions that were
+				// published (and any entity uploads) alongside the failure.
+				emitJson({
+					success: false,
+					error: `Deploy failed for ${failed.length} of ${total} device(s): ${failed.join(" | ")}`,
+					code: "deploy_partial_failure",
+					docs: DEPLOY_DOCS,
+					result: {
+						projectId: config.projectId,
+						versions: deployedVersions,
+						...(entityResults.length > 0 ? { entities: entityResults } : {}),
+					},
+				});
+			}
+			process.exit(EXIT.DEPLOY_ERROR);
 		}
 
 		if (json) {

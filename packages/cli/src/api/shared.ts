@@ -9,6 +9,11 @@ export function setVerbose(verbose: boolean): void {
 	verboseLogging = verbose;
 }
 
+/** True once any command turned on verbose logging (via setVerbose). */
+export function isVerboseLogging(): boolean {
+	return verboseLogging;
+}
+
 // DeviceSDK is self-hosted: there is no default cloud endpoint. The server
 // URL comes from (in precedence order) the DEVICESDK_API_URL env var, an
 // explicit `--host` flag (setApiUrl), the host stored in

@@ -445,7 +445,7 @@ describe("oauth: full authorization code + PKCE flow", () => {
 			code,
 			redirectUri,
 			clientId: client.client_id,
-			codeVerifier: "totally-the-wrong-verifier-value-12345",
+			codeVerifier: "totally-the-wrong-verifier-value-12345-padding",
 		});
 		expect(res.status).toBe(400);
 		expect((res.body as { error: string }).error).toBe("invalid_grant");
@@ -464,7 +464,7 @@ describe("oauth: full authorization code + PKCE flow", () => {
 			code,
 			redirectUri,
 			clientId: client.client_id,
-			codeVerifier: "totally-the-wrong-verifier-value-12345",
+			codeVerifier: "totally-the-wrong-verifier-value-12345-padding",
 		});
 		expect(wrong.status).toBe(400);
 

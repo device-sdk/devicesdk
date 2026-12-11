@@ -2,6 +2,7 @@ import { Database } from "bun:sqlite";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { loadConfig } from "../src/config";
 import { BunSqliteQB } from "../src/db/bunSqliteQB";
 import { D1CompatDatabase } from "../src/db/d1Compat";
@@ -24,7 +25,7 @@ import { websocket } from "../src/ws";
 // never swallows test or server output.
 installConsoleCapture();
 
-const MIGRATIONS_DIR = new URL("../migrations", import.meta.url).pathname;
+const MIGRATIONS_DIR = fileURLToPath(new URL("../migrations", import.meta.url));
 
 export interface ApiResponse<T = unknown> {
 	status: number;
@@ -301,7 +302,6 @@ export class TestServer {
 			DATA_DIR: dataDir,
 			ENV: "local",
 			MDNS_ENABLED: "0",
-			PORT: "0",
 			// Tests run many register/login requests through Bun.serve's test fetch,
 			// which has no reliable socket IP. Trust forwarded headers so the harness
 			// can assign a unique source IP per request and avoid tripping the global

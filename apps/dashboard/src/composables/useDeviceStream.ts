@@ -1,6 +1,7 @@
 import { ref, watch, onUnmounted, type Ref } from 'vue';
 import { ApiError, api } from '@/lib/api';
 import { redirectToLogin } from '@/lib/redirect';
+import { applyStateFrame, type StateFrameData } from '@/lib/stateFrames';
 import { logService, type DeviceLog, type DeviceStatus } from '@/services/api.service';
 
 export interface UseDeviceStreamOptions {
@@ -66,6 +67,12 @@ export function useDeviceStream(
   /** True while we're between connection attempts (backing off). */
   const reconnecting = ref(false);
   const historyLoaded = ref(false);
+  /**
+   * Last-known value per entity, keyed by entity_id. Filled by live `state`
+   * frames and by the server's replay on connect (replay=true), so a mount
+   * that happens after the last emission still shows the values.
+   */
+  const entityStates = ref<Map<string, StateFrameData>>(new Map());
 
   let ws: WebSocket | null = null;
   let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
@@ -207,8 +214,10 @@ export function useDeviceStream(
           }
         } else if (frame.event === 'history_complete') {
           historyLoaded.value = true;
+        } else if (frame.event === 'state') {
+          const next = applyStateFrame(entityStates.value, frame);
+          if (next) entityStates.value = next;
         }
-        // event === 'state' is reserved for future UI features
       } catch {
         // Ignore malformed frames
       }
@@ -280,6 +289,7 @@ export function useDeviceStream(
   watch([projectId, deviceId], () => {
     streamedLogs.value = [];
     deviceStatus.value = { connected: false, connectedSince: null };
+    entityStates.value = new Map();
     disconnect();
     connect();
   });
@@ -292,6 +302,7 @@ export function useDeviceStream(
   return {
     streamedLogs,
     deviceStatus,
+    entityStates,
     streaming,
     reconnecting,
     historyLoaded,

@@ -83,6 +83,20 @@ export class DeviceHub {
 	 * onDeviceDisconnect (the script must not run after deletion).
 	 */
 	destroy(projectId: string, deviceId: string): void {
+		this.dropSession(projectId, deviceId);
+	}
+
+	/**
+	 * Force a device offline because its credential was rotated or revoked.
+	 * Same teardown as destroy (sockets/timers/pending commands) but the next
+	 * connection creates a fresh session, so the device can come back with its
+	 * new token. Watchers are dropped and may reconnect.
+	 */
+	disconnect(projectId: string, deviceId: string): void {
+		this.dropSession(projectId, deviceId);
+	}
+
+	private dropSession(projectId: string, deviceId: string): void {
 		const key = `${projectId}:${deviceId}`;
 		const session = this.sessions.get(key);
 		if (!session) return;

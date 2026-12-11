@@ -113,18 +113,30 @@ export const ROUTE_SCOPES: readonly RouteScopeRule[] = [
 		path: "/v1/projects/:projectId/devices/:deviceId/firmware",
 		policy: "hardware",
 	},
+	// Rotate / revoke the device credential without reflashing. Admin only;
+	// both cut the live device WebSocket.
+	{
+		method: "POST",
+		path: "/v1/projects/:projectId/devices/:deviceId/token",
+		policy: "admin",
+	},
+	{
+		method: "DELETE",
+		path: "/v1/projects/:projectId/devices/:deviceId/token",
+		policy: "admin",
+	},
 	// Talks to the physical device (GPIO, I2C, reboot, ...).
 	{
 		method: "POST",
 		path: "/v1/projects/:projectId/devices/:deviceId/command",
 		policy: "hardware",
 	},
-	// The firmware connects with its own device token (scope `hardware`, still
-	// valid for the whole account until F1.2 binds it to a single device).
+	// Device firmware credentials are bound to exactly this device: the route
+	// only admits a `device` token whose (project, device) matches.
 	{
 		method: "GET",
 		path: "/v1/projects/:projectId/devices/:deviceId/connect/websocket",
-		policy: "hardware",
+		policy: "device",
 	},
 	{
 		method: "GET",

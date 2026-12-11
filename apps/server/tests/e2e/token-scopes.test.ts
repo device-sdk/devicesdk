@@ -87,6 +87,13 @@ describe("token scopes: creation", () => {
 			body: { scopes: [] },
 		});
 		expect(empty.status).toBe(400);
+
+		// `device` is firmware-only: users cannot mint an account token with it.
+		const deviceScope = await srv.post("/v1/tokens", {
+			token: owner.token,
+			body: { scopes: ["device"] },
+		});
+		expect(deviceScope.status).toBe(400);
 	});
 
 	test("creating tokens needs the admin scope", async () => {
@@ -255,7 +262,7 @@ describe("token scopes: credential-minting pages require a dashboard session", (
 		);
 		expect(connect.status).toBe(403);
 		expect((connect.body as { required: string[] }).required).toEqual([
-			"hardware",
+			"device",
 		]);
 
 		const watch = await srv.get("/v1/projects/p/devices/d/watch", {

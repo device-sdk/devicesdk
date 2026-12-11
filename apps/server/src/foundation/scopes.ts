@@ -11,7 +11,15 @@
  * `token_scope_missing` instead of being treated as admin.
  */
 
-export const TOKEN_SCOPES = ["read", "write", "hardware", "admin"] as const;
+export const TOKEN_SCOPES = [
+	"read",
+	"write",
+	"hardware",
+	// Bound to one device: only that device's WebSocket may use it. Never
+	// grantable to user API tokens or OAuth clients.
+	"device",
+	"admin",
+] as const;
 
 export type Scope = (typeof TOKEN_SCOPES)[number];
 
@@ -21,12 +29,19 @@ export const SCOPE_DESCRIPTIONS: Record<Scope, string> = {
 		"Create/update projects, devices, env vars and script versions, and deploy them.",
 	hardware:
 		"Send physical commands to devices (GPIO, I2C, reboot, ...) and download patched firmware.",
+	device:
+		"Device firmware credential bound to one device: it can only open that device's WebSocket.",
 	admin:
 		"Everything above, plus deleting projects/devices/account and managing tokens.",
 };
 
-/** Scopes a user can grant to a hand-made API token. */
-export const API_TOKEN_GRANTABLE_SCOPES = TOKEN_SCOPES;
+/** Scopes a user can grant to a hand-made API token (`device` is firmware-only). */
+export const API_TOKEN_GRANTABLE_SCOPES = [
+	"read",
+	"write",
+	"hardware",
+	"admin",
+] as const;
 
 /** Scopes an OAuth client may request; `admin` is never grantable via OAuth. */
 export const OAUTH_GRANTABLE_SCOPES = ["read", "write", "hardware"] as const;
@@ -39,8 +54,10 @@ export const DEFAULT_OAUTH_SCOPES: OauthScope[] = ["read", "write"];
 
 export interface RequestAuth {
 	/** How the caller authenticated. Sessions and CLI tokens are admin. */
-	kind: "session" | "cli" | "api";
+	kind: "session" | "cli" | "api" | "device";
 	scopes: Scope[];
+	/** Present only for `kind: "device"`: the (project, device) it is bound to. */
+	device?: { projectId: string; deviceId: string };
 }
 
 export function isScope(value: unknown): value is Scope {
@@ -99,12 +116,14 @@ export function hasScope(granted: readonly Scope[], required: Scope): boolean {
 export function scopeHint(required: Scope, granted: readonly Scope[]): string {
 	const have = granted.length > 0 ? granted.join(", ") : "none";
 	const ask =
-		required === "admin"
-			? "Only the account owner can grant `admin`: use the dashboard (a browser session) " +
-				"or create an API token with the `admin` scope on the dashboard's Tokens page. " +
-				"OAuth can never grant admin."
-			: `Create an API token with the \`${required}\` scope on the dashboard's Tokens page, ` +
-				`or, for MCP, restart the OAuth flow and grant \`${required}\` on the consent screen.`;
+		required === "device"
+			? "Only a firmware credential for this device can connect: download the device firmware again (or rotate its token) and reflash it."
+			: required === "admin"
+				? "Only the account owner can grant `admin`: use the dashboard (a browser session) " +
+					"or create an API token with the `admin` scope on the dashboard's Tokens page. " +
+					"OAuth can never grant admin."
+				: `Create an API token with the \`${required}\` scope on the dashboard's Tokens page, ` +
+					`or, for MCP, restart the OAuth flow and grant \`${required}\` on the consent screen.`;
 	return (
 		`This token has the scopes [${have}] but this action needs \`${required}\`. ` +
 		`${ask} Prefer a token scoped to this task over an admin token.`

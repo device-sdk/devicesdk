@@ -1,4 +1,5 @@
 import type { Hono } from "hono";
+import { deviceTokenDenied } from "../../foundation/auth";
 import { logger } from "../../foundation/logger";
 import { resolveProjectAndDevice } from "../../foundation/projectDeviceResolve";
 import type { DeviceMeta, RuntimeSocket } from "../../runtime/types";
@@ -78,6 +79,17 @@ export function registerDeviceWsRoutes(app: App): void {
 			const resolved = await resolveProjectAndDevice(ctx, projectId, deviceId);
 			if (resolved instanceof Response) return resolved;
 			const { project, device } = resolved;
+
+			// A device token may only open the WebSocket of the (project,
+			// device) UUID pair it is bound to - not another device or project.
+			const auth = c.get("auth");
+			if (
+				auth.kind === "device" &&
+				(auth.device?.projectId !== project.id ||
+					auth.device?.deviceId !== device.id)
+			) {
+				return deviceTokenDenied(ctx);
+			}
 
 			let versionId = c.req.query("versionId") ?? "latest";
 			if (versionId === "latest") {

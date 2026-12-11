@@ -3,14 +3,14 @@ import { z } from "zod";
 import { BaseRoute } from "../../foundation/baseRoute";
 import { RESOURCE_LIMITS } from "../../foundation/consts";
 import {
+	API_TOKEN_GRANTABLE_SCOPES,
 	DEFAULT_API_TOKEN_SCOPES,
 	normalizeScopes,
-	TOKEN_SCOPES,
 } from "../../foundation/scopes";
 import { hashToken } from "../../foundation/tokenHash";
 import type { AppContext, tableTokens } from "../../types";
 
-const scopeSchema = z.enum(TOKEN_SCOPES);
+const scopeSchema = z.enum(API_TOKEN_GRANTABLE_SCOPES);
 
 export class CreateApiToken extends BaseRoute {
 	public schema = {

@@ -2,10 +2,10 @@ import { DEVICE_TYPES } from "@devicesdk/core";
 import { ApiException } from "chanfana";
 import { z } from "zod";
 import { BaseRoute } from "../../foundation/baseRoute";
+import { rotateDeviceToken } from "../../foundation/deviceToken";
 import { recalculateEsp32Checksum } from "../../foundation/esp32ImageChecksum";
 import { logger } from "../../foundation/logger";
 import { validateUf2Structure } from "../../foundation/picoUf2Checksum";
-import { hashToken } from "../../foundation/tokenHash";
 import type { AppContext, tableProjects } from "../../types";
 
 // These are the build-time patch placeholder strings baked into firmware binaries
@@ -105,47 +105,13 @@ export class DownloadFirmware extends BaseRoute {
 			return c.json({ success: false, error: "Device not found" }, 404);
 		}
 
-		// Token rotation is always required on every firmware download.
-		// The raw token is never persisted after creation - only its SHA-256 hash is stored.
-		// Since the original raw value cannot be recovered from the hash, the token
-		// embedded in any previously-flashed firmware image cannot be reused. A fresh
-		// token is generated here so the new firmware image always has valid credentials.
-		// Side effect: if a device is currently connected using the old token, it will
-		// be rejected on reconnect until it is reflashed with the new firmware.
-		// The description carries both UUIDs so two projects that share a device
-		// slug keep distinct managed tokens; keying by slug would rotate the other
-		// project's device token on download.
-		const tokenDescription = `${project.id}:${device.id} authentication token`;
-		await qb
-			.delete({
-				tableName: "tokens",
-				where: {
-					conditions: ["user_id = ?1", "description = ?2", "managed = ?3"],
-					params: [user.id, tokenDescription, 1],
-				},
-			})
-			.execute();
-
-		// Create fresh token - raw for firmware, hash for DB
-		const newKey = crypto.randomUUID().replace(/-/g, "");
-		const tokenHash = await hashToken(newKey, c.env.config.apiTokenSecret);
-		await qb
-			.insert({
-				tableName: "tokens",
-				data: {
-					id: crypto.randomUUID(),
-					user_id: user.id,
-					token_hash: tokenHash,
-					last_four: newKey.slice(-4),
-					created_at: Date.now(),
-					description: tokenDescription,
-					managed: 1,
-					// Device firmware tokens only connect the device socket (a
-					// `hardware` route). F1.2 narrows this to the single device.
-					scope: "hardware",
-				},
-			})
-			.execute();
+		// Every firmware download mints a fresh bound device credential and
+		// revokes the previous one: the raw value is patched into the image and
+		// never persisted, so an older image cannot be reused after a reflash.
+		// Rotating also cuts the device's current WebSocket (a credential that
+		// was just revoked must not keep running).
+		const issued = await rotateDeviceToken(c, user.id, project.id, device.id);
+		c.env.DEVICE.disconnect(project.id, device.id);
 
 		const deviceType = data.body.device_type;
 
@@ -181,7 +147,7 @@ export class DownloadFirmware extends BaseRoute {
 		const bytes = new Uint8Array(arrayBuffer);
 
 		try {
-			const tokenBytes = padAsciiToLength(newKey, TOKEN_LENGTH, "Token");
+			const tokenBytes = padAsciiToLength(issued.token, TOKEN_LENGTH, "Token");
 			const ssidBytes = padAsciiToLength(ssid, SSID_LENGTH, "SSID");
 			const passBytes = padAsciiToLength(pass, PASS_LENGTH, "Password");
 			const hostBytes = padAsciiToLength(host, HOST_LENGTH, "Hostname");

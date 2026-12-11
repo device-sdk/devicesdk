@@ -18,11 +18,12 @@ handler runs.
 | CLI token (`devicesdk login`, starts with `dsdk_`) | Device-code flow | `admin` (it is the user's own machine) |
 | API token | Dashboard **Tokens** page or `POST /v1/tokens` | Chosen by the user, default `read` + `write` |
 | OAuth / MCP token | OAuth 2.1 + PKCE authorization code | The scopes the user grants on the consent screen (default `read` + `write`) |
-| Device firmware token | Issued when firmware is downloaded | `hardware` only, valid for the whole account until F1.2 binds it to one device; every download rotates it |
+| Device firmware token | Issued by every firmware download or `POST .../token` | `device` only, bound to that one (project, device); it can open that device's WebSocket and nothing else. Rotation revokes the previous token and closes the live socket. |
 
 `admin` implies every other scope. It is never granted to OAuth clients: the
 authorization server rejects an `admin` scope request with `invalid_scope`, and
-the consent screen only offers `read`, `write` and `hardware`.
+the consent screen only offers `read`, `write` and `hardware`. `device` is never
+grantable to API tokens or OAuth clients - it exists only for firmware.
 
 ## Scope reference
 
@@ -30,13 +31,31 @@ the consent screen only offers `read`, `write` and `hardware`.
 | --- | --- |
 | `read` | `GET`/`HEAD`: projects, devices, status, logs, metrics, entities, scripts and env var keys. |
 | `write` | Creating/updating projects, devices, env vars and script versions, uploading and deploying scripts. **Scripts run on your devices, so `write` is code execution on your hardware** - grant it only to agents you trust with your scripts. |
-| `hardware` | Anything that reaches the physical device: `POST .../command` (GPIO, I2C, reboot, ...) and firmware downloads (which also rotate the device token). |
+| `hardware` | Anything that reaches the physical device: `POST .../command` (GPIO, I2C, reboot, ...) and firmware downloads (which rotate the device token). |
+| `device` | Firmware-only: connect the one device WebSocket it is bound to. Any other route, or another device's WebSocket, returns `403 device_token_scope`. |
 | `admin` | Everything above, plus deleting projects/devices/account, managing tokens and changing the password. |
 
 Uploading and deploying a script needs `write`, not `hardware`: it is the normal
 agent workflow. It also restarts the device with the new script, and the script
 itself can command hardware, so `write` is not a "safe" scope. Pick `read` for
 a monitoring agent and add `write` only when it must publish code.
+
+## Device tokens
+
+A device token is a leaf credential, not an account token:
+
+- **Bound:** every firmware download mints a fresh token and stores it against
+  that `(project, device)`. A token from one device is refused on another
+  device's socket (and on another project), and refused on every REST route.
+- **Rotatable without reflashing:** `POST /v1/projects/:project/.../devices/:device/token`
+  (admin) revokes the old token, returns the new one once and closes the live
+  socket. `DELETE` on the same path revokes without issuing a new token. Both
+  cut the current WebSocket immediately, not just future connections.
+- **Lifetime:** deleting the device, the project or the account deletes its
+  tokens. A token that was revoked cannot reconnect.
+- **Breaking upgrade:** tokens issued before this change were account-wide; the
+  migration deletes them, so firmware flashed earlier must be reflashed (or its
+  token rotated and reflashed) to connect again.
 
 ## Surfaces outside `/v1`
 

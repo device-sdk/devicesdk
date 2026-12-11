@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import {
+	API_TOKEN_GRANTABLE_SCOPES,
 	DEFAULT_API_TOKEN_SCOPES,
 	DEFAULT_OAUTH_SCOPES,
 	formatScopeListForWire,
@@ -58,9 +59,30 @@ describe("scopes: checks", () => {
 	test("scope guards", () => {
 		expect(isScope("read")).toBe(true);
 		expect(isScope("admin")).toBe(true);
+		expect(isScope("device")).toBe(true);
 		expect(isScope("root")).toBe(false);
 		expect(isOauthScope("hardware")).toBe(true);
 		expect(isOauthScope("admin")).toBe(false);
+		expect(isOauthScope("device")).toBe(false);
+	});
+
+	test("users cannot mint account tokens with the firmware-only device scope", () => {
+		expect(API_TOKEN_GRANTABLE_SCOPES).toEqual([
+			"read",
+			"write",
+			"hardware",
+			"admin",
+		]);
+		expect(
+			(API_TOKEN_GRANTABLE_SCOPES as readonly string[]).includes("device"),
+		).toBe(false);
+	});
+
+	test("device tokens do not satisfy account scopes", () => {
+		expect(hasScope(["device"], "read")).toBe(false);
+		expect(hasScope(["device"], "hardware")).toBe(false);
+		expect(hasScope(["device"], "device")).toBe(true);
+		expect(hasScope(["admin"], "device")).toBe(true);
 	});
 
 	test("defaults: API and OAuth both start read+write", () => {
@@ -74,5 +96,11 @@ describe("scopes: checks", () => {
 		expect(hint).toContain("read, write");
 		expect(hint).toContain("Tokens");
 		expect(hint).toContain("consent");
+	});
+
+	test("device-scope hint points at reflashing, not at API tokens", () => {
+		const hint = scopeHint("device", ["read"]);
+		expect(hint).toContain("reflash");
+		expect(hint).not.toContain("Tokens page");
 	});
 });

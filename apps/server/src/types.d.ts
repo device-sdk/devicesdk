@@ -109,6 +109,9 @@ export type tableTokens = {
 	 * rejected with 401 `token_scope_missing` - there is no legacy default.
 	 */
 	scope?: string | null;
+	/** F1.2: device tokens are bound to one (project, device) UUID pair. */
+	project_id?: string | null;
+	device_id?: string | null;
 };
 
 export type tableOauthClients = {

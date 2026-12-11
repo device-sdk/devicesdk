@@ -135,10 +135,15 @@ export async function cliAuthUser(c: AppContext, next: Next) {
 		return response;
 	}
 
+	// A device token can never approve credentials (the device is a leaf).
+	if (c.get("auth")?.kind === "device") {
+		return deviceTokenDenied(c);
+	}
+
 	// Approving a CLI login or an OAuth consent grants admin / new token
 	// scopes, so only a real dashboard session may do it. Every other
-	// credential is a Bearer API/OAuth/CLI/firmware token that must never mint
-	// a broader credential - otherwise a read or hardware token could escalate
+	// credential is a Bearer API/OAuth/CLI token that must never mint a
+	// broader credential - otherwise a read or hardware token could escalate
 	// itself to admin through this page.
 	if (c.get("auth")?.kind !== "session") {
 		return c.json(
@@ -166,19 +171,28 @@ export async function cliAuthUser(c: AppContext, next: Next) {
  * attempt is made to exclude it.
  */
 export async function mcpAuth(c: AppContext, next: Next) {
-	const response = await authenticateUser(c, next);
+	const response = await resolveAuthentication(c);
 
-	if (response instanceof Response && response.status === 401) {
-		const origin = new URL(c.req.url).origin;
-		const headers = new Headers(response.headers);
-		headers.set(
-			"WWW-Authenticate",
-			`Bearer resource_metadata="${origin}/.well-known/oauth-protected-resource"`,
-		);
-		return new Response(response.body, { status: 401, headers });
+	if (response instanceof Response) {
+		if (response.status === 401) {
+			const origin = new URL(c.req.url).origin;
+			const headers = new Headers(response.headers);
+			headers.set(
+				"WWW-Authenticate",
+				`Bearer resource_metadata="${origin}/.well-known/oauth-protected-resource"`,
+			);
+			return new Response(response.body, { status: 401, headers });
+		}
+		return response;
 	}
 
-	return response;
+	// Firmware credentials are device-bound leaf tokens: they may only open
+	// their own device WebSocket, never the MCP surface.
+	if (c.get("auth")?.kind === "device") {
+		return deviceTokenDenied(c);
+	}
+
+	await next();
 }
 
 /**
@@ -207,6 +221,27 @@ function setAuth(c: AppContext, auth: RequestAuth): boolean {
 	if (auth.scopes.length === 0) return false;
 	c.set("auth", auth);
 	return true;
+}
+
+/**
+ * 403 for a firmware credential used outside its own device WebSocket. A
+ * device token is a leaf by design: it can never read the account, command
+ * hardware, download firmware or rotate another token.
+ */
+export function deviceTokenDenied(c: AppContext) {
+	return c.json(
+		{
+			success: false,
+			error: "Device tokens can only connect their own device WebSocket.",
+			code: "device_token_scope",
+			required: ["device"],
+			hint:
+				"Download this device's firmware again (or rotate its token) and reflash it. " +
+				"Account operations need a dashboard session, API token or CLI token.",
+			docs: "https://docs.devicesdk.com/errors/device_token_scope/",
+		},
+		403,
+	);
 }
 
 /**
@@ -248,6 +283,17 @@ export async function authorizeRequestScope(c: AppContext, next: Next) {
 			},
 			{ status: 401 },
 		);
+	}
+
+	// Device credentials are single-purpose: the only route they may reach is
+	// a device WebSocket. The handler additionally checks that the resolved
+	// device is the one the token is bound to (slugs vs UUIDs).
+	if (auth.kind === "device") {
+		if (rule.policy !== "device") {
+			return deviceTokenDenied(c);
+		}
+		await next();
+		return;
 	}
 
 	if (!hasScope(auth.scopes, rule.policy)) {
@@ -415,9 +461,16 @@ export async function resolveAuthentication(
 
 		const tokenUser = await c
 			.get("qb")
-			.fetchOne<tableUser & { token_scope: string | null }>({
+			.fetchOne<
+				tableUser & {
+					token_scope: string | null;
+					token_project_id: string | null;
+					token_device_id: string | null;
+				}
+			>({
 				tableName: "tokens t",
-				fields: "u.*, t.scope as token_scope",
+				fields:
+					"u.*, t.scope as token_scope, t.project_id as token_project_id, t.device_id as token_device_id",
 				join: {
 					table: "user u",
 					on: "t.user_id = u.id",
@@ -449,8 +502,38 @@ export async function resolveAuthentication(
 			);
 		}
 
-		const { token_scope, ...tokenUserRow } = tokenUser.results;
-		if (!setAuth(c, { kind: "api", scopes: parseScopeList(token_scope) })) {
+		const { token_scope, token_project_id, token_device_id, ...tokenUserRow } =
+			tokenUser.results;
+		const tokenScopes = parseScopeList(token_scope);
+		const isDeviceToken = tokenScopes.includes("device");
+		// A device token without its binding cannot be used safely; treat it as
+		// invalid rather than as a broader token.
+		if (isDeviceToken && (!token_project_id || !token_device_id)) {
+			return Response.json(
+				{
+					success: false,
+					error: "Device token is not bound to a device.",
+					code: "invalid_device_token",
+					hint: "Download the device firmware again (or rotate its token) so it receives a bound credential.",
+					docs: "https://docs.devicesdk.com/errors/device_token_scope/",
+				},
+				{ status: 401 },
+			);
+		}
+		if (
+			!setAuth(c, {
+				kind: isDeviceToken ? "device" : "api",
+				scopes: tokenScopes,
+				...(isDeviceToken
+					? {
+							device: {
+								projectId: token_project_id as string,
+								deviceId: token_device_id as string,
+							},
+						}
+					: {}),
+			})
+		) {
 			return missingScopesResponse();
 		}
 

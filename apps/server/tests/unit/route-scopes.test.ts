@@ -120,7 +120,7 @@ describe("route scopes: resolution", () => {
 		).toBe("write");
 	});
 
-	test("physical device access needs hardware", () => {
+	test("physical device access needs hardware; the device socket needs device", () => {
 		expect(
 			matchRouteScope("POST", "/v1/projects/p/devices/d/command")?.policy,
 		).toBe("hardware");
@@ -130,7 +130,16 @@ describe("route scopes: resolution", () => {
 		expect(
 			matchRouteScope("GET", "/v1/projects/p/devices/d/connect/websocket")
 				?.policy,
-		).toBe("hardware");
+		).toBe("device");
+	});
+
+	test("device token rotation/revocation needs admin", () => {
+		expect(
+			matchRouteScope("POST", "/v1/projects/p/devices/d/token")?.policy,
+		).toBe("admin");
+		expect(
+			matchRouteScope("DELETE", "/v1/projects/p/devices/d/token")?.policy,
+		).toBe("admin");
 	});
 
 	test("deletes, token management and password changes need admin", () => {
@@ -190,6 +199,13 @@ describe("route scopes: middleware", () => {
 		scratch.use("/v1/*", authorizeRequestScope);
 		scratch.get("/v1/projects", (c) => c.json({ success: true }));
 		scratch.get("/v1/tokens", (c) => c.json({ success: true }));
+		scratch.get(
+			"/v1/projects/:projectId/devices/:deviceId/connect/websocket",
+			(c) => c.json({ success: true }),
+		);
+		scratch.post("/v1/projects/:projectId/devices/:deviceId/firmware", (c) =>
+			c.json({ success: true }),
+		);
 		scratch.get("/v1/undeclared-route", (c) => c.json({ success: true }));
 		return scratch;
 	}
@@ -235,5 +251,44 @@ describe("route scopes: middleware", () => {
 		expect(res.status).toBe(403);
 		const body = (await res.json()) as { code: string };
 		expect(body.code).toBe("route_scope_undeclared");
+	});
+
+	test("a device token can only reach device WebSocket routes", async () => {
+		const auth: Variables["auth"] = {
+			kind: "device",
+			scopes: ["device"],
+			device: { projectId: "proj-uuid", deviceId: "dev-uuid" },
+		};
+		// Binding to the exact device is enforced by the connect handler (it
+		// has the resolved UUIDs); here only the route class is checked.
+		const own = await scratchApp(auth).request(
+			"/v1/projects/proj-uuid/devices/dev-uuid/connect/websocket",
+		);
+		expect(own.status).toBe(200);
+
+		const readRoute = await scratchApp(auth).request("/v1/projects");
+		expect(readRoute.status).toBe(403);
+		expect(((await readRoute.json()) as { code: string }).code).toBe(
+			"device_token_scope",
+		);
+
+		// Never allowed to download firmware or mint credentials, even for
+		// its own device (policy is hardware/admin, not device).
+		const firmware = await scratchApp(auth).request(
+			"/v1/projects/proj-uuid/devices/dev-uuid/firmware",
+			{ method: "POST" },
+		);
+		expect(firmware.status).toBe(403);
+		expect(((await firmware.json()) as { code: string }).code).toBe(
+			"device_token_scope",
+		);
+	});
+
+	test("admin sessions may still open the device socket (admin implies device)", async () => {
+		const res = await scratchApp({
+			kind: "session",
+			scopes: ["admin"],
+		}).request("/v1/projects/p/devices/d/connect/websocket");
+		expect(res.status).toBe(200);
 	});
 });

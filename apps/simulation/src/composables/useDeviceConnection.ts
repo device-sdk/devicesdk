@@ -1,5 +1,10 @@
-import type { DeviceCommand, DeviceResponse } from "@devicesdk/core";
+import {
+	buildDeviceConnectedFrame,
+	type DeviceCommand,
+	type DeviceResponse,
+} from "@devicesdk/core";
 import { onUnmounted, ref } from "vue";
+import { SIMULATOR_COMMAND_CAPABILITIES } from "@/lib/capabilities";
 
 export type ConnectionStatus = "disconnected" | "connecting" | "connected";
 
@@ -54,11 +59,17 @@ export function useDeviceConnection() {
 			reconnecting.value = false;
 			reconnectDelayMs = RECONNECT_INITIAL_MS;
 			try {
+				// The dev worker speaks the same capability handshake as firmware:
+				// without a payload the server would reject the connection (4400).
 				ws?.send(
-					JSON.stringify({
-						type: "device_connected",
-						id: "init",
-					}),
+					JSON.stringify(
+						buildDeviceConnectedFrame({
+							id: "init",
+							firmwareVersion: "0.4.0-simulator",
+							deviceType: "esp32c61",
+							capabilities: SIMULATOR_COMMAND_CAPABILITIES,
+						}),
+					),
 				);
 			} catch {
 				status.value = "disconnected";

@@ -1,4 +1,4 @@
-import { ENV_VAR_KEY_REGEX } from "@devicesdk/core";
+import { DEVICE_COMMAND_TYPES, ENV_VAR_KEY_REGEX } from "@devicesdk/core";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
@@ -225,36 +225,9 @@ const windowParam = z
 	.optional()
 	.describe("Metrics time window. Defaults to 1h.");
 
-// Mirrors sendCommand.ts's VALID_COMMAND_TYPES. The REST endpoint remains the
-// source of truth for validation (an unrecognized type still comes back as a
-// clear 400 through the loopback); this local copy exists only so the tool's
-// JSON schema documents the legal values to the calling agent.
-const COMMAND_TYPES = [
-	"set_gpio_state",
-	"get_pin_state",
-	"set_pwm_state",
-	"set_pin_config",
-	"i2c_scan",
-	"i2c_read",
-	"i2c_write",
-	"i2c_configure",
-	"i2c_batch_write",
-	"display_update",
-	"configure_gpio_input_monitoring",
-	"reboot",
-	"get_temperature",
-	"watchdog_configure",
-	"watchdog_feed",
-	"spi_configure",
-	"spi_transfer",
-	"spi_write",
-	"spi_read",
-	"uart_configure",
-	"uart_write",
-	"uart_read",
-	"pio_ws2812_configure",
-	"pio_ws2812_update",
-] as const;
+// Single source of truth: the same list the REST endpoint validates against
+// and the firmware capability tables are drawn from.
+export const COMMAND_TYPES = DEVICE_COMMAND_TYPES;
 
 /** Registers every devicesdk_* tool on `server`, wired to the given loopback. */
 export function registerTools(server: McpServer, deps: ToolDeps): void {

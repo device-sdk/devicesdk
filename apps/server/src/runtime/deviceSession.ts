@@ -20,6 +20,7 @@ import {
 	matrixSupportsCommand,
 	matrixToDeviceColumns,
 	parseDeviceHandshake,
+	unknownCapabilities,
 } from "../foundation/firmwareCapabilities";
 import type { ServerLogger } from "../foundation/logger";
 import { recordDeviceUsage } from "../foundation/usageMetrics";
@@ -127,6 +128,14 @@ export class DeviceSession {
 	 * the persisted devices row so command gating also works while offline.
 	 */
 	private capabilities: FirmwareCapabilityMatrix | null = null;
+
+	/**
+	 * Last time a "firmware too old" line was written to device_logs. A device
+	 * that keeps reconnecting with old firmware would otherwise flood the log;
+	 * one line per device per minute is enough to be actionable.
+	 */
+	private lastFirmwareRejectionLogAt = 0;
+	private static readonly FIRMWARE_REJECTION_LOG_INTERVAL_MS = 60_000;
 
 	private watchers = new Set<RuntimeSocket>();
 	private pendingCommands = new Map<string, PendingCommand>();
@@ -252,19 +261,30 @@ export class DeviceSession {
 				code: result.code,
 				message: result.message,
 			});
-			try {
-				persistAndBroadcastLog(
-					this.deps.db,
-					this.deviceId,
-					this.watchers,
-					this.logStream,
-					"error",
-					result.message,
-				);
-			} catch (err) {
-				this.deps.logger.warn("handshake rejection log write failed", {
+			const now = Date.now();
+			if (
+				now - this.lastFirmwareRejectionLogAt >=
+				DeviceSession.FIRMWARE_REJECTION_LOG_INTERVAL_MS
+			) {
+				this.lastFirmwareRejectionLogAt = now;
+				try {
+					persistAndBroadcastLog(
+						this.deps.db,
+						this.deviceId,
+						this.watchers,
+						this.logStream,
+						"error",
+						result.message,
+					);
+				} catch (err) {
+					this.deps.logger.warn("handshake rejection log write failed", {
+						deviceId: this.deviceId,
+						error: (err as Error).message,
+					});
+				}
+			} else {
+				this.deps.logger.debug("Firmware rejection log throttled", {
 					deviceId: this.deviceId,
-					error: (err as Error).message,
 				});
 			}
 			this.rejectFirmware(ws, result.message);
@@ -272,6 +292,16 @@ export class DeviceSession {
 		}
 
 		const matrix = result.matrix;
+		const unknown = unknownCapabilities(matrix);
+		if (unknown.length > 0) {
+			this.deps.logger.warn(
+				"Firmware announced commands this server does not know",
+				{
+					deviceId: this.deviceId,
+					unknown,
+				},
+			);
+		}
 		this.capabilities = matrix;
 		this.firmwareInfo.firmwareVersion = matrix.firmwareVersion;
 		this.firmwareInfo.deviceType = matrix.deviceType;
@@ -720,6 +750,21 @@ export class DeviceSession {
 	): Promise<{ status: number; body: string }> {
 		if (!this.deviceWs) {
 			return { status: 503, body: "Device not connected" };
+		}
+		if (!this.capabilities) {
+			// The socket is open but the mandatory capabilities handshake never
+			// arrived (old firmware, or a client that speaks the wrong protocol).
+			// Fail clearly instead of sending a frame the device may not parse.
+			return {
+				status: 503,
+				body: JSON.stringify({
+					success: false,
+					error:
+						"Device is connected but has not completed the firmware handshake.",
+					code: "handshake_incomplete",
+					hint: "Wait for the device to reconnect and send device_connected; if it never does, reflash it with the current firmware release (devicesdk flash <device>).",
+				}),
+			};
 		}
 		try {
 			this.assertCommandSupported(command.type);

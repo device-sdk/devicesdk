@@ -21,6 +21,9 @@ import { z } from "zod";
  *                  "limits": { "max_frame_bytes": 4608,
  *                              "max_command_payload_bytes": 4096 } } }
  *
+ * `limits` is informational for now: the server stores and exposes it but does
+ * not size or split frames from it yet (follow-up note in the F4/F2 plan).
+ *
  * The server persists this matrix, exposes it through the device status API
  * and gates command dispatch on it, so a command a firmware does not implement
  * fails immediately with `command_not_supported` instead of waiting out the
@@ -53,10 +56,11 @@ const HandshakePayloadSchema = z
 		protocol: z.number().int().positive(),
 		firmware_version: z.string().max(32).regex(semver),
 		device_type: z.enum(DEVICE_TYPES),
-		capabilities: z
-			.array(z.string().min(1).max(64))
-			.min(1)
-			.max(DEVICE_COMMAND_TYPES.length),
+		// Firmware may be newer than this server build: allow unknown names and
+		// a generous cap rather than rejecting a connection the server cannot
+		// fully understand. Unknown names are kept (logged once per handshake)
+		// and simply never match a command this server knows.
+		capabilities: z.array(z.string().min(1).max(64)).min(1).max(128),
 		limits: HandshakeLimitsSchema,
 	})
 	.passthrough();
@@ -159,10 +163,20 @@ export function parseDeviceHandshake(payload: unknown): HandshakeParseResult {
 			protocol: parsed.data.protocol,
 			firmwareVersion: parsed.data.firmware_version,
 			deviceType: parsed.data.device_type,
-			capabilities: parsed.data.capabilities,
+			capabilities: [...new Set(parsed.data.capabilities)],
 			limits: parsed.data.limits as FirmwareLimits,
 		},
 	};
+}
+
+/** Capability names the firmware announced that this server build does not know. */
+export function unknownCapabilities(
+	matrix: FirmwareCapabilityMatrix | null,
+): string[] {
+	if (!matrix) return [];
+	return matrix.capabilities.filter(
+		(name) => !KNOWN_COMMAND_TYPES.includes(name),
+	);
 }
 
 /** Whether the matrix announces support for a command type. */

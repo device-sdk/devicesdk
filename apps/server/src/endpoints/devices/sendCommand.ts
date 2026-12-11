@@ -1,4 +1,4 @@
-import type { DeviceCommand } from "@devicesdk/core";
+import { DEVICE_COMMAND_TYPES, type DeviceCommand } from "@devicesdk/core";
 import { contentJson } from "chanfana";
 import { z } from "zod";
 import { BaseRoute } from "../../foundation/baseRoute";
@@ -7,32 +7,9 @@ import { logger } from "../../foundation/logger";
 import { resolveProjectAndDevice } from "../../foundation/projectDeviceResolve";
 import type { AppContext } from "../../types";
 
-const VALID_COMMAND_TYPES = [
-	"set_gpio_state",
-	"get_pin_state",
-	"set_pwm_state",
-	"set_pin_config",
-	"i2c_scan",
-	"i2c_read",
-	"i2c_write",
-	"i2c_configure",
-	"i2c_batch_write",
-	"display_update",
-	"configure_gpio_input_monitoring",
-	"reboot",
-	"get_temperature",
-	"watchdog_configure",
-	"watchdog_feed",
-	"spi_configure",
-	"spi_transfer",
-	"spi_write",
-	"spi_read",
-	"uart_configure",
-	"uart_write",
-	"uart_read",
-	"pio_ws2812_configure",
-	"pio_ws2812_update",
-] as const;
+// Single source of truth lives in @devicesdk/core so REST, MCP and the
+// firmware capability table cannot drift apart.
+export const VALID_COMMAND_TYPES = DEVICE_COMMAND_TYPES;
 
 const commandBodySchema = z.object({
 	type: z.enum(VALID_COMMAND_TYPES),
@@ -121,6 +98,29 @@ export class SendDeviceCommand extends BaseRoute {
 		}
 
 		if (doResult.status === 503) {
+			let details: {
+				error?: string;
+				code?: string;
+				hint?: string;
+				docs?: string;
+			} = {};
+			try {
+				details = JSON.parse(doResult.body) as typeof details;
+			} catch {
+				/* plain "Device not connected" body */
+			}
+			if (details.code) {
+				return c.json(
+					{
+						success: false,
+						error: details.error ?? "Device is not ready",
+						code: details.code,
+						hint: details.hint,
+						docs: details.docs,
+					},
+					503,
+				);
+			}
 			return c.json({ success: false, error: "Device is not connected" }, 503);
 		}
 

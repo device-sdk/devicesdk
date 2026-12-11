@@ -56,6 +56,7 @@
         >
           <q-tab name="overview" label="Overview" icon="info" />
           <q-tab name="metrics" label="Metrics" icon="bar_chart" />
+          <q-tab name="state" label="State" icon="sensors" />
           <q-tab name="script" label="Script" icon="code" />
           <q-tab name="versions" label="Versions" icon="history" />
           <q-tab name="logs" label="Logs" icon="article" />
@@ -146,6 +147,10 @@
 
           <q-tab-panel name="metrics" class="q-pa-lg">
             <DeviceMetricsPanel :project-id="projectId" :device-id="deviceId" />
+          </q-tab-panel>
+
+          <q-tab-panel name="state" class="q-pa-lg">
+            <DeviceStatePanel :project-id="projectId" :device-id="deviceId" />
           </q-tab-panel>
 
           <q-tab-panel name="script" class="q-pa-lg">
@@ -443,6 +448,7 @@ import { ref, computed, onMounted, onUnmounted, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { useQuasar } from 'quasar';
 import DeviceLogs from '@/components/DeviceLogs.vue';
+import DeviceStatePanel from '@/components/DeviceStatePanel.vue';
 import DeviceMetricsPanel from '@/components/metrics/DeviceMetricsPanel.vue';
 import { useScriptEditor } from '@/composables/useScriptEditor';
 import { scriptTemplates } from '@/lib/scriptTemplates';

@@ -570,6 +570,61 @@ export const logService = {
 };
 
 // ============================================================================
+// Entity state (plans/014)
+// ============================================================================
+
+export interface EntityStateRow {
+  entity_id: string;
+  value: unknown;
+  source: string;
+  updated_at?: number;
+  created_at?: number;
+}
+
+export const stateService = {
+  /** Last-known value per entity (GET .../state). */
+  async getLatest(
+    projectId: string,
+    deviceId: string,
+    signal?: AbortSignal,
+  ): Promise<EntityStateRow[]> {
+    const data = await api.call<ApiResponse<{ states: EntityStateRow[] }>>(
+      `/v1/projects/${projectId}/devices/${deviceId}/state`,
+      signal ? { signal } : undefined,
+    );
+    if (!data || !data.success) {
+      throw new Error('Failed to fetch device state');
+    }
+    return data.result.states ?? [];
+  },
+
+  /** One entity's history, ascending by time (GET .../state/:entity). */
+  async getHistory(
+    projectId: string,
+    deviceId: string,
+    entityId: string,
+    opts?: { since?: number; until?: number; limit?: number },
+    signal?: AbortSignal,
+  ): Promise<EntityStateRow[]> {
+    const params = new URLSearchParams();
+    if (opts?.since != null) params.set('since', String(opts.since));
+    if (opts?.until != null) params.set('until', String(opts.until));
+    if (opts?.limit != null) params.set('limit', String(opts.limit));
+    const qs = params.toString();
+    const data = await api.call<
+      ApiResponse<{ states: EntityStateRow[]; next_cursor: string | null }>
+    >(
+      `/v1/projects/${projectId}/devices/${deviceId}/state/${encodeURIComponent(entityId)}${qs ? `?${qs}` : ''}`,
+      signal ? { signal } : undefined,
+    );
+    if (!data || !data.success) {
+      throw new Error('Failed to fetch device state history');
+    }
+    return data.result.states ?? [];
+  },
+};
+
+// ============================================================================
 // Metrics Endpoints
 // ============================================================================
 

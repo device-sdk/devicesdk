@@ -31,8 +31,15 @@
 - [`devicesdk flash`](https://docs.devicesdk.com/cli/flash/index.md): flash firmware onto a connected board
 - [`devicesdk logs`](https://docs.devicesdk.com/cli/logs/index.md): tail device logs (use `--tail` for streaming, `--json` for ND-JSON)
 - [`devicesdk status`](https://docs.devicesdk.com/cli/status/index.md): show project + device state
-- [`devicesdk inspect`](https://docs.devicesdk.com/cli/inspect/index.md): interactive hardware inspection
+- [`devicesdk inspect`](https://docs.devicesdk.com/cli/inspect/index.md): hardware inspection (`--json --command "gpio read 15"` for non-interactive runs)
 - [`devicesdk login`](https://docs.devicesdk.com/cli/login/index.md): authenticate (also `logout`, `whoami`)
+
+Every CLI command supports `--json` (or the global `DEVICESDK_OUTPUT=json`).
+Completed commands emit one `{ok, command, data}` document (or
+`{ok, command, error:{code,message,hint,docs}}` on failure) on stdout; long
+running commands (`logs --tail`, `dev`, `flash`, `login`) stream NDJSON
+`{event: ...}` lines. Exit codes are stable. Contract:
+<https://docs.devicesdk.com/cli/#machine-readable-output>.
 
 ## Concepts
 
@@ -87,7 +94,7 @@
 
 ## Agent integrations
 
-- [MCP server (built into DeviceSDK)](https://docs.devicesdk.com/mcp/index.md): connect any MCP-aware agent to your server's own `/mcp` endpoint over Streamable HTTP - no install, OAuth 2.1 or API-token auth, offline docs search
+- [MCP server (built into DeviceSDK)](https://docs.devicesdk.com/mcp/index.md): connect any MCP-aware agent to your server's own `/mcp` endpoint over Streamable HTTP - no install, offline docs search. OAuth 2.1 works over HTTPS or localhost; on a plain-HTTP LAN use a static API token (`Authorization: Bearer <token>`, scopes `read`/`write`/`hardware`/`admin`).
 
 ## Optional
 

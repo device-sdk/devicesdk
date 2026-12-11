@@ -9,8 +9,8 @@ sidebar:
 ## Usage
 
 ```bash
-devicesdk login [--host http://<server>:8080]
-devicesdk logout
+devicesdk login [--host http://<server>:8080] [--json]
+devicesdk logout [--json]
 devicesdk whoami [--json]
 ```
 
@@ -42,8 +42,13 @@ devicesdk login --host http://192.168.1.42:8080       # by IP
 `devicesdk whoami` prints the currently-authenticated user. Pass `--json` for machine-readable output:
 
 ```json
-{ "success": true, "result": { "id": "user_…", "email": "you@example.com" } }
+{ "ok": true, "command": "whoami", "data": { "id": "user_…", "email": "you@example.com" } }
 ```
+
+`devicesdk login --json` is non-interactive: it does not open a browser, emits
+`{"event":"auth_url","url":…,"code":…}`, keeps polling the device-code flow,
+and finishes with the standard success envelope once you approve the code. See
+[Machine-readable output](/cli/#machine-readable-output) for the full contract.
 
 ## CI / non-interactive auth
 

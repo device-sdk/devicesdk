@@ -58,6 +58,8 @@ export interface RequestAuth {
 	scopes: Scope[];
 	/** Present only for `kind: "device"`: the (project, device) it is bound to. */
 	device?: { projectId: string; deviceId: string };
+	/** Row id for token credentials; the device socket re-checks it on open. */
+	tokenId?: string;
 }
 
 export function isScope(value: unknown): value is Scope {

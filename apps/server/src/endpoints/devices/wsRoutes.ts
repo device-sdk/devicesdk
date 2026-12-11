@@ -1,5 +1,6 @@
 import type { Hono } from "hono";
 import { deviceTokenDenied } from "../../foundation/auth";
+import { isDeviceTokenActive } from "../../foundation/deviceToken";
 import { logger } from "../../foundation/logger";
 import { resolveProjectAndDevice } from "../../foundation/projectDeviceResolve";
 import type { DeviceMeta, RuntimeSocket } from "../../runtime/types";
@@ -75,6 +76,7 @@ export function registerDeviceWsRoutes(app: App): void {
 			const user = c.get("user");
 			const qb = c.get("qb");
 			const { projectId, deviceId } = c.req.param();
+			const auth = c.get("auth");
 
 			const resolved = await resolveProjectAndDevice(ctx, projectId, deviceId);
 			if (resolved instanceof Response) return resolved;
@@ -82,7 +84,6 @@ export function registerDeviceWsRoutes(app: App): void {
 
 			// A device token may only open the WebSocket of the (project,
 			// device) UUID pair it is bound to - not another device or project.
-			const auth = c.get("auth");
 			if (
 				auth.kind === "device" &&
 				(auth.device?.projectId !== project.id ||
@@ -136,6 +137,28 @@ export function registerDeviceWsRoutes(app: App): void {
 			return {
 				onOpen(_evt, ws) {
 					bind(ws);
+					// Re-check the credential at open time: the HTTP handshake may
+					// have validated a token that a rotation/revocation deleted in
+					// between. The check and handleDeviceOpen run synchronously
+					// (SQLite is sync), so a concurrent rotation cannot slot in.
+					const current = c.get("auth");
+					if (
+						current?.kind === "device" &&
+						(!current.tokenId ||
+							!isDeviceTokenActive(
+								c.env.qb.db,
+								current.tokenId,
+								meta.projectId,
+								meta.deviceId,
+							))
+					) {
+						try {
+							ws.close(1008, "Device token revoked");
+						} catch {
+							/* socket already closing/closed */
+						}
+						return;
+					}
 					session.handleDeviceOpen(sock, meta);
 				},
 				onMessage(evt, ws) {

@@ -2,7 +2,10 @@ import { DEVICE_TYPES } from "@devicesdk/core";
 import { ApiException } from "chanfana";
 import { z } from "zod";
 import { BaseRoute } from "../../foundation/baseRoute";
-import { rotateDeviceToken } from "../../foundation/deviceToken";
+import {
+	commitDeviceTokenRotation,
+	prepareDeviceToken,
+} from "../../foundation/deviceToken";
 import { recalculateEsp32Checksum } from "../../foundation/esp32ImageChecksum";
 import { logger } from "../../foundation/logger";
 import { validateUf2Structure } from "../../foundation/picoUf2Checksum";
@@ -105,13 +108,12 @@ export class DownloadFirmware extends BaseRoute {
 			return c.json({ success: false, error: "Device not found" }, 404);
 		}
 
-		// Every firmware download mints a fresh bound device credential and
-		// revokes the previous one: the raw value is patched into the image and
-		// never persisted, so an older image cannot be reused after a reflash.
-		// Rotating also cuts the device's current WebSocket (a credential that
-		// was just revoked must not keep running).
-		const issued = await rotateDeviceToken(c, user.id, project.id, device.id);
-		c.env.DEVICE.disconnect(project.id, device.id);
+		// Prepare the replacement credential now (the raw value must be patched
+		// into the image) but only persist/revoke it once the image is fully
+		// built and validated below: a download that fails because the firmware
+		// is unpublished or the patch/UF2 check rejects the blob must not
+		// invalidate the device's current working token.
+		const material = await prepareDeviceToken(c, project.id, device.id);
 
 		const deviceType = data.body.device_type;
 
@@ -147,7 +149,11 @@ export class DownloadFirmware extends BaseRoute {
 		const bytes = new Uint8Array(arrayBuffer);
 
 		try {
-			const tokenBytes = padAsciiToLength(issued.token, TOKEN_LENGTH, "Token");
+			const tokenBytes = padAsciiToLength(
+				material.rawToken,
+				TOKEN_LENGTH,
+				"Token",
+			);
 			const ssidBytes = padAsciiToLength(ssid, SSID_LENGTH, "SSID");
 			const passBytes = padAsciiToLength(pass, PASS_LENGTH, "Password");
 			const hostBytes = padAsciiToLength(host, HOST_LENGTH, "Hostname");
@@ -192,6 +198,11 @@ export class DownloadFirmware extends BaseRoute {
 					);
 				}
 			}
+
+			// The image is ready: swap the credential atomically and cut any
+			// live socket running on the revoked one.
+			commitDeviceTokenRotation(c, user.id, project.id, device.id, material);
+			c.env.DEVICE.disconnect(project.id, device.id);
 
 			const headers: Record<string, string> = {
 				"Content-Type": "application/octet-stream",

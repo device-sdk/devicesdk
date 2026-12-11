@@ -466,11 +466,12 @@ export async function resolveAuthentication(
 					token_scope: string | null;
 					token_project_id: string | null;
 					token_device_id: string | null;
+					token_id: string;
 				}
 			>({
 				tableName: "tokens t",
 				fields:
-					"u.*, t.scope as token_scope, t.project_id as token_project_id, t.device_id as token_device_id",
+					"u.*, t.id as token_id, t.scope as token_scope, t.project_id as token_project_id, t.device_id as token_device_id",
 				join: {
 					table: "user u",
 					on: "t.user_id = u.id",
@@ -502,8 +503,13 @@ export async function resolveAuthentication(
 			);
 		}
 
-		const { token_scope, token_project_id, token_device_id, ...tokenUserRow } =
-			tokenUser.results;
+		const {
+			token_id,
+			token_scope,
+			token_project_id,
+			token_device_id,
+			...tokenUserRow
+		} = tokenUser.results;
 		const tokenScopes = parseScopeList(token_scope);
 		const isDeviceToken = tokenScopes.includes("device");
 		// A device token without its binding cannot be used safely; treat it as
@@ -524,6 +530,7 @@ export async function resolveAuthentication(
 			!setAuth(c, {
 				kind: isDeviceToken ? "device" : "api",
 				scopes: tokenScopes,
+				tokenId: token_id,
 				...(isDeviceToken
 					? {
 							device: {

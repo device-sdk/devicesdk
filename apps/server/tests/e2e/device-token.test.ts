@@ -302,6 +302,61 @@ describe("device tokens: rotation and revocation", () => {
 		expect(probe.status).toBe(401);
 	});
 
+	test("a failed download does not revoke the current token", async () => {
+		const s = await scaffoldWithScript("dt-fw-fail");
+		const { token } = await rotateToken(s);
+
+		// Unpublished firmware: 404 before the credential is touched.
+		const missing = await srv.post(
+			`/v1/projects/${s.projectSlug}/devices/${s.deviceSlug}/firmware`,
+			{ token: s.auth.token, body: { device_type: "esp32c61" } },
+		);
+		expect(missing.status).toBe(404);
+		expect((missing.body as { code: string }).code).toBe(
+			"FIRMWARE_NOT_PUBLISHED",
+		);
+
+		// Broken image (patch cannot find the placeholders): 400 after the blob
+		// was read, still before the rotation.
+		await srv.services.FIRMWARES.put("esp32-client.bin", new Uint8Array(100));
+		const broken = await srv.post(
+			`/v1/projects/${s.projectSlug}/devices/${s.deviceSlug}/firmware`,
+			{ token: s.auth.token, body: { device_type: "esp32" } },
+		);
+		expect(broken.status).toBe(400);
+
+		// The token that was valid before both failures still connects.
+		const rows = srv.db
+			.query("SELECT COUNT(*) as c FROM tokens WHERE device_id = ?")
+			.get(s.deviceId) as { c: number };
+		expect(rows.c).toBe(1);
+		const sim = await srv.connectDevice(token, s.projectSlug, s.deviceSlug);
+		expect(sim.closed).toBe(false);
+		await sim.close();
+	});
+
+	test("a token revoked between the HTTP check and socket open is rejected", async () => {
+		const s = await scaffoldWithScript("dt-race");
+		const { token } = await rotateToken(s);
+
+		// Simulate a rotation landing after authenticateUser/scope middleware
+		// passed but before the upgrade's onOpen runs: delete the row while the
+		// hub hands out the session. The onOpen guard must close the socket and
+		// never call handleDeviceOpen.
+		const hub = srv.services.DEVICE;
+		const original = hub.get.bind(hub);
+		hub.get = ((projectId: string, deviceId: string) => {
+			srv.db.query("DELETE FROM tokens WHERE device_id = ?").run(deviceId);
+			return original(projectId, deviceId);
+		}) as typeof hub.get;
+		try {
+			const sim = await srv.connectDevice(token, s.projectSlug, s.deviceSlug);
+			await waitClosed(sim);
+		} finally {
+			hub.get = original as typeof hub.get;
+		}
+	});
+
 	test("firmware download rotates the bound token", async () => {
 		await srv.services.FIRMWARES.put("esp32-client.bin", buildEsp32Blob());
 		const s = await scaffoldWithScript("dt-firmware");

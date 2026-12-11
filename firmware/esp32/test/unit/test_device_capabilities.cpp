@@ -95,6 +95,28 @@ TEST(DeviceCapabilities, ConnectedMessageCarriesProtocolCapabilitiesAndLimits) {
     cJSON_Delete(root);
 }
 
+TEST(DeviceCapabilities, HandshakeWithAllCapabilitiesFitsTheFirmwareBuffer) {
+    char buf[DEVICESDK_CONNECTED_MESSAGE_MAX_LEN];
+    ASSERT_TRUE(devicesdk_build_connected_message("9.9.9", "esp32c61", buf,
+                                                  sizeof(buf)));
+    EXPECT_LT(strlen(buf), sizeof(buf));
+    EXPECT_LT(strlen(buf), DEVICESDK_CONNECTED_MESSAGE_MAX_LEN);
+#ifdef CONFIG_DEVICESDK_LED_IS_ADDRESSABLE
+    EXPECT_EQ(DEVICESDK_COMMAND_CAPABILITY_COUNT, 26u);
+#else
+    EXPECT_EQ(DEVICESDK_COMMAND_CAPABILITY_COUNT, 24u);
+#endif
+
+    cJSON *root = cJSON_Parse(buf);
+    ASSERT_NE(root, nullptr);
+    cJSON *payload = cJSON_GetObjectItem(root, "payload");
+    ASSERT_TRUE(cJSON_IsObject(payload));
+    cJSON *caps = cJSON_GetObjectItem(payload, "capabilities");
+    ASSERT_TRUE(cJSON_IsArray(caps));
+    EXPECT_EQ((size_t)cJSON_GetArraySize(caps), DEVICESDK_COMMAND_CAPABILITY_COUNT);
+    cJSON_Delete(root);
+}
+
 TEST(DeviceCapabilities, ConnectedMessageRefusesASmallBuffer) {
     char small[64];
     EXPECT_FALSE(devicesdk_build_connected_message("9.9.9", "esp32c61", small,

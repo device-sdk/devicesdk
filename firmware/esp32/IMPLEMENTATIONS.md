@@ -77,9 +77,9 @@ accept `pio_ws2812_configure` / `pio_ws2812_update` (see `hal_led_strip_*`), whi
 how a device script sets real RGB colours; those builds announce the two commands
 in the capability handshake. Virtual pin 99 aliases the strip only while the strip
 is configured on `CONFIG_DEVICESDK_LED_PIN`; after reconfiguring another pin the
-physical configured pin still drives the strip, but 99 falls through as an invalid
-GPIO. The HAL serializes init/blink (main task) and configure/update/set_gpio
-(worker task) with a mutex.
+physical configured pin still drives the strip (set_gpio_state there turns pixel 0
+on/off), but 99 falls through as an invalid GPIO. The HAL serializes blink (boot and
+WebSocket event tasks) and configure/update/set_gpio (worker task) with a mutex.
 
 ## Hardware abstraction layer
 

@@ -45,12 +45,12 @@ uart_read_result_t devicesdk_hal_uart_read(uint8_t port, size_t bytes_to_read, u
 #include "esp_task_wdt.h"
 #include "esp_system.h"
 #include "esp_log.h"
-#include "soc/spi_pins.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 #ifdef CONFIG_DEVICESDK_LED_IS_ADDRESSABLE
 #include "led_strip.h"
+#include "soc/spi_pins.h"
 #if SOC_RMT_SUPPORTED
 #include "led_strip_rmt.h"
 #else

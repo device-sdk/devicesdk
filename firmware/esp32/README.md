@@ -76,7 +76,8 @@ handshake only on such builds; otherwise the server reports
 `command_not_supported`. The C61 has no RMT, so the `led_strip` SPI backend
 drives the data line; the C3 uses RMT. At most 291 pixels fit in one update
 (the server's 4096-byte payload cap). Virtual pin 99 keeps aliasing the onboard
-LED only while the strip is configured on the onboard pin.
+LED only while the strip is configured on the onboard pin; on any configured pin,
+`set_gpio_state` still switches pixel 0 on/off.
 
 ### OLED (boards with the built-in display)
 

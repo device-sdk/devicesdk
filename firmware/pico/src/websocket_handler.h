@@ -6,9 +6,10 @@
 #include <cstdint>
 #include <string>
 
-// Maximum inbound WS message size. The server caps command payloads at 4096
-// bytes of JSON, so 4224 covers the largest frame plus framing overhead.
-#define MAX_WS_MESSAGE_SIZE 4224
+// Maximum inbound WS message size. The server caps the command payload at
+// 4096 bytes of JSON (sendCommand.ts); adding the type (64) and id (64) fields
+// plus the envelope punctuation stays well under 4608.
+#define MAX_WS_MESSAGE_SIZE 4608
 
 // Raw inbound message handed from the WS recv callback to the main-loop
 // consumer. The payload is heap-allocated and NUL-terminated; the consumer

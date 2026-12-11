@@ -59,6 +59,43 @@ static void send_error(const char* message) {
     send_response("command_error", picojson::value(payload));
 }
 
+// Build a command_error for a specific id. Used by the raw-message queue for
+// messages that are rejected before normal parsing (oversize/queue full).
+static void send_error_with_id(const std::string& id, const char* message) {
+    picojson::object response;
+    picojson::object payload;
+    response["type"] = picojson::value("command_error");
+    payload["error"] = picojson::value(message);
+    response["payload"] = picojson::value(payload);
+    if (!id.empty()) {
+        response["id"] = picojson::value(id);
+    }
+    std::string json = picojson::value(response).serialize();
+    if (g_send_response) g_send_response(json.c_str());
+}
+
+// Best-effort id extraction from a raw (possibly truncated) JSON payload.
+static std::string extract_id_from_payload(const char* data, size_t len) {
+    const char needle[] = "\"id\"";
+    for (size_t i = 0; i + 4 <= len; i++) {
+        if (memcmp(data + i, needle, 4) != 0) continue;
+        size_t p = i + 4;
+        while (p < len && (data[p] == ' ' || data[p] == '\t' || data[p] == '\r' || data[p] == '\n')) p++;
+        if (p >= len || data[p] != ':') continue;
+        p++;
+        while (p < len && (data[p] == ' ' || data[p] == '\t' || data[p] == '\r' || data[p] == '\n')) p++;
+        if (p >= len || data[p] != '"') continue;
+        p++;
+        std::string id;
+        while (p < len && data[p] != '"') {
+            id.push_back(data[p++]);
+            if (id.size() >= MAX_MESSAGE_ID_LEN - 1) break;
+        }
+        return id;
+    }
+    return "";
+}
+
 // Queue a command to Core 1
 static bool queue_command(worker_command_t* cmd) {
     cmd->sequence_id = ++g_sequence_counter;
@@ -80,12 +117,14 @@ void queue_ws_message(const char* data, size_t len) {
 
     if (len >= MAX_WS_MESSAGE_SIZE) {
         printf("[WS] Dropping %zu-byte message (exceeds %d bytes)\n", len, MAX_WS_MESSAGE_SIZE - 1);
+        send_error_with_id(extract_id_from_payload(data, len), "Message too large");
         return;
     }
 
     char* copy = (char*)malloc(len + 1);
     if (!copy) {
         printf("[WS] Out of memory, dropping message\n");
+        send_error_with_id(extract_id_from_payload(data, len), "Out of memory");
         return;
     }
     memcpy(copy, data, len);
@@ -93,9 +132,10 @@ void queue_ws_message(const char* data, size_t len) {
 
     ws_message_t msg = { copy, len };
     if (!queue_try_add(&g_ws_message_queue, &msg)) {
-        // Bounded queue: drop rather than block the recv callback. A dropped
-        // command gets no ack and the server-side pending command times out.
+        // Bounded queue: drop rather than block the recv callback, but tell
+        // the server so the pending command resolves instead of timing out.
         printf("[WS] Message queue full, dropping message\n");
+        send_error_with_id(extract_id_from_payload(data, len), "Message queue full");
         free(copy);
     }
 }

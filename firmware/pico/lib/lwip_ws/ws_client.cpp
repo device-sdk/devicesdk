@@ -257,15 +257,18 @@ void WebsocketClient::on_dns_found(const ip_addr_t *ipaddr) {
             // altcp_tls_set_hostname, so reach the mbedTLS ssl context through
             // the public altcp_tls_context() accessor and set the hostname
             // there - before the handshake that altcp_connect starts.
-            if (!this->host.empty()) {
-                mbedtls_ssl_context *ssl_ctx =
-                    (mbedtls_ssl_context *)altcp_tls_context(tls_pcb);
-                if (ssl_ctx) {
-                    int hn_err = mbedtls_ssl_set_hostname(ssl_ctx, this->host.c_str());
-                    if (hn_err != 0) {
-                        printf("[WS] Failed to set TLS hostname (mbedtls rc=%d), connecting without hostname check\n", hn_err);
-                    }
-                }
+            mbedtls_ssl_context *ssl_ctx =
+                (mbedtls_ssl_context *)altcp_tls_context(tls_pcb);
+            if (!ssl_ctx || this->host.empty()) {
+                printf("[WS] TLS hostname verification unavailable, aborting connection\n");
+                close_connection();
+                return;
+            }
+            int hn_err = mbedtls_ssl_set_hostname(ssl_ctx, this->host.c_str());
+            if (hn_err != 0) {
+                printf("[WS] Failed to set TLS hostname (mbedtls rc=%d), aborting connection\n", hn_err);
+                close_connection();
+                return;
             }
         } else {
             // Plain TCP for self-hosted servers without TLS (host had a port).

@@ -72,4 +72,18 @@ export class DeviceHub {
 		}
 		return session;
 	}
+
+	/**
+	 * Permanently drops the in-memory session for a device that no longer
+	 * exists: closes its device/watcher sockets, clears timers, fails pending
+	 * commands and removes it from the registry. Does not dispatch
+	 * onDeviceDisconnect (the script must not run after deletion).
+	 */
+	destroy(projectId: string, deviceId: string): void {
+		const key = `${projectId}:${deviceId}`;
+		const session = this.sessions.get(key);
+		if (!session) return;
+		this.sessions.delete(key);
+		session.destroy();
+	}
 }

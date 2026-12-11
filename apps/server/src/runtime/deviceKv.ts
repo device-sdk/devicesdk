@@ -13,10 +13,12 @@ export class DeviceKv {
 	constructor(
 		private readonly db: Database,
 		private readonly deviceId: string,
+		private readonly isDisposed: () => boolean = () => false,
 	) {}
 
 	/** User-facing read; reserved keys are rejected, never read. */
 	get<T = unknown>(key: string): T | undefined {
+		if (this.isDisposed()) return undefined;
 		if (key.startsWith(INTERNAL_KEY_PREFIX)) {
 			throw new Error(`Key "${key}" is reserved for internal use`);
 		}
@@ -25,6 +27,7 @@ export class DeviceKv {
 
 	/** User-facing write; reserved keys and oversized values are rejected. */
 	put<T>(key: string, value: T): void {
+		if (this.isDisposed()) return;
 		if (key.startsWith(INTERNAL_KEY_PREFIX)) {
 			throw new Error(`Key "${key}" is reserved for internal use`);
 		}
@@ -49,6 +52,7 @@ export class DeviceKv {
 	 * idempotent - reserved keys are silently ignored.
 	 */
 	remove(key: string): boolean {
+		if (this.isDisposed()) return false;
 		if (key.startsWith(INTERNAL_KEY_PREFIX)) return false;
 		const before = this.db
 			.query("SELECT 1 AS one FROM device_kv WHERE device_id = ?1 AND key = ?2")
@@ -61,6 +65,7 @@ export class DeviceKv {
 
 	/** Internal read (runtime keys like the cron schedule). */
 	internalGet<T>(key: string): T | undefined {
+		if (this.isDisposed()) return undefined;
 		const row = this.db
 			.query("SELECT value FROM device_kv WHERE device_id = ?1 AND key = ?2")
 			.get(this.deviceId, key) as { value: string | null } | null;
@@ -77,6 +82,7 @@ export class DeviceKv {
 	}
 
 	internalPutRaw(key: string, serialized: string): void {
+		if (this.isDisposed()) return;
 		this.db
 			.query(
 				`INSERT INTO device_kv (device_id, key, value, updated_at)
@@ -87,6 +93,7 @@ export class DeviceKv {
 	}
 
 	internalRemove(key: string): void {
+		if (this.isDisposed()) return;
 		this.db
 			.query("DELETE FROM device_kv WHERE device_id = ?1 AND key = ?2")
 			.run(this.deviceId, key);

@@ -5,7 +5,7 @@ import type { AppContext, tableUser, tableUserSessions } from "../types";
 import { SESSION_COOKIE_NAME, SESSION_DURATION_MS } from "./consts";
 import { hashToken } from "./tokenHash";
 
-function getToken(c: AppContext): null | string {
+export function getToken(c: AppContext): null | string {
 	const authHeader = c.req.header("Authorization");
 	const authCookie = getCookie(c, SESSION_COOKIE_NAME);
 

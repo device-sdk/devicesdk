@@ -114,6 +114,54 @@
 
         <q-card class="modern-card q-mt-lg" flat bordered>
           <q-card-section>
+            <div class="text-subtitle1 text-weight-bold q-mb-md">Change Password</div>
+
+            <q-form @submit.prevent="changePassword">
+              <q-input
+                v-model="currentPassword"
+                type="password"
+                outlined
+                dense
+                class="q-mb-md"
+                label="Current password"
+                autocomplete="current-password"
+                :rules="[(v: string) => !!v || 'Current password is required']"
+              />
+              <q-input
+                v-model="newPassword"
+                type="password"
+                outlined
+                dense
+                class="q-mb-md"
+                label="New password"
+                autocomplete="new-password"
+                hint="At least 8 characters"
+                :rules="[(v: string) => v.length >= 8 || 'Use at least 8 characters']"
+              />
+              <q-input
+                v-model="confirmPassword"
+                type="password"
+                outlined
+                dense
+                class="q-mb-md"
+                label="Confirm new password"
+                autocomplete="new-password"
+                :rules="[(v: string) => v === newPassword || 'Passwords do not match']"
+              />
+              <q-btn
+                type="submit"
+                color="primary"
+                label="Update Password"
+                :loading="changingPassword"
+                :disable="!canChangePassword"
+                unelevated
+              />
+            </q-form>
+          </q-card-section>
+        </q-card>
+
+        <q-card class="modern-card q-mt-lg" flat bordered>
+          <q-card-section>
             <div class="text-subtitle1 text-weight-bold text-negative q-mb-md">Danger Zone</div>
             
             <q-card flat bordered class="bg-red-1">
@@ -148,13 +196,21 @@
         <q-card-section>
           <p>Are you sure you want to delete your account?</p>
           <p class="text-caption text-negative q-mb-md">
-            Your account will be scheduled for deletion with a 7-day grace period.
-            During this time you will not be able to log in.
-            After 7 days, all your projects, devices, and data will be permanently deleted.
-            Contact support@devicesdk.com within the grace period to cancel.
+            This will permanently delete your account and all your projects,
+            devices, and data immediately. This action cannot be undone.
           </p>
           <p>Type <strong>DELETE</strong> to confirm:</p>
           <q-input v-model="deleteConfirmation" outlined dense placeholder="DELETE" />
+          <q-input
+            v-model="deletePassword"
+            type="password"
+            outlined
+            dense
+            class="q-mt-md"
+            label="Password"
+            placeholder="Enter your password"
+            autocomplete="current-password"
+          />
         </q-card-section>
         <q-card-actions align="right">
           <q-btn flat label="Cancel" v-close-popup />
@@ -162,7 +218,7 @@
             flat
             color="negative"
             label="Delete Account"
-            :disable="deleteConfirmation !== 'DELETE'"
+            :disable="deleteConfirmation !== 'DELETE' || !deletePassword"
             :loading="deleting"
             @click="deleteAccount"
           />
@@ -176,7 +232,8 @@
 import { ref, computed } from 'vue';
 import { useQuasar } from 'quasar';
 import { useAuth } from '@/composables/useAuth';
-import { userService } from '@/services/api.service';
+import { ApiError } from '@/lib/api';
+import { authService, userService } from '@/services/api.service';
 import { formatDate } from '@/lib/time';
 
 const $q = useQuasar();
@@ -185,7 +242,62 @@ const user = auth.user;
 
 const showDeleteDialog = ref(false);
 const deleteConfirmation = ref('');
+const deletePassword = ref('');
 const deleting = ref(false);
+
+const currentPassword = ref('');
+const newPassword = ref('');
+const confirmPassword = ref('');
+const changingPassword = ref(false);
+
+// A 401 from these endpoints is either a wrong password (the server's exact
+// message) or a dead session; never present an expired session as a wrong
+// password.
+function passwordActionError(error: unknown, fallback: string): string {
+  if (error instanceof ApiError && error.status === 401) {
+    if (/password is incorrect/i.test(error.message)) return error.message;
+    return 'Your session expired. Sign in again and retry.';
+  }
+  return error instanceof Error ? error.message : fallback;
+}
+
+const canChangePassword = computed(
+  () =>
+    currentPassword.value.length > 0 &&
+    newPassword.value.length >= 8 &&
+    newPassword.value === confirmPassword.value &&
+    newPassword.value !== currentPassword.value,
+);
+
+const changePassword = async () => {
+  if (!canChangePassword.value) return;
+  try {
+    changingPassword.value = true;
+    await authService.changePassword(currentPassword.value, newPassword.value);
+    currentPassword.value = '';
+    newPassword.value = '';
+    confirmPassword.value = '';
+    $q.notify({
+      type: 'positive',
+      message:
+        'Password updated. Other sessions were signed out; API and CLI tokens remain valid - review them on the Tokens page.',
+      position: 'top',
+      timeout: 8000,
+    });
+  } catch (error) {
+    const message = passwordActionError(
+      error,
+      'Failed to update the password. Please try again.',
+    );
+    $q.notify({
+      type: 'negative',
+      message,
+      position: 'top',
+    });
+  } finally {
+    changingPassword.value = false;
+  }
+};
 
 function usageColor(used: number, max: number): string {
   const ratio = max > 0 ? used / max : 0;
@@ -207,7 +319,7 @@ const tierLimits = computed(() => {
 const deleteAccount = async () => {
   try {
     deleting.value = true;
-    await userService.deleteAccount();
+    await userService.deleteAccount(deletePassword.value);
     $q.notify({
       type: 'warning',
       message: 'Account and all its data deleted.',
@@ -216,10 +328,13 @@ const deleteAccount = async () => {
     });
     showDeleteDialog.value = false;
     deleteConfirmation.value = '';
+    deletePassword.value = '';
     await auth.signOut();
   } catch (error) {
-    const message =
-      error instanceof Error ? error.message : 'Failed to delete account. Please try again.';
+    const message = passwordActionError(
+      error,
+      'Failed to delete account. Please try again.',
+    );
     $q.notify({
       type: 'negative',
       message,

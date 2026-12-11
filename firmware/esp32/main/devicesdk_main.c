@@ -21,6 +21,7 @@
 #include "hal.h"
 #include "config.h"
 #include "display.h"
+#include "ws_frame_tail.h"
 #include "websocket_handler.h"
 #include "command_queue.h"
 #include "response_queue.h"
@@ -93,9 +94,9 @@ static uint32_t rate_limit_reconnect_at_ms = 0;
 // The server rejects the WS upgrade with HTTP 401 when the API token is
 // invalid; without a stop, the client would auto-reconnect every 10s forever.
 static int ws_auth_failure_count = 0;
-static bool ws_stop_requested = false;
+static volatile bool ws_stop_requested = false;
 static bool ws_permanently_stopped = false;
-static bool ws_rate_limit_stop_requested = false;
+static volatile bool ws_rate_limit_stop_requested = false;
 #define WS_MAX_AUTH_FAILURES 5
 
 // Reassembly buffer for WS frames larger than the client's rx buffer
@@ -107,32 +108,33 @@ static bool ws_rate_limit_stop_requested = false;
 static char s_ws_rx_frame[WS_RX_FRAME_MAX];
 static size_t s_ws_rx_frame_len = 0;
 static bool s_ws_rx_frame_dropped = false;
+// Sliding tail kept while an oversize frame is dropped. The server serialises
+// commands as `{...command, id}`, so the id arrives at the end and is still in
+// the last chunks even though the payload was discarded.
+static ws_frame_tail_t s_ws_dropped_tail;
 
 // Global queues for inter-task communication
 QueueHandle_t cmd_queue;
 QueueHandle_t response_queue;
 QueueHandle_t gpio_notification_queue;
 
-// Best-effort id extraction from a truncated frame: cJSON cannot parse the
-// partial JSON, but command envelopes carry `"id":"..."` early, so an oversize
-// frame can still be answered with a command_error that resolves the pending
-// server command instead of letting it time out.
-static void extract_partial_message_id(const char *buf, char *out, size_t out_len) {
-    out[0] = '\0';
-    const char *p = strstr(buf, "\"id\"");
-    if (!p) return;
-    p += 4;
-    while (*p == ' ' || *p == '\t') p++;
-    if (*p != ':') return;
-    p++;
-    while (*p == ' ' || *p == '\t') p++;
-    if (*p != '"') return;
-    p++;
-    size_t i = 0;
-    while (*p && *p != '"' && i + 1 < out_len) {
-        out[i++] = *p++;
+// The server serialises commands as `{...command, id}`, so the id is the last
+// field: by the time an oversize frame is detected it has not arrived yet.
+// While dropping, the tail of the frame is retained; when the final chunk
+// arrives, the last `"id"` is extracted and answered with a command_error so
+// the server's pending command resolves instead of timing out.
+void devicesdk_ws_send_error(const char *message_id, const char *error);
+
+static void report_oversize_frame(void) {
+    char id[MAX_MESSAGE_ID_LEN];
+    if (ws_frame_tail_last_id(&s_ws_dropped_tail, id, sizeof(id))) {
+        devicesdk_ws_send_error(id, "Message too large");
+    } else {
+        devicesdk_ws_send_error("", "Message too large");
     }
-    out[i] = '\0';
+    ws_frame_tail_reset(&s_ws_dropped_tail);
+    s_ws_rx_frame_len = 0;
+    s_ws_rx_frame_dropped = false;
 }
 
 static void ws_send_text(const char *text) {
@@ -638,28 +640,43 @@ static void websocket_event_handler(void *handler_args, esp_event_base_t base, i
                 if (data->payload_offset == 0) {
                     s_ws_rx_frame_len = 0;
                     s_ws_rx_frame_dropped = false;
+                    ws_frame_tail_reset(&s_ws_dropped_tail);
                 }
                 if (s_ws_rx_frame_dropped) {
-                    break;  // skip the rest of an oversize frame
+                    // Keep reading (and retaining the tail of) an oversize
+                    // frame so the id at the end can still be recovered.
+                    ws_frame_tail_push(&s_ws_dropped_tail, data->data_ptr, data->data_len);
+                    if (data->payload_offset + data->data_len >= data->payload_len) {
+                        report_oversize_frame();
+                    }
+                    break;
                 }
                 if ((size_t)data->payload_offset != s_ws_rx_frame_len) {
                     ESP_LOGE(TAG, "WS frame chunk out of order (offset=%d, expected=%u), dropping",
                              data->payload_offset, (unsigned)s_ws_rx_frame_len);
+                    ws_frame_tail_reset(&s_ws_dropped_tail);
+                    ws_frame_tail_push(&s_ws_dropped_tail, data->data_ptr, data->data_len);
                     s_ws_rx_frame_len = 0;
                     s_ws_rx_frame_dropped = true;
+                    if (data->payload_offset + data->data_len >= data->payload_len) {
+                        report_oversize_frame();
+                    }
                     break;
                 }
                 if (data->data_len > (int)(sizeof(s_ws_rx_frame) - 1 - s_ws_rx_frame_len)) {
                     ESP_LOGE(TAG, "WS frame exceeds %u bytes, dropping",
                              (unsigned)sizeof(s_ws_rx_frame));
-                    // Answer with a command_error if the partial frame already
-                    // carries the message id, so the server does not wait 5 s.
-                    s_ws_rx_frame[s_ws_rx_frame_len] = '\0';
-                    char partial_id[MAX_MESSAGE_ID_LEN];
-                    extract_partial_message_id(s_ws_rx_frame, partial_id, sizeof(partial_id));
-                    devicesdk_ws_send_error(partial_id, "Message too large");
+                    // Start the sliding tail with the bytes already buffered
+                    // plus this chunk, then wait for the final chunk (which
+                    // carries the id) before sending the command_error.
+                    ws_frame_tail_reset(&s_ws_dropped_tail);
+                    ws_frame_tail_push(&s_ws_dropped_tail, s_ws_rx_frame, s_ws_rx_frame_len);
+                    ws_frame_tail_push(&s_ws_dropped_tail, data->data_ptr, data->data_len);
                     s_ws_rx_frame_len = 0;
                     s_ws_rx_frame_dropped = true;
+                    if (data->payload_offset + data->data_len >= data->payload_len) {
+                        report_oversize_frame();
+                    }
                     break;
                 }
                 memcpy(&s_ws_rx_frame[s_ws_rx_frame_len], data->data_ptr, data->data_len);
@@ -694,6 +711,8 @@ static void websocket_event_handler(void *handler_args, esp_event_base_t base, i
                     handle_websocket_message(s_ws_rx_frame);
                 }
                 s_ws_rx_frame_len = 0;
+                s_ws_rx_frame_dropped = false;
+                ws_frame_tail_reset(&s_ws_dropped_tail);
             }
             break;
         case WEBSOCKET_EVENT_ERROR:

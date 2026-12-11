@@ -343,6 +343,14 @@ describe("auth middleware: authenticateUser", () => {
 		expect((res.body as { code: string }).code).toBe("missing_credentials");
 	});
 
+	test("Bearer without whitespace is rejected (RFC 7235 scheme syntax)", async () => {
+		const res = await srv.get("/v1/user/me", {
+			headers: { Authorization: "Bearernotanactualtoken" },
+		});
+		expect(res.status).toBe(401);
+		expect((res.body as { code: string }).code).toBe("missing_credentials");
+	});
+
 	test("session-cookie auth via Cookie header works", async () => {
 		const res = await srv.get("/v1/user/me", {
 			headers: { Cookie: `devicesdk-session=${token}` },

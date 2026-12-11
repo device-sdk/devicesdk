@@ -187,6 +187,19 @@ export const authService = {
     }
     return data.result;
   },
+
+  async changePassword(currentPassword: string, newPassword: string): Promise<void> {
+    const data = await api.call<ApiResponse<{ changed: boolean }>>('/v1/auth/change-password', {
+      method: 'POST',
+      body: JSON.stringify({ currentPassword, newPassword }),
+      // A wrong current password is a 401; the page shows the message instead
+      // of bouncing to login.
+      suppressAuthRedirect: true,
+    });
+    if (!data || !data.success) {
+      throw new Error('Failed to change password');
+    }
+  },
 };
 
 export const userService = {
@@ -210,9 +223,13 @@ export const userService = {
     }
   },
 
-  async deleteAccount(): Promise<{ deleted: boolean }> {
+  async deleteAccount(password: string): Promise<{ deleted: boolean }> {
     const data = await api.call<ApiResponse<{ deleted: boolean }>>('/v1/user/me', {
       method: 'DELETE',
+      body: JSON.stringify({ password }),
+      // A wrong password comes back as 401; suppress the redirect-to-login so
+      // the page can show "Password is incorrect" instead of bouncing the user.
+      suppressAuthRedirect: true,
     });
     if (!data || !data.success) {
       throw new Error('Failed to delete account');

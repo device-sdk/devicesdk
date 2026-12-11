@@ -70,14 +70,19 @@ export class DeleteDevice extends BaseRoute {
 			c.env.DB.prepare("DELETE FROM devices WHERE id = ?").bind(device.id),
 		]);
 
-		// Best-effort blob cleanup - DB delete already committed
+		// Best-effort blob cleanup - DB delete already committed. list() pages
+		// at 1000 keys, so follow the cursor until every page is drained.
 		try {
 			const r2 = c.env.SCRIPTS;
 			const prefix = `${user.id}/${projectId}/${deviceId}/`;
-			const objects = await r2.list({ prefix });
-			for (const obj of objects.objects) {
-				await r2.delete(obj.key);
-			}
+			let cursor: string | undefined;
+			do {
+				const listed = await r2.list({ prefix, cursor });
+				for (const obj of listed.objects) {
+					await r2.delete(obj.key);
+				}
+				cursor = listed.truncated ? listed.cursor : undefined;
+			} while (cursor);
 		} catch (err) {
 			logger.error(err as Error, "Unhandled error");
 		}

@@ -338,6 +338,34 @@ describe("projects API", () => {
 		}
 	});
 
+	test("delete drains script blobs across multiple list pages", async () => {
+		const auth = await registerUser("blobs@example.com");
+		await srv.post("/v1/projects", {
+			token: auth.token,
+			body: { project_slug: "blobs" },
+		});
+		const dev = await srv.post("/v1/projects/blobs/devices", {
+			token: auth.token,
+			body: { device_id: "dev" },
+		});
+		expect(dev.status).toBe(201);
+
+		// Seed >1000 blobs (list() pages at 1000) directly into the blob store.
+		const prefix = `${auth.user.id}/blobs/`;
+		for (let i = 0; i < 1100; i++) {
+			await srv.services.SCRIPTS.put(`${prefix}dev/v${i}.js`, "x = 1");
+		}
+		const before = await srv.services.SCRIPTS.list({ prefix });
+		expect(before.truncated).toBe(true); // proves more than one page
+
+		const del = await srv.delete("/v1/projects/blobs", { token: auth.token });
+		expect(del.status).toBe(200);
+
+		const after = await srv.services.SCRIPTS.list({ prefix });
+		expect(after.truncated).toBe(false);
+		expect(after.objects.length).toBe(0);
+	});
+
 	describe("cross-user isolation", () => {
 		test("a second user cannot see/get/update/delete another's project", async () => {
 			const owner = await registerUser("owner-iso@example.com");

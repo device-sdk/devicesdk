@@ -51,7 +51,7 @@ describe("logout command", () => {
 		await logout();
 
 		expect(loadCredentialsMock).toHaveBeenCalledOnce();
-		expect(revokeTokenMock).toHaveBeenCalledWith("test-token");
+		expect(revokeTokenMock).toHaveBeenCalledWith("test-token", "test-refresh");
 		expect(deleteCredentialsMock).toHaveBeenCalledOnce();
 		expect(consoleLogSpy).toHaveBeenCalledWith("✓ Logged out successfully");
 		expect(exitSpy).not.toHaveBeenCalled();

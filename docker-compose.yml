@@ -14,12 +14,16 @@ services:
       - "8080:8080"
     volumes:
       # All persistent state: SQLite database, device scripts, firmware images.
+      # Docker creates ./data as root:root, but the container runs as uid 1000,
+      # so make the directory writable before the first start:
+      #   mkdir -p data && sudo chown -R 1000:1000 data
       - ./data:/data
     environment:
       # The first registered user is always allowed; set this to "false"
       # afterwards to prevent further account sign-ups.
       ALLOW_REGISTRATION: "false"
-      # Set to "false" only when running plain HTTP on a trusted LAN without a
-      # reverse proxy. Production / HTTPS deployments must keep this "true".
-      SECURE_COOKIES: "true"
+      # This compose file serves plain HTTP on :8080, and browsers drop Secure
+      # cookies over plain HTTP (dashboard login would break). Set this to
+      # "true" when the container runs behind a TLS-terminating reverse proxy.
+      SECURE_COOKIES: "false"
     restart: unless-stopped

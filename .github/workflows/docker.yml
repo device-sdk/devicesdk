@@ -16,6 +16,10 @@ jobs:
     # publishing, and FAILS on timeout rather than shipping an image that
     # cannot serve firmware. Manual dispatches and tag pushes build immediately
     # (explicit operator override).
+    # On branch pushes, only run for the changeset release PR (the repo uses
+    # squash merges, so the commit subject is exactly the PR title). Both jobs
+    # must use the same gate: if this one is skipped, build-and-push is skipped
+    # too because it `needs` this job.
     if: >-
       github.event_name == 'workflow_dispatch' ||
       startsWith(github.ref, 'refs/tags/') ||
@@ -85,13 +89,17 @@ jobs:
   build-and-push:
     needs: wait-for-firmware
     # On branch pushes, only build and push when the changeset release PR is
-    # merged. Tag pushes and manual dispatches always run.
+    # merged. Tag pushes and manual dispatches always run, and the repo uses
+    # squash merges so the commit subject is exactly the PR title.
     if: >-
       github.event_name == 'workflow_dispatch' ||
       startsWith(github.ref, 'refs/tags/') ||
       startsWith(github.event.head_commit.message, 'chore: version packages')
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    concurrency:
+      group: docker-build
+      cancel-in-progress: false
     permissions:
       contents: read
       packages: write
@@ -135,7 +143,10 @@ jobs:
           context: .
           # amd64 for servers/NUCs, arm64 for Raspberry Pi 4/5.
           platforms: linux/amd64,linux/arm64
-          push: ${{ github.event_name != 'pull_request' }}
+          # The job-level `if:` above gates every run (workflow_dispatch, tag
+          # push, or the release merge commit), so every build that reaches
+          # this step must be pushed. docker.yml has no pull_request trigger.
+          push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha

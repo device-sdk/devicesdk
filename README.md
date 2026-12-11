@@ -36,6 +36,7 @@ services:
 Then start it:
 
 ```bash
+mkdir -p data && sudo chown -R 1000:1000 data   # bind mount is root-owned by default
 docker compose up -d
 # open http://localhost:8080  →  the first account you register becomes the admin
 ```

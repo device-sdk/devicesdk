@@ -50,6 +50,12 @@ services:
       SECURE_COOKIES: "true"
 ```
 
+Docker creates the `./data` bind mount as root:root, but the container runs as uid 1000. Before the first start, make it writable:
+
+```bash
+mkdir -p data && sudo chown -R 1000:1000 data
+```
+
 ## Environment variables
 
 | Variable | Default | Description |

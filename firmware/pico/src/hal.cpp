@@ -135,8 +135,11 @@ void hal_set_pwm(uint8_t pin, uint32_t frequency, float duty_cycle) {
         printf("PWM not supported on onboard LED\n");
         return;
     }
-    if (frequency == 0) {
-        printf("Invalid PWM frequency: 0\n");
+    // PWM clock is 125MHz by default; the maximum achievable frequency is
+    // clock/2 (one count of resolution).
+    const uint32_t clock_freq = 125000000;
+    if (frequency == 0 || frequency > clock_freq / 2) {
+        printf("Invalid PWM frequency: %lu\n", (unsigned long)frequency);
         return;
     }
     // Clamp duty cycle to [0.0, 1.0]; NaN maps to 0.
@@ -150,17 +153,16 @@ void hal_set_pwm(uint8_t pin, uint32_t frequency, float duty_cycle) {
     uint slice_num = pwm_gpio_to_slice_num(pin);
 
     // Calculate wrap value for desired frequency
-    // PWM clock is 125MHz by default
-    uint32_t clock_freq = 125000000;
     uint32_t wrap = clock_freq / frequency - 1;
     if (wrap > 65535) wrap = 65535;
     if (wrap < 1) wrap = 1;
 
     pwm_set_wrap(slice_num, wrap);
 
-    // Set duty cycle (0.0 to 1.0)
-    uint16_t level = (uint16_t)(duty_cycle * (wrap + 1));
-    pwm_set_chan_level(slice_num, pwm_gpio_to_channel(pin), level);
+    // Set duty cycle (0.0 to 1.0), clamping to the 16-bit level register.
+    uint32_t level32 = (uint32_t)(duty_cycle * (wrap + 1));
+    if (level32 > 65535) level32 = 65535;
+    pwm_set_chan_level(slice_num, pwm_gpio_to_channel(pin), (uint16_t)level32);
 
     pwm_set_enabled(slice_num, true);
     printf("PWM set on pin %d: freq=%lu, duty=%.2f\n", pin, frequency, duty_cycle);

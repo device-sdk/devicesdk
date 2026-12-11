@@ -79,7 +79,8 @@ export class SendDeviceCommand extends BaseRoute {
 				),
 			},
 			"400": {
-				description: "Invalid command type",
+				description:
+					"Invalid command type, or the connected firmware does not support it (code `command_not_supported`)",
 			},
 			"404": {
 				description: "Project or device not found",
@@ -130,6 +131,33 @@ export class SendDeviceCommand extends BaseRoute {
 					error: "Command timed out - device did not respond",
 				},
 				504,
+			);
+		}
+
+		// 400 from the session means the firmware did not announce this command
+		// (capability gate). Surface the structured, actionable error instead of
+		// flattening it into a generic 500.
+		if (doResult.status === 400) {
+			let details: {
+				error?: string;
+				code?: string;
+				hint?: string;
+				docs?: string;
+			} = {};
+			try {
+				details = JSON.parse(doResult.body) as typeof details;
+			} catch {
+				/* keep the raw body as the message */
+			}
+			return c.json(
+				{
+					success: false,
+					error: (details.error ?? doResult.body).slice(0, 500),
+					code: details.code,
+					hint: details.hint,
+					docs: details.docs,
+				},
+				400,
 			);
 		}
 

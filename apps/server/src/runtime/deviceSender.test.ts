@@ -1,6 +1,32 @@
 import { beforeEach, describe, expect, test } from "bun:test";
-import type { DeviceCommand, DeviceResponse } from "@devicesdk/core";
+import {
+	DEVICE_COMMAND_TYPES,
+	type DeviceCommand,
+	type DeviceCommandType,
+	type DeviceResponse,
+	type FirmwareLimits,
+} from "@devicesdk/core";
+import type { FirmwareCapabilityMatrix } from "../foundation/firmwareCapabilities";
 import { LocalDeviceSender, type SenderTransport } from "./deviceSender";
+
+const LIMITS: FirmwareLimits = {
+	max_frame_bytes: 4608,
+	max_command_payload_bytes: 4096,
+};
+
+function matrix(
+	capabilities: readonly DeviceCommandType[] = DEVICE_COMMAND_TYPES,
+	overrides: Partial<FirmwareCapabilityMatrix> = {},
+): FirmwareCapabilityMatrix {
+	return {
+		protocol: 1,
+		firmwareVersion: "0.4.0",
+		deviceType: "esp32c61",
+		capabilities: [...capabilities],
+		limits: LIMITS,
+		...overrides,
+	};
+}
 
 /**
  * Records the commands a sender emits and answers waits with a canned frame,
@@ -37,31 +63,17 @@ class RecordingTransport implements SenderTransport {
 		firmwareVersion: string | null;
 		deviceType: string | null;
 	} {
-		return { firmwareVersion: null, deviceType: null };
+		return this.capabilities
+			? {
+					firmwareVersion: this.capabilities.firmwareVersion,
+					deviceType: this.capabilities.deviceType,
+				}
+			: { firmwareVersion: null, deviceType: null };
 	}
-}
-
-/**
- * Transport that reports a fixed firmware version + device type, so the
- * sender's firmware gate can be exercised without a device or a socket.
- */
-class FirmwareTransport extends RecordingTransport {
-	constructor(
-		private readonly firmwareVersion: string | null,
-		private readonly deviceType: string | null,
-	) {
-		super();
+	getFirmwareCapabilities(): FirmwareCapabilityMatrix | null {
+		return this.capabilities;
 	}
-
-	override getFirmwareInfo(): {
-		firmwareVersion: string | null;
-		deviceType: string | null;
-	} {
-		return {
-			firmwareVersion: this.firmwareVersion,
-			deviceType: this.deviceType,
-		};
-	}
+	capabilities: FirmwareCapabilityMatrix | null = matrix();
 }
 
 let transport: RecordingTransport;
@@ -171,74 +183,65 @@ describe("dhtRead", () => {
 	});
 });
 
-describe("firmware version gate", () => {
-	test.each([
-		"dht_read",
-		"onewire_search",
-		"onewire_read_temp",
-	])("%s fails fast on firmware older than 0.2.0", async (commandType) => {
-		const oldTransport = new FirmwareTransport("0.1.0", "esp32c3");
-		const oldSender = new LocalDeviceSender(oldTransport);
-		const pin = 4;
-		const call =
-			commandType === "dht_read"
-				? oldSender.dhtRead(pin, "dht22")
-				: commandType === "onewire_search"
-					? oldSender.onewireSearch(pin)
-					: oldSender.onewireReadTemperature(pin);
-		await expect(call).rejects.toThrow(/requires firmware 0\.2\.0/);
-		await expect(call).rejects.toThrow(/Reflash it with: devicesdk flash/);
-		expect(oldTransport.sent).toHaveLength(0);
-	});
-
-	test.each([
-		"dht_read",
-		"onewire_search",
-		"onewire_read_temp",
-	])("%s rejects with code firmware_incompatible on old firmware", async (commandType) => {
-		const oldSender = new LocalDeviceSender(
-			new FirmwareTransport("0.1.0", "esp32c3"),
+describe("firmware capability gate", () => {
+	test("rejects a command the firmware did not announce", async () => {
+		const caps = matrix(DEVICE_COMMAND_TYPES.filter((c) => c !== "dht_read"));
+		const t = new RecordingTransport();
+		t.capabilities = caps;
+		const s = new LocalDeviceSender(t);
+		await expect(s.dhtRead(4, "dht22")).rejects.toThrow(
+			/Command 'dht_read' is not supported by esp32c61 firmware 0\.4\.0/,
 		);
-		const pin = 4;
+		expect(t.sent).toHaveLength(0);
+	});
+
+	test("rejects with code command_not_supported and a reflash hint", async () => {
+		const t = new RecordingTransport();
+		t.capabilities = matrix(["reboot", "set_gpio_state"]);
+		const s = new LocalDeviceSender(t);
 		try {
-			if (commandType === "dht_read") {
-				await oldSender.dhtRead(pin, "dht22");
-			} else if (commandType === "onewire_search") {
-				await oldSender.onewireSearch(pin);
-			} else {
-				await oldSender.onewireReadTemperature(pin);
-			}
-			throw new Error("expected a firmware gate failure");
+			await s.dhtRead(4, "dht22");
+			throw new Error("expected a capability failure");
 		} catch (error) {
-			expect((error as Error & { code?: string }).code).toBe(
-				"firmware_incompatible",
-			);
+			const typed = error as Error & { code?: string; hint?: string };
+			expect(typed.code).toBe("command_not_supported");
+			expect(typed.hint).toContain("devicesdk flash");
+			expect(typed.hint).toContain("dht_read");
 		}
 	});
 
-	test.each([
-		"dht_read",
-		"onewire_search",
-		"onewire_read_temp",
-	])("%s passes on firmware 0.2.0", async (commandType) => {
-		const currentTransport = new FirmwareTransport("0.2.0", "esp32c3");
-		const currentSender = new LocalDeviceSender(currentTransport);
-		const pin = 4;
-		if (commandType === "dht_read") {
-			await currentSender.dhtRead(pin, "dht22");
-		} else if (commandType === "onewire_search") {
-			await currentSender.onewireSearch(pin);
-		} else {
-			await currentSender.onewireReadTemperature(pin);
-		}
-		expect(currentTransport.sent).toHaveLength(1);
-		expect(currentTransport.sent[0].type).toBe(commandType);
+	test("rejects an unannounced command before writing any frame", async () => {
+		const t = new RecordingTransport();
+		t.capabilities = matrix(["reboot"]);
+		const s = new LocalDeviceSender(t);
+		await expect(s.getTemperature()).rejects.toThrow(/not supported/);
+		expect(t.sent).toHaveLength(0);
 	});
 
-	test("newer firmware than the minimum passes", async () => {
-		const transport = new FirmwareTransport("0.3.0", "pico-w");
-		const sender = new LocalDeviceSender(transport);
-		await sender.dhtRead(4, "dht11");
-		expect(transport.sent).toHaveLength(1);
+	test("rejects pio_ws2812 on a firmware that does not announce it", async () => {
+		const t = new RecordingTransport();
+		t.capabilities = matrix(
+			DEVICE_COMMAND_TYPES.filter((c) => !c.startsWith("pio_ws2812")),
+		);
+		const s = new LocalDeviceSender(t);
+		await expect(s.pioWs2812Configure(2, 16)).rejects.toThrow(/not supported/);
+		expect(t.sent).toHaveLength(0);
+	});
+
+	test("passes when the capability is announced", async () => {
+		const t = new RecordingTransport();
+		const s = new LocalDeviceSender(t);
+		await s.dhtRead(4, "dht11");
+		expect(t.sent).toHaveLength(1);
+		expect(t.sent[0].type).toBe("dht_read");
+	});
+
+	test("rejects every command while the handshake was never seen", async () => {
+		const t = new RecordingTransport();
+		t.capabilities = null;
+		const s = new LocalDeviceSender(t);
+		await expect(s.getTemperature()).rejects.toThrow(
+			/capabilities not announced/,
+		);
 	});
 });

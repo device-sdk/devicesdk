@@ -1,85 +1,163 @@
 import { describe, expect, test } from "bun:test";
+import { DEVICE_COMMAND_TYPES, DEVICE_PROTOCOL_VERSION } from "@devicesdk/core";
 import {
-	compareFirmwareVersions,
-	firmwareSupportsCommand,
+	commandNotSupportedError,
+	matrixFromDeviceRow,
+	matrixSupportsCommand,
+	matrixToDeviceColumns,
+	parseDeviceHandshake,
+	parsePersistedCapabilities,
+	parsePersistedLimits,
 } from "./firmwareCapabilities";
 
-describe("compareFirmwareVersions", () => {
-	test("equal versions compare 0", () => {
-		expect(compareFirmwareVersions("0.2.0", "0.2.0")).toBe(0);
-		expect(compareFirmwareVersions("1.0.0", "1.0.0")).toBe(0);
+const CAPS = ["reboot", "set_gpio_state", "get_pin_state"] as const;
+
+function payload(overrides: Record<string, unknown> = {}) {
+	return {
+		protocol: DEVICE_PROTOCOL_VERSION,
+		firmware_version: "0.4.0",
+		device_type: "esp32c61",
+		capabilities: [...CAPS],
+		limits: { max_frame_bytes: 4608, max_command_payload_bytes: 4096 },
+		...overrides,
+	};
+}
+
+describe("parseDeviceHandshake", () => {
+	test("accepts a current handshake and returns the matrix", () => {
+		const result = parseDeviceHandshake(payload());
+		expect(result.ok).toBe(true);
+		if (!result.ok) return;
+		expect(result.matrix.protocol).toBe(DEVICE_PROTOCOL_VERSION);
+		expect(result.matrix.capabilities).toEqual([...CAPS]);
+		expect(result.matrix.limits.max_frame_bytes).toBe(4608);
 	});
 
-	test("newer version compares 1", () => {
-		expect(compareFirmwareVersions("0.3.0", "0.2.0")).toBe(1);
-		expect(compareFirmwareVersions("1.0.0", "0.9.9")).toBe(1);
-		expect(compareFirmwareVersions("0.2.1", "0.2.0")).toBe(1);
+	test("rejects legacy firmware without protocol/capabilities as too old", () => {
+		const result = parseDeviceHandshake({
+			firmware_version: "0.3.2",
+			device_type: "esp32c61",
+		});
+		expect(result.ok).toBe(false);
+		if (result.ok) return;
+		expect(result.code).toBe("firmware_too_old");
+		expect(result.message).toContain("firmware too old");
+		expect(result.message).toContain("reflash");
 	});
 
-	test("older version compares -1", () => {
-		expect(compareFirmwareVersions("0.1.0", "0.2.0")).toBe(-1);
-		expect(compareFirmwareVersions("0.2.0", "0.2.1")).toBe(-1);
+	test("rejects an empty payload (legacy firmware sends none)", () => {
+		const result = parseDeviceHandshake({});
+		expect(result.ok).toBe(false);
+		if (result.ok) return;
+		expect(result.code).toBe("firmware_too_old");
 	});
 
-	test("missing parts are treated as 0", () => {
-		expect(compareFirmwareVersions("0.2", "0.2.0")).toBe(0);
-		expect(compareFirmwareVersions("1", "1.0.0")).toBe(0);
+	test("rejects a protocol version the server does not speak", () => {
+		const result = parseDeviceHandshake(payload({ protocol: 99 }));
+		expect(result.ok).toBe(false);
+		if (result.ok) return;
+		expect(result.code).toBe("protocol_mismatch");
+		expect(result.message).toContain("protocol 99");
 	});
 
-	test("prerelease and build suffixes are ignored", () => {
-		expect(compareFirmwareVersions("0.2.0-rc.1", "0.2.0")).toBe(0);
-		expect(compareFirmwareVersions("0.2.0+build5", "0.2.0")).toBe(0);
-		expect(compareFirmwareVersions("0.2.0-rc.1", "0.2.0+build5")).toBe(0);
+	test("rejects a malformed capability list and limits", () => {
+		for (const bad of [
+			payload({ capabilities: [] }),
+			payload({ capabilities: ["ok", 3] }),
+			payload({ limits: { max_frame_bytes: -1 } }),
+			payload({ firmware_version: "latest" }),
+			payload({ device_type: "arduino" }),
+		]) {
+			const result = parseDeviceHandshake(bad);
+			expect(result.ok).toBe(false);
+			if (result.ok) return;
+			expect(result.code).toBe("invalid_handshake");
+			expect(result.message).toContain("reflash");
+		}
 	});
 
-	test("non-numeric versions compare null", () => {
-		expect(compareFirmwareVersions("0.2.0", "abc")).toBeNull();
-		expect(compareFirmwareVersions("0.2.a", "0.2.0")).toBeNull();
-		expect(compareFirmwareVersions("", "0.2.0")).toBeNull();
+	test("tolerates unknown extra fields and unknown capability names", () => {
+		const result = parseDeviceHandshake(
+			payload({ extra: true, capabilities: [...CAPS, "future_command"] }),
+		);
+		expect(result.ok).toBe(true);
+		if (!result.ok) return;
+		expect(result.matrix.capabilities).toContain("future_command");
 	});
 });
 
-describe("firmwareSupportsCommand", () => {
-	test("unknown device type or firmware version returns null (allow)", () => {
-		expect(firmwareSupportsCommand(null, "0.2.0", "dht_read")).toBeNull();
-		expect(firmwareSupportsCommand("esp32c3", null, "dht_read")).toBeNull();
-		expect(firmwareSupportsCommand(null, null, "dht_read")).toBeNull();
+describe("capability gating helpers", () => {
+	const matrix = {
+		protocol: DEVICE_PROTOCOL_VERSION,
+		firmwareVersion: "0.4.0",
+		deviceType: "esp32c61" as const,
+		capabilities: [...CAPS],
+		limits: { max_frame_bytes: 4608, max_command_payload_bytes: 4096 },
+	};
+
+	test("matrixSupportsCommand only allows announced names", () => {
+		expect(matrixSupportsCommand(matrix, "reboot")).toBe(true);
+		expect(matrixSupportsCommand(matrix, "i2c_scan")).toBe(false);
+		expect(matrixSupportsCommand(null, "reboot")).toBe(false);
 	});
 
-	test("commands without a recorded minimum are always supported", () => {
-		expect(firmwareSupportsCommand("esp32c3", "0.1.0", "get_temperature")).toBe(
-			true,
-		);
-		expect(firmwareSupportsCommand("pico-w", "0.1.0", "reboot")).toBe(true);
+	test("commandNotSupportedError is actionable", () => {
+		const error = commandNotSupportedError(matrix, "i2c_scan");
+		expect(error.code).toBe("command_not_supported");
+		expect(error.message).toContain("i2c_scan");
+		expect(error.hint).toContain("devicesdk flash");
+		expect(error.hint).toContain("reboot");
 	});
 
-	test("unknown device type with a known version is allowed (no minimum recorded)", () => {
-		expect(firmwareSupportsCommand("unknown-board", "0.2.0", "dht_read")).toBe(
-			true,
-		);
+	test("commandNotSupportedError explains a missing handshake", () => {
+		const error = commandNotSupportedError(null, "i2c_scan");
+		expect(error.hint).toContain("Reconnect");
 	});
 
-	test("an unparseable firmware version returns null (allow)", () => {
-		expect(firmwareSupportsCommand("esp32c3", "latest", "dht_read")).toBeNull();
+	test("matrix round-trips through the devices columns", () => {
+		const columns = matrixToDeviceColumns(matrix);
+		expect(columns.protocol).toBe(1);
+		const back = matrixFromDeviceRow({
+			protocol: columns.protocol,
+			capabilities: columns.capabilities,
+			limits: columns.limits,
+			firmware_version: "0.4.0",
+			device_type: "esp32c61",
+		});
+		expect(back?.capabilities).toEqual([...CAPS]);
+		expect(back?.limits.max_frame_bytes).toBe(4608);
 	});
 
-	test("old firmware is rejected for the sensor commands", () => {
-		expect(firmwareSupportsCommand("esp32c3", "0.1.0", "dht_read")).toBe(false);
-		expect(firmwareSupportsCommand("pico-w", "0.1.9", "onewire_search")).toBe(
-			false,
-		);
-		expect(firmwareSupportsCommand("esp32", "0.1.0", "onewire_read_temp")).toBe(
-			false,
-		);
+	test("matrixFromDeviceRow returns null for legacy or junk rows", () => {
+		expect(matrixFromDeviceRow(null)).toBeNull();
+		expect(matrixFromDeviceRow({ protocol: null })).toBeNull();
+		expect(
+			matrixFromDeviceRow({
+				protocol: 1,
+				capabilities: "not json",
+				limits: "{}",
+				firmware_version: "0.4.0",
+				device_type: "esp32c61",
+			}),
+		).toBeNull();
 	});
 
-	test("the minimum version itself and newer versions pass", () => {
-		expect(firmwareSupportsCommand("esp32c3", "0.2.0", "dht_read")).toBe(true);
-		expect(firmwareSupportsCommand("pico-w", "0.2.0", "onewire_search")).toBe(
-			true,
-		);
-		expect(firmwareSupportsCommand("esp32", "0.3.0", "onewire_read_temp")).toBe(
-			true,
+	test("persisted helpers tolerate junk", () => {
+		expect(parsePersistedCapabilities(null)).toEqual([]);
+		expect(parsePersistedCapabilities('["reboot",3]')).toEqual(["reboot"]);
+		expect(parsePersistedCapabilities("nope")).toEqual([]);
+		expect(parsePersistedLimits(null)).toBeNull();
+		expect(parsePersistedLimits("{}")).toBeNull();
+		expect(
+			parsePersistedLimits(
+				'{"max_frame_bytes":4608,"max_command_payload_bytes":4096}',
+			),
+		).toEqual({ max_frame_bytes: 4608, max_command_payload_bytes: 4096 });
+	});
+
+	test("DEVICE_COMMAND_TYPES has no duplicates", () => {
+		expect(new Set(DEVICE_COMMAND_TYPES).size).toBe(
+			DEVICE_COMMAND_TYPES.length,
 		);
 	});
 });

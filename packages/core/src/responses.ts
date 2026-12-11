@@ -1,10 +1,54 @@
 // --- Device Responses ---
+import type { DeviceCommandType } from "./commands.js";
+import type { DeviceType } from "./identity.js";
+
 interface BaseResponse {
 	id: string; // Should match the ID of the command it's responding to.
 }
 
+/**
+ * Wire protocol version negotiated through the `device_connected` handshake.
+ * Bumped whenever a device<->server frame changes shape incompatibly; the
+ * server rejects connections that do not announce the version it speaks.
+ */
+export const DEVICE_PROTOCOL_VERSION = 1;
+
+/** Firmware-reported limits the server uses to size and validate frames. */
+export interface FirmwareLimits {
+	/** Largest WebSocket frame the firmware will process, in bytes. */
+	max_frame_bytes: number;
+	/** Largest command payload the firmware accepts, in bytes. */
+	max_command_payload_bytes: number;
+}
+
+/**
+ * First frame a device sends after the WebSocket opens. It is no longer
+ * optional: the server closes connections that do not announce the protocol
+ * version and a capability list (firmware older than 0.4 must be reflashed).
+ */
 export interface DeviceConnected extends BaseResponse {
 	type: "device_connected";
+	payload: {
+		protocol: number;
+		firmware_version: string;
+		device_type: DeviceType;
+		/** Command type names this firmware actually implements. */
+		capabilities: DeviceCommandType[];
+		limits: FirmwareLimits;
+	};
+}
+
+/**
+ * Error returned when a command is valid platform-wide but the connected
+ * firmware does not implement it (for example `set_pin_config`, or
+ * `pio_ws2812_*` on an ESP32 target). Raised before the command is sent, so
+ * it never waits out the 5 second command timeout.
+ */
+export interface CommandNotSupportedError {
+	code: "command_not_supported";
+	message: string;
+	hint?: string;
+	docs?: string;
 }
 
 // Discriminated by `payload.mode` so the value type is precise per mode:

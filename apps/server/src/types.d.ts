@@ -75,6 +75,12 @@ export type tableDevices = {
 	connected?: number;
 	firmware_version?: string | null;
 	device_type?: string | null;
+	/** Handshake protocol version announced by the firmware. */
+	protocol?: number | null;
+	/** JSON array of command type names the firmware implements. */
+	capabilities?: string | null;
+	/** JSON object with the firmware limits (max frame/payload bytes). */
+	limits?: string | null;
 	created_at: number;
 	updated_at: number;
 };

@@ -170,11 +170,46 @@ Prefer the typed methods above whenever possible.
 
 ## Firmware version reporting
 
-When a device connects, its firmware reports a semver `firmware_version` (e.g. `0.2.0`) and a `device_type` (e.g. `esp32c3`, `pico-w`) as part of the connection handshake. The server stores and exposes both: `devicesdk status` shows a FIRMWARE column, the dashboard device page shows a Firmware row, and the REST API returns `firmware_version` and `device_type` on the device object.
+When a device connects, its firmware reports a semver `firmware_version` (e.g. `0.4.0`) and a `device_type` (e.g. `esp32c3`, `pico-w`) as part of the connection handshake. The server stores and exposes both: `devicesdk status` shows a FIRMWARE column, the dashboard device page shows a Firmware row, and the REST API returns `firmware_version` and `device_type` on the device object.
 
-> A device on firmware that predates version reporting shows as `unknown` - reflash it with current firmware and the version appears after the next connect. Devices with an unknown firmware version keep working normally.
+## Command capabilities
 
-The server also uses the reported version to gate capabilities. `dhtRead`, `onewireSearch`, and `onewireReadTemperature` need firmware **0.2.0 or newer**; when the server knows a device's firmware is too old for one of them, the command fails fast with a `firmware_incompatible` error asking you to reflash, instead of waiting out the usual 5 second command timeout. When the version is `unknown` no comparison is possible, so the command is attempted normally.
+The handshake is also the capability contract. The first frame after the WebSocket opens is:
+
+```json
+{
+  "type": "device_connected",
+  "payload": {
+    "protocol": 1,
+    "firmware_version": "0.4.0",
+    "device_type": "esp32c61",
+    "capabilities": ["reboot", "set_gpio_state", "get_pin_state", "i2c_scan"],
+    "limits": { "max_frame_bytes": 4608, "max_command_payload_bytes": 4096 }
+  }
+}
+```
+
+- `protocol` is the wire protocol version the firmware speaks. A server that speaks a different version closes the connection instead of guessing.
+- `capabilities` lists exactly the command types that firmware implements. Each firmware derives the list from its own dispatch table, so it cannot drift from what the device actually runs. There is no platform-wide command list assumption: `pio_ws2812_*` exists only on Pico, `set_pin_config` is not implemented by any current firmware, and targets can gain or lose commands between releases.
+- `limits` lets the server size frames before sending them.
+
+The server persists the matrix (protocol, capabilities, limits) on the device, so `GET /v1/projects/<project>/devices/<device>/status` reports `protocol`, `capabilities` and `limits` even while the device is offline, and watchers receive them in the `status` event.
+
+Sending a command the firmware did not announce fails immediately, before any frame reaches the device, with an actionable error instead of the 5 second command timeout:
+
+```json
+{
+  "success": false,
+  "code": "command_not_supported",
+  "error": "Command 'pio_ws2812_configure' is not supported by esp32c61 firmware 0.4.0.",
+  "hint": "Reflash the device with a firmware release that implements 'pio_ws2812_configure' (devicesdk flash <device>) or use a target that supports it. The firmware announced: reboot, set_gpio_state, ...",
+  "docs": "https://docs.devicesdk.com/concepts/device-api/#command-capabilities"
+}
+```
+
+The same gate applies to `this.env.DEVICE.*` calls from a script: the error carries `code: "command_not_supported"` plus a `hint`.
+
+> Firmware that predates the capabilities handshake (no `protocol`/`capabilities` in the handshake) is **rejected** on connect with close code `4400` and a `firmware too old: reflash` line in the device log. There is no legacy compatibility mode: reflash the device once, and it keeps working.
 
 ## Related
 

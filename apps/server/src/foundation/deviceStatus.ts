@@ -1,3 +1,4 @@
+import type { FirmwareLimits } from "@devicesdk/core";
 import type { Env } from "../types";
 import { getDeviceStub } from "./deviceHandle";
 import { logger } from "./logger";
@@ -7,6 +8,9 @@ export interface DeviceStatusResult {
 	connectedSince: number | null;
 	firmwareVersion: string | null;
 	deviceType: string | null;
+	protocol: number | null;
+	capabilities: string[];
+	limits: FirmwareLimits | null;
 }
 
 /**
@@ -35,6 +39,9 @@ export async function getDeviceConnectionStatus(
 			connectedSince: null,
 			firmwareVersion: null,
 			deviceType: null,
+			protocol: null,
+			capabilities: [],
+			limits: null,
 		};
 	}
 }

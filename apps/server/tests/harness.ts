@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { DEVICE_COMMAND_TYPES, DEVICE_PROTOCOL_VERSION } from "@devicesdk/core";
 import { loadConfig } from "../src/config";
 import { BunSqliteQB } from "../src/db/bunSqliteQB";
 import { D1CompatDatabase } from "../src/db/d1Compat";
@@ -110,9 +111,41 @@ export class DeviceSim {
 		this.ws.send(JSON.stringify(frame));
 	}
 
-	/** Announce a fresh connect, waking the user script's onDeviceConnect. */
-	sendConnected(): void {
-		this.send({ type: "device_connected", payload: {} });
+	/**
+	 * Announce a fresh connect with the mandatory capabilities handshake,
+	 * waking the user script's onDeviceConnect. Tests that need a firmware
+	 * with a narrower command set pass `capabilities`.
+	 */
+	sendConnected(
+		options: {
+			capabilities?: string[];
+			protocol?: number;
+			firmwareVersion?: string;
+			deviceType?: string;
+			limits?: { max_frame_bytes: number; max_command_payload_bytes: number };
+		} = {},
+	): void {
+		this.send({
+			type: "device_connected",
+			payload: {
+				protocol: options.protocol ?? DEVICE_PROTOCOL_VERSION,
+				firmware_version: options.firmwareVersion ?? "0.4.0",
+				device_type: options.deviceType ?? "esp32c61",
+				capabilities: options.capabilities ?? [...DEVICE_COMMAND_TYPES],
+				limits: options.limits ?? {
+					max_frame_bytes: 4608,
+					max_command_payload_bytes: 4096,
+				},
+			},
+		});
+	}
+
+	/** Legacy pre-capabilities handshake (no protocol/capabilities). */
+	sendLegacyConnected(): void {
+		this.send({
+			type: "device_connected",
+			payload: { firmware_version: "0.3.2", device_type: "esp32c61" },
+		});
 	}
 
 	/** Reply to a server command by echoing its id (resolves the REST caller). */

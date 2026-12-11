@@ -128,13 +128,22 @@ describe("cli-auth: poll before/around approval", () => {
 		);
 	});
 
-	test("poll without device_code -> 400 missing_device_code", async () => {
+	test("poll without device_code -> 400 Invalid request body", async () => {
 		const res = await srv.post("/v1/cli/auth/poll", {
 			headers: freshIpHeaders(),
 			body: {},
 		});
 		expect(res.status).toBe(400);
-		expect((res.body as { error: string }).error).toBe("missing_device_code");
+		expect((res.body as { error: string }).error).toBe("Invalid request body.");
+	});
+
+	test("poll with a non-string device_code -> 400 Invalid request body", async () => {
+		const res = await srv.post("/v1/cli/auth/poll", {
+			headers: freshIpHeaders(),
+			body: { device_code: 12345 },
+		});
+		expect(res.status).toBe(400);
+		expect((res.body as { error: string }).error).toBe("Invalid request body.");
 	});
 
 	test("poll with unknown device_code -> 400 invalid_device_code", async () => {
@@ -262,11 +271,23 @@ describe("cli-auth: full approve -> poll -> use -> refresh -> revoke", () => {
 					access_token: string;
 					refresh_token: string;
 					token_type: string;
+					expires_in: number;
 					user: { email: string } | null;
 				};
 			}
 		).result;
 		expect(result.status).toBe("approved");
+		// expires_in is the refresh interval (24h); the row itself lives 30d.
+		expect(result.expires_in).toBe(86_400);
+		const stored = srv.db
+			.query(
+				"SELECT expires_at FROM cli_tokens ORDER BY created_at DESC, rowid DESC LIMIT 1",
+			)
+			.get() as { expires_at: number } | null;
+		const thirtyDays = 30 * 24 * 60 * 60 * 1000;
+		expect(stored?.expires_at ?? 0).toBeGreaterThan(
+			Date.now() + thirtyDays - 60_000,
+		);
 		expect(result.token_type).toBe("Bearer");
 		expect(result.access_token).toMatch(/^dsdk_[0-9a-f]{64}$/);
 		expect(result.refresh_token).toMatch(/^dsdk_refresh_[0-9a-f]{64}$/);
@@ -298,9 +319,14 @@ describe("cli-auth: full approve -> poll -> use -> refresh -> revoke", () => {
 		expect(refresh.status).toBe(200);
 		const refreshed = (
 			refresh.body as {
-				result: { access_token: string; refresh_token: string };
+				result: {
+					access_token: string;
+					refresh_token: string;
+					expires_in: number;
+				};
 			}
 		).result;
+		expect(refreshed.expires_in).toBe(86_400);
 		expect(refreshed.access_token).toMatch(/^dsdk_[0-9a-f]{64}$/);
 		expect(refreshed.access_token).not.toBe(accessToken);
 		expect(refreshed.refresh_token).not.toBe(refreshToken);
@@ -369,13 +395,22 @@ describe("cli-auth: refresh / revoke error branches", () => {
 	});
 	afterAll(() => srv.stop());
 
-	test("refresh without a token -> 400 missing_refresh_token", async () => {
+	test("refresh without a token -> 400 Invalid request body", async () => {
 		const res = await srv.post("/v1/cli/auth/refresh", {
 			headers: freshIpHeaders(),
 			body: {},
 		});
 		expect(res.status).toBe(400);
-		expect((res.body as { error: string }).error).toBe("missing_refresh_token");
+		expect((res.body as { error: string }).error).toBe("Invalid request body.");
+	});
+
+	test("refresh with a non-string token -> 400 Invalid request body", async () => {
+		const res = await srv.post("/v1/cli/auth/refresh", {
+			headers: freshIpHeaders(),
+			body: { refresh_token: 42 },
+		});
+		expect(res.status).toBe(400);
+		expect((res.body as { error: string }).error).toBe("Invalid request body.");
 	});
 
 	test("refresh with an unknown token -> 401 invalid_refresh_token", async () => {
@@ -394,20 +429,21 @@ describe("cli-auth: refresh / revoke error branches", () => {
 		expect(res.status).toBe(401);
 	});
 
-	test("revoke with no refresh_token is a no-op success", async () => {
+	test("revoke without a refresh_token -> 400 Invalid request body", async () => {
 		const res = await srv.post("/v1/cli/auth/revoke", { token, body: {} });
-		expect(res.status).toBe(200);
-		expect((res.body as { result: { revoked: boolean } }).result.revoked).toBe(
-			true,
-		);
+		expect(res.status).toBe(400);
+		expect((res.body as { error: string }).error).toBe("Invalid request body.");
 	});
 
-	test("revoke an unknown token still succeeds (idempotent)", async () => {
+	test("revoke an unknown token reports revoked: false", async () => {
 		const res = await srv.post("/v1/cli/auth/revoke", {
 			token,
 			body: { refresh_token: "dsdk_refresh_unknown" },
 		});
 		expect(res.status).toBe(200);
+		expect((res.body as { result: { revoked: boolean } }).result.revoked).toBe(
+			false,
+		);
 	});
 
 	test("revoke is scoped to the authenticated user", async () => {

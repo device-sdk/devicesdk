@@ -9,7 +9,7 @@ export default async function logout(): Promise<void> {
 		if (credentials) {
 			// Try to revoke token on server
 			try {
-				await revokeToken(credentials.accessToken);
+				await revokeToken(credentials.accessToken, credentials.refreshToken);
 			} catch {
 				// Ignore errors revoking token
 			}

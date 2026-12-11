@@ -14,11 +14,10 @@ services:
       - "8080:8080"
     volumes:
       # All persistent state: SQLite database, device scripts, firmware images.
-      # Named volume (not a bind mount): on first use Docker seeds it from the
-      # image's /data, which already carries bun:bun ownership - a host bind
-      # mount would be created root:root and the container (uid 1000) could not
-      # write to it.
-      - devicesdk-data:/data
+      # Docker creates ./data as root:root, but the container runs as uid 1000,
+      # so make the directory writable before the first start:
+      #   mkdir -p data && sudo chown -R 1000:1000 data
+      - ./data:/data
     environment:
       # The first registered user is always allowed; set this to "false"
       # afterwards to prevent further account sign-ups.
@@ -28,6 +27,3 @@ services:
       # "true" when the container runs behind a TLS-terminating reverse proxy.
       SECURE_COOKIES: "false"
     restart: unless-stopped
-
-volumes:
-  devicesdk-data:

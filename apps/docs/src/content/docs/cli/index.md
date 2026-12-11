@@ -60,6 +60,8 @@ A command that runs to completion writes exactly one document:
   `device_offline`, `command_not_supported`, ...). API errors pass through the
   server's `code`, `hint` and `docs` unchanged.
 - `error.hint` is one actionable sentence telling the caller how to unblock.
+- `error.details` is optional, error-specific structured data (for example the
+  TypeScript diagnostics from `build`/`deploy`/`test`).
 - `data` is present on failure only for commands that partially succeeded (for
   example a batch `deploy` where some devices were published).
 
@@ -99,6 +101,7 @@ mode:
 | `2` | Invalid argument or configuration value |
 | `3` | Not authenticated - run `devicesdk login` |
 | `4` | `devicesdk.ts` missing or invalid |
-| `5` | Build failed |
+| `5` | Build failed (bundling or typecheck) |
 | `6` | Deploy, flash, or device communication failed |
+| `7` | `devicesdk test` failed (smoke or scenario) |
 

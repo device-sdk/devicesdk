@@ -5,6 +5,11 @@ import * as esbuild from "esbuild";
 import type { DeviceSDKConfig } from "../config.js";
 import { EXIT } from "../exitCodes.js";
 import { emitJsonError, emitJsonSuccess, isJsonMode } from "../output.js";
+import {
+	formatTypecheckDiagnostics,
+	runProjectTypecheck,
+	typecheckSkipMessage,
+} from "../typecheck.js";
 import { getConfigDir, loadConfig } from "../utils.js";
 
 interface BuildOptions {
@@ -14,6 +19,8 @@ interface BuildOptions {
 	sourcemap?: boolean;
 	config?: string;
 	json?: boolean;
+	/** Skip the project typecheck (tsc --noEmit via the project's TypeScript). */
+	skipTypecheck?: boolean;
 }
 
 /**
@@ -158,6 +165,37 @@ export default async function build(options: BuildOptions = {}): Promise<void> {
 			? path.resolve(process.cwd(), options.outdir)
 			: path.join(configDir, ".devicesdk", "build");
 
+		// Type-level gate before generating/bundling. The server only parses the
+		// uploaded bundle, so type errors would otherwise surface only at runtime.
+		const typecheck = await runProjectTypecheck({
+			configDir,
+			skip: options.skipTypecheck,
+		});
+		if (typecheck.errorCount > 0) {
+			const count = typecheck.errorCount;
+			const msg = `Typecheck failed with ${count} error${count === 1 ? "" : "s"}`;
+			const hint =
+				"Fix the reported type errors, or pass --skip-typecheck to bundle anyway.";
+			if (json) {
+				emitJsonError(msg, {
+					code: "typecheck_failed",
+					hint,
+					docs,
+					details: { diagnostics: typecheck.diagnostics },
+				});
+			} else {
+				console.error(`✗ ${msg}\n`);
+				for (const line of formatTypecheckDiagnostics(typecheck.diagnostics)) {
+					console.error(`  ${line}`);
+				}
+				console.error(`\n  ${hint}`);
+			}
+			process.exit(EXIT.BUILD_ERROR);
+			return;
+		}
+		const skipMessage = typecheckSkipMessage(typecheck);
+		if (skipMessage && !json) console.warn(`⚠ ${skipMessage}`);
+
 		// Generate inter-device RPC type definitions
 		await generateDeviceTypes(config, configDir, { silent: json });
 
@@ -251,6 +289,11 @@ export default async function build(options: BuildOptions = {}): Promise<void> {
 			successCount,
 			failCount,
 			totalSize,
+			typecheck: {
+				skipped: typecheck.skipped,
+				reason: typecheck.reason,
+				errorCount: typecheck.errorCount,
+			},
 		};
 
 		if (failCount > 0) {

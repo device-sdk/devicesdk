@@ -9,8 +9,9 @@
 //   CONFIG_INVALID    - bad template, unknown/missing device, or otherwise invalid CLI argument
 //   NOT_AUTHENTICATED - no valid credentials; prompt `devicesdk login`
 //   CONFIG_LOAD_FAILED - devicesdk.ts is missing, unparseable, or semantically wrong
-//   BUILD_ERROR       - esbuild bundling failed; user's device script has errors
+//   BUILD_ERROR       - esbuild bundling failed or typecheck failed; user's device script has errors
 //   DEPLOY_ERROR      - upload / flash / device-communication failure
+//   TEST_FAILED       - `devicesdk test` smoke pass or scenario failed
 export const EXIT = {
 	SUCCESS: 0,
 	GENERIC: 1,
@@ -19,6 +20,7 @@ export const EXIT = {
 	CONFIG_LOAD_FAILED: 4,
 	BUILD_ERROR: 5,
 	DEPLOY_ERROR: 6,
+	TEST_FAILED: 7,
 } as const;
 
 export type ExitCode = (typeof EXIT)[keyof typeof EXIT];

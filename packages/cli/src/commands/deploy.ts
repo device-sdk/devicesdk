@@ -13,6 +13,10 @@ import {
 import { requireAuth } from "../credentials.js";
 import { EXIT } from "../exitCodes.js";
 import { emitJsonError, emitJsonSuccess, isJsonMode } from "../output.js";
+import {
+	formatTypecheckDiagnostics,
+	runProjectTypecheck,
+} from "../typecheck.js";
 import { getConfigDir, loadConfig } from "../utils.js";
 import { buildDevice, formatSize } from "./build.js";
 
@@ -22,6 +26,7 @@ interface DeployOptions {
 	dryRun?: boolean;
 	config?: string;
 	json?: boolean;
+	skipTypecheck?: boolean;
 }
 
 const DEPLOY_DOCS = "https://docs.devicesdk.com/cli/deploy/";
@@ -77,6 +82,44 @@ export default async function deploy(
 		const config = await loadConfig(options.config);
 		const configDir = getConfigDir(options.config);
 		const buildDir = path.join(configDir, ".devicesdk", "build");
+
+		// Typecheck before bundling/uploading: the server only parses the
+		// bundle, so a type error would deploy a script that fails at runtime.
+		const typecheck = await runProjectTypecheck({
+			configDir,
+			skip: options.skipTypecheck,
+		});
+		if (typecheck.errorCount > 0) {
+			const count = typecheck.errorCount;
+			const msg = `Typecheck failed with ${count} error${count === 1 ? "" : "s"} - nothing was uploaded`;
+			const hint =
+				"Fix the reported type errors, or pass --skip-typecheck to deploy anyway.";
+			if (json) {
+				emitJsonError(msg, {
+					code: "typecheck_failed",
+					hint,
+					docs: DEPLOY_DOCS,
+					details: { diagnostics: typecheck.diagnostics },
+				});
+			} else {
+				console.error(`✗ ${msg}\n`);
+				for (const line of formatTypecheckDiagnostics(typecheck.diagnostics)) {
+					console.error(`  ${line}`);
+				}
+				console.error(`\n  ${hint}`);
+			}
+			process.exit(EXIT.BUILD_ERROR);
+			return;
+		}
+		if (
+			typecheck.skipped &&
+			typecheck.reason === "typescript_not_installed" &&
+			!json
+		) {
+			console.warn(
+				"⚠ Typecheck skipped: no `typescript` in this project (add it as a devDependency, or pass --skip-typecheck).",
+			);
+		}
 
 		// Create build directory
 		await fs.mkdir(buildDir, { recursive: true });

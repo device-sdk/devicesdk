@@ -189,6 +189,8 @@ function generatePackageJson(projectId: string): string {
 				dev: "devicesdk dev",
 				build: "devicesdk build",
 				deploy: "devicesdk deploy",
+				test: "devicesdk test",
+				typecheck: "tsc --noEmit",
 			},
 			dependencies: {
 				"@devicesdk/core": `^${coreVersion}`,
@@ -210,6 +212,7 @@ function generateTsConfig(): string {
 				target: "ES2022",
 				module: "ESNext",
 				moduleResolution: "bundler",
+				lib: ["ES2022", "DOM"],
 				strict: true,
 				esModuleInterop: true,
 				skipLibCheck: true,
@@ -233,6 +236,50 @@ dist/
 # Simulator env vars (read by \`devicesdk dev\`); never commit secrets.
 .dev.vars
 `;
+}
+
+function generateExampleScenario(
+	deviceId: string,
+	templateName: string,
+): string {
+	const steps =
+		templateName === "basic"
+			? [
+					{
+						connect: true,
+						expect: {
+							commands: [
+								{
+									type: "set_gpio_state",
+									payload: { pin: 99, state: "high" },
+								},
+							],
+							logs: [{ level: "log", contains: "Device connected" }],
+						},
+					},
+					{
+						description: "Deliver an event, then assert KV/state below.",
+						message: {
+							type: "pin_state_update",
+							payload: { pin: 99, mode: "digital", value: "high" },
+						},
+					},
+					{
+						description: "Run the cron once.",
+						tick: "*/5 * * * *",
+					},
+					{ disconnect: true },
+				]
+			: [{ connect: true }, { disconnect: true }];
+
+	return `${JSON.stringify(
+		{
+			description: `Example scenario for ${deviceId}. Edit the steps and expectations, then run \`devicesdk test ${deviceId}\`.`,
+			steps,
+		},
+		null,
+		2,
+	)}\n`;
 }
 
 export function generateAgentsMd(projectId: string): string {
@@ -262,6 +309,7 @@ When the user says "the device", clarify whether they mean the *script*
 |---|---|
 | \`devicesdk dev\` | Start the local simulator + dev server |
 | \`devicesdk build\` | Bundle device scripts into \`.devicesdk/build\` and regenerate \`devicesdk-env.d.ts\` |
+| \`devicesdk test [device]\` | Run device scripts in the headless harness (smoke + optional scenario) |
 | \`devicesdk deploy\` | Push the build to your DeviceSDK server |
 | \`devicesdk flash <device>\` | Flash matching firmware onto a connected board |
 | \`devicesdk logs <device> --tail\` | Stream live logs (project from devicesdk.ts) |
@@ -286,6 +334,45 @@ devicesdk logs <device> --tail --json   # NDJSON {"event":"log","entry":…}
 \`\`\`
 
 \`devicesdk init --json\` needs an explicit project id and \`--yes\`.
+
+## Testing without hardware
+
+\`devicesdk build\`, \`deploy\` and \`test\` first typecheck the project with the
+project's own \`typescript\` (a missing \`typescript\` prints a warning and skips
+the check; \`--skip-typecheck\` skips it explicitly). Typecheck errors print
+\`file:line:column TSxxxx: message\` and fail with exit code 5 \`build_error\`
+before any upload.
+
+\`devicesdk test\` runs every device against the headless harness: fake
+\`DEVICE\`/\`DEVICES\`/\`VARS\`, in-memory KV, controllable clock and console
+capture. With no scenario file it does a smoke pass (connect, run
+\`onDeviceConnect\`, then each declared cron once) and reports logs, commands,
+emitted state, KV and errors. Add \`tests/<device>.scenario.ts\` (or \`.json\`)
+to assert behaviour:
+
+\`\`\`json
+{
+  "steps": [
+    { "connect": true,
+      "expect": {
+        "commands": [{ "type": "set_gpio_state", "payload": { "pin": 99, "state": "high" } }],
+        "logs": [{ "level": "log", "contains": "Device connected" }]
+      } },
+    { "message": { "type": "temperature_result", "payload": { "celsius": 21.5 } },
+      "expect": { "kv": { "last_temp": 21.5 }, "state": { "temp": 21.5 } } },
+    { "tick": "*/5 * * * *" },
+    { "call": { "method": "handleTemperature", "args": [22] } },
+    { "disconnect": true }
+  ]
+}
+\`\`\`
+
+Step actions: \`connect\`, \`disconnect\`, \`message\`, \`tick\` (cron expression or
+epoch-ms) and \`call\` (public method). \`expect\` checks \`commands\` (order and
+count of that step), \`logs\` (level/contains, order-free), \`state\` (last value
+per entity) and \`kv\`, or \`error\` when the step must fail. The exit code for a
+failed test is 7 \`test_failed\`; \`--json\` returns the same envelope used by
+every other command with \`data.devices[].errors\`.
 
 ## MCP server (/mcp)
 
@@ -860,6 +947,28 @@ export default async function init(
 				await fs.writeFile(devicePath, code);
 				created.push(relativePath.replace(/^\.\//, ""));
 				log(`✓ Generated ${relativePath}`);
+			}
+		}
+
+		// Generate one example scenario for the first device, so `devicesdk test`
+		// has something to run and agents have a template to extend.
+		const firstDevice = Object.keys(template.devices)[0];
+		if (firstDevice) {
+			const scenarioRelative = path.join(
+				"tests",
+				`${firstDevice}.scenario.json`,
+			);
+			const scenarioPath = path.join(projectDir, scenarioRelative);
+			try {
+				await fs.access(scenarioPath);
+			} catch {
+				await fs.mkdir(path.dirname(scenarioPath), { recursive: true });
+				await fs.writeFile(
+					scenarioPath,
+					generateExampleScenario(firstDevice, templateName),
+				);
+				created.push(scenarioRelative);
+				log(`✓ Generated ${scenarioRelative}`);
 			}
 		}
 

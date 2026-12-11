@@ -18,6 +18,7 @@ import login from "./commands/login.js";
 import logout from "./commands/logout.js";
 import logs from "./commands/logs.js";
 import status from "./commands/status.js";
+import testCommand from "./commands/test.js";
 import whoami from "./commands/whoami.js";
 import { EXIT } from "./exitCodes.js";
 import { emitJsonError, isJsonMode, setCurrentCommand } from "./output.js";
@@ -188,6 +189,10 @@ program
 	.option("--minify", "Minify output")
 	.option("--sourcemap", "Generate source maps")
 	.option("-c, --config <path>", "Path to the devicesdk.ts config file")
+	.option(
+		"--skip-typecheck",
+		"Skip the project typecheck (uses the project's own typescript)",
+	)
 	.option("--json", "Emit a machine-readable JSON document and exit")
 	.addHelpText(
 		"after",
@@ -200,12 +205,43 @@ Examples:
 	.action(build);
 
 program
+	.command("test [device]")
+	.description(
+		"Run device scripts against the headless harness (no hardware needed)",
+	)
+	.option("-c, --config <path>", "Path to the devicesdk.ts config file")
+	.option(
+		"--skip-typecheck",
+		"Skip the project typecheck (uses the project's own typescript)",
+	)
+	.option("--json", "Emit a machine-readable JSON document and exit")
+	.addHelpText(
+		"after",
+		`
+Without a scenario file, runs a smoke pass: connect, onDeviceConnect and each
+declared cron once. Add tests/<device>.scenario.ts or .json for assertions on
+commands, logs, state and KV.
+
+Examples:
+  $ devicesdk test
+  $ devicesdk test thermostat
+  $ devicesdk test --json | jq '.data.devices[].ok'
+
+More: https://docs.devicesdk.com/cli/test/`,
+	)
+	.action((device, options) => testCommand(device, options));
+
+program
 	.command("deploy")
 	.description("Deploy scripts to the DeviceSDK API")
 	.option("-d, --device <id>", "Deploy only a specific device")
 	.option("-m, --message <text>", "Deployment message (version note)")
 	.option("--dry-run", "Validate without uploading")
 	.option("-c, --config <path>", "Path to the devicesdk.ts config file")
+	.option(
+		"--skip-typecheck",
+		"Skip the project typecheck (uses the project's own typescript)",
+	)
 	.option("--json", "Emit a machine-readable JSON document and exit")
 	.addHelpText(
 		"after",

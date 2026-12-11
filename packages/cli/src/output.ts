@@ -30,6 +30,12 @@ export interface JsonErrorBody {
 	hint?: string;
 	/** Absolute URL to the docs page for this error. */
 	docs?: string;
+	/**
+	 * Structured, machine-readable detail (for example the TypeScript
+	 * diagnostics array from `build`/`deploy`/`test`). Optional and
+	 * error-specific - do not parse it generically.
+	 */
+	details?: unknown;
 }
 
 export interface JsonSuccessEnvelope<T = unknown> {
@@ -84,6 +90,7 @@ export function emitJsonError(
 		hint?: string;
 		docs?: string;
 		data?: unknown;
+		details?: unknown;
 	} = {},
 ): void {
 	const error: JsonErrorBody = {
@@ -92,6 +99,7 @@ export function emitJsonError(
 	};
 	if (extra.hint) error.hint = extra.hint;
 	if (extra.docs) error.docs = extra.docs;
+	if (extra.details !== undefined) error.details = extra.details;
 
 	const envelope: JsonErrorEnvelope = {
 		ok: false,

@@ -431,6 +431,84 @@ export class Slow {
 		expect(devRow.c).toBe(0);
 	}, 15000);
 
+	test("deleting a device with an onCron pending does not recreate cron state", async () => {
+		const create = await srv.post(devicesPath(), {
+			token: userA.token,
+			body: { device_id: "cron-dispose" },
+		});
+		expect(create.status).toBe(201);
+		const deviceId = (create.body as { result: { id: string } }).result.id;
+
+		const script = `
+export class SlowCron {
+	constructor(ctx, env) { this.env = env; }
+	get crons() { return { tick: "*/5 * * * *" }; }
+	async onMessage() {}
+	async onCron(name) {
+		console.log("cron-start", name);
+		await new Promise((resolve) => setTimeout(resolve, 500));
+		console.log("cron-end", name);
+	}
+}
+`;
+		const up = await srv.put(`${devicesPath()}/cron-dispose/script`, {
+			token: userA.token,
+			body: { script, entrypoint: "SlowCron" },
+		});
+		expect(up.status).toBe(201);
+
+		// Seed a near-future cron fire so the timer arms without waiting for a
+		// minute boundary; initializeCrons preserves a future nextFireAt.
+		srv.db
+			.query(
+				`INSERT INTO device_kv (device_id, key, value, updated_at)
+				 VALUES (?, '__internal:cron_schedules', ?, ?)`,
+			)
+			.run(
+				deviceId,
+				JSON.stringify({
+					tick: { cron: "*/5 * * * *", nextFireAt: Date.now() + 1200 },
+				}),
+				Date.now(),
+			);
+
+		const watcher = await srv.connectWatcher(
+			userA.token,
+			projectSlug,
+			"cron-dispose",
+		);
+		const device = await srv.connectDevice(
+			userA.token,
+			projectSlug,
+			"cron-dispose",
+		);
+		device.sendConnected();
+		await watcher.waitFor(
+			(e) =>
+				e.event === "log" &&
+				(e.data as { message?: string } | undefined)?.message?.includes(
+					"cron-start",
+				) === true,
+		);
+
+		// Delete while onCron is still sleeping; its late schedule write must
+		// not recreate device_kv after the delete transaction.
+		const del = await srv.delete(`${devicesPath()}/cron-dispose`, {
+			token: userA.token,
+		});
+		expect(del.status).toBe(200);
+
+		await Bun.sleep(800);
+		for (const table of ["device_kv", "device_logs", "device_usage"]) {
+			const row = srv.db
+				.query(`SELECT COUNT(*) as c FROM ${table} WHERE device_id = ?`)
+				.get(deviceId) as { c: number };
+			expect(row.c).toBe(0);
+		}
+		watcher.close();
+		await device.close();
+	}, 15000);
+
 	test("returns 404 deleting unknown device", async () => {
 		const res = await srv.delete(`${devicesPath()}/missing-device`, {
 			token: userA.token,

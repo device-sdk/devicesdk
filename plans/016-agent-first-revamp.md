@@ -3,8 +3,8 @@
 > **Plano de planeamento, nao de execucao.** Cada entrega (`F*.n`) e um PR
 > pequeno. Nao executar varias em paralelo se tocarem nos mesmos ficheiros.
 >
-> **Estado de base:** `main` a 2026-12-11. A **F0** e a **F1.1** estao
-> concluidas; a **F1.2**, **F1.3** e **F1.4** estao em curso.
+> **Estado de base:** `main` a 2026-12-11. A **F0**, a **F1.1** e a **F1.3**
+> estao concluidas; a **F1.2** e a **F1.4** estao em curso.
 >
 > **Decisoes do dono (2026-12-11) ja aplicadas:** #246 merged; #229 dividido e
 > fechado; sem compatibilidade legacy (tokens, firmware e clientes antigos podem
@@ -33,9 +33,9 @@ scopes, tokens de device, handshake, migracoes e o MCP v2.
 1. **F0 (concluida):** higiene, release train e os P0/P1 de seguranca e
    correcao extraidos do #229. Os PRs #246, #248 e #250-#269, #271 estao
    merged.
-2. **F1 (em curso):** scopes de token, token por device com rotacao, handshake
-   de capacidades e OAuth so com HTTPS (sem OAuth em HTTP na LAN). A F1.1
-   (scopes) ja esta concluida.
+2. **F1 (em curso):** scopes de token, token por device com rotacao e OAuth
+   sobre HTTPS. A F1.1 (scopes) e a F1.3 (handshake de capacidades) ja estao
+   concluidas.
 3. **F2 (2-3 semanas):** MCP v1 bem desenhado (25 tools, resources, prompts,
    `outputSchema`, docs por seccao). Nao saltar para a spec v2 antes disto.
 4. **F3 (2-3 semanas):** ciclo do agente sem hardware (`devicesdk test`,
@@ -74,12 +74,12 @@ scopes, tokens de device, handshake, migracoes e o MCP v2.
 | CLI JSON | `--json` em whoami/deploy/logs/status/env; exit codes estaveis | `packages/cli/src/` |
 | Bootstrap de agente | `init` gera `AGENTS.md`, `.cursor/rules`, `.mcp.json` | `packages/cli/src/commands/init.ts` |
 | Descoberta web | `llms.txt`, `llms-full.txt`, espelhos `.md`, agent-skills | plano 002 (parcial) |
-| Handshake de firmware | so `firmware_version` + `device_type`; sem capacidades | `runtime/deviceSession.ts`, `foundation/firmwareCapabilities.ts` |
+| Handshake de firmware | `protocol`, `capabilities` e `limits` negociados na ligacao (F1.3) | `runtime/deviceSession.ts`, `foundation/firmwareCapabilities.ts` |
 
 ### 2.3 Lacunas principais
 
-- **Autorizacao:** a F1.1 entregou scopes, mas falta o token por device
-  (F1.2), o handshake de capacidades (F1.3) e o recorte de OAuth para HTTPS
+- **Autorizacao:** a F1.1 (scopes) e a F1.3 (handshake de capacidades) estao
+  concluidas; falta o token por device (F1.2) e o recorte de OAuth para HTTPS
   (F1.4).
 - **MCP:** sem `outputSchema`/`structuredContent`, resources, prompts,
   instructions; erros sao JSON em texto; `upload_script`/`deploy_version`
@@ -124,11 +124,12 @@ scopes, tokens de device, handshake, migracoes e o MCP v2.
   substitutos.
 - **F1.1 concluida:** scopes `read`/`write`/`hardware`/`admin` com aplicacao
   central por rota e emissao de credenciais limitada a sessoes de dashboard; a
-  UI de escolha de scopes no dashboard segue em #272.
-- **F1.2, F1.3 e F1.4 em curso:** token por device, handshake de capacidades
-  (firmware em #273) e OAuth apenas sobre HTTPS.
-- **Abertos relevantes:** #259 (robustez do cliente Pico), #270 (version
-  packages), #272 (scopes no dashboard), #273 (capacidades no firmware).
+  UI de escolha de scopes no dashboard entrou em #272 (merged).
+- **F1.3 concluida:** handshake de capacidades entregue em main; #273 foi
+  fechado como superseded pela serie integrada.
+- **F1.2 e F1.4 em curso:** token por device e OAuth apenas sobre HTTPS.
+- **Abertos relevantes:** #259 (robustez do cliente Pico, draft) e #270 (version
+  packages, so quando o dono pedir release).
 
 ## 3. Visao
 
@@ -173,10 +174,10 @@ Depende de F0.5/F0.6.
 
 | ID | Entrega | Estado | O que | Criterios de aceitacao | Esf. | Risco |
 | --- | --- | --- | --- | --- | --- | --- |
-| F1.1 | Scopes de token | DONE | Coluna `scope` (`read`/`write`/`hardware`/`admin`); middleware por rota; token MCP por omissao `read+write`, sem hardware/admin; **sem caminho legacy** para tokens antigos (#272 cobre a UI) | GET exige `read`; mutacoes `write`; `send_command`/OTA `hardware`; delete/tokens/backup `admin`; 403 com `code` e `hint`; tokens antigos ficam invalidos com erro claro | M | Alto (breaking) |
-| F1.2 | Token por device | IN PROGRESS | Token proprio, scope `hardware`, ligado a project/device, rotacao e revogacao; o firmware recebe apenas um token limitado ao seu device; sem release de transicao | Revogar corta a ligacao; o download roda o token; firmware antigo exige reflash | M | Medio |
-| F1.3 | Handshake de capacidades | IN PROGRESS | `device_connected` passa a `{protocol, capabilities, limits}`; servidor guarda a matriz; sem capacidades = conjunto conservador; firmware em #273 | Firmware novo anuncia capacidades; firmware antigo e rejeitado com erro de reflash; comando nao suportado falha com erro acionavel antes do timeout | M | Medio |
-| F1.4 | OAuth so com HTTPS | IN PROGRESS | Desativar OAuth em HTTP na LAN; token estatico com scope como caminho principal; OAuth exige HTTPS (certificado proprio, reverse proxy ou Tailscale) | Em HTTP LAN, discovery/OAuth devolvem erro acionavel; token estatico autentica; OAuth so funciona com HTTPS | M | Medio |
+| F1.1 | Scopes de token | DONE | Coluna `scope` (`read`/`write`/`hardware`/`admin`); middleware por rota; token MCP por omissao `read+write`, sem hardware/admin; **sem caminho legacy** para tokens antigos (UI em #272, merged) | GET exige `read`; mutacoes `write`; `send_command`/OTA `hardware`; delete/tokens/backup `admin`; 403 com `code` e `hint`; tokens antigos ficam invalidos com erro claro | M | Alto (breaking) |
+| F1.2 | Token por device | IN PROGRESS | Token por device (hardware), com rotacao e revogacao; sem release de transicao | Revogar corta a ligacao; o download roda o token; firmware antigo exige reflash | M | Medio |
+| F1.3 | Handshake de capacidades | DONE | `device_connected` passa a `{protocol, capabilities, limits}`; servidor guarda a matriz; sem capacidades = conjunto conservador; firmware na mesma serie, entregue em main | Firmware novo anuncia capacidades; firmware antigo e rejeitado com erro de reflash; comando nao suportado falha com erro acionavel antes do timeout | M | Medio |
+| F1.4 | OAuth so com HTTPS | IN PROGRESS | OAuth exige HTTPS; em LAN, token estatico com scope como caminho principal (certificado proprio, reverse proxy ou Tailscale) | OAuth so funciona com HTTPS; token estatico com scope autentica | M | Medio |
 
 ### F2. MCP melhorado em SDK v1 (2-3 semanas)
 
@@ -222,9 +223,8 @@ Depende de F1.3 (handshake). Releases agrupadas; nao fazer release por PR. F4.6
 | F4.5 | Release e checklist | Agrupar em poucas releases; separar changesets de firmware; checklist manual do dono, incluindo o ciclo HIL | `.changeset/`, workflows, `plans/006` | Uma release por lote; checklist assinada com HIL verde; server so sobe depois do firmware publicado | S | Baixo |
 | F4.6 | Ciclo flash/monitor/teste (HIL) | Script automatizado: flash do binario, leitura do monitor serie, ligacao a um servidor de teste local e testes de protocolo; **placa de referencia ESP32-C61-DevKitC-1 v2.0 (N8R2)** | novo script de teste, `firmware/esp32/`, testes de protocolo | Um comando corre flash -> monitor -> liga ao servidor -> testes de protocolo, sem passos manuais | L | Alto (hardware) |
 
-**Nota F4.6 (HIL).** Pre-requisitos: placa ligada por USB, toolchain ESP-IDF
-5.5.1 ou artefactos do CI (o repo ja compila `esp32c61`), e `esptool` via `uv`.
-Builds e artefactos em disco, com limite de memoria e um de cada vez. Desenho:
+**Nota F4.6 (HIL).** Pre-requisitos: placa ligada por USB, ESP-IDF 5.5.1 ou
+artefactos do CI, `esptool`. Desenho:
 o script flasha a imagem, abre o monitor serie, arranca um servidor de teste
 local e corre testes de protocolo, devolvendo exit code e log. O ciclo tem de
 funcionar sem passos manuais e ser reproduzivel por qualquer executor com a
@@ -343,11 +343,10 @@ resultado para orientar docs; **sem** embeddings nesta fase.
 
 ### 5.4 Auth, scopes e erros
 
-- **LAN HTTP:** a spec MCP exige HTTPS no authorization server (exceto
-  localhost); nao ha excecao normativa para LAN http. Caminho principal em LAN:
-  **token estatico com scope** no header `Authorization`; OAuth so com HTTPS
-  (certificado proprio, reverse proxy ou Tailscale). Decidido em 2026-12-11 e a
-  implementar em F1.4; nao havera OAuth em HTTP na LAN.
+- **LAN HTTP:** OAuth exige HTTPS; em LAN, o caminho principal e o **token
+  estatico com scope** no header `Authorization` (certificado proprio, reverse
+  proxy ou Tailscale para OAuth). Decidido em 2026-12-11 e a implementar em
+  F1.4.
 - **Scopes:** `read` (GET), `write` (scripts/env/devices), `hardware`
   (comandos fisicos), `admin` (delete, tokens, backup, OTA/TLS). Token MCP por
   omissao: `read+write`, nunca `hardware`/`admin`.
@@ -404,10 +403,8 @@ clientes.
   watchdog alimentado; callbacks de rede sem reentrancia perigosa.
 - **Telemetria:** heap, RSSI, uptime, reset reason e erros de fila expostos por
   tool de diagnostico, sem PII.
-- **Credenciais:** o firmware recebe um token limitado ao device (F1.2), com
-  rotacao e revogacao; nenhuma credencial de conta chega ao device.
-- **TLS:** pin da CA (nao da folha), verificacao de hostname e rotacao de folha
-  sem reflash (F6.3).
+- **Credenciais:** token por device com rotacao e revogacao (F1.2).
+- **TLS:** pin da CA (nao da folha) e rotacao de folha sem reflash (F6.3).
 - **OTA:** imagem assinada, particoes A/B, rollback automatico e recuperacao por
   USB (F6.2).
 
@@ -434,12 +431,11 @@ clientes.
 - **Anti-brick:** A/B + rollback; se o bootloader falhar, recuperacao por USB;
   nunca apagar `factory` sem ter a primeira imagem OTA validada.
 - **TLS:** gerar CA local + folha; firmware pina a **CA** (nao a folha) num
-  placeholder de 2048 bytes; SNI e verificacao de hostname; rotacao de folha
-  sem reflash. Alteracao ao plano 008 aprovada a 2026-12-11; a transicao por
-  `ws://` durante uma release passa a ser **opcional**, nao obrigatoria.
-- **Divergencia (b):** OTA antes de TLS implica OTA sobre `ws://`. Por isso a
-  imagem tem de ser **assinada** e o CA pinning entra no mesmo reflash USB
-  unico; TLS ativa-se depois. Sem assinatura, OTA em claro e atacavel por MITM.
+  placeholder de 2048 bytes; rotacao de folha sem reflash. Alteracao ao plano
+  008 aprovada a 2026-12-11; a transicao por `ws://` durante uma release passa
+  a ser **opcional**, nao obrigatoria.
+- **Divergencia (b):** OTA antes de TLS exige imagens assinadas e CA pinning no
+  mesmo reflash USB unico; TLS ativa-se depois.
 
 ### 6.4 Testes, CI e targets
 
@@ -496,31 +492,27 @@ Prioridade por valor (A alto, M medio, B baixo) / esforco.
 
 O #229 ("full-repo audit") foi dividido em PRs pequenos e fechado a 2026-12-11,
 com comentario a listar os substitutos. A F0 foi entregue por #246, #248 e
-#250-#269, #271; a F1.1 por `e9d71b2` e `634e294`. Abertos a 2026-12-11:
+#250-#269, #271; a F1.1 por `e9d71b2`, `634e294` e #272 (UI); a F1.3 pela serie
+de capabilities em main. Abertos a 2026-12-11:
 
 | PR | Tema | Fase | Nota |
 | --- | --- | --- | --- |
 | #259 | Robustez do cliente Pico | F4.1/F6.3 | draft; precisa de hardware |
-| #270 | "chore: version packages" | release | changeset automatico |
-| #272 | Escolha de scopes no dashboard | F1.1 | UI da F1.1 |
-| #273 | Capacidades no handshake (firmware) | F1.3 | par do branch do servidor |
+| #270 | "chore: version packages" | release | so quando o dono pedir release |
 
-O historico detalhado do #229 (mapeamento patch a patch e riscos da altura) fica
-no registo do PR e no historico de auditoria; nao e preciso manter no plano.
+O historico detalhado do #229 fica no registo do PR.
 
 ## 9. Riscos globais e regras de execucao
 
-- **Memoria:** builds, instalações e testes pesados correm no CI ou um de cada
-  vez, com limite de memoria explicito (`systemd-run --user --scope
-  -p MemoryMax=2G -p MemorySwapMax=0 <cmd>` ou equivalente). Nunca em paralelo
-  entre executors. Artefactos e caches em disco, nao em tmpfs.
+- **Memoria:** builds e testes pesados correm no CI ou um de cada vez, com
+  limite de memoria. Nunca em paralelo entre executors.
 - **SQLite:** backup com `VACUUM INTO`, nunca `cp`; WAL e
   `journal_size_limit=16777216`; migracoes testadas em copia.
 - **Release train:** qualquer changeset de firmware bumpa o server (lockstep);
   agrupar fixes de firmware e nao abrir release por PR. Breaking changes
   (scopes, sessoes, token por device, TLS/OTA) sao aceites: nao ha compromisso
-  de compatibilidade, releases de transicao nem guias de migracao pesados; um
-  erro claro e reflash/re-login chegam.
+  de compatibilidade, releases de transicao nem guias de migracao pesados;
+  basta um erro claro e reflash/re-login.
 - **Prompt injection:** logs, KV, nomes de projeto/device e docs de utilizador
   sao **dados nao confiaveis**; tools nunca os interpretam como instrucoes.
   Nunca imprimir `.env`, tokens, chaves ou CA privada.
@@ -563,17 +555,16 @@ o gargalo.
 | 1 | Merge do #246 | **Feito**: squash `8063404`, 12:51 UTC, prefixo `chore: version packages` |
 | 2 | Estrategia #229 | **Dividir em PRs pequenos e fechar o antigo** com comentario a listar substitutos |
 | 3 | Compatibilidade | **Nao preservar**: tokens antigos sem acesso total, firmware antigo exige reflash, clientes MCP v1 podem partir; sem releases de transicao nem guias de migracao pesados |
-| 4 | OAuth em HTTP na LAN | **Desativar**; token estatico com scopes; OAuth so com HTTPS (F1.4) |
+| 4 | OAuth em HTTP na LAN | **OAuth exige HTTPS**; em LAN, token estatico com scopes (F1.4) |
 | 5 | Alterar plano 008 | **Aprovado**: TLS no firmware com pin da CA; transicao `ws://` numa release passa a opcional |
 | 6 | Home Assistant | **Adiado**; a doc foi corrigida (F0.10) |
-| 7 | Breaking changes, novo login e reflash por USB | **Aceites**: "podemos partir isto tudo" |
+| 7 | Breaking changes, novo login e reflash por USB | **Aceites** |
 | 8 | Hardware e HIL | **Placa de referencia ESP32-C61-DevKitC-1 v2.0 (N8R2)** para o ciclo flash/monitor/teste |
 | 9 | Tool `execute`/code mode | **Nao** adicionar no servidor; clientes ja fazem code mode |
 
 **Em aberto (nao bloqueia o plano):**
 
-- **HIL:** nenhuma placa ligada neste momento. Toolchain e artefactos ficam para
-  quando a placa estiver disponivel; nao instalar toolchains agora.
+- **HIL:** depende de a placa de referencia estar disponivel.
 - **A confirmar no HIL:** detalhes do arranque e da consola da placa de
   referencia que so se validam com hardware real.
 - **Home Assistant (001)** e planos **005, 007, 009, 013:** adiados sem data.

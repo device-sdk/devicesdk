@@ -4,7 +4,8 @@ import { EXIT } from "../exitCodes.js";
 
 export default async function logout(): Promise<void> {
 	try {
-		const credentials = await loadCredentials();
+		// Tolerate a corrupt credentials file: logout must still remove it.
+		const credentials = await loadCredentials({ tolerateCorrupt: true });
 
 		if (credentials) {
 			// Try to revoke token on server

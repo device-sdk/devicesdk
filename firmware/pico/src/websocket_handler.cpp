@@ -112,7 +112,7 @@ void handle_websocket_message(const picojson::value& v) {
     // never told "supported" for a command this dispatcher would silently drop.
     if (!devicesdk_command_is_supported(type.c_str())) {
         send_error("Unknown command type");
-        return true;
+        return;
     }
 
     worker_command_t cmd;

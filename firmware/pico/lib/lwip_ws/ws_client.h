@@ -3,9 +3,18 @@
 
 #include "lwip/altcp.h"
 #include "lwip/altcp_tls.h"
+#include <cstddef>
 #include <string>
 #include <vector>
 #include <queue>
+
+/**
+ * Largest incoming WebSocket frame this client buffers, in bytes. Exposed so
+ * the connect handshake (src/device_capabilities.cpp) can announce the same
+ * number the client enforces; keep MAX_RX_BUFFER_SIZE in ws_client.cpp equal
+ * (static_assert there).
+ */
+static constexpr size_t WS_CLIENT_MAX_RX_FRAME_BYTES = 16384;
 
 class WebsocketClient {
 public:

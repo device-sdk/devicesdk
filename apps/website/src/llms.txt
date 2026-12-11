@@ -94,7 +94,7 @@ running commands (`logs --tail`, `dev`, `flash`, `login`) stream NDJSON
 
 ## Agent integrations
 
-- [MCP server (built into DeviceSDK)](https://docs.devicesdk.com/mcp/index.md): connect any MCP-aware agent to your server's own `/mcp` endpoint over Streamable HTTP - no install, offline docs search. OAuth 2.1 works over HTTPS or localhost; on a plain-HTTP LAN use a static API token (`Authorization: Bearer <token>`, scopes `read`/`write`/`hardware`/`admin`).
+- [MCP server (built into DeviceSDK)](https://docs.devicesdk.com/mcp/index.md): connect any MCP-aware agent to your server's own `/mcp` endpoint over Streamable HTTP - no install, offline docs search. OAuth 2.1 works over HTTPS or localhost; on a plain-HTTP LAN use a static API token (`Authorization: Bearer <token>`, scopes `read`/`write`/`hardware`/`admin`). `devicesdk_diagnostics` gives one-call triage, physical/deploy tools accept `dry_run`/`confirm`, prompts `debug-device`/`deploy-script`/`onboard-device` and `devicesdk://projects|firmware|docs` resources are included, and errors are `{code, message, hint, docs, retryable, details}`.
 
 ## Optional
 

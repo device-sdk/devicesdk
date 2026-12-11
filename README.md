@@ -157,9 +157,12 @@ codes are stable. See the [CLI reference](https://docs.devicesdk.com/cli/#machin
 - **MCP:** every server exposes Streamable HTTP tools at `POST /mcp` - no install.
   OAuth works over HTTPS or `localhost`; on a plain-HTTP LAN use a static API
   token (`Authorization: Bearer <token>`) from the dashboard's Tokens page.
+  `devicesdk_diagnostics` is the one-call triage; physical/deploy tools take
+  `dry_run`/`confirm`, and prompts `debug-device`/`deploy-script`/`onboard-device`
+  plus `devicesdk://projects|firmware|docs` resources are ready-made playbooks.
 - **Scopes:** `read`, `write`, `hardware`, `admin`. Request the minimum scope for
   the task; a `403 insufficient_scope` response names the missing scope and how
-  to obtain it.
+  to obtain it. Errors are `{code, message, hint, docs, retryable, details}`.
 - **CLI:** `devicesdk build|deploy|status|logs --json` gives a parseable envelope
   and stable exit codes (`devicesdk init` also writes `AGENTS.md`, `.mcp.json`,
   and `opencode.json`).

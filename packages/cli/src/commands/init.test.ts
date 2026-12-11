@@ -1,7 +1,7 @@
 import fs from "node:fs/promises";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { DeviceSDKApiError } from "../api.js";
-import init from "./init.js";
+import init, { generateAgentsMd } from "./init.js";
 
 vi.mock("../credentials.js", () => ({
 	requireAuth: vi.fn().mockResolvedValue("test-token"),
@@ -327,6 +327,36 @@ describe("init command", () => {
 		);
 		expect(logSpy).not.toHaveBeenCalled();
 		stdoutSpy.mockRestore();
+	});
+
+	it("generated AGENTS.md only cites tools present in the server catalog", async () => {
+		const fsMod = await import("node:fs/promises");
+		const catalogDir = new URL(
+			"../../../../apps/server/src/mcp/",
+			import.meta.url,
+		);
+		const catalog = await fsMod.readFile(
+			new URL("catalog.ts", catalogDir),
+			"utf-8",
+		);
+		const docsTools = await fsMod.readFile(
+			new URL("docsTools.ts", catalogDir),
+			"utf-8",
+		);
+		const known = new Set(
+			[...`${catalog}\n${docsTools}`.matchAll(/devicesdk_[a-z0-9_]+/g)].map(
+				(match) => match[0],
+			),
+		);
+
+		const agents = generateAgentsMd("demo-project");
+		const cited = [...agents.matchAll(/devicesdk_[a-z0-9_]+/g)].map(
+			(match) => match[0],
+		);
+
+		// Every tool the generated file names must exist in the real catalog,
+		// and the catalogue table must stay complete (no silently dropped tool).
+		expect([...new Set(cited)].sort()).toEqual([...known].sort());
 	});
 
 	it("does not overwrite an existing .mcp.json", async () => {

@@ -235,7 +235,7 @@ dist/
 `;
 }
 
-function generateAgentsMd(projectId: string): string {
+export function generateAgentsMd(projectId: string): string {
 	return `# ${projectId} - DeviceSDK project
 
 This directory holds a [DeviceSDK](https://devicesdk.com) project. Read this
@@ -264,7 +264,7 @@ When the user says "the device", clarify whether they mean the *script*
 | \`devicesdk build\` | Bundle device scripts into \`.devicesdk/build\` and regenerate \`devicesdk-env.d.ts\` |
 | \`devicesdk deploy\` | Push the build to your DeviceSDK server |
 | \`devicesdk flash <device>\` | Flash matching firmware onto a connected board |
-| \`devicesdk logs <project> <device> --tail\` | Stream live logs |
+| \`devicesdk logs <device> --tail\` | Stream live logs (project from devicesdk.ts) |
 | \`devicesdk inspect <device>\` | Interactive hardware inspection |
 | \`devicesdk env set KEY=VALUE\` | Set a project-scoped secret |
 | \`devicesdk status\` | Show project + device state |
@@ -290,37 +290,92 @@ devicesdk logs <device> --tail --json   # NDJSON {"event":"log","entry":…}
 ## MCP server (/mcp)
 
 Your server exposes its own Model Context Protocol endpoint at
-\`http://<server>:8080/mcp\` (Streamable HTTP, no install, no extra process).
-The generated \`.mcp.json\` (Claude Code, Cursor) and \`opencode.json\` (OpenCode)
-point at it; a client just needs one of two auth flows:
+\`http://<server>:8080/mcp\` (Streamable HTTP, stateless, no install, no extra
+process). The generated \`.mcp.json\` (Claude Code, Cursor) and \`opencode.json\`
+(OpenCode) point at it. \`opencode.json\` uses the OpenCode **V2** shape
+(\`mcp.servers\`); OpenCode V1 instead nests the server directly under \`mcp\`
+(\`mcp.<name>\`). A client needs one of two auth flows:
 
 - **OAuth (HTTPS or localhost only).** Point the client at the URL and it runs
   the OAuth browser flow. On plain-HTTP LAN addresses the server refuses OAuth
-  discovery \`403 oauth_requires_https\`, so use a token instead.
+  discovery with \`403 oauth_requires_https\`, so use a token instead.
 - **Static API token (the plain-HTTP LAN path).** Create a token on the
   dashboard's *Tokens* page and send it as
   \`Authorization: Bearer <token>\`. Set \`DEVICESDK_API_TOKEN\` and use the
   placeholder in the generated configs.
 
-Tokens carry scopes: \`read\` (GET/list), \`write\` (create/update/deploy/env),
-\`hardware\` (send hardware commands, download firmware), \`admin\` (delete
-resources, manage tokens, change password). Ask the user for the **minimum**
-scope that covers the task; never request \`admin\` unless the task truly needs
-it. If a call fails with \`403 insufficient_scope\`, the error carries a
-\`hint\` naming the missing scope - report it and ask the user to create a
-token with that scope (or grant it on the OAuth consent screen). Admin can only
-be granted from a dashboard session.
+Every tool result is structured: success is \`{success:true,result}\`; failure is
+\`{success:false,error:{code,message,hint,docs,retryable,details}}\` with
+\`isError:true\`. Read \`hint\` and follow \`docs\` before retrying. \`projectId\`
+and \`deviceId\` are slugs, not the internal \`id\` UUIDs.
 
-The MCP tool list changes with the server version; do not memorise tool names.
-Call the server's tool catalog (\`tools/list\`) to discover the current
-\`devicesdk_*\` tools. Building and bundling TypeScript stays in the CLI:
-deploy pre-bundled JavaScript with \`devicesdk build\` / \`devicesdk deploy\`, or
-upload an already-built bundle through the MCP tool.
+### Tools and scopes (server catalog)
 
-Docs are searchable offline from the server through its docs tools
-(\`devicesdk_docs_search\` and \`devicesdk_docs_read\` in the current catalog; check
-\`tools/list\` because it can change), and the full docs are at \`https://docs.devicesdk.com/llms.txt\` / \`llms-full.txt\`.
-Every docs page also has a Markdown mirror at \`<page>/index.md\`.
+Scopes: \`read\` (list/status/logs/metrics/versions), \`write\` (create/update,
+env vars, script upload/deploy), \`hardware\` (send commands, firmware
+download), \`admin\` (deletes, token management). Ask the user for the
+**minimum** scope that covers the task; never request \`admin\` unless the task
+truly needs it. A \`403 insufficient_scope\` error names the missing scope in
+\`hint\`; to get it, create an API token with that scope on the dashboard's
+Tokens page, or restart the OAuth flow and grant it on the consent screen
+(OAuth can never grant admin).
+
+| Tool | Scope | What it does |
+|---|---|---|
+| \`devicesdk_whoami\` | read | Current user and limits |
+| \`devicesdk_list_projects\` | read | List projects (use \`project_slug\`) |
+| \`devicesdk_create_project\` | write | Create a project |
+| \`devicesdk_update_project\` | write | Rename, or delete with \`action:"delete"\` (admin) |
+| \`devicesdk_list_devices\` | read | List devices in a project |
+| \`devicesdk_create_device\` | write | Create a device (returns flash instructions) |
+| \`devicesdk_update_device\` | write | Rename, or delete with \`action:"delete"\` (admin) |
+| \`devicesdk_device_status\` | read | Live status and announced capabilities |
+| \`devicesdk_device_logs\` | read | Paged persisted logs, newest first |
+| \`devicesdk_metrics\` | read | Usage buckets for one device or the project |
+| \`devicesdk_list_versions\` | read | Script versions for a device |
+| \`devicesdk_get_script_version\` | read | One version, or the current script |
+| \`devicesdk_get_entities\` | read | Home Assistant entities declared by a device |
+| \`devicesdk_diagnostics\` | read | One-call triage: status + logs + metrics + versions |
+| \`devicesdk_env_list\` | read | Env var keys (values are never returned) |
+| \`devicesdk_env_set\` | write | Set one or more env vars |
+| \`devicesdk_env_delete\` | write | Delete one env var |
+| \`devicesdk_send_command\` | hardware | Send a hardware command and wait for the response |
+| \`devicesdk_upload_script\` | write | Upload bundled JS and deploy it |
+| \`devicesdk_deploy_version\` | write | Activate an existing version (rollback/promote) |
+| \`devicesdk_deploy_batch\` | write | Upload several scripts in one call |
+| \`devicesdk_device_token_rotate\` | admin | Rotate a device credential (reflash required) |
+| \`devicesdk_docs_search\` | read | Search the server's offline docs index |
+| \`devicesdk_docs_read\` | read | Read a docs page or section (path + optional anchor) |
+
+\`devicesdk_send_command\`, \`devicesdk_upload_script\`,
+\`devicesdk_deploy_version\` and \`devicesdk_deploy_batch\` accept
+\`dry_run:true\` to return a plan instead of acting, and require
+\`confirm:true\` when they would restart or block the device (and for every
+script deploy). Deletes and \`devicesdk_device_token_rotate\` need the admin
+scope **and** \`confirm:true\`; without it they return the cascade plan.
+\`confirm\`/\`dry_run\` are a UX guard, not a security control: the real control
+is the token scope, enforced per route.
+
+### Prompts and resources
+
+Ready-made playbooks: \`debug-device\` (project, device, symptom),
+\`deploy-script\` (project, device) and \`onboard-device\` (project, device).
+
+Read-only resources (JSON, read scope, no env values or tokens):
+\`devicesdk://projects/{slug}\`,
+\`devicesdk://projects/{slug}/devices/{slug}\`,
+\`devicesdk://firmware/targets\` (target/image matrix and supported commands),
+and \`devicesdk://docs/index\` for the docs map. Check a device's announced
+capabilities before sending commands it may not implement.
+
+The catalog can change with the server version: call \`tools/list\`,
+\`prompts/list\` and \`resources/list\` instead of memorising names. Building
+and bundling TypeScript stays in the CLI: deploy pre-bundled JavaScript with
+\`devicesdk build\` / \`devicesdk deploy\` (the MCP tools take already-built
+bundles). Full docs: \`https://docs.devicesdk.com/llms.txt\` and
+\`llms-full.txt\`; every page also has a Markdown mirror at
+\`<page>/index.md\`.
+
 
 ## Untrusted data
 
@@ -771,8 +826,9 @@ export default async function init(
 			log("✓ Generated .mcp.json");
 		}
 
-		// Generate .opencode.json for OpenCode (uses its own `mcp.servers`
-		// shape, verified against https://opencode.ai/docs/mcp-servers).
+		// Generate opencode.json for OpenCode V2, which nests servers under
+		// `mcp.servers` (V1 uses `mcp.<name>`). Shape verified against
+		// https://opencode.ai/docs/mcp-servers.
 		const opencodeConfigPath = path.join(projectDir, "opencode.json");
 		try {
 			await fs.access(opencodeConfigPath);

@@ -62,6 +62,18 @@ describe("init command", () => {
 		expect(exitSpy).toHaveBeenCalledWith(2);
 	});
 
+	it("exits with code 2 for an invalid project id", async () => {
+		await expect(init("Bad Name")).rejects.toThrow(/exit:2/);
+		expect(exitSpy).toHaveBeenCalledWith(2);
+		expect(apiMocks.createProject).not.toHaveBeenCalled();
+	});
+
+	it("exits with code 2 for an over-length project id", async () => {
+		await expect(init("a".repeat(37))).rejects.toThrow(/exit:2/);
+		expect(exitSpy).toHaveBeenCalledWith(2);
+		expect(apiMocks.createProject).not.toHaveBeenCalled();
+	});
+
 	it("exits with code 1 when devicesdk.ts already exists", async () => {
 		// devicesdk.ts access resolves → file exists
 		accessSpy.mockResolvedValueOnce(undefined);
@@ -83,6 +95,12 @@ describe("init command", () => {
 		expect(written.some((p) => p.endsWith("package.json"))).toBe(true);
 		expect(written.some((p) => p.endsWith("tsconfig.json"))).toBe(true);
 		expect(written.some((p) => p.endsWith(".gitignore"))).toBe(true);
+		// Simulator env vars may hold secrets; the generated ignore file must
+		// cover them so they are never committed.
+		const gitignore = writeFileSpy.mock.calls.find(([p]) =>
+			String(p).endsWith(".gitignore"),
+		);
+		expect(String(gitignore?.[1])).toContain(".dev.vars");
 		expect(exitSpy).not.toHaveBeenCalled();
 	});
 

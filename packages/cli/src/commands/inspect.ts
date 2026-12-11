@@ -455,28 +455,43 @@ export default async function inspect(
 			prompt: `devicesdk:${deviceId}> `,
 		});
 
-		rl.prompt();
-
 		// Serial queue - ensures commands don't interleave on piped input
 		let commandQueue: Promise<void> = Promise.resolve();
+		// Resolver for an in-flight reboot confirmation prompt; settled by the
+		// close handler when stdin ends (EOF/Ctrl-D) while the prompt is open.
+		let pendingQuestion: (() => void) | null = null;
+		// readline throws ERR_USE_AFTER_CLOSE if prompt() runs after the
+		// interface closed (e.g. piped input that ends mid-command). Every
+		// prompt goes through this helper so EOF can never crash the REPL.
+		let closed = false;
+		// Set as soon as exit/quit/EOF arrives: already-buffered lines must
+		// not run (and must not send commands) after the user asked to leave.
+		let exiting = false;
+		const prompt = () => {
+			if (!closed) rl.prompt();
+		};
+
+		prompt();
 
 		rl.on("line", (line) => {
 			commandQueue = commandQueue.then(async () => {
+				if (exiting) return;
 				const input = line.trim();
 
 				if (!input) {
-					rl.prompt();
+					prompt();
 					return;
 				}
 
 				if (input === "exit" || input === "quit") {
+					exiting = true;
 					rl.close(); // 'close' event handler logs "Goodbye." and calls process.exit(0)
 					return;
 				}
 
 				if (input === "help") {
 					printHelp();
-					rl.prompt();
+					prompt();
 					return;
 				}
 
@@ -484,35 +499,70 @@ export default async function inspect(
 
 				if ("error" in parsed) {
 					console.error(`\x1b[33m${parsed.error}\x1b[0m`);
-					rl.prompt();
+					prompt();
 					return;
 				}
 
-				// Confirm reboot to avoid accidental reboots
+				// Confirm reboot to avoid accidental reboots. The confirmation
+				// stays inside this queue slot so a piped "exit" (or any other
+				// line) cannot process.exit while the reboot is in flight.
 				if (parsed.command.type === "reboot") {
-					rl.question("Reboot the device? [y/N] ", async (answer) => {
-						if (answer.toLowerCase() !== "y") {
+					// stdin already ended (piped input): there is nobody to
+					// answer, and rl.question on a closed interface throws.
+					if (closed) {
+						console.log("Aborted.");
+						return;
+					}
+					await new Promise<void>((resolve) => {
+						// EOF/Ctrl-D during the prompt never invokes the answer
+						// callback - settle the queue slot from the close
+						// handler instead so `echo reboot | devicesdk inspect`
+						// cannot hang forever.
+						pendingQuestion = () => {
 							console.log("Aborted.");
-							rl.prompt();
-							return;
-						}
-						await executeCommand(
-							token,
-							projectId,
-							deviceId,
-							parsed.command,
-							rl,
-						);
+							prompt();
+							resolve();
+						};
+						rl.question("Reboot the device? [y/N] ", async (answer) => {
+							pendingQuestion = null;
+							if (answer.toLowerCase() !== "y") {
+								console.log("Aborted.");
+								prompt();
+								resolve();
+								return;
+							}
+							await executeCommand(
+								token,
+								projectId,
+								deviceId,
+								parsed.command,
+								prompt,
+							);
+							resolve();
+						});
 					});
 					return;
 				}
 
-				await executeCommand(token, projectId, deviceId, parsed.command, rl);
+				await executeCommand(
+					token,
+					projectId,
+					deviceId,
+					parsed.command,
+					prompt,
+				);
 			});
 		});
 
-		rl.on("close", () => {
+		rl.on("close", async () => {
+			closed = true;
 			console.log("\nGoodbye.");
+			// Settle an in-flight reboot prompt: readline never invokes the
+			// question callback on EOF, so without this the queue slot would
+			// never resolve and the drain below would hang forever.
+			pendingQuestion?.();
+			// Drain the queue (a reboot may still be in flight) before exiting.
+			await commandQueue;
 			process.exit(EXIT.SUCCESS);
 		});
 	} catch (error) {
@@ -529,7 +579,7 @@ async function executeCommand(
 	projectId: string,
 	deviceId: string,
 	command: DeviceCommandRequest,
-	rl: readline.Interface,
+	prompt: () => void,
 ): Promise<void> {
 	try {
 		const response = await sendDeviceCommand(
@@ -552,5 +602,5 @@ async function executeCommand(
 			console.error(`\x1b[31mError: ${(error as Error).message}\x1b[0m`);
 		}
 	}
-	rl.prompt();
+	prompt();
 }

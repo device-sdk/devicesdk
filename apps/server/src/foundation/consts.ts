@@ -2,6 +2,12 @@ export const DEVICE_SINGLETON_NAME = "DEVICE";
 export const SESSION_COOKIE_NAME = "devicesdk-session";
 export const SESSION_DURATION_MS = 7 * 24 * 60 * 60 * 1000; // 7 days in milliseconds
 
+// Absolute lifetime of a CLI token row (cli_tokens.expires_at). The expires_in
+// advertised in poll/refresh responses is deliberately shorter (24h) so CLI
+// clients refresh well before the row expires - it is the refresh interval,
+// not this TTL.
+export const CLI_TOKEN_TTL_SECONDS = 30 * 24 * 60 * 60; // 30 days
+
 // Device logging limits
 export const VALID_LOG_LEVELS = [
 	"log",
@@ -36,6 +42,11 @@ export const RESOURCE_LIMITS = {
 	maxApiTokens: 100,
 	maxEnvVarsPerProject: 200,
 } as const;
+
+// device_kv bounds enforced in the user-facing kvPut; the __internal: cron
+// storage is exempt.
+export const MAX_KV_KEY_LENGTH = 128;
+export const MAX_KV_VALUE_BYTES = 64 * 1024;
 
 /**
  * WebSocket close code used when a new device connection supersedes a stale

@@ -26,6 +26,8 @@ export interface DeviceHubDeps {
 	db: Database;
 	scripts: FsBlobStore;
 	logger: ServerLogger;
+	/** connected_seconds accrual interval; overridable for tests. */
+	usageTickMs?: number;
 }
 
 /**
@@ -56,6 +58,7 @@ export class DeviceHub {
 				db: this.deps.db,
 				scripts: this.deps.scripts,
 				logger: this.deps.logger,
+				usageTickMs: this.deps.usageTickMs,
 				makeBridge: (meta) =>
 					makeBridge(
 						{
@@ -68,5 +71,19 @@ export class DeviceHub {
 			this.sessions.set(key, session);
 		}
 		return session;
+	}
+
+	/**
+	 * Permanently drops the in-memory session for a device that no longer
+	 * exists: closes its device/watcher sockets, clears timers, fails pending
+	 * commands and removes it from the registry. Does not dispatch
+	 * onDeviceDisconnect (the script must not run after deletion).
+	 */
+	destroy(projectId: string, deviceId: string): void {
+		const key = `${projectId}:${deviceId}`;
+		const session = this.sessions.get(key);
+		if (!session) return;
+		this.sessions.delete(key);
+		session.destroy();
 	}
 }

@@ -116,6 +116,32 @@ describe("user API", () => {
 		expect(res.status).toBe(401);
 	});
 
+	test("DELETE /v1/user/me with a wrong password -> 401, account survives", async () => {
+		const auth = await registerUser("keeper@example.com");
+		const res = await srv.delete("/v1/user/me", {
+			token: auth.token,
+			body: { password: "not-the-password" },
+		});
+		expect(res.status).toBe(401);
+		expect((res.body as { error: string }).error).toBe(
+			"Password is incorrect.",
+		);
+
+		// account still exists and the token still works
+		const me = await srv.get("/v1/user/me", { token: auth.token });
+		expect(me.status).toBe(200);
+		const row = srv.db
+			.query("SELECT COUNT(*) as c FROM user WHERE id = ?")
+			.get(auth.user.id) as { c: number };
+		expect(row.c).toBe(1);
+	});
+
+	test("DELETE /v1/user/me without a password -> 400", async () => {
+		const auth = await registerUser("nopw@example.com");
+		const res = await srv.delete("/v1/user/me", { token: auth.token });
+		expect(res.status).toBe(400);
+	});
+
 	test("DELETE /v1/user/me purges the user and invalidates the token", async () => {
 		// Build a user with a project + device so purge has data to remove.
 		const auth = await registerUser("doomed@example.com");
@@ -134,6 +160,7 @@ describe("user API", () => {
 			body: { device_id: deviceSlug, name: "Doomed Device" },
 		});
 		expect(devRes.status).toBe(201);
+		const deviceId = (devRes.body as { result: { id: string } }).result.id;
 
 		// upload a script so a blob exists to purge
 		const up = await srv.put(
@@ -149,11 +176,57 @@ describe("user API", () => {
 		);
 		expect(up.status).toBe(201);
 
+		// device_kv/logs/usage have no FK to devices - purge must remove them
+		// explicitly or the deleted user's data survives forever.
+		srv.db
+			.query(
+				"INSERT INTO device_kv (device_id, key, value, updated_at) VALUES (?, ?, ?, ?)",
+			)
+			.run(deviceId, "secret", "42", Date.now());
+		srv.db
+			.query(
+				"INSERT INTO device_logs (id, device_id, level, message, created_at) VALUES (?, ?, 'info', 'doomed', ?)",
+			)
+			.run(crypto.randomUUID(), deviceId, Date.now());
+		srv.db
+			.query(
+				"INSERT INTO device_usage (device_id, project_id, bucket_ts, messages_in) VALUES (?, ?, ?, 1)",
+			)
+			.run(deviceId, projectId, Date.now());
+
+		// Pending CLI and OAuth authorization codes are user data too.
+		srv.db
+			.query(
+				"INSERT INTO cli_auth_codes (id, device_code, user_code, user_id, status, created_at, expires_at) VALUES (?, 'DSDK_DEVICE_purge', 'PURG-1234', ?, 'pending', ?, ?)",
+			)
+			.run(crypto.randomUUID(), userId, Date.now(), Date.now() + 60_000);
+		const oauthClientId = crypto.randomUUID();
+		srv.db
+			.query(
+				"INSERT INTO oauth_clients (id, client_name, redirect_uris, created_at) VALUES (?, 'purge-client', '[]', ?)",
+			)
+			.run(oauthClientId, Date.now());
+		srv.db
+			.query(
+				"INSERT INTO oauth_auth_codes (id, code_hash, client_id, user_id, redirect_uri, code_challenge, created_at, expires_at) VALUES (?, ?, ?, ?, 'http://localhost/cb', 'challenge', ?, ?)",
+			)
+			.run(
+				crypto.randomUUID(),
+				`code-${crypto.randomUUID()}`,
+				oauthClientId,
+				userId,
+				Date.now(),
+				Date.now() + 60_000,
+			);
+
 		// sanity: authenticated before delete
 		const pre = await srv.get("/v1/user/me", { token });
 		expect(pre.status).toBe(200);
 
-		const del = await srv.delete("/v1/user/me", { token });
+		const del = await srv.delete("/v1/user/me", {
+			token,
+			body: { password: "password123" },
+		});
 		expect(del.status).toBe(200);
 		expect((del.body as { result: { deleted: boolean } }).result.deleted).toBe(
 			true,
@@ -180,5 +253,19 @@ describe("user API", () => {
 			.query("SELECT COUNT(*) as c FROM user_sessions WHERE user_id = ?")
 			.get(userId) as { c: number };
 		expect(sessionRow.c).toBe(0);
+
+		for (const table of ["cli_auth_codes", "oauth_auth_codes"]) {
+			const row = srv.db
+				.query(`SELECT COUNT(*) as c FROM ${table} WHERE user_id = ?`)
+				.get(userId) as { c: number };
+			expect(row.c).toBe(0);
+		}
+
+		for (const table of ["device_kv", "device_logs", "device_usage"]) {
+			const row = srv.db
+				.query(`SELECT COUNT(*) as c FROM ${table} WHERE device_id = ?`)
+				.get(deviceId) as { c: number };
+			expect(row.c).toBe(0);
+		}
 	});
 });

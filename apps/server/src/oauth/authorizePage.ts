@@ -1,6 +1,7 @@
 import { getCookie, setCookie } from "hono/cookie";
 import { html, raw } from "hono/html";
 import type { AppContext } from "../types";
+import { isValidRedirectUri } from "./register";
 import { getClient, insertAuthCode, type OauthClient } from "./store";
 
 function escapeHtml(s: string): string {
@@ -141,6 +142,7 @@ function renderConsentPage(
 	userEmail: string,
 	csrfToken: string,
 	fields: ConsentFields,
+	formAction: string,
 ) {
 	const hidden = [
 		hiddenField("response_type", fields.responseType),
@@ -152,6 +154,18 @@ function renderConsentPage(
 		hiddenField("csrf_token", csrfToken),
 	].join("\n");
 
+	// Show where the authorization code will actually be delivered. The host
+	// is what a user can judge at a glance; the full URI disambiguates hosts
+	// that share a name but differ in path.
+	let redirectHost = fields.redirectUri;
+	try {
+		const parsed = new URL(fields.redirectUri);
+		redirectHost = parsed.host || parsed.protocol;
+	} catch {
+		// Validation already rejected unparseable URIs; fall back to the raw
+		// value in the (escaped) page.
+	}
+
 	return renderPage(
 		"Authorize",
 		`
@@ -160,11 +174,17 @@ function renderConsentPage(
       DeviceSDK server as <strong>${escapeHtml(userEmail)}</strong>.</p>
 
     <div class="note">
+      <p><strong>Client:</strong> ${escapeHtml(client.client_name)} (${escapeHtml(client.id)})</p>
+      <p><strong>Redirect destination:</strong> ${escapeHtml(redirectHost)}</p>
+      <p><strong>Redirect URI:</strong> <code>${escapeHtml(fields.redirectUri)}</code></p>
+    </div>
+
+    <div class="note">
       Approving creates an API token you can revoke anytime in the dashboard's
       Tokens page. It expires automatically after 30 days.
     </div>
 
-    <form method="POST" action="/oauth/authorize">
+    <form method="POST" action="${escapeHtml(formAction)}">
       ${hidden}
       <div class="actions">
         <button type="submit" name="action" value="deny" class="btn-deny">Deny</button>
@@ -209,8 +229,15 @@ async function validateAuthorizeRequest(
 	if (!clientId || !redirectUri) return { kind: "client_error" };
 	const client = await getClient(c, clientId);
 	if (!client) return { kind: "client_error" };
-	if (!client.redirect_uris.includes(redirectUri))
+	// Re-check the policy at authorization time as well as at registration:
+	// a client row stored before the allowlist existed must not be able to
+	// deliver a code to a now-disallowed target.
+	if (
+		!client.redirect_uris.includes(redirectUri) ||
+		!isValidRedirectUri(redirectUri)
+	) {
 		return { kind: "client_error" };
+	}
 
 	if (params.response_type !== "code") {
 		return {
@@ -285,8 +312,19 @@ export async function getAuthorizePage(c: AppContext) {
 		maxAge: 600,
 	});
 
+	// Post back to the exact path this page was served from. The query string
+	// is rebuilt from the hidden fields, so a reverse-proxy subpath prefix
+	// keeps working without trusting the URL.
+	const formAction = new URL(c.req.url).pathname;
+
 	return c.html(
-		renderConsentPage(validation.client, user.email, csrfToken, validation),
+		renderConsentPage(
+			validation.client,
+			user.email,
+			csrfToken,
+			validation,
+			formAction,
+		),
 	);
 }
 

@@ -19,6 +19,24 @@ export interface AppRequester {
 	) => Response | Promise<Response>;
 }
 
+/**
+ * Joins raw path segments into an absolute path, encoding each segment
+ * individually. No user-controlled string ever reaches `new URL` unencoded:
+ * "/" and "?"/"#" inside a value become %2F/%3F/%23 instead of introducing
+ * extra path segments or a query string. Dot segments are the exception -
+ * encodeURIComponent leaves "." and ".." untouched - so the joined path is
+ * re-parsed and compared: URL normalization would collapse them into a
+ * different route, and that mismatch is refused.
+ */
+export function joinLoopbackPath(segments: string[]): string {
+	const rawPath = `/${segments.map((s) => encodeURIComponent(s)).join("/")}`;
+	const url = new URL(rawPath, "http://internal.invalid");
+	if (url.pathname !== rawPath) {
+		throw new Error(`Unsafe loopback path: ${rawPath}`);
+	}
+	return rawPath;
+}
+
 function buildLoopback(appLike: AppRequester, c: AppContext): LoopbackFn {
 	// Forward whatever credential authenticated the outer /mcp call (Bearer
 	// token or, harmlessly, a same-origin session cookie) so the inner REST
@@ -26,8 +44,13 @@ function buildLoopback(appLike: AppRequester, c: AppContext): LoopbackFn {
 	const authHeader = c.req.header("Authorization");
 	const cookieHeader = c.req.header("Cookie");
 
-	return async (method, path, opts) => {
-		const url = new URL(path, "http://internal.invalid");
+	return async (method, segments, opts) => {
+		// Belt-and-braces on top of the per-tool zod charset checks: ".."
+		// survives encodeURIComponent unchanged, so re-parse the joined path
+		// and verify URL normalization left it alone. A mismatch means a
+		// traversal attempt slipped past validation - refuse loudly.
+		const rawPath = joinLoopbackPath(segments);
+		const url = new URL(rawPath, "http://internal.invalid");
 		if (opts?.query) {
 			for (const [key, value] of Object.entries(opts.query)) {
 				if (value !== undefined) url.searchParams.set(key, String(value));

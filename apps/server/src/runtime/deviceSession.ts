@@ -15,7 +15,7 @@ import {
 import type { ServerLogger } from "../foundation/logger";
 import { recordDeviceUsage } from "../foundation/usageMetrics";
 import type { FsBlobStore } from "../storage/fsBlobStore";
-import { runWithLogCapture } from "./consoleCapture";
+import { runOutsideScriptContext, runWithLogCapture } from "./consoleCapture";
 import { type CronStorage, resolveDueCrons } from "./cronDispatch";
 import { nextCronTime } from "./cronParser";
 import { LocalDeviceSender } from "./deviceSender";
@@ -484,14 +484,16 @@ export class DeviceSession {
 			}
 
 			const startedAt = Date.now();
-			const timeoutId = setTimeout(() => {
-				this.pendingCommands.delete(command.id);
-				reject(
-					new Error(
-						`Timeout: No response from device for command '${command.type}' with id '${command.id}' within 5 seconds.`,
-					),
-				);
-			}, DeviceSession.COMMAND_TIMEOUT_MS);
+			const timeoutId = runOutsideScriptContext(() =>
+				setTimeout(() => {
+					this.pendingCommands.delete(command.id);
+					reject(
+						new Error(
+							`Timeout: No response from device for command '${command.type}' with id '${command.id}' within 5 seconds.`,
+						),
+					);
+				}, DeviceSession.COMMAND_TIMEOUT_MS),
+			);
 
 			this.pendingCommands.set(command.id, {
 				resolve: resolve as (value: DeviceResponse) => void,
@@ -596,10 +598,17 @@ export class DeviceSession {
 		// otherwise the bridge-provided meta lets a never-connected device
 		// still serve RPC, matching the deployed-script source of truth.
 		const meta = this.meta ?? request.scriptMeta;
-		const worker = await this.getWorkerForMeta(meta);
-		return runWithLogCapture(this, () =>
-			worker.callMethod(request.methodName, request.args, request.callDepth),
-		);
+		// Load the worker inside the capture scope too: a top-level module
+		// error (or constructor throw) during an RPC is script code and must be
+		// attributed to this device instead of escaping as a server error.
+		return runWithLogCapture(this, async () => {
+			const worker = await this.getWorkerForMeta(meta);
+			return worker.callMethod(
+				request.methodName,
+				request.args,
+				request.callDepth,
+			);
+		});
 	}
 
 	// ------------------------------------------------------------- watcher WS
@@ -819,15 +828,17 @@ export class DeviceSession {
 			Math.max(target - Date.now(), 0),
 			MAX_TIMER_DELAY_MS,
 		);
-		this.cronTimer = setTimeout(() => {
-			this.cronTimer = null;
-			if (Date.now() < target) {
-				// Long-delay hop (target beyond the 32-bit timer ceiling).
-				this.armCronTimer(target);
-				return;
-			}
-			this.onCronTimerFire();
-		}, delay);
+		this.cronTimer = runOutsideScriptContext(() =>
+			setTimeout(() => {
+				this.cronTimer = null;
+				if (Date.now() < target) {
+					// Long-delay hop (target beyond the 32-bit timer ceiling).
+					this.armCronTimer(target);
+					return;
+				}
+				this.onCronTimerFire();
+			}, delay),
+		);
 	}
 
 	private clearCronTimer(): void {

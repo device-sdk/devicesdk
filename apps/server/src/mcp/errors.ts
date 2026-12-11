@@ -29,6 +29,8 @@ export const MCP_ERROR_CODES = [
 	"handshake_incomplete",
 	"firmware_too_old",
 	"command_not_supported",
+	"simulation_timeout",
+	"simulation_failed",
 	"rate_limited",
 	"docs_index_missing",
 	"missing_query",
@@ -118,6 +120,16 @@ const ERROR_SPECS: Record<McpErrorCode, ErrorSpec> = {
 		retryable: false,
 		docs: `${SITE}/errors/command_not_supported/`,
 		hint: "The connected firmware does not implement this command. Reflash the device with a release that supports it, or use a command it announced.",
+	},
+	simulation_timeout: {
+		retryable: true,
+		docs: `${SITE}/errors/simulation_timeout/`,
+		hint: "The isolated simulation hit its hard timeout and was killed. Look for a synchronous loop or a long await in the script, reduce the steps, or raise timeoutMs (max 15000).",
+	},
+	simulation_failed: {
+		retryable: true,
+		docs: `${SITE}/errors/simulation_failed/`,
+		hint: "The simulation process could not complete (startup, crash or oversized output). Retry once; if it persists, simplify the script and check its top-level code.",
 	},
 	rate_limited: {
 		retryable: true,

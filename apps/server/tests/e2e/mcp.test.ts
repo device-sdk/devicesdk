@@ -44,6 +44,7 @@ const EXPECTED_TOOLS = [
 	"devicesdk_env_delete",
 	"devicesdk_send_command",
 	"devicesdk_upload_script",
+	"devicesdk_simulate",
 	"devicesdk_deploy_version",
 	"devicesdk_deploy_batch",
 	"devicesdk_device_token_rotate",

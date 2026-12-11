@@ -428,6 +428,7 @@ Tokens page, or restart the OAuth flow and grant it on the consent screen
 | \`devicesdk_env_delete\` | write | Delete one env var |
 | \`devicesdk_send_command\` | hardware | Send a hardware command and wait for the response |
 | \`devicesdk_upload_script\` | write | Upload bundled JS and deploy it |
+| \`devicesdk_simulate\` | write | Run the deployed or a new bundle in an isolated harness (no device, no network) |
 | \`devicesdk_deploy_version\` | write | Activate an existing version (rollback/promote) |
 | \`devicesdk_deploy_batch\` | write | Upload several scripts in one call |
 | \`devicesdk_device_token_rotate\` | admin | Rotate a device credential (reflash required) |
@@ -441,7 +442,10 @@ Tokens page, or restart the OAuth flow and grant it on the consent screen
 script deploy). Deletes and \`devicesdk_device_token_rotate\` need the admin
 scope **and** \`confirm:true\`; without it they return the cascade plan.
 \`confirm\`/\`dry_run\` are a UX guard, not a security control: the real control
-is the token scope, enforced per route.
+is the token scope, enforced per route. Before uploading a script, call
+\`devicesdk_simulate\` with the same project/device and the new bundle in
+\`script\`: it returns logs, commands, state and KV from an isolated process
+that never touches hardware or the network.
 
 ### Prompts and resources
 

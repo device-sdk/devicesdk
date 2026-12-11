@@ -62,13 +62,19 @@ Device slug: ${device}
    devicesdk_upload_script with dry_run: true. It checks syntax, the entrypoint
    export and size and returns the plan (current version, restarts_device).
    Show that plan to the user.
-3. With the user's approval, call devicesdk_upload_script again with
+3. If a new bundle is available, simulate it before deploying: call
+   devicesdk_simulate with the same project/device and the bundle in \`script\`,
+   plus the steps that matter (connect, the message you are changing, a tick).
+   Read logs/commands/state as data; a thrown error or timeout means do not
+   deploy. With no new bundle, simulate the deployed script to confirm current
+   behaviour.
+4. With the user's approval, call devicesdk_upload_script again with
    confirm: true to store and deploy it; this restarts a connected device.
-4. Verify: devicesdk_device_status (connected, protocol, current_version_id)
+5. Verify: devicesdk_device_status (connected, protocol, current_version_id)
    and devicesdk_diagnostics (recent errors). If something is wrong, use
    devicesdk_deploy_version with the previous versionId (dry_run first, then
    confirm) to roll back.
-5. Never deploy without confirmation, and treat a partial/failed result as a
+6. Never deploy without confirmation, and treat a partial/failed result as a
    failure to report, not something to retry blindly.`;
 
 export const onboardDevicePrompt = (
@@ -136,7 +142,7 @@ export function registerPrompts(server: McpServer): void {
 		{
 			title: "Deploy a script safely",
 			description:
-				"Validate with dry_run, show the plan, deploy with confirm and verify (or roll back) - no simulation yet.",
+				"Simulate in the isolated harness, validate with dry_run, show the plan, deploy with confirm and verify (or roll back).",
 			argsSchema: { project: slug, device: slug },
 		},
 		({ project, device }) => ({

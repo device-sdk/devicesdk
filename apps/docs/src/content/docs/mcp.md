@@ -159,6 +159,7 @@ environment variable to force OAuth over insecure HTTP.
 | `devicesdk_env_set` | Set one or more env vars on a project. |
 | `devicesdk_env_delete` | Delete a single env var. |
 | `devicesdk_upload_script` | Upload a new script version and deploy it immediately (restarts a connected device; `confirm`/`dry_run`). |
+| `devicesdk_simulate` | Run the deployed script, or a new bundle, in an isolated harness with no device, network or database. Returns logs, commands it would send, emitted state, KV and per-step errors; the process is killed on timeout. |
 | `devicesdk_deploy_version` | Activate a previously-uploaded version (rollback or promote; restarts a connected device, `confirm`/`dry_run`). |
 | `devicesdk_deploy_batch` | Deploy scripts to many devices at once (creates unknown devices; max 100 devices and 4 MB of script per call; per-device result; `confirm`/`dry_run`). |
 | `devicesdk_send_command` | Send a hardware command (GPIO, PWM, I2C, SPI, UART, display, watchdog, reboot, OneWire/DHT sensor reads) to a connected device and wait for its response. Disruptive commands need `confirm: true`. |
@@ -171,6 +172,26 @@ same JSON as text, and carries annotations (`readOnlyHint`, `destructiveHint`,
 `idempotentHint`, `openWorldHint`) so hosts can tell reads from writes and from
 physical actions. A successful call's structured content is
 `{ success: true, result }`; see [Errors](#errors) for failures.
+
+### Simulating without hardware
+
+`devicesdk_simulate` executes a device script in a **separate Bun child
+process** with a hard timeout (default 5 s, max 15 s), a 768 MiB address-space
+limit on Linux, capped output and a minimal environment (no server secrets).
+`fetch`, `WebSocket`, `XMLHttpRequest` and `EventSource` are replaced by
+throwing stubs before the script loads. This protects the server from runaway
+code; it is **not** a security sandbox, and the script is the user's own code
+(the same trust level it already has when deployed).
+
+Inputs: `projectId`, `deviceId`, an optional `script` (bundled JavaScript; omit
+to use the deployed version), optional `entrypoint`, ordered `steps`
+(`connect`/`disconnect`/`message`/`tick`/`call`), `vars`, `commandResponses`,
+`capabilities` and `timeoutMs`. Output: `logs`, `commands`, `state`, `kv`,
+`errors`, `truncated`, `duration_ms`, plus `content_trust: "untrusted"` for all
+script-produced fields. A script error is a normal result (`ok: false` with
+`errors`); a timeout or crashed child is the `simulation_timeout` /
+`simulation_failed` error envelope. Requires the `write` scope because it runs
+code, just like a deploy.
 
 ## Docs search and reading
 
@@ -323,7 +344,7 @@ REST API in that case.
 | Scope | Tools |
 | --- | --- |
 | `read` | `whoami`, `list_projects`, `list_devices`, `device_status`, `device_logs`, `metrics`, `list_versions`, `get_script_version`, `get_entities`, `diagnostics`, `env_list`, `docs_search`, `docs_read` |
-| `write` | `create_project`, `update_project`, `create_device`, `update_device`, `env_set`, `env_delete`, `upload_script`, `deploy_version`, `deploy_batch` |
+| `write` | `create_project`, `update_project`, `create_device`, `update_device`, `env_set`, `env_delete`, `upload_script`, `simulate`, `deploy_version`, `deploy_batch` |
 | `hardware` | `send_command` |
 | `admin` | `device_token_rotate` (and the `action: "delete"` branches of `update_project`/`update_device`, checked on top of their `write` scope) |
 
@@ -453,6 +474,7 @@ descriptions:
 | `env_delete` | no | **yes** | yes | no |
 | `send_command` | no | **yes** (reboot is in the enum) | no | **yes** (physical hardware) |
 | `upload_script`, `deploy_version` | no | **yes** (restart) | yes | no |
+| `simulate` | no (executes the script) | no | yes | no (isolated child, network globals blocked) |
 
 ## Rate limits
 

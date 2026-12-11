@@ -42,6 +42,10 @@ export const TOOL_SCOPES = {
 	devicesdk_env_delete: "write",
 	devicesdk_send_command: "hardware",
 	devicesdk_upload_script: "write",
+	// Simulating executes the user's code (like a deploy), so it needs write.
+	// The plan's initial draft said hardware; running code is not a physical
+	// action, and read-only tokens must never execute scripts.
+	devicesdk_simulate: "write",
 	devicesdk_deploy_version: "write",
 	devicesdk_deploy_batch: "write",
 	devicesdk_device_token_rotate: "admin",
@@ -154,6 +158,9 @@ export const TOOL_ROUTES = {
 		method: "PUT",
 		path: "/v1/projects/:projectId/devices/:deviceId/script",
 	},
+	// Simulate is local: the harness runs in a child process and never calls
+	// the REST API. It reads the deployed script through an extra route below.
+	devicesdk_simulate: { local: true },
 	devicesdk_deploy_version: {
 		method: "POST",
 		path: "/v1/projects/:projectId/devices/:deviceId/script/versions/:versionId/deploy",
@@ -238,6 +245,14 @@ export const TOOL_EXTRA_ROUTES = {
 		{
 			method: "GET",
 			path: "/v1/projects/:projectId/devices/:deviceId/script/versions",
+			policy: "read",
+		},
+	],
+	devicesdk_simulate: [
+		// Reading the deployed script when `script` is omitted (needs `read`).
+		{
+			method: "GET",
+			path: "/v1/projects/:projectId/devices/:deviceId/script",
 			policy: "read",
 		},
 	],

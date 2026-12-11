@@ -105,15 +105,21 @@ describe("mcp tool scopes match their REST routes", () => {
 		}
 	});
 
-	test("only the docs tools are local, and both require read", () => {
+	test("local tools never re-enter REST and declare their own scope", () => {
 		const local = Object.entries(TOOL_ROUTES)
 			.filter(([, route]) => "local" in route)
 			.map(([name]) => name)
 			.sort();
-		expect(local).toEqual(["devicesdk_docs_read", "devicesdk_docs_search"]);
-		for (const name of local) {
-			expect(scopes[name]).toBe("read");
-		}
+		// Docs tools read the local FTS index; simulate runs the isolated
+		// child-process harness. Simulate executes user code, so it is write.
+		expect(local).toEqual([
+			"devicesdk_docs_read",
+			"devicesdk_docs_search",
+			"devicesdk_simulate",
+		]);
+		expect(scopes.devicesdk_docs_read).toBe("read");
+		expect(scopes.devicesdk_docs_search).toBe("read");
+		expect(scopes.devicesdk_simulate).toBe("write");
 	});
 
 	test("delete branches are admin in both tables and in the tool scope", () => {

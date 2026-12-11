@@ -338,6 +338,71 @@ export const TOOL_OUTPUT_SCHEMAS = {
 			})
 			.passthrough(),
 	),
+	// Simulation result. Everything the script produced is untrusted data; the
+	// harness arrays are already capped by the isolated child process.
+	devicesdk_simulate: ok(
+		z
+			.object({
+				project_id: z.string(),
+				device_id: z.string(),
+				script_source: z.string(),
+				version_id: z.string().nullable().optional(),
+				script_bytes: num,
+				ok: z.boolean(),
+				steps: z.number(),
+				errors: z
+					.array(
+						z
+							.object({
+								step: z.number(),
+								description: str,
+								message: z.string(),
+							})
+							.passthrough(),
+					)
+					.optional(),
+				logs: z
+					.array(
+						z
+							.object({
+								level: z.string(),
+								message: z.string(),
+								at: z.number(),
+							})
+							.passthrough(),
+					)
+					.optional(),
+				commands: z
+					.array(
+						z
+							.object({
+								id: z.string(),
+								type: z.string(),
+								payload: z.unknown().optional(),
+								at: z.number(),
+							})
+							.passthrough(),
+					)
+					.optional(),
+				state: z
+					.array(
+						z
+							.object({
+								entityId: z.string(),
+								value: z.unknown().optional(),
+								at: z.number(),
+							})
+							.passthrough(),
+					)
+					.optional(),
+				kv: z.record(z.string(), z.unknown()).optional(),
+				truncated: z.record(z.string(), z.boolean()).optional(),
+				duration_ms: num,
+				content_trust: str,
+				untrusted_fields: z.array(z.string()).optional(),
+			})
+			.passthrough(),
+	),
 	devicesdk_upload_script: okOrPlan(
 		z
 			.object({
@@ -501,6 +566,11 @@ export const TOOL_ANNOTATIONS = {
 		idempotentHint: false,
 		openWorldHint: true,
 	},
+
+	// Simulates user code in an isolated child process: no device, no network,
+	// no database. Not read-only (it executes the script) but not destructive
+	// either, and repeating the same input converges on the same report.
+	devicesdk_simulate: writeTool("Simulate a device script", false),
 
 	// DEST: uploading deploys immediately and restarts the device. Idempotent in
 	// effect - repeating the same upload leaves the device running the same

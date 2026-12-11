@@ -4,32 +4,47 @@ import { DOCS_TOOL_ROUTES, DOCS_TOOL_SCOPES } from "./docsTools";
 
 /**
  * Tool catalogue: names, required token scope and the REST route each tool
- * re-enters (plans/016 F2.1/F2.2). Kept in one module so tools.ts, the output
- * contracts and the tests all agree on the set of tools.
+ * re-enters (plans/016 F2.1/F2.2, catalogue in section 5.1).
  *
  * The scope is enforced by the REST route each tool re-enters (the loopback
  * call forwards the caller's own credential), so this table is documentation
- * plus the guard that every registered tool declares something.
+ * plus the guard that every registered tool declares something. A tool that
+ * branches on an argument (`update_project action=delete`, `metrics` with or
+ * without a device) additionally lists its non-primary routes in
+ * TOOL_EXTRA_ROUTES, with the policy the REST table declares for each, so the
+ * parity test covers every path the handler can take.
  *
  * Hardware scope is required only for tools that command the physical device;
- * `upload_script` and `deploy_version` restart the device but are the normal
- * agent write flow, so they need `write` (their descriptions say so).
+ * `upload_script`/`deploy_version`/`deploy_batch` restart the device but are
+ * the normal agent write flow, so they need `write` (their descriptions say
+ * so). Deletes and token rotation are `admin`.
  */
 export const TOOL_SCOPES = {
 	devicesdk_whoami: "read",
 	devicesdk_list_projects: "read",
+	devicesdk_create_project: "write",
+	// Updating is `write`; the delete action is checked locally against
+	// `admin` and the DELETE route also requires admin (see EXTRA_ROUTES).
+	devicesdk_update_project: "write",
 	devicesdk_list_devices: "read",
+	devicesdk_create_device: "write",
+	devicesdk_update_device: "write",
 	devicesdk_device_status: "read",
 	devicesdk_device_logs: "read",
-	devicesdk_device_metrics: "read",
-	devicesdk_project_metrics: "read",
+	// One metrics tool for a device or a whole project (catalogue #10).
+	devicesdk_metrics: "read",
+	devicesdk_list_versions: "read",
+	devicesdk_get_script_version: "read",
+	devicesdk_get_entities: "read",
+	devicesdk_diagnostics: "read",
 	devicesdk_env_list: "read",
-	devicesdk_list_script_versions: "read",
 	devicesdk_env_set: "write",
 	devicesdk_env_delete: "write",
 	devicesdk_send_command: "hardware",
 	devicesdk_upload_script: "write",
 	devicesdk_deploy_version: "write",
+	devicesdk_deploy_batch: "write",
+	devicesdk_device_token_rotate: "admin",
 	// devicesdk_docs_search / devicesdk_docs_read (F2.5), both local and both
 	// requiring `read`. Their module owns the table; this merge is the single
 	// runtime import edge (docsTools never imports this module at runtime).
@@ -51,27 +66,43 @@ export function toolClass(name: ToolName): ToolClass {
 	const scope = TOOL_SCOPES[name];
 	if (scope === "read") return "read";
 	if (scope === "write") return "write";
+	// admin tools are rare (token rotation) and talk to credentials, not the
+	// device; charge them to the write bucket rather than inventing a class.
+	if (scope === "admin") return "write";
 	return "hardware";
 }
 
 /**
- * The REST route each tool re-enters, used by the route-scope test to prove
- * the tool's declared scope matches the route's declared scope. `local` marks
- * a tool that does not loop back (devicesdk_docs_search reads the local FTS
- * index and checks `read` itself).
+ * The primary REST route each tool re-enters. `local` marks a tool that does
+ * not loop back (the docs tools read the local FTS index) - diagnostics is not
+ * local: it calls the routes listed for it (status/logs/metrics) through the
+ * same helper.
  *
- * The runtime `rest` helper asserts every call against this table, so a tool
- * whose handler drifts to another path fails loudly instead of silently
- * depending on a different scope.
+ * The runtime `rest` helper asserts every call against this table plus
+ * TOOL_EXTRA_ROUTES, so a tool whose handler drifts to another path fails
+ * loudly instead of silently depending on a different scope.
  */
 export type ToolRoute = { method: string; path: string } | { local: true };
 
 export const TOOL_ROUTES = {
 	devicesdk_whoami: { method: "GET", path: "/v1/user/me" },
 	devicesdk_list_projects: { method: "GET", path: "/v1/projects" },
+	devicesdk_create_project: { method: "POST", path: "/v1/projects" },
+	devicesdk_update_project: {
+		method: "PUT",
+		path: "/v1/projects/:projectId",
+	},
 	devicesdk_list_devices: {
 		method: "GET",
 		path: "/v1/projects/:projectId/devices",
+	},
+	devicesdk_create_device: {
+		method: "POST",
+		path: "/v1/projects/:projectId/devices",
+	},
+	devicesdk_update_device: {
+		method: "PUT",
+		path: "/v1/projects/:projectId/devices/:deviceId",
 	},
 	devicesdk_device_status: {
 		method: "GET",
@@ -81,21 +112,29 @@ export const TOOL_ROUTES = {
 		method: "GET",
 		path: "/v1/projects/:projectId/devices/:deviceId/logs",
 	},
-	devicesdk_device_metrics: {
+	devicesdk_metrics: {
 		method: "GET",
 		path: "/v1/projects/:projectId/devices/:deviceId/metrics",
 	},
-	devicesdk_project_metrics: {
+	devicesdk_list_versions: {
 		method: "GET",
-		path: "/v1/projects/:projectId/metrics",
+		path: "/v1/projects/:projectId/devices/:deviceId/script/versions",
+	},
+	devicesdk_get_script_version: {
+		method: "GET",
+		path: "/v1/projects/:projectId/devices/:deviceId/script/versions/:versionId",
+	},
+	devicesdk_get_entities: {
+		method: "GET",
+		path: "/v1/projects/:projectId/devices/:deviceId/entities",
+	},
+	devicesdk_diagnostics: {
+		method: "GET",
+		path: "/v1/projects/:projectId/devices/:deviceId/status",
 	},
 	devicesdk_env_list: {
 		method: "GET",
 		path: "/v1/projects/:projectId/env",
-	},
-	devicesdk_list_script_versions: {
-		method: "GET",
-		path: "/v1/projects/:projectId/devices/:deviceId/script/versions",
 	},
 	devicesdk_env_set: {
 		method: "PUT",
@@ -117,9 +156,76 @@ export const TOOL_ROUTES = {
 		method: "POST",
 		path: "/v1/projects/:projectId/devices/:deviceId/script/versions/:versionId/deploy",
 	},
+	devicesdk_deploy_batch: {
+		method: "PUT",
+		path: "/v1/projects/:projectId/scripts",
+	},
+	devicesdk_device_token_rotate: {
+		method: "POST",
+		path: "/v1/projects/:projectId/devices/:deviceId/token",
+	},
 	// Docs tools read the local FTS index and never re-enter REST.
 	...DOCS_TOOL_ROUTES,
 } as const satisfies Record<ToolName, ToolRoute>;
+
+/**
+ * Non-primary routes a tool may call, with the policy ROUTE_SCOPES declares
+ * for each. Used for argument-dependent branches (delete vs update, device vs
+ * project metrics) and for tools that aggregate several reads (diagnostics).
+ */
+export interface ToolExtraRoute {
+	method: string;
+	path: string;
+	policy: Scope;
+}
+
+export const TOOL_EXTRA_ROUTES = {
+	devicesdk_update_project: [
+		{
+			method: "DELETE",
+			path: "/v1/projects/:projectId",
+			policy: "admin",
+		},
+	],
+	devicesdk_update_device: [
+		{
+			method: "DELETE",
+			path: "/v1/projects/:projectId/devices/:deviceId",
+			policy: "admin",
+		},
+	],
+	devicesdk_metrics: [
+		{
+			method: "GET",
+			path: "/v1/projects/:projectId/metrics",
+			policy: "read",
+		},
+	],
+	devicesdk_get_script_version: [
+		{
+			method: "GET",
+			path: "/v1/projects/:projectId/devices/:deviceId/script",
+			policy: "read",
+		},
+	],
+	devicesdk_diagnostics: [
+		{
+			method: "GET",
+			path: "/v1/projects/:projectId/devices/:deviceId/logs",
+			policy: "read",
+		},
+		{
+			method: "GET",
+			path: "/v1/projects/:projectId/devices/:deviceId/metrics",
+			policy: "read",
+		},
+		{
+			method: "GET",
+			path: "/v1/projects/:projectId/devices/:deviceId/script/versions",
+			policy: "read",
+		},
+	],
+} as const satisfies Partial<Record<ToolName, readonly ToolExtraRoute[]>>;
 
 /**
  * Appends the required scope to a tool description. A tool registered without

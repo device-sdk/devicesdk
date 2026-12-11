@@ -143,18 +143,26 @@ environment variable to force OAuth over insecure HTTP.
 |------|---|
 | `devicesdk_whoami` | Show the currently-authenticated user (id, email, name, limits, usage). |
 | `devicesdk_list_projects` | List every project owned by the caller. |
+| `devicesdk_create_project` | Create a project (`projectSlug` is permanent). |
+| `devicesdk_update_project` | Rename/re-describe a project, or delete it with `action: "delete"` (admin + `confirm`). |
 | `devicesdk_list_devices` | List devices in a project. |
+| `devicesdk_create_device` | Create a device; the result carries the `flash` instructions for its bound firmware image. |
+| `devicesdk_update_device` | Rename/re-describe a device, or delete it with `action: "delete"` (admin + `confirm`). |
 | `devicesdk_device_status` | Live connection status for a device (connected, connected_since, current script version). |
-| `devicesdk_device_metrics` | Time-bucketed usage metrics (messages, bytes, cron fires) for a device. |
-| `devicesdk_project_metrics` | Aggregated usage metrics across every device in a project. |
+| `devicesdk_device_logs` | Point-in-time page of persisted device logs, newest first, with cursor pagination and level filtering. For live tailing, use the dashboard's log view instead. |
+| `devicesdk_metrics` | Usage metrics for one device (`deviceId`) or the whole project (omit it), over `1h`/`12h`/`7d`. |
+| `devicesdk_list_versions` | List uploaded script versions for a device, flagging the current one. |
+| `devicesdk_get_script_version` | Read a version's code and metadata, or the currently deployed script when `versionId` is omitted. |
+| `devicesdk_get_entities` | Read the Home Assistant entity declarations a device published. |
+| `devicesdk_diagnostics` | One-call triage: connection, capabilities, deployed version, recent errors, metrics; telemetry fields are null until F4. |
 | `devicesdk_env_list` | List env var keys for a project. The API never returns values, so neither does this tool. |
 | `devicesdk_env_set` | Set one or more env vars on a project. |
 | `devicesdk_env_delete` | Delete a single env var. |
-| `devicesdk_list_script_versions` | List uploaded script versions for a device, flagging the current one. |
 | `devicesdk_upload_script` | Upload a new script version and deploy it immediately (restarts a connected device; `confirm`/`dry_run`). |
 | `devicesdk_deploy_version` | Activate a previously-uploaded version (rollback or promote; restarts a connected device, `confirm`/`dry_run`). |
+| `devicesdk_deploy_batch` | Deploy scripts to many devices at once (creates unknown devices; per-device result; `confirm`/`dry_run`). |
 | `devicesdk_send_command` | Send a hardware command (GPIO, PWM, I2C, SPI, UART, display, watchdog, reboot, OneWire/DHT sensor reads) to a connected device and wait for its response. Disruptive commands need `confirm: true`. |
-| `devicesdk_device_logs` | Point-in-time page of persisted device logs, newest first, with cursor pagination and level filtering. For live tailing, use the dashboard's log view (backed by the watcher WebSocket) instead. |
+| `devicesdk_device_token_rotate` | Rotate a device's firmware credential (admin + `confirm`); the new token is shown once and the old one stops connecting. |
 | `devicesdk_docs_search` | Full-text search over an **offline** copy of these docs matching your server's version - no internet call, so results can lag the live site until your server image is updated. Returns doc **sections** with path, anchor, heading, snippet and score. |
 | `devicesdk_docs_read` | Read one docs page or section from the same offline index, by `path` and optional `anchor`. |
 
@@ -274,14 +282,34 @@ REST API in that case.
 
 | Scope | Tools |
 | --- | --- |
-| `read` | `whoami`, `list_projects`, `list_devices`, `device_status`, `device_logs`, `device_metrics`, `project_metrics`, `env_list`, `list_script_versions`, `docs_search` |
-| `write` | `env_set`, `env_delete`, `upload_script`, `deploy_version` |
+| `read` | `whoami`, `list_projects`, `list_devices`, `device_status`, `device_logs`, `metrics`, `list_versions`, `get_script_version`, `get_entities`, `diagnostics`, `env_list`, `docs_search`, `docs_read` |
+| `write` | `create_project`, `update_project`, `create_device`, `update_device`, `env_set`, `env_delete`, `upload_script`, `deploy_version`, `deploy_batch` |
 | `hardware` | `send_command` |
-| `admin` | none exposed over MCP yet (deletes and token rotation stay in the dashboard/CLI) |
+| `admin` | `device_token_rotate` (and the `action: "delete"` branches of `update_project`/`update_device`, checked on top of their `write` scope) |
 
-The default API token (`read` + `write`) can inspect and deploy but cannot send
-physical commands. Add `hardware` only for agents you trust with the hardware;
-`write` already means "can run code on your devices".
+The default API token (`read` + `write`) can inspect, create and deploy but
+cannot send physical commands, delete anything or rotate credentials. Add
+`hardware` only for agents you trust with the hardware; `write` already means
+"can run code on your devices".
+
+### Deleting and rotating
+
+`devicesdk_update_project` and `devicesdk_update_device` take an `action`:
+the default is an update, and `action: "delete"` deletes the project/device
+with its devices, scripts, logs, KV, entities and tokens. A delete needs the
+`admin` scope **and** `confirm: true`; without confirm the tool returns a plan
+with the cascade spelled out. `devicesdk_device_token_rotate` works the same
+way (admin + confirm), and returns the new device token exactly once - the
+device must be reflashed afterwards, and its WebSocket closes immediately.
+
+### Diagnostics (F4 gap)
+
+`devicesdk_diagnostics` aggregates what the server can see today: connection
+state, firmware version, protocol, capabilities, the deployed version, the last
+error lines and 1h metrics, plus `warnings` an agent can act on (offline,
+missing handshake, no script). The `telemetry` object (heap, RSSI, uptime, reset
+reason, queue depth) is always `null` with a `telemetry_note` explaining that
+firmware telemetry lands in F4; do not read a null as "device healthy".
 
 ## Confirming actions
 

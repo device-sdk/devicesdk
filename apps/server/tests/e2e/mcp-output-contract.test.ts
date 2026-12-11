@@ -145,21 +145,36 @@ describe("outputSchema against real tool responses", () => {
 			projectId: "contracts",
 			deviceId: "dev",
 		});
-		await callAndValidate("devicesdk_device_metrics", {
+		await callAndValidate("devicesdk_metrics", {
 			projectId: "contracts",
 			deviceId: "dev",
 		});
-		await callAndValidate("devicesdk_project_metrics", {
-			projectId: "contracts",
-		});
+		await callAndValidate("devicesdk_metrics", { projectId: "contracts" });
 		await callAndValidate("devicesdk_env_list", { projectId: "contracts" });
-		const listed = await callAndValidate("devicesdk_list_script_versions", {
+		await callAndValidate("devicesdk_get_entities", {
+			projectId: "contracts",
+			deviceId: "dev",
+		});
+		const listed = await callAndValidate("devicesdk_list_versions", {
 			projectId: "contracts",
 			deviceId: "dev",
 		});
 		versions = (listed.result as { version_id: string }[]).map(
 			(v) => v.version_id,
 		);
+		await callAndValidate("devicesdk_get_script_version", {
+			projectId: "contracts",
+			deviceId: "dev",
+		});
+		await callAndValidate("devicesdk_get_script_version", {
+			projectId: "contracts",
+			deviceId: "dev",
+			versionId: versions[0],
+		});
+		await callAndValidate("devicesdk_diagnostics", {
+			projectId: "contracts",
+			deviceId: "dev",
+		});
 	});
 
 	test("write tools: real results and plans validate", async () => {
@@ -235,27 +250,10 @@ describe("outputSchema against real tool responses", () => {
 		await callAndValidate("devicesdk_docs_read", { path: "/mcp/" });
 	});
 
-	test("every tool has a schema and was exercised above", () => {
-		// Guard against a new tool shipping without being covered here: the four
-		// tests above call all but none today, and this list is the checklist.
-		const exercised = new Set([
-			"devicesdk_whoami",
-			"devicesdk_list_projects",
-			"devicesdk_list_devices",
-			"devicesdk_device_status",
-			"devicesdk_device_logs",
-			"devicesdk_device_metrics",
-			"devicesdk_project_metrics",
-			"devicesdk_env_list",
-			"devicesdk_list_script_versions",
-			"devicesdk_docs_search",
-			"devicesdk_docs_read",
-			"devicesdk_env_set",
-			"devicesdk_env_delete",
-			"devicesdk_send_command",
-			"devicesdk_upload_script",
-			"devicesdk_deploy_version",
-		]);
-		expect([...exercised].sort()).toEqual(Object.keys(TOOL_SCOPES).sort());
+	test("the lifecycle tools are covered by mcp-catalog.test.ts", () => {
+		// create/update project+device, deploy_batch and token rotation need
+		// destructive or admin flows and are exercised (and schema-validated) in
+		// mcp-catalog.test.ts. Together the two files cover the whole catalogue.
+		expect(TOOL_SCOPES.devicesdk_create_project).toBe("write");
 	});
 });

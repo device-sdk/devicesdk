@@ -4,27 +4,36 @@ import {
 	ROUTE_SCOPES,
 	type RouteScopeRule,
 } from "../../src/foundation/routeScopes";
-import { TOOL_ROUTES, TOOL_SCOPES } from "../../src/mcp/catalog";
+import {
+	TOOL_EXTRA_ROUTES,
+	TOOL_ROUTES,
+	TOOL_SCOPES,
+	type ToolExtraRoute,
+} from "../../src/mcp/catalog";
 
 const toolNames = Object.keys(TOOL_SCOPES).sort();
 const scopes = TOOL_SCOPES as Record<string, string>;
 
+/** Every extra route a tool may call, flattened. */
+function extras(name: string): ToolExtraRoute[] {
+	return (
+		(TOOL_EXTRA_ROUTES as Record<string, readonly ToolExtraRoute[]>)[name] ?? []
+	);
+}
+
 /**
  * A tool's declared scope is only meaningful if the REST route it re-enters
  * enforces the same scope. TOOL_ROUTES is the bridge; this test fails when the
- * two tables drift (or a tool is added to one and not the other).
- *
- * The parity check is done against the raw ROUTE_SCOPES table, not just the
- * compiled matcher: a rule with the right method/shape but a different policy
- * must fail, and a route that exists in ROUTE_SCOPES with two entries must not
- * let one shadow the other.
+ * two tables drift (or a tool is added to one and not the other), and it also
+ * checks every argument-dependent branch listed in TOOL_EXTRA_ROUTES (delete
+ * actions are admin even though the tool's own scope is write).
  */
 describe("mcp tool scopes match their REST routes", () => {
-	test("every tool declares both a scope and a route", () => {
+	test("every tool declares both a scope and a primary route", () => {
 		expect(Object.keys(TOOL_ROUTES).sort()).toEqual(toolNames);
 	});
 
-	test("each tool's route exists in ROUTE_SCOPES with exactly its scope", () => {
+	test("each primary route exists in ROUTE_SCOPES with exactly its scope", () => {
 		for (const [name, route] of Object.entries(TOOL_ROUTES)) {
 			if ("local" in route) continue;
 			const matches: RouteScopeRule[] = ROUTE_SCOPES.filter(
@@ -38,7 +47,38 @@ describe("mcp tool scopes match their REST routes", () => {
 		}
 	});
 
-	test("the compiled matcher resolves each tool route to the same scope", () => {
+	test("every extra route exists in ROUTE_SCOPES with its declared policy", () => {
+		for (const name of toolNames) {
+			for (const extra of extras(name)) {
+				const matches = ROUTE_SCOPES.filter(
+					(rule) => rule.method === extra.method && rule.path === extra.path,
+				);
+				expect({ name, extra: extra.path, routes: matches.length }).toEqual({
+					name,
+					extra: extra.path,
+					routes: 1,
+				});
+				expect({ name, extra: extra.path, policy: matches[0]?.policy }).toEqual(
+					{
+						name,
+						extra: extra.path,
+						policy: extra.policy,
+					},
+				);
+			}
+		}
+	});
+
+	test("extras never belong to a tool that does not exist", () => {
+		for (const name of Object.keys(TOOL_EXTRA_ROUTES)) {
+			expect({ name, known: toolNames.includes(name) }).toEqual({
+				name,
+				known: true,
+			});
+		}
+	});
+
+	test("the compiled matcher resolves each declared route to its policy", () => {
 		for (const [name, route] of Object.entries(TOOL_ROUTES)) {
 			if ("local" in route) continue;
 			const path = route.path.replace(/:[^/]+/g, "concrete-value");
@@ -47,6 +87,21 @@ describe("mcp tool scopes match their REST routes", () => {
 				name,
 				rule: { method: route.method, path: route.path, policy: scopes[name] },
 			});
+		}
+		for (const name of toolNames) {
+			for (const extra of extras(name)) {
+				const path = extra.path.replace(/:[^/]+/g, "concrete-value");
+				const rule = matchRouteScope(extra.method, path);
+				expect({ name, extra: extra.path, rule }).toEqual({
+					name,
+					extra: extra.path,
+					rule: {
+						method: extra.method,
+						path: extra.path,
+						policy: extra.policy,
+					},
+				});
+			}
 		}
 	});
 
@@ -59,5 +114,19 @@ describe("mcp tool scopes match their REST routes", () => {
 		for (const name of local) {
 			expect(scopes[name]).toBe("read");
 		}
+	});
+
+	test("delete branches are admin in both tables and in the tool scope", () => {
+		// The tool's own scope stays write (update is the default action); the
+		// delete branch is admin. If either side changes, this fails loudly.
+		expect(TOOL_SCOPES.devicesdk_update_project).toBe("write");
+		expect(TOOL_SCOPES.devicesdk_update_device).toBe("write");
+		const projectDelete = extras("devicesdk_update_project")[0];
+		const deviceDelete = extras("devicesdk_update_device")[0];
+		expect(projectDelete?.method).toBe("DELETE");
+		expect(deviceDelete?.method).toBe("DELETE");
+		expect(projectDelete?.policy).toBe("admin");
+		expect(deviceDelete?.policy).toBe("admin");
+		expect(TOOL_SCOPES.devicesdk_device_token_rotate).toBe("admin");
 	});
 });

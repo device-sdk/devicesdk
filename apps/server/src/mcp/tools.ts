@@ -1,7 +1,11 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { registerDocsTools } from "./docsTools";
 import { createToolHelpers, type ToolDeps } from "./toolHelpers";
+import { registerAdminTools } from "./toolsAdmin";
+import { registerDiagnosticsTools } from "./toolsDiagnostics";
+import { registerProjectTools } from "./toolsProjects";
 import { registerReadTools } from "./toolsRead";
+import { registerReadMoreTools } from "./toolsReadMore";
 import { registerWriteTools } from "./toolsWrite";
 
 /**
@@ -20,7 +24,11 @@ export type { LoopbackFn, ToolDeps } from "./toolHelpers";
 export function registerTools(server: McpServer, deps: ToolDeps): void {
 	const helpers = createToolHelpers(deps);
 	registerReadTools(server, helpers, deps);
+	registerReadMoreTools(server, helpers, deps);
+	registerProjectTools(server, helpers, deps);
 	registerWriteTools(server, helpers, deps);
+	registerAdminTools(server, helpers, deps);
+	registerDiagnosticsTools(server, helpers, deps);
 	// Docs tools/resources never re-enter REST (local FTS index) and live in
 	// their own module to keep this file focused.
 	registerDocsTools(server, {

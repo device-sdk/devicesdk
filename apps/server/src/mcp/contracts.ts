@@ -13,10 +13,12 @@ import type { ToolName } from "./catalog";
  * validated against this schema (the SDK skips validation when isError is set),
  * so the error envelope can stay uniform across tools.
  *
- * Output fields mirror the REST responses the tools wrap. Only fields that are
- * always present are required: extra fields are fine (Zod strips them during
- * validation) and missing optional ones are tolerated, so a REST response that
- * grows a field does not break the contract.
+ * Lenient by design: these schemas let clients discover the shape and catch a
+ * truly malformed result, but the SDK validates `structuredContent` AFTER the
+ * handler ran. A schema stricter than reality turns a successful physical
+ * action into a protocol error (the device may already have rebooted), so
+ * every object is `.passthrough()` and any field the REST layer does not
+ * guarantee is optional and/or nullable.
  */
 
 const ok = <T extends z.ZodType>(result: T) =>
@@ -40,17 +42,39 @@ const actionPlan = z.object({
 const okOrPlan = <T extends z.ZodType>(result: T) =>
 	z.object({ success: z.literal(true), result: z.union([result, actionPlan]) });
 
-/**
- * Lenient by design. These schemas exist so clients can discover the shape and
- * so the server can reject a truly malformed result, not to pin the REST
- * contract: the SDK validates `structuredContent` AFTER the handler ran, so a
- * schema that is stricter than reality turns a successful physical action into
- * a protocol error (the dashboard may already have rebooted the device). Every
- * object is `.passthrough()` (extra fields are fine) and any field the REST
- * layer does not guarantee is optional and/or nullable.
- */
 const num = z.number().optional();
 const str = z.string().optional();
+
+const projectShape = z
+	.object({
+		id: z.string().optional(),
+		project_slug: z.string(),
+		name: z.string().nullable().optional(),
+		description: z.string().nullable().optional(),
+		created_at: num,
+		updated_at: num,
+	})
+	.passthrough();
+
+const deviceShape = z
+	.object({
+		id: z.string().optional(),
+		device_id: z.string(),
+		name: z.string().nullable().optional(),
+		description: z.string().nullable().optional(),
+		current_version_id: z.string().nullable().optional(),
+		last_connected_at: z.number().nullable().optional(),
+		firmware_version: z.string().nullable().optional(),
+		device_type: z.string().nullable().optional(),
+		created_at: num,
+		updated_at: num,
+	})
+	.passthrough();
+
+const deletedShape = (key: "project_slug" | "device_id") =>
+	z
+		.object({ deleted: z.boolean().optional(), [key]: z.string() })
+		.passthrough();
 
 const metricsTotals = z
 	.object({
@@ -70,7 +94,7 @@ const scriptVersion = z
 		version_id: z.string(),
 		message: z.string().nullable().optional(),
 		is_current: z.boolean().optional(),
-		created_at: z.number().optional(),
+		created_at: num,
 	})
 	.passthrough();
 
@@ -101,46 +125,31 @@ export const TOOL_OUTPUT_SCHEMAS = {
 	devicesdk_list_projects: ok(
 		z
 			.object({
-				items: z
-					.array(
-						z
-							.object({
-								id: z.string().optional(),
-								project_slug: z.string(),
-								created_at: z.number().optional(),
-								name: z.string().nullable().optional(),
-							})
-							.passthrough(),
-					)
-					.optional(),
+				items: z.array(projectShape).optional(),
+				project: projectShape.optional(),
 				...page,
 			})
 			.passthrough(),
 	),
+	devicesdk_create_project: ok(projectShape),
+	// Update returns the project; delete returns {deleted, project_slug}; both
+	// can be preceded by a plan.
+	devicesdk_update_project: okOrPlan(
+		z.union([projectShape, deletedShape("project_slug")]),
+	),
 	devicesdk_list_devices: ok(
 		z
 			.object({
-				items: z
-					.array(
-						z
-							.object({
-								id: z.string().optional(),
-								device_id: z.string(),
-								name: z.string().nullable().optional(),
-								description: z.string().nullable().optional(),
-								current_version_id: z.string().nullable().optional(),
-								last_connected_at: z.number().nullable().optional(),
-								firmware_version: z.string().nullable().optional(),
-								device_type: z.string().nullable().optional(),
-								created_at: z.number().optional(),
-								updated_at: z.number().optional(),
-							})
-							.passthrough(),
-					)
-					.optional(),
+				items: z.array(deviceShape).optional(),
+				device: deviceShape.optional(),
 				...page,
 			})
 			.passthrough(),
+	),
+	// create_device adds flash instructions next to the REST device row.
+	devicesdk_create_device: ok(deviceShape),
+	devicesdk_update_device: okOrPlan(
+		z.union([deviceShape, deletedShape("device_id")]),
 	),
 	devicesdk_device_status: ok(
 		z
@@ -163,7 +172,6 @@ export const TOOL_OUTPUT_SCHEMAS = {
 			})
 			.passthrough(),
 	),
-	// `id` is a database row id that the API is free to reshape.
 	devicesdk_device_logs: ok(
 		z
 			.object({
@@ -183,21 +191,13 @@ export const TOOL_OUTPUT_SCHEMAS = {
 			})
 			.passthrough(),
 	),
-	devicesdk_device_metrics: ok(
+	// Device metrics (series/totals) or project metrics (devices + totals).
+	devicesdk_metrics: ok(
 		z
 			.object({
 				window: str,
 				bucket_seconds: num,
 				series: z.array(usageBucket).optional(),
-				totals: metricsTotals.optional(),
-			})
-			.passthrough(),
-	),
-	devicesdk_project_metrics: ok(
-		z
-			.object({
-				window: str,
-				bucket_seconds: num,
 				devices: z
 					.array(
 						z
@@ -214,6 +214,69 @@ export const TOOL_OUTPUT_SCHEMAS = {
 			})
 			.passthrough(),
 	),
+	devicesdk_list_versions: ok(z.array(scriptVersion)),
+	// Version-specific ({version_id, message, script, created_at}) or the
+	// current script ({version_id: null when none, script}).
+	devicesdk_get_script_version: ok(
+		z
+			.object({
+				version_id: z.string().nullable(),
+				message: z.string().nullable().optional(),
+				script: z.string(),
+				created_at: num,
+			})
+			.passthrough(),
+	),
+	devicesdk_get_entities: ok(
+		z
+			.object({
+				entities: z.array(z.record(z.string(), z.unknown())).optional(),
+			})
+			.passthrough(),
+	),
+	// Aggregated view; telemetry fields are null until F4 adds them.
+	devicesdk_diagnostics: ok(
+		z
+			.object({
+				device: z.object({ projectId: str, deviceId: str }).passthrough(),
+				status: z
+					.object({
+						connected: z.boolean().optional(),
+						firmware_version: z.string().nullable().optional(),
+						device_type: z.string().nullable().optional(),
+						protocol: z.number().nullable().optional(),
+						current_version_id: z.string().nullable().optional(),
+					})
+					.passthrough(),
+				capabilities: z.array(z.string()).optional(),
+				current_script: z
+					.object({
+						version_id: z.string().nullable().optional(),
+						message: z.string().nullable().optional(),
+						created_at: num,
+					})
+					.passthrough()
+					.optional(),
+				recent_errors: z
+					.array(
+						z
+							.object({
+								level: z.string().optional(),
+								message: z.string(),
+								created_at: num,
+							})
+							.passthrough(),
+					)
+					.optional(),
+				metrics: z.record(z.string(), z.unknown()).optional(),
+				// F4: heap/RSSI/uptime/reset reason/queue depth are not
+				// collected yet; always null with a note so agents do not treat
+				// the absence as "device healthy".
+				telemetry: z.record(z.string(), z.unknown()).nullable().optional(),
+				telemetry_note: str,
+			})
+			.passthrough(),
+	),
 	devicesdk_env_list: ok(
 		z
 			.object({
@@ -227,48 +290,6 @@ export const TOOL_OUTPUT_SCHEMAS = {
 							.passthrough(),
 					)
 					.optional(),
-			})
-			.passthrough(),
-	),
-	devicesdk_list_script_versions: ok(z.array(scriptVersion)),
-	devicesdk_docs_search: ok(
-		z
-			.object({
-				query: str,
-				limit: num,
-				offset: num,
-				total: num,
-				matches: z
-					.array(
-						z
-							.object({
-								path: z.string(),
-								url: z.string().optional(),
-								title: str,
-								heading: str,
-								anchor: str,
-								level: num,
-								snippet: str,
-								score: num,
-							})
-							.passthrough(),
-					)
-					.optional(),
-			})
-			.passthrough(),
-	),
-	devicesdk_docs_read: ok(
-		z
-			.object({
-				path: z.string(),
-				url: z.string().optional(),
-				title: str,
-				anchor: z.string().nullable().optional(),
-				heading: z.string().nullable().optional(),
-				markdown: z.string(),
-				characters: num,
-				truncated: z.boolean().optional(),
-				notice: z.string().optional(),
 			})
 			.passthrough(),
 	),
@@ -314,6 +335,83 @@ export const TOOL_OUTPUT_SCHEMAS = {
 			})
 			.passthrough(),
 	),
+	// Batch: per-device entries, status success|partial|failed.
+	devicesdk_deploy_batch: okOrPlan(
+		z
+			.object({
+				status: z.string(),
+				versions: z
+					.array(
+						z
+							.object({
+								device_id: z.string(),
+								version_id: z.string(),
+								status: z.string(),
+								error: z.string().optional(),
+								device_rebooted: z.boolean().optional(),
+								reboot_reason: str,
+							})
+							.passthrough(),
+					)
+					.optional(),
+				message: z.string().nullable().optional(),
+			})
+			.passthrough(),
+	),
+	// Token shown once; never persisted by the client contract.
+	devicesdk_device_token_rotate: okOrPlan(
+		z
+			.object({
+				id: z.string(),
+				token: z.string(),
+				last_four: z.string().optional(),
+				created_at: num,
+				description: str,
+				scopes: z.array(z.string()).optional(),
+			})
+			.passthrough(),
+	),
+	devicesdk_docs_search: ok(
+		z
+			.object({
+				query: str,
+				limit: num,
+				offset: num,
+				total: num,
+				matches: z
+					.array(
+						z
+							.object({
+								path: z.string(),
+								url: z.string().optional(),
+								title: str,
+								heading: str,
+								anchor: str,
+								level: num,
+								snippet: str,
+								score: num,
+							})
+							.passthrough(),
+					)
+					.optional(),
+			})
+			.passthrough(),
+	),
+	devicesdk_docs_read: ok(
+		z
+			.object({
+				path: z.string(),
+				url: z.string().optional(),
+				title: str,
+				anchor: z.string().nullable().optional(),
+				heading: z.string().nullable().optional(),
+				markdown: z.string(),
+				characters: num,
+				truncated: z.boolean().optional(),
+				notice: z.string().optional(),
+			})
+			.passthrough(),
+	),
 } as const satisfies Record<ToolName, z.ZodType>;
 
 /**
@@ -327,7 +425,9 @@ export const TOOL_OUTPUT_SCHEMAS = {
  *
  * Destructive hints are justified one by one below because a wrong
  * `destructiveHint: false` invites clients to auto-approve an action that
- * deletes data or restarts a device.
+ * deletes data or restarts a device. Tools with a delete action are marked
+ * destructive even when the default action is an update, for the same reason
+ * as send_command: annotations are static per tool.
  */
 export const TOOL_ANNOTATIONS = {
 	devicesdk_whoami: readTool("Who am I"),
@@ -335,41 +435,38 @@ export const TOOL_ANNOTATIONS = {
 	devicesdk_list_devices: readTool("List devices"),
 	devicesdk_device_status: readTool("Device connection status"),
 	devicesdk_device_logs: readTool("Device logs"),
-	devicesdk_device_metrics: readTool("Device usage metrics"),
-	devicesdk_project_metrics: readTool("Project usage metrics"),
+	devicesdk_metrics: readTool("Usage metrics"),
+	devicesdk_list_versions: readTool("List script versions"),
+	devicesdk_get_script_version: readTool("Get a script"),
+	devicesdk_get_entities: readTool("Get device entities"),
+	devicesdk_diagnostics: readTool("Device diagnostics"),
 	devicesdk_env_list: readTool("List env var keys"),
-	devicesdk_list_script_versions: readTool("List script versions"),
 	devicesdk_docs_search: readTool("Search DeviceSDK docs"),
 	devicesdk_docs_read: readTool("Read DeviceSDK docs"),
+
+	// Creates a project/device: additive, repeating it converges on the same
+	// resource or returns a conflict; nothing is deleted or restarted.
+	devicesdk_create_project: writeTool("Create a project", false),
+	devicesdk_create_device: writeTool("Create a device", false),
+
+	// DEST only for `action=delete` (catalogue #4/#7); a delete removes the
+	// project/device with its scripts, logs, KV and tokens in one transaction.
+	devicesdk_update_project: writeTool("Update or delete a project", true),
+	devicesdk_update_device: writeTool("Update or delete a device", true),
 
 	// Overwrites existing keys, which is destructive to the previous value, but
 	// the catalogue treats a set as an idempotent write (repeating it converges
 	// on the same state) and agents must be able to fix env vars without a
 	// confirmation round-trip. Not read-only, not open-world.
-	devicesdk_env_set: {
-		title: "Set env vars",
-		readOnlyHint: false,
-		destructiveHint: false,
-		idempotentHint: true,
-		openWorldHint: false,
-	},
+	devicesdk_env_set: writeTool("Set env vars", false),
 
 	// DEST: removes a key and its value; the API never returns the old value, so
 	// the deletion cannot be undone from an agent.
-	devicesdk_env_delete: {
-		title: "Delete an env var",
-		readOnlyHint: false,
-		destructiveHint: true,
-		idempotentHint: true,
-		openWorldHint: false,
-	},
+	devicesdk_env_delete: writeTool("Delete an env var", true),
 
 	// DEST and open-world: this tool can command physical hardware and includes
-	// `reboot` (the catalogue's explicit DEST case). Annotations are static per
-	// tool, so the tool is marked destructive even though most reads
-	// (get_pin_state, i2c_scan, onewire_read_temp, ...) are harmless; the
-	// description and the per-command classification are what distinguish them.
-	// Not idempotent: resending a command repeats the physical action.
+	// `reboot` (the catalogue's explicit DEST case). Not idempotent: resending a
+	// command repeats the physical action.
 	devicesdk_send_command: {
 		title: "Send a device command",
 		readOnlyHint: false,
@@ -378,28 +475,16 @@ export const TOOL_ANNOTATIONS = {
 		openWorldHint: true,
 	},
 
-	// DEST: uploading deploys immediately and restarts the device (see the
-	// uploadScript endpoint: it writes latest.js and triggers a reboot). It is
-	// idempotent in effect - repeating the same upload leaves the device running
-	// the same code - even though it creates a new version row each time.
-	devicesdk_upload_script: {
-		title: "Upload a script version",
-		readOnlyHint: false,
-		destructiveHint: true,
-		idempotentHint: true,
-		openWorldHint: false,
-	},
+	// DEST: uploading deploys immediately and restarts the device. Idempotent in
+	// effect - repeating the same upload leaves the device running the same
+	// code - even though it creates a new version row each time.
+	devicesdk_upload_script: writeTool("Upload a script version", true),
+	devicesdk_deploy_version: writeTool("Deploy a script version", true),
+	devicesdk_deploy_batch: writeTool("Deploy scripts to many devices", true),
 
-	// DEST: deploying a version changes what runs on the device and restarts it
-	// (deployVersion triggers a reboot). Re-deploying the same version converges
-	// on the same state, so it is idempotent.
-	devicesdk_deploy_version: {
-		title: "Deploy a script version",
-		readOnlyHint: false,
-		destructiveHint: true,
-		idempotentHint: true,
-		openWorldHint: false,
-	},
+	// DEST: rotation revokes the previous device token and closes the live
+	// device socket, so the device must be reflashed with the new credential.
+	devicesdk_device_token_rotate: writeTool("Rotate a device token", true),
 } as const satisfies Record<ToolName, ToolAnnotations>;
 
 function readTool(title: string): ToolAnnotations {
@@ -407,6 +492,16 @@ function readTool(title: string): ToolAnnotations {
 		title,
 		readOnlyHint: true,
 		destructiveHint: false,
+		idempotentHint: true,
+		openWorldHint: false,
+	};
+}
+
+function writeTool(title: string, destructive: boolean): ToolAnnotations {
+	return {
+		title,
+		readOnlyHint: false,
+		destructiveHint: destructive,
 		idempotentHint: true,
 		openWorldHint: false,
 	};

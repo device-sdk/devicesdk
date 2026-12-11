@@ -14,7 +14,7 @@ distinction). Nothing was changed.
 ## How to fix it
 
 1. List what exists: `devicesdk_list_projects`, `devicesdk_list_devices`,
-   `devicesdk_list_script_versions`, `devicesdk_env_list`.
+   `devicesdk_list_versions`, `devicesdk_env_list`.
 2. Pass the slug (`project_slug`, `device_id`), not the `id` UUID.
 3. For versions, copy `version_id` exactly from the versions list.
 

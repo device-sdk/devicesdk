@@ -83,6 +83,28 @@ function planResult(input: PlanResultInput): CallToolResult {
 	});
 }
 
+/**
+ * Generic plan for a destructive action whose only "effect" is the operation
+ * itself (delete project/device, rotate a device token, batch deploy). Same
+ * shape as the command plans so a client can render every plan identically.
+ */
+export function confirmationPlan(options: {
+	tool: string;
+	plan: Record<string, unknown>;
+	validation?: Record<string, unknown>;
+	howToConfirm: string;
+	dryRun?: boolean;
+	requiresConfirmation?: boolean;
+}): CallToolResult {
+	return planResult({
+		plan: { tool: options.tool, ...options.plan },
+		validation: options.validation ?? {},
+		requiresConfirmation: options.requiresConfirmation ?? true,
+		dryRun: options.dryRun ?? false,
+		howToConfirm: options.howToConfirm,
+	});
+}
+
 export function commandPlan(options: {
 	projectId: string;
 	deviceId: string;

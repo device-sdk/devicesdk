@@ -8,6 +8,7 @@ import {
 	UNVERIFIED_DEVICE,
 } from "./actionPlans";
 import {
+	TOOL_EXTRA_ROUTES,
 	TOOL_ROUTES,
 	TOOL_SCOPES,
 	type ToolClass,
@@ -18,6 +19,7 @@ import {
 	errorEnvelope,
 	errorResult,
 	type LoopbackResult,
+	successResult,
 	toolResultFromLoopback,
 } from "./errors";
 import type { ToolRateLimiter } from "./rateLimit";
@@ -70,7 +72,7 @@ export interface ToolDeps {
 // path segments in the in-process loopback, so anything outside the slug
 // charset (no "/", no ".", no "?") is rejected here rather than ever reaching
 // `new URL(...)`.
-const slugRegex = /^[a-z][a-z0-9-]{0,35}$/;
+export const slugRegex = /^[a-z][a-z0-9-]{0,35}$/;
 export const projectIdParam = z
 	.string()
 	.regex(slugRegex)
@@ -88,27 +90,45 @@ export const windowParam = z
 	.optional()
 	.describe("Metrics time window. Defaults to 1h.");
 
-/** Shape check: the concrete segments must match the declared template. */
+/** Every method+path a tool is allowed to call (primary + declared extras). */
+function allowedRoutes(name: ToolName): { method: string; path: string }[] {
+	const route = TOOL_ROUTES[name];
+	const primary = "local" in route ? [] : [route];
+	const extras =
+		TOOL_EXTRA_ROUTES[name as keyof typeof TOOL_EXTRA_ROUTES] ?? [];
+	return [
+		...primary,
+		...extras.map((extra) => ({ method: extra.method, path: extra.path })),
+	];
+}
+
+/** Shape check: the concrete segments must match one of the declared routes. */
 function assertToolRoute(
 	name: ToolName,
 	method: string,
 	segments: string[],
 ): void {
-	const route = TOOL_ROUTES[name];
-	if ("local" in route) {
+	const routes = allowedRoutes(name);
+	if (routes.length === 0) {
 		throw new Error(`Tool ${name} is local and must not re-enter REST`);
 	}
-	const expected = route.path.split("/").filter(Boolean);
-	const drifted =
-		route.method !== method ||
-		expected.length !== segments.length ||
-		expected.some(
-			(segment, index) =>
-				!segment.startsWith(":") && segment !== segments[index],
+	const matches = routes.some((route) => {
+		const expected = route.path.split("/").filter(Boolean);
+		return (
+			route.method === method &&
+			expected.length === segments.length &&
+			expected.every(
+				(segment, index) =>
+					segment.startsWith(":") || segment === segments[index],
+			)
 		);
-	if (drifted) {
+	});
+	if (!matches) {
+		const declared = routes
+			.map((route) => `${route.method} ${route.path}`)
+			.join(" or ");
 		throw new Error(
-			`Tool ${name} re-entered ${method} /${segments.join("/")} but TOOL_ROUTES declares ${route.method} ${route.path}`,
+			`Tool ${name} re-entered ${method} /${segments.join("/")} but declares ${declared}`,
 		);
 	}
 }
@@ -146,6 +166,8 @@ export interface ToolHelpers {
 		method: string,
 		segments: string[],
 		opts?: Parameters<LoopbackFn>[2],
+		/** Optional success-body transform (e.g. attach flash instructions). */
+		transform?: (body: Record<string, unknown>) => Record<string, unknown>,
 	) => Promise<CallToolResult>;
 	/**
 	 * Wraps a handler: applies the tool class's rate limit first, then turns an
@@ -156,6 +178,12 @@ export interface ToolHelpers {
 		name: ToolName,
 		handler: (args: T) => Promise<CallToolResult>,
 	) => (args: T) => Promise<CallToolResult>;
+	/**
+	 * Extra scope check for an argument-dependent branch (a `delete` action on
+	 * a tool whose declared scope is `write`). Returns the refusal envelope, or
+	 * null when the credential has it.
+	 */
+	denyUnlessScope: (required: Scope) => CallToolResult | null;
 	/**
 	 * Device status for plan validation. Never throws: a missing `read` scope,
 	 * a missing device and a backend failure all come back as a `lookup`
@@ -175,8 +203,26 @@ export function createToolHelpers(deps: ToolDeps): ToolHelpers {
 		return loopback(method, segments, opts);
 	};
 
-	const call: ToolHelpers["call"] = async (name, method, segments, opts) =>
-		toolResultFromLoopback(await rest(name, method, segments, opts), segments);
+	const call: ToolHelpers["call"] = async (
+		name,
+		method,
+		segments,
+		opts,
+		transform,
+	) => {
+		const result = await rest(name, method, segments, opts);
+		if (
+			transform &&
+			result.status >= 200 &&
+			result.status < 300 &&
+			result.body &&
+			typeof result.body === "object" &&
+			(result.body as { success?: unknown }).success === true
+		) {
+			return successResult(transform(result.body as Record<string, unknown>));
+		}
+		return toolResultFromLoopback(result, segments);
+	};
 
 	// The REST route a tool re-enters enforces the same scope, but plans,
 	// dry runs and local tools answer without reaching it. Checking here keeps
@@ -187,6 +233,17 @@ export function createToolHelpers(deps: ToolDeps): ToolHelpers {
 		return errorResult(
 			errorEnvelope("insufficient_scope", {
 				message: `This tool needs the \`${required}\` scope.`,
+				hint: scopeHint(required, scopes),
+				details: { required: [required], granted: scopes },
+			}),
+		);
+	};
+
+	const denyUnlessScope = (required: Scope): CallToolResult | null => {
+		if (hasScope(scopes, required)) return null;
+		return errorResult(
+			errorEnvelope("insufficient_scope", {
+				message: `This action needs the \`${required}\` scope.`,
 				hint: scopeHint(required, scopes),
 				details: { required: [required], granted: scopes },
 			}),
@@ -261,5 +318,5 @@ export function createToolHelpers(deps: ToolDeps): ToolHelpers {
 		}
 	};
 
-	return { rest, call, guarded, fetchDeviceSnapshot };
+	return { rest, call, guarded, denyUnlessScope, fetchDeviceSnapshot };
 }

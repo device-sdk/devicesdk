@@ -9,13 +9,19 @@ import { requiresConfirmation } from "../foundation/commandSafety";
 import { MAX_SCRIPT_SIZE_BYTES } from "../foundation/consts";
 import { hasScope } from "../foundation/scopes";
 import { validateUserScript } from "../foundation/scriptValidator";
-import { commandPlan, deployPlan, uploadPlan } from "./actionPlans";
+import {
+	commandPlan,
+	confirmationPlan,
+	deployPlan,
+	uploadPlan,
+} from "./actionPlans";
 import { COMMAND_TYPES, scopedDescription } from "./catalog";
 import { TOOL_ANNOTATIONS, TOOL_OUTPUT_SCHEMAS } from "./contracts";
 import { errorEnvelope, errorResult } from "./errors";
 import {
 	deviceIdParam,
 	projectIdParam,
+	slugRegex,
 	type ToolDeps,
 	type ToolHelpers,
 } from "./toolHelpers";
@@ -236,9 +242,7 @@ export function registerWriteTools(
 					.string()
 					.max(500)
 					.optional()
-					.describe(
-						"Optional version note shown in devicesdk_list_script_versions.",
-					),
+					.describe("Optional version note shown in devicesdk_list_versions."),
 				dry_run: z
 					.boolean()
 					.optional()
@@ -379,7 +383,7 @@ export function registerWriteTools(
 				"devicesdk_deploy_version",
 				"Activate a previously-uploaded script version on a device (rollback or " +
 					"promote); this restarts the device with the selected version - the version " +
-					"must already exist per devicesdk_list_script_versions. When the device is " +
+					"must already exist per devicesdk_list_versions. When the device is " +
 					"connected, call with confirm: true after showing the user the plan " +
 					"(current version -> target); pass dry_run: true to get that plan without " +
 					"deploying. Deploying needs only `write`, and `write` can run code on your " +
@@ -447,19 +451,15 @@ export function registerWriteTools(
 					// token without `read` still gets a plan, flagged as unverified.
 					let versionExists: boolean | null = null;
 					if (hasScope(scopes, "read")) {
-						const versions = await rest(
-							"devicesdk_list_script_versions",
-							"GET",
-							[
-								"v1",
-								"projects",
-								projectId,
-								"devices",
-								deviceId,
-								"script",
-								"versions",
-							],
-						);
+						const versions = await rest("devicesdk_list_versions", "GET", [
+							"v1",
+							"projects",
+							projectId,
+							"devices",
+							deviceId,
+							"script",
+							"versions",
+						]);
 						const listed = (versions.body as { result?: unknown } | undefined)
 							?.result;
 						if (versions.status === 200 && Array.isArray(listed)) {
@@ -493,6 +493,139 @@ export function registerWriteTools(
 					versionId,
 					"deploy",
 				]);
+			},
+		),
+	);
+
+	server.registerTool(
+		"devicesdk_deploy_batch",
+		{
+			title: TOOL_ANNOTATIONS.devicesdk_deploy_batch.title,
+			description: scopedDescription(
+				"devicesdk_deploy_batch",
+				"Upload and deploy a script to many devices in one request (per-device result: " +
+					"success, partial or failed). Device slugs that do not exist yet are created. " +
+					"Every device gets its own version and each connected device restarts, so this " +
+					"always needs `confirm: true`; `dry_run` " +
+					"validates the scripts and returns the plan (target device list, restart " +
+					"effects) without storing or deploying anything.",
+			),
+			inputSchema: {
+				projectId: projectIdParam,
+				devices: z
+					.record(
+						z.string().regex(slugRegex),
+						z.object({
+							script: z.string().min(1).describe("Bundled JavaScript source."),
+							entrypoint: z.string().min(1).max(255),
+						}),
+					)
+					.describe("Map of device slug to {script, entrypoint}."),
+				message: z
+					.string()
+					.max(500)
+					.optional()
+					.describe("Optional version note applied to every version."),
+				dry_run: z.boolean().optional(),
+				confirm: z
+					.boolean()
+					.optional()
+					.describe(
+						"Required: connected devices restart. A UX guard; the write scope is the control.",
+					),
+			},
+			outputSchema: TOOL_OUTPUT_SCHEMAS.devicesdk_deploy_batch,
+			annotations: TOOL_ANNOTATIONS.devicesdk_deploy_batch,
+		},
+		guarded(
+			"devicesdk_deploy_batch",
+			async ({
+				projectId,
+				devices,
+				message,
+				dry_run,
+				confirm,
+			}: {
+				projectId: string;
+				devices: Record<string, { script: string; entrypoint: string }>;
+				message?: string;
+				dry_run?: boolean;
+				confirm?: boolean;
+			}) => {
+				const dryRun = dry_run === true;
+				const deviceIds = Object.keys(devices);
+				if (deviceIds.length === 0) {
+					return errorResult(
+						errorEnvelope("invalid_request", {
+							message: "`devices` must contain at least one device.",
+						}),
+					);
+				}
+
+				if (dryRun || confirm !== true) {
+					// Validate exactly what the REST route would enforce, but
+					// without storing anything: size, syntax and entrypoint export.
+					const problems: { device_id: string; errors: string[] }[] = [];
+					for (const [deviceId, entry] of Object.entries(devices)) {
+						const bytes = Buffer.byteLength(entry.script, "utf8");
+						if (bytes > MAX_SCRIPT_SIZE_BYTES) {
+							problems.push({
+								device_id: deviceId,
+								errors: [
+									`script is ${bytes} bytes; the limit is ${MAX_SCRIPT_SIZE_BYTES}`,
+								],
+							});
+							continue;
+						}
+						const validation = await validateUserScript(
+							entry.script,
+							entry.entrypoint,
+						);
+						if (!validation.valid) {
+							problems.push({
+								device_id: deviceId,
+								errors: validation.errors,
+							});
+						}
+					}
+					if (problems.length > 0) {
+						return errorResult(
+							errorEnvelope("invalid_request", {
+								message: `Script validation failed for ${problems.length} device(s).`,
+								details: { errors: problems.slice(0, 5) },
+							}),
+						);
+					}
+
+					return confirmationPlan({
+						tool: "devicesdk_deploy_batch",
+						plan: {
+							projectId,
+							devices: deviceIds,
+							device_count: deviceIds.length,
+							effects: [
+								"Creates one script version per device and deploys it.",
+								"Every device that is connected restarts to load its new version; an offline device picks it up on its next restart.",
+								"A partial failure does not roll back the devices that succeeded.",
+							],
+						},
+						validation: {
+							device_count: deviceIds.length,
+							scripts_valid: true,
+						},
+						dryRun,
+						requiresConfirmation: confirm !== true,
+						howToConfirm:
+							"Show this plan to the user, then call devicesdk_deploy_batch again with confirm: true (and dry_run omitted) to deploy.",
+					});
+				}
+
+				return call(
+					"devicesdk_deploy_batch",
+					"PUT",
+					["v1", "projects", projectId, "scripts"],
+					{ body: { devices, message } },
+				);
 			},
 		),
 	);

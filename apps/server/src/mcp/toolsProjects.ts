@@ -1,0 +1,299 @@
+import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { z } from "zod";
+import { confirmationPlan } from "./actionPlans";
+import { scopedDescription } from "./catalog";
+import { TOOL_ANNOTATIONS, TOOL_OUTPUT_SCHEMAS } from "./contracts";
+import {
+	deviceIdParam,
+	projectIdParam,
+	type ToolDeps,
+	type ToolHelpers,
+} from "./toolHelpers";
+
+/**
+ * Project and device lifecycle (plans/016 catalogue #3, #4, #6, #7).
+ *
+ * Update and delete share one tool per resource, as the catalogue specifies.
+ * The delete branch is `admin` (the REST DELETE route requires it) and needs
+ * `confirm: true`; the update branch keeps the tool's `write` scope. Deleting
+ * a project/device cascades to devices, scripts, logs, KV and tokens, which is
+ * why it carries a plan instead of executing on a bare action value.
+ */
+const projectSlugParam = z
+	.string()
+	.regex(/^[a-z][a-z0-9-]{0,35}$/)
+	.describe(
+		"Project slug: lowercase letters, digits and dashes, starting with a letter (max 36).",
+	);
+const deviceSlugParam = z
+	.string()
+	.regex(/^[a-z][a-z0-9-]{0,35}$/)
+	.describe(
+		"Device slug: lowercase letters, digits and dashes, starting with a letter (max 36).",
+	);
+
+export function registerProjectTools(
+	server: McpServer,
+	helpers: ToolHelpers,
+	_deps: ToolDeps,
+): void {
+	const { call, guarded, denyUnlessScope } = helpers;
+
+	server.registerTool(
+		"devicesdk_create_project",
+		{
+			title: TOOL_ANNOTATIONS.devicesdk_create_project.title,
+			description: scopedDescription(
+				"devicesdk_create_project",
+				"Create a project. `projectSlug` is permanent (it is the URL segment every other " +
+					"tool takes). Returns the project row; use devicesdk_list_projects to see them all.",
+			),
+			inputSchema: {
+				projectSlug: projectSlugParam,
+				name: z.string().max(100).optional(),
+				description: z.string().max(500).optional(),
+			},
+			outputSchema: TOOL_OUTPUT_SCHEMAS.devicesdk_create_project,
+			annotations: TOOL_ANNOTATIONS.devicesdk_create_project,
+		},
+		guarded(
+			"devicesdk_create_project",
+			async ({
+				projectSlug,
+				name,
+				description,
+			}: {
+				projectSlug: string;
+				name?: string;
+				description?: string;
+			}) =>
+				call("devicesdk_create_project", "POST", ["v1", "projects"], {
+					body: {
+						project_slug: projectSlug,
+						name,
+						description,
+					},
+				}),
+		),
+	);
+
+	server.registerTool(
+		"devicesdk_update_project",
+		{
+			title: TOOL_ANNOTATIONS.devicesdk_update_project.title,
+			description: scopedDescription(
+				"devicesdk_update_project",
+				'Rename/re-describe a project, or delete it with `action: "delete"`. Deleting ' +
+					"removes the project with every device, script version, log, KV entry and token " +
+					"in one transaction; it needs the `admin` scope and `confirm: true`, and without " +
+					"confirm it returns a plan instead of deleting. The project slug cannot change.",
+			),
+			inputSchema: {
+				projectId: projectIdParam,
+				action: z
+					.enum(["update", "delete"])
+					.optional()
+					.describe(
+						'Default "update"; "delete" is destructive and needs admin + confirm.',
+					),
+				name: z.string().max(100).optional(),
+				description: z.string().max(500).optional(),
+				confirm: z
+					.boolean()
+					.optional()
+					.describe(
+						"Required for action=delete. A UX guard; the admin scope is the control.",
+					),
+			},
+			outputSchema: TOOL_OUTPUT_SCHEMAS.devicesdk_update_project,
+			annotations: TOOL_ANNOTATIONS.devicesdk_update_project,
+		},
+		guarded(
+			"devicesdk_update_project",
+			async ({
+				projectId,
+				action,
+				name,
+				description,
+				confirm,
+			}: {
+				projectId: string;
+				action?: "update" | "delete";
+				name?: string;
+				description?: string;
+				confirm?: boolean;
+			}) => {
+				if (action === "delete") {
+					const denied = denyUnlessScope("admin");
+					if (denied) return denied;
+					if (confirm !== true) {
+						return confirmationPlan({
+							tool: "devicesdk_update_project",
+							plan: {
+								action: "delete",
+								projectId,
+								effects: [
+									"Deletes the project and, in the same transaction, every device, script version, log, KV entry and token under it. Devices stop being able to connect.",
+								],
+							},
+							howToConfirm:
+								'Show this plan to the user, then call devicesdk_update_project again with action: "delete" and confirm: true.',
+						});
+					}
+					return call("devicesdk_update_project", "DELETE", [
+						"v1",
+						"projects",
+						projectId,
+					]);
+				}
+
+				return call(
+					"devicesdk_update_project",
+					"PUT",
+					["v1", "projects", projectId],
+					{ body: { name, description } },
+				);
+			},
+		),
+	);
+
+	server.registerTool(
+		"devicesdk_create_device",
+		{
+			title: TOOL_ANNOTATIONS.devicesdk_create_device.title,
+			description: scopedDescription(
+				"devicesdk_create_device",
+				"Create a device in a project. Returns the device row plus `flash` instructions: " +
+					"the firmware image endpoint is already bound to this device's credential, so " +
+					"flashing it is the next step. `deviceId` is permanent (it is the device slug " +
+					"every other tool takes).",
+			),
+			inputSchema: {
+				projectId: projectIdParam,
+				deviceId: deviceSlugParam,
+				name: z.string().max(100).optional(),
+				description: z.string().max(500).optional(),
+			},
+			outputSchema: TOOL_OUTPUT_SCHEMAS.devicesdk_create_device,
+			annotations: TOOL_ANNOTATIONS.devicesdk_create_device,
+		},
+		guarded(
+			"devicesdk_create_device",
+			async ({
+				projectId,
+				deviceId,
+				name,
+				description,
+			}: {
+				projectId: string;
+				deviceId: string;
+				name?: string;
+				description?: string;
+			}) =>
+				call(
+					"devicesdk_create_device",
+					"POST",
+					["v1", "projects", projectId, "devices"],
+					{ body: { device_id: deviceId, name, description } },
+					(body) => ({
+						...body,
+						result: {
+							...(body.result as Record<string, unknown>),
+							flash: {
+								firmware_path: `/v1/projects/${projectId}/devices/${deviceId}/firmware`,
+								instructions:
+									"Download that image with a token holding the `hardware` scope and flash it over USB (`devicesdk flash <device>` does both). The image already carries this device's bound credential; reflashing is required for a new device.",
+								requires_scope: "hardware",
+							},
+						},
+					}),
+				),
+		),
+	);
+
+	server.registerTool(
+		"devicesdk_update_device",
+		{
+			title: TOOL_ANNOTATIONS.devicesdk_update_device.title,
+			description: scopedDescription(
+				"devicesdk_update_device",
+				'Rename/re-describe a device, or delete it with `action: "delete"`. Deleting ' +
+					"removes the device with its scripts, logs, KV, entities and token and closes " +
+					"its WebSocket; it needs the `admin` scope and `confirm: true`, and without " +
+					"confirm it returns a plan instead of deleting. The device slug cannot change.",
+			),
+			inputSchema: {
+				projectId: projectIdParam,
+				deviceId: deviceIdParam,
+				action: z
+					.enum(["update", "delete"])
+					.optional()
+					.describe(
+						'Default "update"; "delete" is destructive and needs admin + confirm.',
+					),
+				name: z.string().max(100).optional(),
+				description: z.string().max(500).optional(),
+				confirm: z
+					.boolean()
+					.optional()
+					.describe(
+						"Required for action=delete. A UX guard; the admin scope is the control.",
+					),
+			},
+			outputSchema: TOOL_OUTPUT_SCHEMAS.devicesdk_update_device,
+			annotations: TOOL_ANNOTATIONS.devicesdk_update_device,
+		},
+		guarded(
+			"devicesdk_update_device",
+			async ({
+				projectId,
+				deviceId,
+				action,
+				name,
+				description,
+				confirm,
+			}: {
+				projectId: string;
+				deviceId: string;
+				action?: "update" | "delete";
+				name?: string;
+				description?: string;
+				confirm?: boolean;
+			}) => {
+				if (action === "delete") {
+					const denied = denyUnlessScope("admin");
+					if (denied) return denied;
+					if (confirm !== true) {
+						return confirmationPlan({
+							tool: "devicesdk_update_device",
+							plan: {
+								action: "delete",
+								projectId,
+								deviceId,
+								effects: [
+									"Deletes the device with its script versions, logs, KV entries, entities and token, and closes its WebSocket.",
+								],
+							},
+							howToConfirm:
+								'Show this plan to the user, then call devicesdk_update_device again with action: "delete" and confirm: true.',
+						});
+					}
+					return call("devicesdk_update_device", "DELETE", [
+						"v1",
+						"projects",
+						projectId,
+						"devices",
+						deviceId,
+					]);
+				}
+
+				return call(
+					"devicesdk_update_device",
+					"PUT",
+					["v1", "projects", projectId, "devices", deviceId],
+					{ body: { name, description } },
+				);
+			},
+		),
+	);
+}

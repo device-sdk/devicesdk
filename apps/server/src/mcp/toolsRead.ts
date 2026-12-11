@@ -7,7 +7,6 @@ import {
 	projectIdParam,
 	type ToolDeps,
 	type ToolHelpers,
-	windowParam,
 } from "./toolHelpers";
 
 /**
@@ -188,72 +187,6 @@ export function registerReadTools(
 	);
 
 	server.registerTool(
-		"devicesdk_device_metrics",
-		{
-			title: TOOL_ANNOTATIONS.devicesdk_device_metrics.title,
-			description: scopedDescription(
-				"devicesdk_device_metrics",
-				"Get time-bucketed usage metrics (messages, bytes, commands) for a single device.",
-			),
-			inputSchema: {
-				projectId: projectIdParam,
-				deviceId: deviceIdParam,
-				window: windowParam,
-			},
-			outputSchema: TOOL_OUTPUT_SCHEMAS.devicesdk_device_metrics,
-			annotations: TOOL_ANNOTATIONS.devicesdk_device_metrics,
-		},
-		guarded(
-			"devicesdk_device_metrics",
-			async ({
-				projectId,
-				deviceId,
-				window,
-			}: {
-				projectId: string;
-				deviceId: string;
-				window?: "1h" | "12h" | "7d";
-			}) =>
-				call(
-					"devicesdk_device_metrics",
-					"GET",
-					["v1", "projects", projectId, "devices", deviceId, "metrics"],
-					{ query: { window } },
-				),
-		),
-	);
-
-	server.registerTool(
-		"devicesdk_project_metrics",
-		{
-			title: TOOL_ANNOTATIONS.devicesdk_project_metrics.title,
-			description: scopedDescription(
-				"devicesdk_project_metrics",
-				"Get aggregated usage metrics for every device in a project, plus project totals.",
-			),
-			inputSchema: { projectId: projectIdParam, window: windowParam },
-			outputSchema: TOOL_OUTPUT_SCHEMAS.devicesdk_project_metrics,
-			annotations: TOOL_ANNOTATIONS.devicesdk_project_metrics,
-		},
-		guarded(
-			"devicesdk_project_metrics",
-			async ({
-				projectId,
-				window,
-			}: {
-				projectId: string;
-				window?: "1h" | "12h" | "7d";
-			}) =>
-				call(
-					"devicesdk_project_metrics",
-					"GET",
-					["v1", "projects", projectId, "metrics"],
-					{ query: { window } },
-				),
-		),
-	);
-
-	server.registerTool(
 		"devicesdk_env_list",
 		{
 			title: TOOL_ANNOTATIONS.devicesdk_env_list.title,
@@ -270,40 +203,6 @@ export function registerReadTools(
 			"devicesdk_env_list",
 			async ({ projectId }: { projectId: string }) =>
 				call("devicesdk_env_list", "GET", ["v1", "projects", projectId, "env"]),
-		),
-	);
-
-	server.registerTool(
-		"devicesdk_list_script_versions",
-		{
-			title: TOOL_ANNOTATIONS.devicesdk_list_script_versions.title,
-			description: scopedDescription(
-				"devicesdk_list_script_versions",
-				"List every uploaded script version for a device, newest first, flagging which " +
-					"one is currently deployed (is_current).",
-			),
-			inputSchema: { projectId: projectIdParam, deviceId: deviceIdParam },
-			outputSchema: TOOL_OUTPUT_SCHEMAS.devicesdk_list_script_versions,
-			annotations: TOOL_ANNOTATIONS.devicesdk_list_script_versions,
-		},
-		guarded(
-			"devicesdk_list_script_versions",
-			async ({
-				projectId,
-				deviceId,
-			}: {
-				projectId: string;
-				deviceId: string;
-			}) =>
-				call("devicesdk_list_script_versions", "GET", [
-					"v1",
-					"projects",
-					projectId,
-					"devices",
-					deviceId,
-					"script",
-					"versions",
-				]),
 		),
 	);
 }

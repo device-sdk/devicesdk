@@ -55,18 +55,48 @@ export class DeleteProject extends BaseRoute {
 			return c.json({ success: false, error: "Project not found" }, 404);
 		}
 
-		// Delete the project (cascades to devices and device_scripts via FK)
-		await qb
-			.delete({
-				tableName: "projects",
-				where: {
-					conditions: ["id = ?1"],
-					params: [project.id],
-				},
-			})
-			.execute();
+		// Collect live device ids before the transaction deletes them, so the
+		// in-memory sessions can be destroyed after the DB commit.
+		const projectDevices = await c.env.DB.prepare(
+			"SELECT id FROM devices WHERE project_id = ?",
+		)
+			.bind(project.id)
+			.all<{ id: string }>();
 
-		// Best-effort R2 cleanup - DB delete already committed
+		// Delete the project's device-scoped rows and the project in one
+		// transaction. device_kv/device_logs have no FK to devices, and
+		// device_usage has no FK at all, so they would otherwise survive the
+		// cascade delete as orphans.
+		const statements = [
+			c.env.DB.prepare(
+				"DELETE FROM device_kv WHERE device_id IN (SELECT id FROM devices WHERE project_id = ?)",
+			).bind(project.id),
+			c.env.DB.prepare(
+				"DELETE FROM device_logs WHERE device_id IN (SELECT id FROM devices WHERE project_id = ?)",
+			).bind(project.id),
+			c.env.DB.prepare("DELETE FROM device_usage WHERE project_id = ?").bind(
+				project.id,
+			),
+		];
+		for (const device of projectDevices.results) {
+			statements.push(
+				c.env.DB.prepare(
+					"DELETE FROM tokens WHERE user_id = ? AND managed = 1 AND description = ?",
+				).bind(user.id, `${project.id}:${device.id} authentication token`),
+			);
+		}
+		statements.push(
+			c.env.DB.prepare("DELETE FROM projects WHERE id = ?").bind(project.id),
+		);
+		await c.env.DB.batch(statements);
+
+		// Stop the sessions only after the DB commit: a failed transaction
+		// leaves the devices intact and connectable.
+		for (const device of projectDevices.results) {
+			c.env.DEVICE.destroy(project.id, device.id);
+		}
+
+		// Best-effort blob cleanup - DB delete already committed
 		try {
 			const r2 = c.env.SCRIPTS;
 			const prefix = `${user.id}/${projectId}/`;

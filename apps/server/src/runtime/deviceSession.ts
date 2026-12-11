@@ -112,6 +112,12 @@ export class DeviceSession {
 	private deps: SessionDeps;
 	private deviceWs: RuntimeSocket | null = null;
 	private connectedSince: number | null = null;
+	/**
+	 * Set by destroy(): the device/project/user was deleted. Every write path
+	 * is guarded so an in-flight user handler cannot recreate orphan rows
+	 * after the deletion transaction committed.
+	 */
+	private disposed = false;
 	private meta: DeviceMeta | null = null;
 
 	// Last-known firmware handshake values. device_type is sticky (once a
@@ -148,6 +154,14 @@ export class DeviceSession {
 	// ---------------------------------------------------------------- device WS
 
 	handleDeviceOpen(ws: RuntimeSocket, meta: DeviceMeta): void {
+		if (this.disposed) {
+			try {
+				ws.close(1001, "Device deleted");
+			} catch {
+				/* already closed */
+			}
+			return;
+		}
 		// Enforce a single live device session. A device that lost power can
 		// leave a half-open socket; close it before accepting the replacement
 		// so command dispatch never targets a dead connection.
@@ -258,6 +272,7 @@ export class DeviceSession {
 	}
 
 	handleDeviceMessage(ws: RuntimeSocket, data: string | ArrayBuffer): void {
+		if (this.disposed) return;
 		// Stale-socket guard: a replaced connection may still deliver a frame.
 		if (ws !== this.deviceWs) return;
 
@@ -392,6 +407,7 @@ export class DeviceSession {
 			"deviceId" | "projectId"
 		>,
 	): void {
+		if (this.disposed) return;
 		recordDeviceUsage(this.deps.db, {
 			deviceId: this.deviceId,
 			projectId: this.projectId,
@@ -408,7 +424,10 @@ export class DeviceSession {
 	 */
 	private dispatch(fn: () => Promise<void>, label: string): void {
 		this.dispatchChain = this.dispatchChain
-			.then(() => runWithLogCapture(this, fn))
+			.then(() => {
+				if (this.disposed) return;
+				return runWithLogCapture(this, fn);
+			})
 			.catch((error) => {
 				this.deps.logger.error(error, `Error in user worker ${label}`, {
 					deviceId: this.deviceId,
@@ -617,6 +636,14 @@ export class DeviceSession {
 		ws: RuntimeSocket,
 		options: { backfillLimit?: number; backfillLevel?: string },
 	): void {
+		if (this.disposed) {
+			try {
+				ws.close(1001, "Device deleted");
+			} catch {
+				/* already closed */
+			}
+			return;
+		}
 		this.watchers.add(ws);
 
 		try {
@@ -665,9 +692,47 @@ export class DeviceSession {
 		this.watchers.delete(ws);
 	}
 
+	/**
+	 * Permanently tears down a session for a device that no longer exists.
+	 * Does NOT dispatch onDeviceDisconnect: the script is gone, and running
+	 * more user code after the deletion is exactly what this prevents.
+	 * In-flight handlers may still be running; every write path checks
+	 * `disposed` so they cannot recreate logs/KV/usage rows.
+	 */
+	destroy(): void {
+		if (this.disposed) return;
+		this.disposed = true;
+
+		this.clearCronTimer();
+		this.dispatchChain = Promise.resolve();
+
+		const closeSocket = (ws: RuntimeSocket | null) => {
+			if (!ws) return;
+			try {
+				ws.close(1001, "Device deleted");
+			} catch {
+				/* already closed */
+			}
+		};
+
+		for (const [, command] of this.pendingCommands) {
+			clearTimeout(command.timeoutId);
+			command.reject(new Error("Device deleted"));
+		}
+		this.pendingCommands.clear();
+
+		closeSocket(this.deviceWs);
+		this.deviceWs = null;
+		this.connectedSince = null;
+
+		for (const watcher of this.watchers) closeSocket(watcher);
+		this.watchers.clear();
+	}
+
 	// ------------------------------------------------------------ logs + state
 
 	persistLog(level: string, message: string): void {
+		if (this.disposed) return;
 		persistAndBroadcastLog(
 			this.deps.db,
 			this.deviceId,
@@ -679,6 +744,7 @@ export class DeviceSession {
 	}
 
 	emitState(entityId: string, value: unknown): void {
+		if (this.disposed) return;
 		broadcastToWatchers(this.watchers, "state", {
 			entity_id: entityId,
 			value,
@@ -689,6 +755,7 @@ export class DeviceSession {
 	// ----------------------------------------------------------------- user KV
 
 	async kvGet<T = unknown>(key: string): Promise<T | undefined> {
+		if (this.disposed) return undefined;
 		if (key.startsWith(INTERNAL_KEY_PREFIX)) {
 			throw new Error(`Key "${key}" is reserved for internal use`);
 		}
@@ -696,6 +763,7 @@ export class DeviceSession {
 	}
 
 	async kvPut<T>(key: string, value: T): Promise<void> {
+		if (this.disposed) return;
 		if (key.startsWith(INTERNAL_KEY_PREFIX)) {
 			throw new Error(`Key "${key}" is reserved for internal use`);
 		}
@@ -703,6 +771,7 @@ export class DeviceSession {
 	}
 
 	async kvDelete(key: string): Promise<boolean> {
+		if (this.disposed) return false;
 		// Deletes are idempotent - silently ignore reserved keys.
 		if (key.startsWith(INTERNAL_KEY_PREFIX)) return false;
 		const before = this.deps.db
@@ -727,6 +796,7 @@ export class DeviceSession {
 	}
 
 	private internalKvPut(key: string, value: unknown): void {
+		if (this.disposed) return;
 		this.deps.db
 			.query(
 				`INSERT INTO device_kv (device_id, key, value, updated_at)
@@ -737,6 +807,7 @@ export class DeviceSession {
 	}
 
 	private internalKvDelete(key: string): void {
+		if (this.disposed) return;
 		this.deps.db
 			.query("DELETE FROM device_kv WHERE device_id = ?1 AND key = ?2")
 			.run(this.deviceId, key);
@@ -754,6 +825,7 @@ export class DeviceSession {
 	 */
 	private async initializeCrons(worker: IUserDeviceWorker): Promise<void> {
 		const crons = await worker.getCrons();
+		if (this.disposed) return;
 
 		if (!crons || Object.keys(crons).length === 0) {
 			this.internalKvDelete(CRON_STORAGE_KEY);
@@ -822,6 +894,7 @@ export class DeviceSession {
 	}
 
 	private armCronTimer(target: number): void {
+		if (this.disposed) return;
 		this.clearCronTimer();
 		if (!Number.isFinite(target)) return;
 		const delay = Math.min(
@@ -912,6 +985,8 @@ export class DeviceSession {
 					});
 				}
 			}
+
+			if (this.disposed) return;
 
 			if (Object.keys(updated).length > 0) {
 				this.internalKvPut(CRON_STORAGE_KEY, updated);

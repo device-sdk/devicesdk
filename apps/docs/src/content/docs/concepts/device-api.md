@@ -138,7 +138,7 @@ this.env.DEVICE.kv.put<T>(key: string, value: T): Promise<void>
 this.env.DEVICE.kv.delete(key: string): Promise<boolean>
 ```
 
-Per-device key/value storage. Persists across reconnects, deploys, and reboots. Values are JSON-serialised. See the [KV recipe](/recipes/persist-counter-kv/).
+Per-device key/value storage. Persists across reconnects, deploys, and reboots. Values are JSON-serialised. Keys are limited to 128 characters and serialized values to 64 KB; writes that exceed either limit throw and are not stored. See the [KV recipe](/recipes/persist-counter-kv/).
 
 ## Logs and state events
 

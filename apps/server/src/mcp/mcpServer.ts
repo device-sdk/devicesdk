@@ -54,6 +54,11 @@ reads one (or the current script), devicesdk_upload_script/deploy_version/
 deploy_batch publish. devicesdk_metrics takes a deviceId for one device or
 omits it for the project. devicesdk_diagnostics is the one-call triage.
 
+Context: MCP resources expose devicesdk://projects/{slug},
+devicesdk://projects/{slug}/devices/{slug} and devicesdk://firmware/targets
+(JSON, read scope, no env values or tokens), and the prompts debug-device,
+deploy-script and onboard-device are ready-made playbooks.
+
 Docs: devicesdk_docs_search searches an offline copy of the DeviceSDK docs for
 this server's version and devicesdk_docs_read returns a page or section from
 it (path + optional anchor). Error codes are documented at

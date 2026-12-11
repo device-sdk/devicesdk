@@ -1,5 +1,7 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { registerDocsTools } from "./docsTools";
+import { registerPrompts } from "./prompts";
+import { registerResources } from "./resources";
 import { createToolHelpers, type ToolDeps } from "./toolHelpers";
 import { registerAdminTools } from "./toolsAdmin";
 import { registerDiagnosticsTools } from "./toolsDiagnostics";
@@ -29,6 +31,8 @@ export function registerTools(server: McpServer, deps: ToolDeps): void {
 	registerWriteTools(server, helpers, deps);
 	registerAdminTools(server, helpers, deps);
 	registerDiagnosticsTools(server, helpers, deps);
+	registerResources(server, helpers, deps);
+	registerPrompts(server);
 	// Docs tools/resources never re-enter REST (local FTS index) and live in
 	// their own module to keep this file focused.
 	registerDocsTools(server, {

@@ -4,7 +4,18 @@ import type { FsBlobStore } from "../storage/fsBlobStore";
 
 const FIRMWARE_REPO_DEFAULT = "device-sdk/devicesdk";
 
-const FAMILIES = [
+export interface FirmwareFamily {
+	family: "esp32" | "pico";
+	version: string;
+	assets: readonly string[];
+}
+
+/**
+ * Firmware families this server build pins, with the image assets each
+ * release publishes. Exported so the MCP `devicesdk://firmware/targets`
+ * resource can derive its matrix from code instead of a hand-maintained copy.
+ */
+export const FIRMWARE_FAMILIES: readonly FirmwareFamily[] = [
 	{
 		family: "esp32",
 		version: esp32Manifest.version,
@@ -35,7 +46,7 @@ export async function syncFirmware(
 	repo = FIRMWARE_REPO_DEFAULT,
 ): Promise<void> {
 	await Promise.all(
-		FAMILIES.map(async ({ family, version, assets }) => {
+		FIRMWARE_FAMILIES.map(async ({ family, version, assets }) => {
 			const marker = markerKey(family);
 			const existing = await store.get(marker);
 			const current = existing ? await existing.text() : "";

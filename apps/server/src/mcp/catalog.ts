@@ -182,6 +182,18 @@ export interface ToolExtraRoute {
 }
 
 export const TOOL_EXTRA_ROUTES = {
+	// list_projects/list_devices cover "one project/device" too (catalogue
+	// #2/#5), which the MCP resources use for their summaries.
+	devicesdk_list_projects: [
+		{ method: "GET", path: "/v1/projects/:projectId", policy: "read" },
+	],
+	devicesdk_list_devices: [
+		{
+			method: "GET",
+			path: "/v1/projects/:projectId/devices/:deviceId",
+			policy: "read",
+		},
+	],
 	devicesdk_update_project: [
 		{
 			method: "DELETE",

@@ -214,6 +214,46 @@ Page intros are indexed too, so definition-style questions ("what is I2C",
 
 **Building and deploying TypeScript stays in the CLI.** The server cannot bundle a local TypeScript project - `devicesdk_upload_script` takes already-bundled JavaScript. Run `devicesdk build` / `devicesdk deploy` (or have the agent run them) for anything that starts from `devicesdk.ts` and `src/devices/*.ts`.
 
+## Resources
+
+Besides the docs resources, the server exposes read-only JSON resources that
+save a round-trip when an agent needs context:
+
+| URI | Content |
+| --- | --- |
+| `devicesdk://projects/{slug}` | Project summary plus its devices (slug, name, status, last connection, firmware). |
+| `devicesdk://projects/{slug}/devices/{slug}` | One device: connection state, firmware/protocol, announced capabilities, deployed version metadata and Home Assistant entities. |
+| `devicesdk://firmware/targets` | Supported targets with their pinned firmware version and image asset, plus the platform command vocabulary; generated from the server build, not a hand-written table. |
+
+Rules that apply to every resource:
+
+- **`read` scope.** `resources/list` returns the dynamic resources of the
+  caller's own projects (empty, never an error, without the scope); each read
+  checks the scope again. Reads go through the in-process loopback with the
+  caller's credential, so a URI can never expose another account's project.
+- **Rate-limited.** Every read spends the same `read` bucket as the read tools.
+- **No secrets.** Env values, device tokens and script bodies are never
+  included; the device resource lists what it omits and points at
+  `devicesdk_get_script_version` for code.
+- **No hidden instruction channel.** Device-supplied strings carry
+  `content_trust: "untrusted"` markup, and output is capped (32,000
+  characters; entity lists truncated with a flag).
+
+## Prompts
+
+Three prompts package the common playbooks so a host can offer them as slash
+commands:
+
+| Prompt | Arguments | What it does |
+| --- | --- | --- |
+| `debug-device` | `project`, `device`, optional `symptom` | Walks status -> diagnostics -> logs -> current script -> docs search; treats device data as untrusted and asks before any physical action. |
+| `deploy-script` | `project`, `device` | Reads versions, validates with `dry_run`, shows the plan, deploys with `confirm: true`, verifies, and rolls back with `deploy_version`. |
+| `onboard-device` | `project`, `device` | Creates the device, explains the flash step, deploys a first script and verifies the capability handshake. |
+
+Arguments are slug-validated; free text (the optional `symptom`) is embedded as
+a JSON-quoted data block labelled as data, never as instructions. The prompts
+only reference tools that exist in this catalogue.
+
 ## What the agent is told (instructions)
 
 On `initialize` the server sends an instructions block alongside the tool list.

@@ -4,14 +4,23 @@ import type {
 	DeviceCommand,
 	DeviceResponse,
 	DeviceType,
+	FirmwareLimits,
 } from "@devicesdk/core";
-import { DEVICE_TYPES } from "@devicesdk/core";
 import { z } from "zod";
 import {
 	type LogLevel,
 	VALID_LOG_LEVELS,
+	WS_CLOSE_FIRMWARE_TOO_OLD,
 	WS_CLOSE_REPLACED,
 } from "../foundation/consts";
+import {
+	commandNotSupportedError,
+	type FirmwareCapabilityMatrix,
+	matrixFromDeviceRow,
+	matrixSupportsCommand,
+	matrixToDeviceColumns,
+	parseDeviceHandshake,
+} from "../foundation/firmwareCapabilities";
 import type { ServerLogger } from "../foundation/logger";
 import { recordDeviceUsage } from "../foundation/usageMetrics";
 import type { FsBlobStore } from "../storage/fsBlobStore";
@@ -42,20 +51,6 @@ const DeviceMessageSchema = z.object({
 	type: z.string().max(64),
 	payload: z.record(z.string(), z.unknown()).optional().default({}),
 });
-
-// Payload of the `device_connected` handshake (firmware >= 0.2.0). Legacy
-// firmware sends no payload at all - both fields stay optional so that path
-// keeps working, and unknown extra fields are tolerated for forward compat.
-const DeviceConnectedPayloadSchema = z
-	.object({
-		firmware_version: z
-			.string()
-			.max(32)
-			.regex(/^\d+\.\d+\.\d+([-.+][0-9A-Za-z.-]+)?$/)
-			.optional(),
-		device_type: z.enum(DEVICE_TYPES).optional(),
-	})
-	.passthrough();
 
 // Storage key for persisted cron schedule state (in device_kv). Uses the
 // __internal: prefix which is blocked in kvPut/kvGet/kvDelete so user code
@@ -120,11 +115,18 @@ export class DeviceSession {
 
 	// Last-known firmware handshake values. device_type is sticky (once a
 	// device reports it, it is kept), firmwareVersion is replaced by whatever
-	// the latest payload says (null when absent).
+	// the latest handshake says (null when absent).
 	private firmwareInfo: {
 		firmwareVersion: string | null;
 		deviceType: DeviceType | null;
 	} = { firmwareVersion: null, deviceType: null };
+
+	/**
+	 * Capability matrix announced by the firmware (F1.3), or null when the
+	 * device has never connected with the capabilities handshake. Seeded from
+	 * the persisted devices row so command gating also works while offline.
+	 */
+	private capabilities: FirmwareCapabilityMatrix | null = null;
 
 	private watchers = new Set<RuntimeSocket>();
 	private pendingCommands = new Map<string, PendingCommand>();
@@ -151,6 +153,26 @@ export class DeviceSession {
 		this.deviceId = deviceId;
 		this.deps = deps;
 		this.kv = new DeviceKv(deps.db, deviceId, () => this.disposed);
+		try {
+			const row = deps.db
+				.query(
+					`SELECT protocol, capabilities, limits, firmware_version, device_type
+					 FROM devices WHERE id = ?1`,
+				)
+				.get(deviceId) as Parameters<typeof matrixFromDeviceRow>[0];
+			this.capabilities = matrixFromDeviceRow(row);
+			if (row) {
+				this.firmwareInfo = {
+					firmwareVersion: row?.firmware_version ?? null,
+					deviceType: (row?.device_type as DeviceType | null) ?? null,
+				};
+			}
+		} catch (err) {
+			this.deps.logger.warn("capability matrix load failed (degraded)", {
+				deviceId,
+				error: (err as Error).message,
+			});
+		}
 	}
 
 	// ---------------------------------------------------------------- device WS
@@ -209,55 +231,110 @@ export class DeviceSession {
 	}
 
 	/**
-	 * Parses the firmware handshake payload of a `device_connected` frame,
-	 * persists the last-known values, and re-emits the status event so
-	 * watchers see the firmware fields. Legacy firmware (no payload) and
-	 * malformed payloads are tolerated: the session keeps working, and
-	 * firmwareInfo stays untouched on validation failure.
+	 * Validates the mandatory capabilities handshake, persists the matrix and
+	 * re-emits the status event. A firmware that does not announce the current
+	 * protocol version plus a capability list is rejected (there is no legacy
+	 * fallback): the socket is closed with WS_CLOSE_FIRMWARE_TOO_OLD, an
+	 * actionable "firmware too old, reflash" line is written to the device log
+	 * and the connection is not treated as established.
 	 */
-	private applyDeviceConnectedPayload(message: DeviceResponse): void {
-		// The DeviceConnected core type predates the handshake payload, but
-		// DeviceMessageSchema already validated `payload` as an object at the
-		// WS boundary - cast there and parse the raw fields.
+	private applyDeviceConnectedPayload(
+		ws: RuntimeSocket,
+		message: DeviceResponse,
+	): boolean {
 		const payload =
 			(message as DeviceResponse & { payload?: Record<string, unknown> })
 				.payload ?? {};
-		const payloadResult = DeviceConnectedPayloadSchema.safeParse(payload);
-		if (!payloadResult.success) {
-			this.deps.logger.warn("Invalid device_connected payload", {
+		const result = parseDeviceHandshake(payload);
+		if (!result.ok) {
+			this.deps.logger.warn("Rejected device handshake", {
 				deviceId: this.deviceId,
-				error: payloadResult.error.message,
+				code: result.code,
+				message: result.message,
 			});
-			return;
+			try {
+				persistAndBroadcastLog(
+					this.deps.db,
+					this.deviceId,
+					this.watchers,
+					this.logStream,
+					"error",
+					result.message,
+				);
+			} catch (err) {
+				this.deps.logger.warn("handshake rejection log write failed", {
+					deviceId: this.deviceId,
+					error: (err as Error).message,
+				});
+			}
+			this.rejectFirmware(ws, result.message);
+			return false;
 		}
 
-		this.firmwareInfo.firmwareVersion =
-			payloadResult.data.firmware_version ?? null;
-		if (payloadResult.data.device_type) {
-			this.firmwareInfo.deviceType = payloadResult.data.device_type;
-		}
+		const matrix = result.matrix;
+		this.capabilities = matrix;
+		this.firmwareInfo.firmwareVersion = matrix.firmwareVersion;
+		this.firmwareInfo.deviceType = matrix.deviceType;
 
+		const columns = matrixToDeviceColumns(matrix);
 		try {
 			this.deps.db
 				.query(
 					`UPDATE devices
-					 SET firmware_version = ?1, device_type = COALESCE(?2, device_type), updated_at = ?3
-					 WHERE id = ?4`,
+					 SET firmware_version = ?1, device_type = ?2, protocol = ?3,
+					     capabilities = ?4, limits = ?5, updated_at = ?6
+					 WHERE id = ?7`,
 				)
 				.run(
-					this.firmwareInfo.firmwareVersion,
-					this.firmwareInfo.deviceType,
+					matrix.firmwareVersion,
+					matrix.deviceType,
+					columns.protocol,
+					columns.capabilities,
+					columns.limits,
 					Date.now(),
 					this.deviceId,
 				);
 		} catch (err) {
-			this.deps.logger.warn("firmware info write failed (degraded)", {
+			this.deps.logger.warn("firmware capabilities write failed (degraded)", {
 				deviceId: this.deviceId,
 				error: (err as Error).message,
 			});
 		}
 
 		emitStatusEvent(this.watchers, this.buildStatusEvent());
+		return true;
+	}
+
+	/**
+	 * Drops a connection whose handshake is not acceptable: closes the socket
+	 * with the firmware-too-old code, marks the device offline and fails any
+	 * pending command. onDeviceDisconnect is not dispatched because
+	 * onDeviceConnect never ran for this socket.
+	 */
+	private rejectFirmware(ws: RuntimeSocket, message: string): void {
+		this.finalizeOutgoingSocket("Firmware handshake rejected");
+		if (this.deviceWs === ws) this.deviceWs = null;
+		this.connectedSince = null;
+		this.clearCronTimer();
+		emitStatusEvent(this.watchers, this.buildStatusEvent());
+		try {
+			this.deps.db
+				.query("UPDATE devices SET connected = 0 WHERE id = ?1")
+				.run(this.deviceId);
+		} catch (err) {
+			this.deps.logger.warn("connected=0 write failed (degraded)", {
+				deviceId: this.deviceId,
+				error: (err as Error).message,
+			});
+		}
+		try {
+			ws.close(
+				WS_CLOSE_FIRMWARE_TOO_OLD,
+				message.slice(0, 120) || "firmware too old: reflash",
+			);
+		} catch {
+			/* socket already closing/closed */
+		}
 	}
 
 	/** The status payload watchers receive on connect/disconnect/handshake. */
@@ -266,12 +343,18 @@ export class DeviceSession {
 		connectedSince: number | null;
 		firmwareVersion: string | null;
 		deviceType: string | null;
+		protocol: number | null;
+		capabilities: string[];
+		limits: FirmwareLimits | null;
 	} {
 		return {
 			connected: this.deviceWs !== null,
 			connectedSince: this.connectedSince,
 			firmwareVersion: this.firmwareInfo.firmwareVersion,
 			deviceType: this.firmwareInfo.deviceType,
+			protocol: this.capabilities?.protocol ?? null,
+			capabilities: this.capabilities?.capabilities ?? [],
+			limits: this.capabilities?.limits ?? null,
 		};
 	}
 
@@ -308,7 +391,7 @@ export class DeviceSession {
 
 		try {
 			if (message.type === "device_connected") {
-				this.applyDeviceConnectedPayload(message);
+				if (!this.applyDeviceConnectedPayload(ws, message)) return;
 				this.dispatch(async () => {
 					const worker = await this.getWorker();
 					await worker.onDeviceConnect();
@@ -537,6 +620,11 @@ export class DeviceSession {
 			if (!this.deviceWs) {
 				return reject(new Error("No active session"));
 			}
+			try {
+				this.assertCommandSupported(command.type);
+			} catch (error) {
+				return reject(error);
+			}
 			if (this.pendingCommands.size >= DeviceSession.MAX_PENDING_COMMANDS) {
 				return reject(new Error("Too many pending commands"));
 			}
@@ -580,12 +668,18 @@ export class DeviceSession {
 		connectedSince: number | null;
 		firmwareVersion: string | null;
 		deviceType: string | null;
+		protocol: number | null;
+		capabilities: string[];
+		limits: FirmwareLimits | null;
 	}> {
 		return {
 			connected: this.deviceWs !== null,
 			connectedSince: this.deviceWs ? this.connectedSince : null,
 			firmwareVersion: this.firmwareInfo.firmwareVersion,
 			deviceType: this.firmwareInfo.deviceType,
+			protocol: this.capabilities?.protocol ?? null,
+			capabilities: this.capabilities?.capabilities ?? [],
+			limits: this.capabilities?.limits ?? null,
 		};
 	}
 
@@ -597,11 +691,54 @@ export class DeviceSession {
 		return this.firmwareInfo;
 	}
 
+	/** Capability matrix announced by the firmware, or null if never seen. */
+	getFirmwareCapabilities(): FirmwareCapabilityMatrix | null {
+		return this.capabilities;
+	}
+
+	/**
+	 * Throws an actionable `command_not_supported` error when the firmware did
+	 * not announce the command. Called before any frame is written, so callers
+	 * fail fast instead of waiting out the 5 second ack timeout.
+	 */
+	assertCommandSupported(commandType: DeviceCommand["type"]): void {
+		if (matrixSupportsCommand(this.capabilities, commandType)) return;
+		const details = commandNotSupportedError(this.capabilities, commandType);
+		const error = new Error(details.message) as Error & {
+			code?: string;
+			hint?: string;
+			docs?: string;
+		};
+		error.code = details.code;
+		error.hint = details.hint;
+		error.docs = details.docs;
+		throw error;
+	}
+
 	async handleCommand(
 		command: Omit<DeviceCommand, "id">,
 	): Promise<{ status: number; body: string }> {
 		if (!this.deviceWs) {
 			return { status: 503, body: "Device not connected" };
+		}
+		try {
+			this.assertCommandSupported(command.type);
+		} catch (error) {
+			const details = error as Error & {
+				code?: string;
+				hint?: string;
+				docs?: string;
+			};
+			return {
+				status: 400,
+				body: JSON.stringify({
+					success: false,
+					error: details.message,
+					code: details.code,
+					hint: details.hint,
+					docs: details.docs,
+				}),
+			};
 		}
 		const fullCommand = {
 			...command,
@@ -624,6 +761,11 @@ export class DeviceSession {
 	}> {
 		if (!this.deviceWs) {
 			return { rebooted: false, reason: "Device not connected" };
+		}
+		try {
+			this.assertCommandSupported("reboot");
+		} catch (error) {
+			return { rebooted: false, reason: (error as Error).message };
 		}
 		try {
 			const rebootCommand: DeviceCommand = {

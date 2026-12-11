@@ -56,3 +56,11 @@ export const MAX_KV_VALUE_BYTES = 64 * 1024;
  * before accepting the replacement so only one device session is ever live.
  */
 export const WS_CLOSE_REPLACED = 4001;
+
+/**
+ * Close code sent to a device whose first frame does not announce the current
+ * handshake protocol + capability list (firmware older than the capabilities
+ * handshake, or a mismatched protocol version). The device must be reflashed;
+ * the server also records an actionable error in the device log.
+ */
+export const WS_CLOSE_FIRMWARE_TOO_OLD = 4400;

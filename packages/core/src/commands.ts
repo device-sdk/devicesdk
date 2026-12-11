@@ -263,6 +263,52 @@ export type DhtReadCommand = Command<
 // --- Device Commands ---
 export type RebootCommand = Command<"reboot", Record<string, never>>;
 
+/**
+ * Canonical list of every command type name the platform knows about. The
+ * server validates REST/MCP input against this list, and each firmware
+ * advertises the subset it actually implements in the `device_connected`
+ * handshake (`capabilities`). Adding a command here does not make a firmware
+ * support it: the firmware table is the source of truth for that target.
+ */
+export const DEVICE_COMMAND_TYPES = [
+	"set_gpio_state",
+	"get_pin_state",
+	"set_pwm_state",
+	"set_pin_config",
+	"i2c_scan",
+	"i2c_read",
+	"i2c_write",
+	"i2c_configure",
+	"i2c_batch_write",
+	"display_update",
+	"configure_gpio_input_monitoring",
+	"reboot",
+	"get_temperature",
+	"watchdog_configure",
+	"watchdog_feed",
+	"spi_configure",
+	"spi_transfer",
+	"spi_write",
+	"spi_read",
+	"uart_configure",
+	"uart_write",
+	"uart_read",
+	"pio_ws2812_configure",
+	"pio_ws2812_update",
+	"onewire_search",
+	"onewire_read_temp",
+	"dht_read",
+] as const satisfies readonly DeviceCommand["type"][];
+
+export type DeviceCommandType = (typeof DEVICE_COMMAND_TYPES)[number];
+
+// Compile-time guard: every member of the DeviceCommand union must appear in
+// DEVICE_COMMAND_TYPES, otherwise the handshake/capability plumbing silently
+// loses a command.
+type _UnlistedCommands = Exclude<DeviceCommand["type"], DeviceCommandType>;
+const _allCommandsListed: _UnlistedCommands extends never ? true : never = true;
+void _allCommandsListed;
+
 // --- Union of all possible commands ---
 export type DeviceCommand =
 	| SetGpioStateCommand

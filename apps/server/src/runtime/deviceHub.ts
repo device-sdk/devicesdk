@@ -1,5 +1,5 @@
 import type { Database } from "bun:sqlite";
-import type { DeviceCommand } from "@devicesdk/core";
+import type { DeviceCommand, FirmwareLimits } from "@devicesdk/core";
 import type { ServerLogger } from "../foundation/logger";
 import type { FsBlobStore } from "../storage/fsBlobStore";
 import { DeviceSession } from "./deviceSession";
@@ -15,6 +15,9 @@ export interface DeviceHandle {
 		connectedSince: number | null;
 		firmwareVersion: string | null;
 		deviceType: string | null;
+		protocol: number | null;
+		capabilities: string[];
+		limits: FirmwareLimits | null;
 	}>;
 	handleCommand(
 		command: Omit<DeviceCommand, "id">,

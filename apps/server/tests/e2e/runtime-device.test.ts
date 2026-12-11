@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { type ApiResponse, TestServer } from "../harness";
+import { type ApiResponse, type DeviceSim, TestServer } from "../harness";
 
 // A script that drives a wide slice of the DEVICE sender surface from onMessage,
 // so the device simulator can trigger each path by sending a typed frame.
@@ -74,6 +74,15 @@ export class Rig {
 `;
 
 let srv: TestServer;
+/** Asserts that the server did not push a command frame to the device. */
+async function expectNoCommand(device: DeviceSim): Promise<void> {
+	try {
+		await device.nextCommand(300);
+		throw new Error("expected no command frame");
+	} catch (error) {
+		expect((error as Error).message).toContain("timed out");
+	}
+}
 
 beforeAll(async () => {
 	srv = await TestServer.start({ USAGE_TICK_MS: "1000" });
@@ -172,24 +181,24 @@ describe("device session runtime", () => {
 		await device.close();
 	});
 
-	test("device_connected handshake payload persists firmware info and reaches the status endpoint + watchers", async () => {
+	test("capabilities handshake persists the matrix and reaches status + watchers", async () => {
 		const token = await setupRig("fwhandshake");
 
-		// Fresh-restart window: the device is connected but its handshake
-		// hasn't been processed yet, so the live session reports no firmware
-		// info. Seed the row as a previous process would have persisted it,
-		// then expect the status endpoint to fall back to those values.
+		// Fresh-restart window: the device is connected but its handshake has
+		// not been processed yet, so the session only knows the persisted row.
 		srv.db
 			.query(
 				"UPDATE devices SET firmware_version = ?, device_type = ? WHERE device_slug = ?",
 			)
-			.run("0.2.0", "esp32c3", "dev");
+			.run("0.3.2", "esp32c3", "dev");
 		const preHandshake = await srv.connectDevice(token, "fwhandshake", "dev");
 		let preHandshakeStatus: ApiResponse<{
 			result: {
 				connected: boolean;
 				firmware_version: string | null;
 				device_type: string | null;
+				protocol: number | null;
+				capabilities: string[];
 			};
 		}>;
 		const deadline = Date.now() + 5000;
@@ -203,62 +212,133 @@ describe("device session runtime", () => {
 		} while (Date.now() < deadline);
 		expect(preHandshakeStatus.body.result).toMatchObject({
 			connected: true,
-			firmware_version: "0.2.0",
+			firmware_version: "0.3.2",
 			device_type: "esp32c3",
+			protocol: null,
+			capabilities: [],
 		});
 		await preHandshake.close();
 
 		const watcher = await srv.connectWatcher(token, "fwhandshake", "dev");
 		const device = await srv.connectDevice(token, "fwhandshake", "dev");
-		device.send({
-			type: "device_connected",
-			payload: { firmware_version: "0.2.0", device_type: "esp32c3" },
+		device.sendConnected({
+			firmwareVersion: "0.4.0",
+			deviceType: "esp32c61",
+			capabilities: ["reboot", "set_gpio_state", "get_pin_state"],
 		});
 
-		// The handshake re-emits a status event carrying the firmware fields.
 		const handshakeStatus = await watcher.waitFor(
 			(e) =>
 				e.event === "status" &&
-				(e.data as { firmwareVersion?: string }).firmwareVersion === "0.2.0",
+				(e.data as { firmwareVersion?: string }).firmwareVersion === "0.4.0",
 		);
 		expect(handshakeStatus.data).toMatchObject({
 			connected: true,
-			firmwareVersion: "0.2.0",
-			deviceType: "esp32c3",
+			firmwareVersion: "0.4.0",
+			deviceType: "esp32c61",
+			protocol: 1,
+			capabilities: ["reboot", "set_gpio_state", "get_pin_state"],
+			limits: { max_frame_bytes: 4608, max_command_payload_bytes: 4096 },
 		});
 
-		// The status endpoint prefers the live session values.
 		const status = await srv.get(
 			"/v1/projects/fwhandshake/devices/dev/status",
 			{ token },
 		);
 		expect(status.body.result).toMatchObject({
 			connected: true,
-			firmware_version: "0.2.0",
-			device_type: "esp32c3",
+			firmware_version: "0.4.0",
+			device_type: "esp32c61",
+			protocol: 1,
+			capabilities: ["reboot", "set_gpio_state", "get_pin_state"],
+			limits: { max_frame_bytes: 4608, max_command_payload_bytes: 4096 },
 		});
 
-		// The device endpoint reflects the persisted values too.
-		const deviceRes = await srv.get("/v1/projects/fwhandshake/devices/dev", {
-			token,
-		});
-		expect(deviceRes.body.result).toMatchObject({
-			firmware_version: "0.2.0",
-			device_type: "esp32c3",
-		});
-
-		// Legacy bare handshake (no payload) must keep working. The version is
-		// replaced by null (not sticky); device_type is sticky and survives.
-		device.send({ type: "device_connected", payload: {} });
-		await Bun.sleep(100);
-		const statusAfter = await srv.get(
-			"/v1/projects/fwhandshake/devices/dev/status",
-			{ token },
-		);
-		expect(statusAfter.body.result.firmware_version).toBeNull();
-		expect(statusAfter.body.result.device_type).toBe("esp32c3");
+		// The matrix survives the live session: the persisted row is updated.
+		const row = srv.db
+			.query("SELECT protocol, capabilities FROM devices WHERE device_slug = ?")
+			.get("dev") as { protocol: number; capabilities: string };
+		expect(row.protocol).toBe(1);
+		expect(JSON.parse(row.capabilities)).toContain("set_gpio_state");
 
 		watcher.close();
+		await device.close();
+	});
+
+	test("legacy firmware without protocol/capabilities is rejected and told to reflash", async () => {
+		const token = await setupRig("fwold");
+		const watcher = await srv.connectWatcher(token, "fwold", "dev");
+		const device = await srv.connectDevice(token, "fwold", "dev");
+		device.sendLegacyConnected();
+
+		// The server closes with the firmware-too-old code...
+		const closed = await (async () => {
+			const deadline = Date.now() + 5000;
+			while (!device.closed && Date.now() < deadline) await Bun.sleep(25);
+			return device.closed;
+		})();
+		expect(closed).toBe(true);
+		expect(device.closeCode).toBe(4400);
+		expect(device.closeReason).toContain("firmware too old");
+
+		// ...records an actionable line in the device log...
+		const logged = await watcher.waitFor(
+			(e) =>
+				e.event === "log" &&
+				JSON.stringify(e.data).includes("firmware too old"),
+		);
+		expect(JSON.stringify(logged.data)).toContain("reflash");
+
+		// ...and does not treat the device as connected.
+		const status = await srv.get("/v1/projects/fwold/devices/dev/status", {
+			token,
+		});
+		expect((status.body.result as { connected: boolean }).connected).toBe(
+			false,
+		);
+		watcher.close();
+	});
+
+	test("command the firmware did not announce fails with command_not_supported before the timeout", async () => {
+		const token = await setupRig("fwcaps");
+		const device = await srv.connectDevice(token, "fwcaps", "dev");
+		device.sendConnected({ capabilities: ["reboot", "set_gpio_state"] });
+		await Bun.sleep(100);
+
+		const started = Date.now();
+		const res = await srv.post("/v1/projects/fwcaps/devices/dev/command", {
+			token,
+			body: { type: "i2c_scan", payload: { bus: 0 } },
+		});
+		const elapsed = Date.now() - started;
+		expect(res.status).toBe(400);
+		expect((res.body as { code?: string }).code).toBe("command_not_supported");
+		expect((res.body as { error: string }).error).toContain("i2c_scan");
+		expect((res.body as { hint?: string }).hint).toContain("devicesdk flash");
+		// Fails fast: well under the 5 s command timeout, and no frame was sent.
+		expect(elapsed).toBeLessThan(1000);
+		await expectNoCommand(device);
+		await device.close();
+	});
+
+	test("announced commands still reach the firmware", async () => {
+		const token = await setupRig("fwok");
+		const device = await srv.connectDevice(token, "fwok", "dev");
+		device.sendConnected({ capabilities: ["reboot", "i2c_scan"] });
+		await Bun.sleep(100);
+
+		const cmdPromise = srv.post("/v1/projects/fwok/devices/dev/command", {
+			token,
+			body: { type: "i2c_scan", payload: { bus: 0 } },
+		});
+		const cmd = await device.nextCommand();
+		expect(cmd.type).toBe("i2c_scan");
+		device.respond(String(cmd.id), "i2c_scan_result", {
+			bus: 0,
+			addresses_found: [],
+		});
+		const res = await cmdPromise;
+		expect(res.status).toBe(200);
 		await device.close();
 	});
 

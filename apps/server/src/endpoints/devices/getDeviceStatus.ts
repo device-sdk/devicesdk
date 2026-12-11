@@ -2,6 +2,10 @@ import { contentJson } from "chanfana";
 import { z } from "zod";
 import { BaseRoute } from "../../foundation/baseRoute";
 import { getDeviceConnectionStatus } from "../../foundation/deviceStatus";
+import {
+	parsePersistedCapabilities,
+	parsePersistedLimits,
+} from "../../foundation/firmwareCapabilities";
 import type { AppContext, tableDevices, tableProjects } from "../../types";
 
 export class GetDeviceStatus extends BaseRoute {
@@ -28,6 +32,14 @@ export class GetDeviceStatus extends BaseRoute {
 							current_version_id: z.string().nullable(),
 							firmware_version: z.string().nullable(),
 							device_type: z.string().nullable(),
+							protocol: z.number().nullable(),
+							capabilities: z.array(z.string()),
+							limits: z
+								.object({
+									max_frame_bytes: z.number(),
+									max_command_payload_bytes: z.number(),
+								})
+								.nullable(),
 						}),
 					}),
 				),
@@ -96,6 +108,12 @@ export class GetDeviceStatus extends BaseRoute {
 				device_type: liveStatus.connected
 					? (liveStatus.deviceType ?? device.device_type ?? null)
 					: (device.device_type ?? null),
+				protocol: liveStatus.protocol ?? device.protocol ?? null,
+				capabilities:
+					liveStatus.capabilities.length > 0
+						? liveStatus.capabilities
+						: parsePersistedCapabilities(device.capabilities),
+				limits: liveStatus.limits ?? parsePersistedLimits(device.limits),
 			},
 		});
 	}

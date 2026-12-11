@@ -88,6 +88,30 @@ export class BatchUploadScripts extends BaseRoute {
 			"404": {
 				description: "Project not found",
 			},
+			"500": {
+				description:
+					"Every device failed to deploy. The response has success:false, a top-level error and result.status 'failed' with per-device entries.",
+				...contentJson(
+					z.object({
+						success: z.boolean(),
+						error: z.string(),
+						result: z.object({
+							status: z.literal("failed"),
+							versions: z.array(
+								z.object({
+									device_id: z.string(),
+									version_id: z.string(),
+									status: z.literal("error"),
+									error: z.string().optional(),
+									device_rebooted: z.boolean(),
+									reboot_reason: z.string(),
+								}),
+							),
+							message: z.string().nullable(),
+						}),
+					}),
+				),
+			},
 		},
 	};
 

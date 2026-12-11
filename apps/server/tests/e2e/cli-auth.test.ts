@@ -59,8 +59,9 @@ async function startFlow(srv: TestServer): Promise<StartResult> {
 }
 
 /**
- * Drives the approval page: GET it (authenticated) to obtain a CSRF token +
- * cookie, then POST the approve/deny form with matching CSRF.
+ * Drives the approval flow the way a user does: GET the entry form (obtains
+ * the CSRF cookie), POST the typed code to render the approval page, then
+ * POST the approve/deny action with the same CSRF.
  */
 async function approve(
 	srv: TestServer,
@@ -68,18 +69,23 @@ async function approve(
 	userCode: string,
 	action: "approve" | "deny" = "approve",
 ): Promise<void> {
-	const page = await srv.get("/cli/auth", {
+	const entry = await srv.get("/cli/auth", { token });
+	expect(entry.status).toBe(200);
+	const csrf = csrfCookie(entry.headers);
+	const headers = {
+		"Content-Type": "application/x-www-form-urlencoded",
+		Cookie: `cli_csrf=${csrf}`,
+	};
+	const lookup = await srv.post("/cli/auth", {
 		token,
-		query: { code: userCode },
+		headers,
+		rawBody: form({ code: userCode, csrf_token: csrf, action: "lookup" }),
 	});
-	expect(page.status).toBe(200);
-	const csrf = csrfCookie(page.headers);
+	expect(lookup.status).toBe(200);
+	expect(lookup.text).toContain("Verification Code");
 	const post = await srv.post("/cli/auth", {
 		token,
-		headers: {
-			"Content-Type": "application/x-www-form-urlencoded",
-			Cookie: `cli_csrf=${csrf}`,
-		},
+		headers,
 		rawBody: form({ code: userCode, csrf_token: csrf, action }),
 	});
 	expect(post.status).toBe(200);
@@ -164,40 +170,116 @@ describe("cli-auth: approval page (auth gating)", () => {
 		expect(res.headers.get("location")).toContain("/login");
 	});
 
-	test("GET /cli/auth without code renders the code-entry page", async () => {
+	test("GET /cli/auth without code renders the code-entry page + CSRF cookie", async () => {
 		const res = await srv.get("/cli/auth", { token });
 		expect(res.status).toBe(200);
 		expect(res.text).toContain("Enter the code");
+		const cookie = res.headers.get("set-cookie") ?? "";
+		expect(cookie).toContain("cli_csrf=");
+		expect(cookie).toContain("HttpOnly");
+		expect(cookie).toContain("SameSite=Strict");
 	});
 
-	test("GET /cli/auth with a valid code renders the approval page + CSRF cookie", async () => {
+	test("GET /cli/auth with a code never renders the approval page (phishing defense)", async () => {
 		const { user_code } = await startFlow(srv);
 		const res = await srv.get("/cli/auth", {
 			token,
 			query: { code: user_code },
 		});
 		expect(res.status).toBe(200);
-		expect(res.text).toContain("Verification Code");
-		expect(res.text).toContain(user_code);
-		expect(res.headers.get("set-cookie")).toContain("cli_csrf=");
+		expect(res.text).toContain("Enter the code");
+		expect(res.text).not.toContain("Verification Code");
+		expect(res.text).not.toContain(user_code);
 	});
 
-	test("GET /cli/auth with an unknown code renders an error page", async () => {
-		const res = await srv.get("/cli/auth", {
+	test("following the same code-bearing link twice still renders the entry page", async () => {
+		// A cookie set by the first visit must not turn a later click on an
+		// attacker-supplied link into an approval page; the code has to be
+		// typed and submitted.
+		const { user_code } = await startFlow(srv);
+		const first = await srv.get("/cli/auth", {
 			token,
-			query: { code: "ZZZZ-9999" },
+			query: { code: user_code },
+		});
+		const csrf = csrfCookie(first.headers);
+		const second = await srv.get("/cli/auth", {
+			token,
+			query: { code: user_code },
+			headers: { Cookie: `cli_csrf=${csrf}` },
+		});
+		expect(second.status).toBe(200);
+		expect(second.text).toContain("Enter the code");
+		expect(second.text).not.toContain("Verification Code");
+	});
+
+	test("POST /cli/auth lookup with a typed valid code renders the approval page", async () => {
+		const { user_code } = await startFlow(srv);
+		const entry = await srv.get("/cli/auth", { token });
+		const csrf = csrfCookie(entry.headers);
+		const res = await srv.post("/cli/auth", {
+			token,
+			headers: {
+				"Content-Type": "application/x-www-form-urlencoded",
+				Cookie: `cli_csrf=${csrf}`,
+			},
+			rawBody: form({ code: user_code, csrf_token: csrf, action: "lookup" }),
+		});
+		expect(res.status).toBe(200);
+		expect(res.text).toContain("Verification Code");
+		expect(res.text).toContain(user_code);
+	});
+
+	test("POST /cli/auth lookup with an unknown code renders an error page", async () => {
+		const entry = await srv.get("/cli/auth", { token });
+		const csrf = csrfCookie(entry.headers);
+		const res = await srv.post("/cli/auth", {
+			token,
+			headers: {
+				"Content-Type": "application/x-www-form-urlencoded",
+				Cookie: `cli_csrf=${csrf}`,
+			},
+			rawBody: form({
+				code: "ZZZZ-9999",
+				csrf_token: csrf,
+				action: "lookup",
+			}),
 		});
 		expect(res.status).toBe(200);
 		expect(res.text).toContain("Invalid or expired code");
 	});
 
+	test("concurrent approvals of the same code apply exactly one decision", async () => {
+		const { user_code } = await startFlow(srv);
+		const entry = await srv.get("/cli/auth", { token });
+		const csrf = csrfCookie(entry.headers);
+		const headers = {
+			"Content-Type": "application/x-www-form-urlencoded",
+			Cookie: `cli_csrf=${csrf}`,
+		};
+		const posts = await Promise.all([
+			srv.post("/cli/auth", {
+				token,
+				headers,
+				rawBody: form({ code: user_code, csrf_token: csrf, action: "approve" }),
+			}),
+			srv.post("/cli/auth", {
+				token,
+				headers,
+				rawBody: form({ code: user_code, csrf_token: csrf, action: "approve" }),
+			}),
+		]);
+		const approved = posts.filter((r) => r.text.includes("CLI login approved"));
+		const refused = posts.filter((r) =>
+			r.text.includes("Invalid or expired code"),
+		);
+		expect(approved).toHaveLength(1);
+		expect(refused).toHaveLength(1);
+	});
+
 	test("POST /cli/auth with mismatched CSRF -> 403", async () => {
 		const { user_code } = await startFlow(srv);
-		// fetch page to set a real cookie, then post a wrong csrf_token
-		const page = await srv.get("/cli/auth", {
-			token,
-			query: { code: user_code },
-		});
+		// fetch the entry page to set a real cookie, then post a wrong csrf_token
+		const page = await srv.get("/cli/auth", { token });
 		const csrf = csrfCookie(page.headers);
 		const res = await srv.post("/cli/auth", {
 			token,

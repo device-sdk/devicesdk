@@ -179,23 +179,34 @@ Depende de F0.5/F0.6.
 | F1.3 | Handshake de capacidades | DONE | `device_connected` passa a `{protocol, capabilities, limits}`; servidor guarda a matriz; sem capacidades = conjunto conservador; firmware na mesma serie, entregue em main | Firmware novo anuncia capacidades; firmware antigo e rejeitado com erro de reflash; comando nao suportado falha com erro acionavel antes do timeout | M | Medio |
 | F1.4 | OAuth so com HTTPS | IN PROGRESS | OAuth exige HTTPS; em LAN, token estatico com scope como caminho principal (certificado proprio, reverse proxy ou Tailscale) | OAuth so funciona com HTTPS; token estatico com scope autentica | M | Medio |
 
-### F2. MCP melhorado em SDK v1 (2-3 semanas)
+### F2. MCP melhorado em SDK v1 (concluida)
 
 Depende de F1 (scopes). Nao migrar para v2 aqui.
+
+> **Estado: DONE na main.** Catalogo real de 24 tools em
+> `apps/server/src/mcp/catalog.ts` (com scope por tool), docs search/read por
+> seccao, prompts `debug-device`/`deploy-script`/`onboard-device`, resources
+> `devicesdk://projects|firmware|docs`, `confirm`/`dry_run` nas acoes fisicas e
+> envelope de erro `{code,message,hint,docs,retryable,details}`. A mesma serie
+> fechou a CLI `--json` (F3.7, comandos existentes) e a superficie WS2812
+> (`pio_ws2812_*` via `COMMAND_TYPES`).
 
 | ID | Entrega | O que | Ficheiros principais | Criterios de aceitacao | Esf. | Risco |
 | --- | --- | --- | --- | --- | --- | --- |
 | F2.1 | Instrucoes e erros | `instructions` no `McpServer`; envelope `{code,message,hint,docs,retryable,details}`; `isError` coerente | `mcp/mcpServer.ts`, `mcp/tools.ts` | `initialize` devolve instructions; 400/403/404/409/429/503/504 com hint e docs; testes por classe | S | Baixo |
 | F2.2 | Contratos de tools | `outputSchema`/`structuredContent` e annotations (`readOnly`, `destructive`, `idempotent`, `openWorld`) em todas | `mcp/tools.ts`, tests | Cada tool tem schema de saida valido; clientes recebem structured + text; annotations corretas | M | Baixo |
 | F2.3 | Controlo de acoes | Limite de pedidos por token; `confirm`/`dry_run` para hardware; `upload_script`/`deploy_version` dizem que rebootam | `mcp/route.ts`, `tools.ts`, `sendCommand.ts` | Sem `confirm`, `send_command` fisico devolve plano; `dry_run` nao chama device; excesso devolve 429 com `Retry-After` | M | Medio |
-| F2.4 | Catalogo de 25 tools | CRUD, script atual, entidades, estado, batch, tail, diagnostico, simulacao (secao 5.1) | `mcp/tools.ts` (dividir em modulos), tests | Catalogo completo; sem duplicar logica REST; testes e2e por grupo | L | Medio |
+| F2.4 | Catalogo de 24 tools | CRUD, script atual, entidades, estado, batch, diagnostico, docs search/read (secao 5.1) | `mcp/tools.ts` (dividir em modulos), tests | Catalogo completo; sem duplicar logica REST; testes e2e por grupo | L | Medio |
 | F2.5 | Docs por seccao | Chunk h2/h3 com heading/anchor; bm25 ponderado; `docs_read`; resources; log de queries sem resultado | `scripts/build-docs-index.ts`, `mcp/docsSearch.ts`, `mcp/tools.ts` | Query encontra a seccao certa; `docs_read(path,anchor)` devolve markdown; zero-result registado | M | Baixo |
 | F2.6 | Paridade sensores | `onewire_*`/`dht_*` no enum MCP e na validacao REST, com gate de firmware | `endpoints/devices/sendCommand.ts`, `mcp/tools.ts`, `foundation/firmwareCapabilities.ts` | Comando aceite nos dois canais; firmware antigo -> erro de reflash; teste de contrato | S | Baixo |
 | F2.7 | Resources e prompts | `devicesdk://docs/*`, resumo de projeto/device, prompts `debug-device`, `deploy-script`, `onboard-device` | `mcp/` | Cliente lista resources/prompts; conteudo nao inclui segredos | S | Baixo |
 
-### F3. Ciclo do agente sem hardware (2-3 semanas)
+### F3. Ciclo do agente sem hardware (proxima)
 
-Depende de F2.4 (tool `simulate` partilha o harness).
+Depende de F2.4 (tool `simulate` partilha o harness). F3.7 e F3.8 ja tem a
+parte aplicavel na main (CLI `--json` nos comandos existentes; AGENTS.md/init,
+README e llms); falta o que depende de `state`/`test` (F3.2/F3.5) e as fases
+2-5 do plano 002.
 
 | ID | Entrega | O que | Ficheiros principais | Criterios de aceitacao | Esf. | Risco |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -205,8 +216,8 @@ Depende de F2.4 (tool `simulate` partilha o harness).
 | F3.4 | Typecheck no deploy | Validar tipos no CI e no deploy (Bun.Transpiler so faz parse; acrescentar `tsc --noEmit` no fluxo que ja tem toolchain) | `foundation/scriptValidator.ts`, CLI build, CI | Type error falha antes do upload; mensagem com ficheiro/linha | M | Medio |
 | F3.5 | Estado persistido (014) | Ultimo valor + historico + replay ao watcher + CLI `state` | runtime, migracao, `useDeviceStream.ts`, CLI | Reconectar recebe ultimo estado; REST/historico; dashboard mostra; retencao | L | Medio |
 | F3.6 | Erros observaveis | Load/import/onMessage error vao para `device_logs` e estado do device | `deviceSession.ts`, `scriptHost.ts` | Erro aparece no dashboard/CLI e via MCP sem ler o journal | S | Baixo |
-| F3.7 | CLI `--json` total | Todos os comandos (login/logout/init/dev/build/flash/inspect/state/test) e erros JSON | `packages/cli/src/`, `output.ts`, `exitCodes.ts` | Matriz comando x `--json`; stdout sempre parseavel; exit codes documentados | M | Baixo |
-| F3.8 | AGENTS/init e descoberta | `init` gera AGENTS.md a mencionar `/mcp`, scopes e docs search; completar fases restantes do plano 002 | `init.ts`, README, website | AGENTS.md gerado aponta `/mcp`; README tem seccao agentes; fase 1 continua rejeitada | M | Baixo |
+| F3.7 | CLI `--json` total | PARCIAL: `--json` em todos os comandos existentes (login/logout/init/dev/build/flash/inspect/logs/status/env/deploy) e erros JSON; `state`/`test` chegam com F3.2/F3.5 | `packages/cli/src/`, `output.ts`, `exitCodes.ts` | Matriz comando x `--json`; stdout sempre parseavel; exit codes documentados | M | Baixo |
+| F3.8 | AGENTS/init e descoberta | PARCIAL: `init` gera AGENTS.md com catalogo/scopes/`confirm`/prompts/resources e `opencode.json`; README e llms atualizados; faltam as fases 2-5 do plano 002 | `init.ts`, README, website | AGENTS.md gerado aponta `/mcp`; README tem seccao agentes; fase 1 continua rejeitada | M | Baixo |
 | F3.9 | Spike device-engine (011) | Relatorio de extracao, sem refactor de producao | `plans/011` | Inventario e STOP conditions respondidos | M | Baixo |
 
 ### F4. Robustez de firmware (3-4 semanas)

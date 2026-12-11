@@ -36,7 +36,7 @@ done.
 | 013  | Design spike: multi-user project sharing (household roles, report-only) | P3 | M | — (coordinate with 003 tokens) | TODO |
 | 014  | Persist entity state: last-known + history + watch backfill + dashboard charts + CLI `state` command | P1 | M | — (best before 001 executes) | TODO |
 | 015  | Flash devices from the dashboard: WebSerial ESP32 + patched UF2 download | P2 | M | — (retest after 008) | TODO |
-| 016  | Agent-first revamp: modern MCP, robust firmware and capabilities | P1 | L | 003, 014 | F0 DONE, F1.1 DONE, F1.3 DONE, F1.2/F1.4 IN PROGRESS |
+| 016  | Agent-first revamp: modern MCP, robust firmware and capabilities | P1 | L | 003, 014 | F0 DONE, F1.1 DONE, F1.3 DONE, F1.2/F1.4 IN PROGRESS, F2 DONE (24 tools, docs search, CLI --json, WS2812), F3 next (F3.7/F3.8 partial) |
 
 Status values: TODO | IN PROGRESS | DONE | BLOCKED (with one-line reason) | REJECTED (with one-line rationale)
 

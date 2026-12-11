@@ -28,7 +28,7 @@ If you ran `devicesdk init` recently, you already have a `.mcp.json` in your pro
 For an existing project, drop that into `.mcp.json` at the project root - swap in your server's actual host if `devicesdk.local` doesn't resolve on your network (see [mDNS](#mdns) below). Claude Code and Cursor both read this same `mcpServers` block automatically.
 
 On a plain-HTTP LAN this block also needs an `Authorization: Bearer <api-token>`
-header, because OAuth disclosure is HTTPS-only - `devicesdk init` generates that
+header, because OAuth discovery is HTTPS-only - `devicesdk init` generates that
 automatically and the [Authentication](#authentication) section has the exact
 shape and why.
 

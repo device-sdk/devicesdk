@@ -101,6 +101,52 @@ describe("oauth over plain HTTP on the LAN", () => {
 		expect(www).not.toContain("resource_metadata");
 	});
 
+	test("a Host: localhost request from a non-loopback peer is still refused", async () => {
+		// The Host header is spoofable; the decision must use the socket peer.
+		srv.setRemoteIp("192.168.1.50");
+		try {
+			await expectHttpsRequired(
+				await srv.get("/.well-known/oauth-authorization-server"),
+			);
+			expect(
+				(await srv.get("/.well-known/oauth-authorization-server")).status,
+			).toBe(403);
+		} finally {
+			srv.setRemoteIp(null);
+		}
+	});
+
+	test("a local proxy serving external traffic (loopback peer, XFP: http) is refused", async () => {
+		srv.setRemoteIp("127.0.0.1");
+		try {
+			const res = await srv.get(
+				lan("/.well-known/oauth-authorization-server"),
+				{ headers: { "x-forwarded-proto": "http" } },
+			);
+			await expectHttpsRequired(res);
+		} finally {
+			srv.setRemoteIp(null);
+		}
+	});
+
+	test("X-Forwarded-For non-loopback defeats the loopback shortcut", async () => {
+		srv.setRemoteIp("127.0.0.1");
+		try {
+			const external = await srv.get(
+				"/.well-known/oauth-authorization-server",
+				{ headers: { "x-forwarded-for": "203.0.113.9" } },
+			);
+			await expectHttpsRequired(external);
+
+			const local = await srv.get("/.well-known/oauth-authorization-server", {
+				headers: { "x-forwarded-for": "127.0.0.1" },
+			});
+			expect(local.status).toBe(200);
+		} finally {
+			srv.setRemoteIp(null);
+		}
+	});
+
 	test("static scoped API tokens work over HTTP LAN (REST and MCP)", async () => {
 		const user = await srv.register();
 		const created = await srv.post("/v1/tokens", {
@@ -199,6 +245,14 @@ describe("oauth with HTTPS (trusted proxy) and loopback", () => {
 			body: { jsonrpc: "2.0", id: 1, method: "tools/list", params: {} },
 		});
 		expect(mcp.headers.get("www-authenticate")?.trim()).toBe("Bearer");
+
+		// Forwarded headers are ignored entirely: a loopback request with a
+		// forged `http` proto still counts as loopback-secure.
+		const loopback = await srvNoProxy.get(
+			"/.well-known/oauth-authorization-server",
+			{ headers: { "x-forwarded-proto": "http" } },
+		);
+		expect(loopback.status).toBe(200);
 	});
 
 	test("loopback (localhost) still allows OAuth without HTTPS", async () => {

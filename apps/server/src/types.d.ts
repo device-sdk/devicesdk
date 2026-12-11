@@ -27,6 +27,12 @@ export interface Env {
 	 * to perform WebSocket upgrades. Assigned right after Bun.serve() returns.
 	 */
 	server: Server | undefined;
+	/**
+	 * Test-only seam: override the TCP peer address because in-process
+	 * `app.request()` calls have no socket. Production leaves this undefined and
+	 * `foundation/https.ts` uses `server.requestIP` instead.
+	 */
+	remoteIpResolver?: (request: Request) => string | null;
 }
 
 export type tableUser = {

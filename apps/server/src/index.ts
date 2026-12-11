@@ -33,7 +33,10 @@ import {
 	handleLogout,
 	mcpAuth,
 } from "./foundation/auth";
-import { requireHttpsForOAuth } from "./foundation/https";
+import {
+	requireHttpsForOAuth,
+	requireHttpsForOAuthWellKnown,
+} from "./foundation/https";
 import { logger } from "./foundation/logger";
 import { rateLimitMiddleware } from "./foundation/rateLimit";
 import { createMcpPostRoute, mcpMethodNotAllowed } from "./mcp/route";
@@ -180,15 +183,13 @@ app.delete("/mcp", mcpMethodNotAllowed);
 // login otherwise, exactly like /cli/auth above); /oauth/register and
 // /oauth/token are unauthenticated but rate-limited.
 //
-// F1.4: OAuth/MCP discovery is HTTPS-only outside loopback. On plain HTTP the
-// operator/client must use a scoped static API token in Authorization instead;
-// the middleware returns an actionable `oauth_requires_https` error.
-app.use("/.well-known/oauth-protected-resource", requireHttpsForOAuth);
-app.use("/.well-known/oauth-protected-resource/mcp", requireHttpsForOAuth);
-app.use("/.well-known/oauth-authorization-server", requireHttpsForOAuth);
-app.use("/oauth/register", requireHttpsForOAuth);
-app.use("/oauth/authorize", requireHttpsForOAuth);
-app.use("/oauth/token", requireHttpsForOAuth);
+// F1.4: OAuth/MCP discovery is HTTPS-only outside loopback. The `/.well-known`
+// gate only covers `oauth-*` documents (agent-skills and other well-known
+// resources stay public); `/oauth/*` is gated as a whole so future protocol
+// endpoints are covered automatically. On plain HTTP the operator/client must
+// use a scoped static API token in Authorization instead.
+app.use("/.well-known/*", requireHttpsForOAuthWellKnown);
+app.use("/oauth/*", requireHttpsForOAuth);
 
 app.get("/.well-known/oauth-protected-resource", protectedResourceMetadata);
 // RFC 9728 section 3 path-suffixed form, for clients that request the

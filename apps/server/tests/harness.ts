@@ -304,6 +304,16 @@ export class WatcherSim {
 	}
 }
 
+function isLoopbackHost(hostname: string): boolean {
+	const host = hostname.replace(/^\[|\]$/g, "").toLowerCase();
+	return (
+		host === "localhost" ||
+		host.endsWith(".localhost") ||
+		host === "::1" ||
+		/^127(\.\d{1,3}){3}$/.test(host)
+	);
+}
+
 export class TestServer {
 	readonly services: Env;
 	readonly db: Database;
@@ -312,6 +322,7 @@ export class TestServer {
 	private server: ReturnType<typeof Bun.serve>;
 	private dataDir: string;
 	private logger: ServerLogger;
+	private remoteIpState: { remoteIp: string | null };
 
 	private constructor(opts: {
 		services: Env;
@@ -319,12 +330,14 @@ export class TestServer {
 		server: ReturnType<typeof Bun.serve>;
 		dataDir: string;
 		logger: ServerLogger;
+		remoteIpState: { remoteIp: string | null };
 	}) {
 		this.services = opts.services;
 		this.db = opts.db;
 		this.server = opts.server;
 		this.dataDir = opts.dataDir;
 		this.logger = opts.logger;
+		this.remoteIpState = opts.remoteIpState;
 		const port = opts.server.port;
 		this.baseUrl = `http://localhost:${port}`;
 		this.wsBase = `ws://localhost:${port}`;
@@ -368,6 +381,10 @@ export class TestServer {
 		});
 		hub.resetConnectionState();
 
+		// In-process requests have no socket, so the test harness supplies the
+		// TCP peer address: loopback for localhost URLs, a LAN address otherwise.
+		// Tests that need a specific peer call setRemoteIp().
+		const remoteIpState: { remoteIp: string | null } = { remoteIp: null };
 		const services: Env = {
 			SCRIPTS: scripts,
 			FIRMWARES: firmwares,
@@ -377,6 +394,16 @@ export class TestServer {
 			ENV: config.env,
 			config,
 			server: undefined,
+			remoteIpResolver: (request) => {
+				if (remoteIpState.remoteIp) return remoteIpState.remoteIp;
+				try {
+					return isLoopbackHost(new URL(request.url).hostname)
+						? "127.0.0.1"
+						: "192.168.1.50";
+				} catch {
+					return "192.168.1.50";
+				}
+			},
 		};
 
 		const server = Bun.serve({
@@ -386,7 +413,23 @@ export class TestServer {
 		});
 		services.server = server;
 
-		return new TestServer({ services, db, server, dataDir, logger });
+		return new TestServer({
+			services,
+			db,
+			server,
+			dataDir,
+			logger,
+			remoteIpState,
+		});
+	}
+
+	/**
+	 * Overrides the TCP peer address the HTTPS detector sees (host header
+	 * spoofing tests, local reverse-proxy tests). Pass null to restore the
+	 * URL-derived default.
+	 */
+	setRemoteIp(ip: string | null): void {
+		this.remoteIpState.remoteIp = ip;
 	}
 
 	async request<T = unknown>(
@@ -403,13 +446,15 @@ export class TestServer {
 		const headers: Record<string, string> = { ...opts.headers };
 		// Tests run with TRUST_PROXY=true so the rate limiter honors forwarded
 		// headers. Give each request a unique source IP by default so incidental
-		// register/login traffic across TestServers never trips the global limiter;
-		// rate-limit tests pass an explicit `X-Forwarded-For` to opt back in.
+		// register/login traffic across TestServers never trips the global limiter.
+		// Keep it loopback so plain-HTTP localhost requests still count as a
+		// loopback client for the OAuth HTTPS check; tests that model a LAN
+		// client either use an absolute URL or override `X-Forwarded-For`.
 		if (
 			headers["X-Forwarded-For"] === undefined &&
 			headers["x-forwarded-for"] === undefined
 		) {
-			headers["X-Forwarded-For"] = `10.${rand255()}.${rand255()}.${rand255()}`;
+			headers["X-Forwarded-For"] = `127.${rand255()}.${rand255()}.${rand255()}`;
 		}
 		if (opts.token) headers.Authorization = `Bearer ${opts.token}`;
 		let bodyInit: string | undefined;

@@ -64,7 +64,7 @@ mkdir -p data && sudo chown -R 1000:1000 data
 | `DATA_DIR` | `./data` | Root for SQLite DB, scripts, firmware |
 | `ALLOW_REGISTRATION` | `true` | Allow new account sign-ups |
 | `SECURE_COOKIES` | `false` | Set `Secure` flag on session cookies - **must be `true` behind TLS** |
-| `TRUST_PROXY` | `false` | Trust `X-Forwarded-For` headers - enable only behind a reverse proxy |
+| `TRUST_PROXY` | `false` | Trust `X-Forwarded-For`/`X-Forwarded-Proto` headers - enable only behind a reverse proxy that overwrites them |
 | `API_TOKEN_SECRET` | auto-generated | HMAC secret for token hashing. Auto-generated and persisted to `DATA_DIR/.api-token-secret` on first start; override for multi-instance or reproducible deployments |
 | `MDNS_ENABLED` | `true` | Advertise server over mDNS for device auto-discovery |
 | `MDNS_HOSTNAME` | `devicesdk` | mDNS short hostname (devices reach `devicesdk.local`) |
@@ -165,10 +165,25 @@ TRUST_PROXY=true      # trusted X-Forwarded-Proto enables the secure path
 SECURE_COOKIES=true   # session/consent cookies get the Secure flag
 ```
 
-The proxy must send `X-Forwarded-Proto: https` for OAuth discovery to be
-enabled; the header is ignored while `TRUST_PROXY` is off, so a client cannot
-forge it on plain HTTP. With HTTPS in place the normal OAuth consent flow works
-and the `.mcp.json` needs no `Authorization` header.
+`TRUST_PROXY` and `SECURE_COOKIES` go together for a TLS-terminating proxy:
+without `TRUST_PROXY` the server ignores `X-Forwarded-*` entirely (and OAuth
+stays disabled because it only sees HTTP); `SECURE_COOKIES` keeps the session
+and OAuth consent cookies from ever being sent over plain HTTP.
+
+The proxy must **overwrite** `X-Forwarded-Proto` and `X-Forwarded-For` on every
+request (nginx: `proxy_set_header X-Forwarded-Proto $scheme;` plus
+`proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`; Caddy does this
+by default). Do not forward client-supplied copies - a client that can set
+`X-Forwarded-Proto: https` through a trusted proxy would re-enable OAuth on a
+plain-HTTP connection. The server reads the first value of
+`X-Forwarded-Proto`; when it says `http`, the request is treated as insecure
+even if the proxy itself connects over loopback. With `TRUST_PROXY` on, the
+loopback shortcut also requires the first `X-Forwarded-For` address to be
+loopback (or absent), so a local proxy in front of external traffic cannot
+masquerade as a local client by rewriting `Host`.
+
+With HTTPS in place the normal OAuth consent flow works and the `.mcp.json`
+needs no `Authorization` header.
 
 If you front the server with the Cloudflare tunnel (this machine's setup),
 requests arrive on loopback, which counts as secure, and the tunnel already

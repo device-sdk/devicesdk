@@ -15,9 +15,16 @@ import {
 import type { ServerLogger } from "../foundation/logger";
 import { recordDeviceUsage } from "../foundation/usageMetrics";
 import type { FsBlobStore } from "../storage/fsBlobStore";
-import { runWithLogCapture } from "./consoleCapture";
-import { type CronStorage, resolveDueCrons } from "./cronDispatch";
+import { runOutsideScriptContext, runWithLogCapture } from "./consoleCapture";
+import {
+	CRON_STORAGE_KEY,
+	type CronStorage,
+	earliestFireTime,
+	MAX_TIMER_DELAY_MS,
+	resolveDueCrons,
+} from "./cronDispatch";
 import { nextCronTime } from "./cronParser";
+import { DeviceKv } from "./deviceKv";
 import { LocalDeviceSender } from "./deviceSender";
 import {
 	broadcastStateFromMessage,
@@ -53,22 +60,6 @@ const DeviceConnectedPayloadSchema = z
 // Storage key for persisted cron schedule state (in device_kv). Uses the
 // __internal: prefix which is blocked in kvPut/kvGet/kvDelete so user code
 // cannot accidentally corrupt scheduler state.
-export const CRON_STORAGE_KEY = "__internal:cron_schedules";
-
-// Prefix reserved for internal keys; blocked from the user-facing kv API.
-const INTERNAL_KEY_PREFIX = "__internal:";
-
-// setTimeout clamps to a 32-bit signed millisecond delay; longer waits
-// (a cron months out) re-arm in hops.
-const MAX_TIMER_DELAY_MS = 2_147_000_000;
-
-/** Returns the earliest nextFireAt across all schedules. */
-function earliestFireTime(schedules: CronStorage): number {
-	return Object.values(schedules).reduce(
-		(min, s) => Math.min(min, s.nextFireAt),
-		Infinity,
-	);
-}
 
 interface PendingCommand {
 	resolve: (value: DeviceResponse) => void;
@@ -84,6 +75,8 @@ export interface SessionDeps {
 	logger: ServerLogger;
 	/** Inter-device RPC dispatcher bound to this session's project scope. */
 	makeBridge: (meta: DeviceMeta) => BridgeFn;
+	/** connected_seconds accrual interval; overridable for tests. */
+	usageTickMs?: number;
 }
 
 /**
@@ -105,6 +98,8 @@ export interface SessionDeps {
 export class DeviceSession {
 	private static readonly MAX_PENDING_COMMANDS = 100;
 	private static readonly COMMAND_TIMEOUT_MS = 5000;
+	/** How often connected_seconds accrues into the usage buckets. */
+	private static readonly USAGE_TICK_MS = 60_000;
 
 	readonly projectId: string;
 	readonly deviceId: string;
@@ -112,6 +107,15 @@ export class DeviceSession {
 	private deps: SessionDeps;
 	private deviceWs: RuntimeSocket | null = null;
 	private connectedSince: number | null = null;
+	/** Timestamp of the last connected_seconds flush (delta accounting). */
+	private lastUsageFlushAt = 0;
+	private usageTick: ReturnType<typeof setInterval> | null = null;
+	/**
+	 * Set by destroy(): the device/project/user was deleted. Every write path
+	 * is guarded so an in-flight user handler cannot recreate orphan rows
+	 * after the deletion transaction committed.
+	 */
+	private disposed = false;
 	private meta: DeviceMeta | null = null;
 
 	// Last-known firmware handshake values. device_type is sticky (once a
@@ -139,15 +143,27 @@ export class DeviceSession {
 
 	private cronTimer: ReturnType<typeof setTimeout> | null = null;
 
+	/** Per-device KV storage with the reserved-key rules (deviceKv.ts). */
+	private kv: DeviceKv;
+
 	constructor(projectId: string, deviceId: string, deps: SessionDeps) {
 		this.projectId = projectId;
 		this.deviceId = deviceId;
 		this.deps = deps;
+		this.kv = new DeviceKv(deps.db, deviceId, () => this.disposed);
 	}
 
 	// ---------------------------------------------------------------- device WS
 
 	handleDeviceOpen(ws: RuntimeSocket, meta: DeviceMeta): void {
+		if (this.disposed) {
+			try {
+				ws.close(1001, "Device deleted");
+			} catch {
+				/* already closed */
+			}
+			return;
+		}
 		// Enforce a single live device session. A device that lost power can
 		// leave a half-open socket; close it before accepting the replacement
 		// so command dispatch never targets a dead connection.
@@ -168,6 +184,8 @@ export class DeviceSession {
 		this.deviceWs = ws;
 		this.meta = meta;
 		this.connectedSince = Date.now();
+		this.lastUsageFlushAt = this.connectedSince;
+		this.startUsageTick();
 
 		this.deps.db
 			.query(
@@ -258,6 +276,7 @@ export class DeviceSession {
 	}
 
 	handleDeviceMessage(ws: RuntimeSocket, data: string | ArrayBuffer): void {
+		if (this.disposed) return;
 		// Stale-socket guard: a replaced connection may still deliver a frame.
 		if (ws !== this.deviceWs) return;
 
@@ -341,14 +360,16 @@ export class DeviceSession {
 	}
 
 	private finalizeOutgoingSocket(reason: string): void {
+		this.clearUsageTick();
+
 		const connectedSince = this.connectedSince;
-		if (connectedSince) {
-			this.recordUsage({
-				connectedSeconds: Math.max(
-					0,
-					Math.round((Date.now() - connectedSince) / 1000),
-				),
-			});
+		if (connectedSince !== null) {
+			// Final flush of the elapsed delta since the last tick. Delta-based
+			// (not absolute) so sub-second carry never double-counts.
+			const elapsed = Math.floor((Date.now() - this.lastUsageFlushAt) / 1000);
+			if (elapsed > 0) {
+				this.recordUsage({ connectedSeconds: elapsed });
+			}
 		}
 
 		for (const [, command] of this.pendingCommands) {
@@ -356,6 +377,39 @@ export class DeviceSession {
 			command.reject(new Error(reason));
 		}
 		this.pendingCommands.clear();
+	}
+
+	/**
+	 * Periodic connected_seconds accrual: flush the elapsed delta into the
+	 * bucket current at tick time, so a long session spreads across buckets
+	 * instead of dumping everything into the teardown bucket, and so the value
+	 * survives a crash (persisted long before disconnect). The anchor advances
+	 * by whole seconds only; the sub-second remainder carries over.
+	 */
+	private startUsageTick(): void {
+		this.clearUsageTick();
+		const sessionSince = this.connectedSince;
+		this.usageTick = setInterval(() => {
+			// Stale-callback guard: a tick from a previous connection that was
+			// already queued when the session was replaced must not flush into
+			// the new session.
+			if (this.deviceWs === null || this.connectedSince !== sessionSince) {
+				return;
+			}
+			const now = Date.now();
+			const elapsed = Math.floor((now - this.lastUsageFlushAt) / 1000);
+			if (elapsed <= 0) return;
+			this.recordUsage({ connectedSeconds: elapsed });
+			this.lastUsageFlushAt += elapsed * 1000;
+		}, this.deps.usageTickMs ?? DeviceSession.USAGE_TICK_MS);
+		this.usageTick.unref();
+	}
+
+	private clearUsageTick(): void {
+		if (this.usageTick) {
+			clearInterval(this.usageTick);
+			this.usageTick = null;
+		}
 	}
 
 	private handleConnectionLost(reason: string): void {
@@ -392,6 +446,7 @@ export class DeviceSession {
 			"deviceId" | "projectId"
 		>,
 	): void {
+		if (this.disposed) return;
 		recordDeviceUsage(this.deps.db, {
 			deviceId: this.deviceId,
 			projectId: this.projectId,
@@ -408,7 +463,10 @@ export class DeviceSession {
 	 */
 	private dispatch(fn: () => Promise<void>, label: string): void {
 		this.dispatchChain = this.dispatchChain
-			.then(() => runWithLogCapture(this, fn))
+			.then(() => {
+				if (this.disposed) return;
+				return runWithLogCapture(this, fn);
+			})
 			.catch((error) => {
 				this.deps.logger.error(error, `Error in user worker ${label}`, {
 					deviceId: this.deviceId,
@@ -484,14 +542,16 @@ export class DeviceSession {
 			}
 
 			const startedAt = Date.now();
-			const timeoutId = setTimeout(() => {
-				this.pendingCommands.delete(command.id);
-				reject(
-					new Error(
-						`Timeout: No response from device for command '${command.type}' with id '${command.id}' within 5 seconds.`,
-					),
-				);
-			}, DeviceSession.COMMAND_TIMEOUT_MS);
+			const timeoutId = runOutsideScriptContext(() =>
+				setTimeout(() => {
+					this.pendingCommands.delete(command.id);
+					reject(
+						new Error(
+							`Timeout: No response from device for command '${command.type}' with id '${command.id}' within 5 seconds.`,
+						),
+					);
+				}, DeviceSession.COMMAND_TIMEOUT_MS),
+			);
 
 			this.pendingCommands.set(command.id, {
 				resolve: resolve as (value: DeviceResponse) => void,
@@ -596,10 +656,17 @@ export class DeviceSession {
 		// otherwise the bridge-provided meta lets a never-connected device
 		// still serve RPC, matching the deployed-script source of truth.
 		const meta = this.meta ?? request.scriptMeta;
-		const worker = await this.getWorkerForMeta(meta);
-		return runWithLogCapture(this, () =>
-			worker.callMethod(request.methodName, request.args, request.callDepth),
-		);
+		// Load the worker inside the capture scope too: a top-level module
+		// error (or constructor throw) during an RPC is script code and must be
+		// attributed to this device instead of escaping as a server error.
+		return runWithLogCapture(this, async () => {
+			const worker = await this.getWorkerForMeta(meta);
+			return worker.callMethod(
+				request.methodName,
+				request.args,
+				request.callDepth,
+			);
+		});
 	}
 
 	// ------------------------------------------------------------- watcher WS
@@ -608,6 +675,14 @@ export class DeviceSession {
 		ws: RuntimeSocket,
 		options: { backfillLimit?: number; backfillLevel?: string },
 	): void {
+		if (this.disposed) {
+			try {
+				ws.close(1001, "Device deleted");
+			} catch {
+				/* already closed */
+			}
+			return;
+		}
 		this.watchers.add(ws);
 
 		try {
@@ -656,9 +731,48 @@ export class DeviceSession {
 		this.watchers.delete(ws);
 	}
 
+	/**
+	 * Permanently tears down a session for a device that no longer exists.
+	 * Does NOT dispatch onDeviceDisconnect: the script is gone, and running
+	 * more user code after the deletion is exactly what this prevents.
+	 * In-flight handlers may still be running; every write path checks
+	 * `disposed` so they cannot recreate logs/KV/usage rows.
+	 */
+	destroy(): void {
+		if (this.disposed) return;
+		this.disposed = true;
+
+		this.clearCronTimer();
+		this.clearUsageTick();
+		this.dispatchChain = Promise.resolve();
+
+		const closeSocket = (ws: RuntimeSocket | null) => {
+			if (!ws) return;
+			try {
+				ws.close(1001, "Device deleted");
+			} catch {
+				/* already closed */
+			}
+		};
+
+		for (const [, command] of this.pendingCommands) {
+			clearTimeout(command.timeoutId);
+			command.reject(new Error("Device deleted"));
+		}
+		this.pendingCommands.clear();
+
+		closeSocket(this.deviceWs);
+		this.deviceWs = null;
+		this.connectedSince = null;
+
+		for (const watcher of this.watchers) closeSocket(watcher);
+		this.watchers.clear();
+	}
+
 	// ------------------------------------------------------------ logs + state
 
 	persistLog(level: string, message: string): void {
+		if (this.disposed) return;
 		persistAndBroadcastLog(
 			this.deps.db,
 			this.deviceId,
@@ -670,6 +784,7 @@ export class DeviceSession {
 	}
 
 	emitState(entityId: string, value: unknown): void {
+		if (this.disposed) return;
 		broadcastToWatchers(this.watchers, "state", {
 			entity_id: entityId,
 			value,
@@ -680,57 +795,18 @@ export class DeviceSession {
 	// ----------------------------------------------------------------- user KV
 
 	async kvGet<T = unknown>(key: string): Promise<T | undefined> {
-		if (key.startsWith(INTERNAL_KEY_PREFIX)) {
-			throw new Error(`Key "${key}" is reserved for internal use`);
-		}
-		return this.internalKvGet<T>(key);
+		if (this.disposed) return undefined;
+		return this.kv.get<T>(key);
 	}
 
 	async kvPut<T>(key: string, value: T): Promise<void> {
-		if (key.startsWith(INTERNAL_KEY_PREFIX)) {
-			throw new Error(`Key "${key}" is reserved for internal use`);
-		}
-		this.internalKvPut(key, value);
+		if (this.disposed) return;
+		this.kv.put(key, value);
 	}
 
 	async kvDelete(key: string): Promise<boolean> {
-		// Deletes are idempotent - silently ignore reserved keys.
-		if (key.startsWith(INTERNAL_KEY_PREFIX)) return false;
-		const before = this.deps.db
-			.query("SELECT 1 AS one FROM device_kv WHERE device_id = ?1 AND key = ?2")
-			.get(this.deviceId, key);
-		this.deps.db
-			.query("DELETE FROM device_kv WHERE device_id = ?1 AND key = ?2")
-			.run(this.deviceId, key);
-		return before !== null;
-	}
-
-	private internalKvGet<T>(key: string): T | undefined {
-		const row = this.deps.db
-			.query("SELECT value FROM device_kv WHERE device_id = ?1 AND key = ?2")
-			.get(this.deviceId, key) as { value: string | null } | null;
-		if (!row || row.value === null) return undefined;
-		try {
-			return JSON.parse(row.value) as T;
-		} catch {
-			return undefined;
-		}
-	}
-
-	private internalKvPut(key: string, value: unknown): void {
-		this.deps.db
-			.query(
-				`INSERT INTO device_kv (device_id, key, value, updated_at)
-				 VALUES (?1, ?2, ?3, ?4)
-				 ON CONFLICT (device_id, key) DO UPDATE SET value = ?3, updated_at = ?4`,
-			)
-			.run(this.deviceId, key, JSON.stringify(value ?? null), Date.now());
-	}
-
-	private internalKvDelete(key: string): void {
-		this.deps.db
-			.query("DELETE FROM device_kv WHERE device_id = ?1 AND key = ?2")
-			.run(this.deviceId, key);
+		if (this.disposed) return false;
+		return this.kv.remove(key);
 	}
 
 	// ------------------------------------------------------------------- crons
@@ -745,15 +821,16 @@ export class DeviceSession {
 	 */
 	private async initializeCrons(worker: IUserDeviceWorker): Promise<void> {
 		const crons = await worker.getCrons();
+		if (this.disposed) return;
 
 		if (!crons || Object.keys(crons).length === 0) {
-			this.internalKvDelete(CRON_STORAGE_KEY);
+			this.kv.internalRemove(CRON_STORAGE_KEY);
 			this.clearCronTimer();
 			return;
 		}
 
 		const now = Date.now();
-		const existing = this.internalKvGet<CronStorage>(CRON_STORAGE_KEY) ?? {};
+		const existing = this.kv.internalGet<CronStorage>(CRON_STORAGE_KEY) ?? {};
 		const storage: CronStorage = {};
 
 		for (const [name, expr] of Object.entries(crons)) {
@@ -773,12 +850,12 @@ export class DeviceSession {
 		}
 
 		if (Object.keys(storage).length === 0) {
-			this.internalKvDelete(CRON_STORAGE_KEY);
+			this.kv.internalRemove(CRON_STORAGE_KEY);
 			this.clearCronTimer();
 			return;
 		}
 
-		this.internalKvPut(CRON_STORAGE_KEY, storage);
+		this.kv.internalPut(CRON_STORAGE_KEY, storage);
 		this.armCronTimer(earliestFireTime(storage));
 	}
 
@@ -788,7 +865,7 @@ export class DeviceSession {
 	 * it). Past fire times are recomputed so missed slots are skipped.
 	 */
 	private rearmCronsFromStorage(): void {
-		const schedules = this.internalKvGet<CronStorage>(CRON_STORAGE_KEY);
+		const schedules = this.kv.internalGet<CronStorage>(CRON_STORAGE_KEY);
 		if (!schedules || Object.keys(schedules).length === 0) return;
 
 		const now = Date.now();
@@ -807,27 +884,30 @@ export class DeviceSession {
 			}
 		}
 		if (changed) {
-			this.internalKvPut(CRON_STORAGE_KEY, schedules);
+			this.kv.internalPut(CRON_STORAGE_KEY, schedules);
 		}
 		this.armCronTimer(earliestFireTime(schedules));
 	}
 
 	private armCronTimer(target: number): void {
+		if (this.disposed) return;
 		this.clearCronTimer();
 		if (!Number.isFinite(target)) return;
 		const delay = Math.min(
 			Math.max(target - Date.now(), 0),
 			MAX_TIMER_DELAY_MS,
 		);
-		this.cronTimer = setTimeout(() => {
-			this.cronTimer = null;
-			if (Date.now() < target) {
-				// Long-delay hop (target beyond the 32-bit timer ceiling).
-				this.armCronTimer(target);
-				return;
-			}
-			this.onCronTimerFire();
-		}, delay);
+		this.cronTimer = runOutsideScriptContext(() =>
+			setTimeout(() => {
+				this.cronTimer = null;
+				if (Date.now() < target) {
+					// Long-delay hop (target beyond the 32-bit timer ceiling).
+					this.armCronTimer(target);
+					return;
+				}
+				this.onCronTimerFire();
+			}, delay),
+		);
 	}
 
 	private clearCronTimer(): void {
@@ -842,7 +922,14 @@ export class DeviceSession {
 		if (!this.deviceWs) return;
 
 		this.dispatch(async () => {
-			const schedules = this.internalKvGet<CronStorage>(CRON_STORAGE_KEY);
+			// The timer may have fired while connected but only now reach the
+			// front of the FIFO chain, after the device went offline. Re-check
+			// here - the fire is skipped and the persisted schedule is left
+			// stale so the reconnect path (rearmCronsFromStorage) recomputes
+			// and skips the missed slot, never catching up.
+			if (!this.deviceWs) return;
+
+			const schedules = this.kv.internalGet<CronStorage>(CRON_STORAGE_KEY);
 			if (!schedules || Object.keys(schedules).length === 0) return;
 
 			const worker = await this.getWorker();
@@ -902,11 +989,17 @@ export class DeviceSession {
 				}
 			}
 
+			if (this.disposed) return;
+
 			if (Object.keys(updated).length > 0) {
-				this.internalKvPut(CRON_STORAGE_KEY, updated);
+				this.kv.internalPut(CRON_STORAGE_KEY, updated);
+				// Only re-arm while connected: a disconnect mid-dispatch must
+				// not leave a live timer. The reconnect path re-arms from the
+				// persisted schedule.
+				if (!this.deviceWs) return;
 				this.armCronTimer(earliestFireTime(updated));
 			} else {
-				this.internalKvDelete(CRON_STORAGE_KEY);
+				this.kv.internalRemove(CRON_STORAGE_KEY);
 			}
 		}, "onCron");
 	}

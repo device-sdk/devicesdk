@@ -22,6 +22,7 @@ enable_testing()
 set(TESTABLE_SOURCES
     ../src/backoff.cpp
     ../src/utils/base64.cpp
+    ../src/utils/hex.cpp
     ../src/commands/i2c_command_handler.cpp
     ../src/commands/i2c_configure.cpp
     ../src/commands/i2c_scan.cpp
@@ -40,6 +41,7 @@ set(MOCK_SOURCES
 # Test sources
 set(TEST_SOURCES
     unit/test_base64.cpp
+    unit/test_hex.cpp
     unit/test_i2c_configure.cpp
     unit/test_i2c_commands.cpp
     unit/test_display_update.cpp

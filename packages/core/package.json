@@ -52,6 +52,10 @@
 			"types": "./dist/nextion/index.d.ts",
 			"import": "./dist/nextion/index.js"
 		},
+		"./harness": {
+			"types": "./dist/harness/index.d.ts",
+			"import": "./dist/harness/index.js"
+		},
 		"./devices/pico": {
 			"types": "./dist/devices/pico.d.ts",
 			"import": "./dist/devices/pico.js"

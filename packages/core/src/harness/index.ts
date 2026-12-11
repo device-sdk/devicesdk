@@ -1,0 +1,45 @@
+/**
+ * `@devicesdk/core/harness` - headless device-script harness.
+ *
+ * Runs a `devicesdk build` bundle with fake DEVICE / DEVICES / VARS bindings,
+ * an in-memory KV, a controllable clock and console capture. Designed for unit
+ * tests, `devicesdk test`, and the (planned) `devicesdk_simulate` MCP tool.
+ * No Bun/Node-specific APIs beyond the dynamic `import()` used to load the
+ * bundle, so it works in both runtimes.
+ */
+export { isValidCronExpression, nextCronTime } from "./cron.js";
+export {
+	ALL_HARNESS_COMMANDS,
+	defaultResponse,
+	FakeDevice,
+} from "./fakeDevice.js";
+export {
+	BLOCKED_METHODS,
+	createHarness,
+	DeviceHarness,
+	HarnessLoadError,
+	HarnessTimeoutError,
+	loadEntrypoint,
+	MAX_CALL_DEPTH,
+} from "./harness.js";
+export {
+	INTERNAL_KEY_PREFIX,
+	MAX_KV_KEY_LENGTH,
+	MAX_KV_VALUE_BYTES,
+	MemoryKv,
+} from "./kv.js";
+export {
+	type CommandResponseSource,
+	type CommandResponseSpec,
+	defineScenario,
+	type ExpectedCommand,
+	type ExpectedLog,
+	type HarnessEntrypoint,
+	type HarnessLog,
+	type HarnessOptions,
+	type RecordedCommand,
+	type Scenario,
+	type ScenarioExpectation,
+	type ScenarioStep,
+	type StateEmission,
+} from "./types.js";

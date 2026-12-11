@@ -628,12 +628,14 @@ static void handle_display_update(const worker_command_t *cmd, worker_response_t
         s_framebuffer_size = fb_size;
     }
 
-    // Apply segments to local framebuffer
+    // Apply segments to local framebuffer. Check each bound individually so
+    // a wrapped (offset + len) can never pass a sum-based check.
     size_t total_written = 0;
     for (size_t i = 0; i < segment_count; i++) {
         size_t offset = segments[i].offset;
         size_t len = segments[i].length;
-        if (offset + len <= fb_size && offset + len <= fb_len) {
+        if (offset < fb_size && offset < fb_len &&
+            len <= fb_size - offset && len <= fb_len - offset) {
             memcpy(&s_framebuffer[offset], &fb_data[offset], len);
             total_written += len;
         }

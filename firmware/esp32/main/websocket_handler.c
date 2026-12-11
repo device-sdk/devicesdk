@@ -3,6 +3,7 @@
 #include "response_queue.h"
 #include "shared_buffers.h"
 #include "base64.h"
+#include "display_segment.h"
 #include "cJSON.h"
 #include <string.h>
 #include <stdlib.h>
@@ -981,12 +982,12 @@ bool handle_websocket_message(const char *message) {
             cJSON *data_obj = cJSON_GetObjectItem(seg, "data");
             if (!cJSON_IsNumber(offset_obj) || !cJSON_IsString(data_obj)) continue;
 
-            size_t offset = (size_t)offset_obj->valuedouble;
             size_t decoded_len = 0;
             uint8_t *decoded = base64_decode(data_obj->valuestring, &decoded_len);
             if (!decoded) continue;
 
-            if (offset + decoded_len <= fb_size) {
+            if (display_segment_range_valid(offset_obj->valuedouble, decoded_len, fb_size)) {
+                size_t offset = (size_t)offset_obj->valuedouble;
                 memcpy(&fb_data[offset], decoded, decoded_len);
                 seg_info[seg_count].offset = offset;
                 seg_info[seg_count].length = decoded_len;

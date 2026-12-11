@@ -50,6 +50,7 @@ set(TEST_SOURCES
     unit/test_base64.cpp
     unit/test_worker_commands.cpp
     unit/test_websocket_handler.cpp
+    unit/test_display_segment.cpp
     unit/test_ws_frame_tail.cpp
     unit/test_sensor_utils.cpp
 )

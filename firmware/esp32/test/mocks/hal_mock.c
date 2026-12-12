@@ -17,6 +17,8 @@ void hal_mock_reset(void) {
     g_hal_mock.dht_humidity_pct = 45.0f;
     g_hal_mock.led_strip_configure_return = true;
     g_hal_mock.led_strip_update_return = true;
+    g_hal_mock.pwm_set_return = true;
+    g_hal_mock.gpio_reserved_pin = 0xff;
 }
 
 void devicesdk_hal_init(void) {
@@ -29,6 +31,10 @@ void devicesdk_hal_reboot(void) {
 
 void devicesdk_hal_blink_led(int count) {
     (void)count;
+}
+
+bool devicesdk_hal_gpio_is_reserved(uint8_t pin) {
+    return pin == g_hal_mock.gpio_reserved_pin;
 }
 
 void devicesdk_hal_set_gpio(uint8_t pin, gpio_state_t state) {
@@ -57,13 +63,14 @@ void devicesdk_hal_configure_gpio_input(uint8_t pin, gpio_pull_t pull) {
     }
 }
 
-void devicesdk_hal_set_pwm(uint8_t pin, uint32_t frequency, float duty_cycle) {
+bool devicesdk_hal_set_pwm(uint8_t pin, uint32_t frequency, float duty_cycle) {
     if (g_hal_mock.pwm_set_call_count < MAX_MOCK_CALLS) {
         int idx = g_hal_mock.pwm_set_call_count++;
         g_hal_mock.pwm_set_calls[idx].pin = pin;
         g_hal_mock.pwm_set_calls[idx].frequency = frequency;
         g_hal_mock.pwm_set_calls[idx].duty_cycle = duty_cycle;
     }
+    return g_hal_mock.pwm_set_return;
 }
 
 bool devicesdk_hal_led_strip_configure(uint8_t pin, uint16_t num_leds) {

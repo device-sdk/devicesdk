@@ -9,11 +9,12 @@ void devicesdk_hal_reboot(void) {}
 void devicesdk_hal_blink_led(int count) { (void)count; }
 bool devicesdk_hal_led_strip_configure(uint8_t pin, uint16_t num_leds) { (void)pin; (void)num_leds; return false; }
 bool devicesdk_hal_led_strip_update(const uint8_t *rgb, size_t num_pixels) { (void)rgb; (void)num_pixels; return false; }
+bool devicesdk_hal_gpio_is_reserved(uint8_t pin) { (void)pin; return false; }
 void devicesdk_hal_set_gpio(uint8_t pin, gpio_state_t state) { (void)pin; (void)state; }
 bool devicesdk_hal_get_gpio_digital(uint8_t pin) { (void)pin; return false; }
 uint16_t devicesdk_hal_get_gpio_analog(uint8_t pin) { (void)pin; return 0; }
 void devicesdk_hal_configure_gpio_input(uint8_t pin, gpio_pull_t pull) { (void)pin; (void)pull; }
-void devicesdk_hal_set_pwm(uint8_t pin, uint32_t frequency, float duty_cycle) { (void)pin; (void)frequency; (void)duty_cycle; }
+bool devicesdk_hal_set_pwm(uint8_t pin, uint32_t frequency, float duty_cycle) { (void)pin; (void)frequency; (void)duty_cycle; return true; }
 bool devicesdk_hal_i2c_configure(uint8_t bus, uint8_t sda_pin, uint8_t scl_pin, uint32_t frequency) { (void)bus; (void)sda_pin; (void)scl_pin; (void)frequency; return true; }
 i2c_scan_result_t devicesdk_hal_i2c_scan(uint8_t bus) { (void)bus; i2c_scan_result_t r = {0}; return r; }
 bool devicesdk_hal_i2c_probe(uint8_t bus, uint8_t address) { (void)bus; (void)address; return false; }
@@ -48,9 +49,10 @@ uart_read_result_t devicesdk_hal_uart_read(uint8_t port, size_t bytes_to_read, u
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
+#include "soc/spi_pins.h"
+#include "soc/uart_channel.h"
 #ifdef CONFIG_DEVICESDK_LED_IS_ADDRESSABLE
 #include "led_strip.h"
-#include "soc/spi_pins.h"
 #if SOC_RMT_SUPPORTED
 #include "led_strip_rmt.h"
 #else
@@ -61,6 +63,29 @@ uart_read_result_t devicesdk_hal_uart_read(uint8_t port, size_t bytes_to_read, u
 static const char *TAG = "HAL";
 
 #define ONBOARD_LED_PIN CONFIG_DEVICESDK_LED_PIN
+
+// Pins wired to the SPI flash (and optional PSRAM) are owned by the MSPI
+// controller; driving one would corrupt the bus at runtime and crash the chip.
+static bool pin_is_flash_pin(uint8_t pin) {
+    return pin == MSPI_IOMUX_PIN_NUM_CS0
+#ifdef MSPI_IOMUX_PIN_NUM_CS1
+           || pin == MSPI_IOMUX_PIN_NUM_CS1
+#endif
+           || pin == MSPI_IOMUX_PIN_NUM_CLK
+           || pin == MSPI_IOMUX_PIN_NUM_MOSI
+           || pin == MSPI_IOMUX_PIN_NUM_MISO
+           || pin == MSPI_IOMUX_PIN_NUM_WP
+           || pin == MSPI_IOMUX_PIN_NUM_HD;
+}
+
+bool devicesdk_hal_gpio_is_reserved(uint8_t pin) {
+    if (pin >= GPIO_NUM_MAX) return true;
+    if (pin_is_flash_pin(pin)) return true;
+    // UART0 is the recovery/console console; -1 (USB-only targets) never matches.
+    if ((int)pin == UART_NUM_0_TXD_DIRECT_GPIO_NUM) return true;
+    if ((int)pin == UART_NUM_0_RXD_DIRECT_GPIO_NUM) return true;
+    return false;
+}
 
 #ifdef CONFIG_DEVICESDK_LED_IS_ADDRESSABLE
 static led_strip_handle_t led_strip_handle = NULL;
@@ -81,20 +106,6 @@ static void led_strip_unlock(void) {
     if (led_strip_mutex) xSemaphoreGive(led_strip_mutex);
 }
 
-// Pins wired to the SPI flash (and optional PSRAM) are owned by the MSPI
-// controller; driving one would corrupt the bus at runtime.
-static bool led_strip_pin_is_flash_pin(uint8_t pin) {
-    return pin == MSPI_IOMUX_PIN_NUM_CS0
-#ifdef MSPI_IOMUX_PIN_NUM_CS1
-           || pin == MSPI_IOMUX_PIN_NUM_CS1
-#endif
-           || pin == MSPI_IOMUX_PIN_NUM_CLK
-           || pin == MSPI_IOMUX_PIN_NUM_MOSI
-           || pin == MSPI_IOMUX_PIN_NUM_MISO
-           || pin == MSPI_IOMUX_PIN_NUM_WP
-           || pin == MSPI_IOMUX_PIN_NUM_HD;
-}
-
 // Same criteria as the GPIO/PWM paths: reject numbers above the target's GPIO
 // count and let the target mask reject pads that cannot output (the classic
 // ESP32 input-only GPIO 34..39). This is GPIO_IS_VALID_OUTPUT_GPIO written
@@ -103,7 +114,7 @@ static bool led_strip_pin_is_flash_pin(uint8_t pin) {
 static bool led_strip_pin_is_valid(uint8_t pin) {
     if (pin >= GPIO_NUM_MAX) return false;
     if (((1ULL << pin) & SOC_GPIO_VALID_OUTPUT_GPIO_MASK) == 0) return false;
-    if (led_strip_pin_is_flash_pin(pin)) return false;
+    if (pin_is_flash_pin(pin)) return false;
     return true;
 }
 
@@ -152,6 +163,10 @@ static void led_strip_destroy(void) {
 
 // Track pins configured as inputs
 static uint64_t gpio_input_configured_mask = 0;
+// Pins the firmware drives as outputs (GPIO or PWM). get_pin_state must not
+// reconfigure those as inputs: reading a pin you drive used to disable its
+// output, and reading a PWM pin silently killed the PWM.
+static uint64_t gpio_output_configured_mask = 0;
 
 // ADC
 static adc_oneshot_unit_handle_t adc1_handle = NULL;
@@ -165,6 +180,20 @@ static bool ledc_channel_map_initialized = false;
 
 // I2C
 static i2c_master_bus_handle_t i2c_bus_handles[2] = {NULL, NULL};
+static uint32_t i2c_bus_frequency[2] = {100000, 100000};
+// The boot display (WS task) and the worker both reach the I2C bus; the device
+// cache below is not reentrant, so every entry point serialises on this mutex.
+// A reconfigure frees handles the other task may be using.
+static SemaphoreHandle_t i2c_mutex = NULL;
+
+static bool i2c_lock(void) {
+    if (!i2c_mutex) return false;
+    return xSemaphoreTake(i2c_mutex, portMAX_DELAY) == pdTRUE;
+}
+
+static void i2c_unlock(void) {
+    if (i2c_mutex) xSemaphoreGive(i2c_mutex);
+}
 
 // Cache I2C device handles per bus+address
 #define MAX_I2C_DEVICES_PER_BUS 16
@@ -210,7 +239,7 @@ static i2c_master_dev_handle_t get_or_create_i2c_device(uint8_t bus, uint8_t add
     i2c_device_config_t dev_cfg = {
         .dev_addr_length = I2C_ADDR_BIT_LEN_7,
         .device_address = address,
-        .scl_speed_hz = 100000,  // Will be overridden by bus config
+        .scl_speed_hz = i2c_bus_frequency[bus],
     };
 
     i2c_master_dev_handle_t dev_handle;
@@ -227,6 +256,12 @@ static i2c_master_dev_handle_t get_or_create_i2c_device(uint8_t bus, uint8_t add
 }
 
 void devicesdk_hal_init(void) {
+    if (!i2c_mutex) {
+        i2c_mutex = xSemaphoreCreateMutex();
+        if (!i2c_mutex) {
+            ESP_LOGE(TAG, "Failed to create the I2C mutex");
+        }
+    }
     if (!ledc_channel_map_initialized) {
         for (int i = 0; i < GPIO_NUM_MAX; i++) {
             ledc_channel_map[i] = -1;
@@ -407,6 +442,10 @@ void devicesdk_hal_set_gpio(uint8_t pin, gpio_state_t state) {
         ESP_LOGE(TAG, "Invalid GPIO pin: %d", pin);
         return;
     }
+    if (devicesdk_hal_gpio_is_reserved(pin)) {
+        ESP_LOGE(TAG, "Refusing to drive reserved GPIO %d", pin);
+        return;
+    }
     gpio_config_t io_conf = {
         .pin_bit_mask = (1ULL << pin),
         .mode = GPIO_MODE_OUTPUT,
@@ -415,6 +454,8 @@ void devicesdk_hal_set_gpio(uint8_t pin, gpio_state_t state) {
         .intr_type = GPIO_INTR_DISABLE,
     };
     gpio_config(&io_conf);
+    gpio_output_configured_mask |= (1ULL << pin);
+    gpio_input_configured_mask &= ~(1ULL << pin);
     gpio_set_level(pin, state == GPIO_STATE_HIGH ? 1 : 0);
 }
 
@@ -423,8 +464,11 @@ bool devicesdk_hal_get_gpio_digital(uint8_t pin) {
         ESP_LOGE(TAG, "Invalid GPIO pin: %d", pin);
         return false;
     }
-    // Only initialize the pin if not already configured as input
-    if (!(gpio_input_configured_mask & (1ULL << pin))) {
+    // Only initialize the pin if the firmware has not already configured it as
+    // an output/PWM input. Reading an output as an input would silently turn
+    // the output off (and break PWM), so leave driven pins alone.
+    if (!(gpio_input_configured_mask & (1ULL << pin)) &&
+        !(gpio_output_configured_mask & (1ULL << pin))) {
         gpio_config_t io_conf = {
             .pin_bit_mask = (1ULL << pin),
             .mode = GPIO_MODE_INPUT,
@@ -439,6 +483,7 @@ bool devicesdk_hal_get_gpio_digital(uint8_t pin) {
 }
 
 uint16_t devicesdk_hal_get_gpio_analog(uint8_t pin) {
+    if (pin >= GPIO_NUM_MAX) return 0;
     // ESP32 ADC1 GPIO mapping: GPIO 32-39 -> ADC1 channels 4-7, 0-3
     // Use adc_oneshot_io_to_channel to map automatically
     adc_unit_t unit;
@@ -490,6 +535,10 @@ void devicesdk_hal_configure_gpio_input(uint8_t pin, gpio_pull_t pull) {
         ESP_LOGE(TAG, "Invalid GPIO pin: %d", pin);
         return;
     }
+    if (devicesdk_hal_gpio_is_reserved(pin)) {
+        ESP_LOGE(TAG, "Refusing to use reserved GPIO %d as input", pin);
+        return;
+    }
     gpio_config_t io_conf = {
         .pin_bit_mask = (1ULL << pin),
         .mode = GPIO_MODE_INPUT,
@@ -499,16 +548,21 @@ void devicesdk_hal_configure_gpio_input(uint8_t pin, gpio_pull_t pull) {
     };
     gpio_config(&io_conf);
     gpio_input_configured_mask |= (1ULL << pin);
+    gpio_output_configured_mask &= ~(1ULL << pin);
 }
 
-void devicesdk_hal_set_pwm(uint8_t pin, uint32_t frequency, float duty_cycle) {
+bool devicesdk_hal_set_pwm(uint8_t pin, uint32_t frequency, float duty_cycle) {
     if (pin >= GPIO_NUM_MAX) {
         ESP_LOGE(TAG, "Invalid PWM pin: %d", pin);
-        return;
+        return false;
+    }
+    if (devicesdk_hal_gpio_is_reserved(pin)) {
+        ESP_LOGE(TAG, "Refusing PWM on reserved GPIO %d", pin);
+        return false;
     }
     if (frequency == 0) {
         ESP_LOGE(TAG, "Invalid PWM frequency: 0");
-        return;
+        return false;
     }
     // Clamp duty cycle to [0.0, 1.0]; NaN maps to 0.
     if (!(duty_cycle >= 0.0f)) {
@@ -520,9 +574,9 @@ void devicesdk_hal_set_pwm(uint8_t pin, uint32_t frequency, float duty_cycle) {
     if (ledc_channel_map[pin] < 0) {
         if (ledc_next_channel >= LEDC_CHANNEL_MAX) {
             ESP_LOGE(TAG, "No more LEDC channels available");
-            return;
+            return false;
         }
-        ledc_channel_map[pin] = ledc_next_channel++;
+        int channel = ledc_next_channel;
 
         // Configure timer (use timer 0 for all channels, update frequency)
         ledc_timer_config_t timer_conf = {
@@ -532,32 +586,61 @@ void devicesdk_hal_set_pwm(uint8_t pin, uint32_t frequency, float duty_cycle) {
             .freq_hz = frequency,
             .clk_cfg = LEDC_AUTO_CLK,
         };
-        ledc_timer_config(&timer_conf);
+        esp_err_t err = ledc_timer_config(&timer_conf);
+        if (err != ESP_OK) {
+            // A frequency the 13-bit timer cannot hit (too low) would make the
+            // channel config below fail too; report it instead of acking.
+            ESP_LOGE(TAG, "Invalid PWM frequency %lu: %s", (unsigned long)frequency, esp_err_to_name(err));
+            return false;
+        }
 
         ledc_channel_config_t ch_conf = {
             .gpio_num = pin,
             .speed_mode = LEDC_LOW_SPEED_MODE,
-            .channel = (ledc_channel_t)ledc_channel_map[pin],
+            .channel = (ledc_channel_t)channel,
             .intr_type = LEDC_INTR_DISABLE,
             .timer_sel = LEDC_TIMER_0,
             .duty = 0,
             .hpoint = 0,
         };
-        ledc_channel_config(&ch_conf);
+        err = ledc_channel_config(&ch_conf);
+        if (err != ESP_OK) {
+            ESP_LOGE(TAG, "Failed to attach PWM channel to GPIO %d: %s", pin, esp_err_to_name(err));
+            return false;
+        }
+        ledc_channel_map[pin] = channel;
+        ledc_next_channel++;
     }
 
     // Update frequency
-    ledc_set_freq(LEDC_LOW_SPEED_MODE, LEDC_TIMER_0, frequency);
+    esp_err_t err = ledc_set_freq(LEDC_LOW_SPEED_MODE, LEDC_TIMER_0, frequency);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "Failed to set PWM frequency %lu: %s", (unsigned long)frequency, esp_err_to_name(err));
+        return false;
+    }
 
     // Set duty cycle (0.0 to 1.0 -> 0 to 2^13-1)
     uint32_t max_duty = (1 << LEDC_TIMER_13_BIT) - 1;
     uint32_t duty = (uint32_t)(duty_cycle * max_duty);
     ledc_set_duty(LEDC_LOW_SPEED_MODE, (ledc_channel_t)ledc_channel_map[pin], duty);
     ledc_update_duty(LEDC_LOW_SPEED_MODE, (ledc_channel_t)ledc_channel_map[pin]);
+    gpio_output_configured_mask |= (1ULL << pin);
+    gpio_input_configured_mask &= ~(1ULL << pin);
+    return true;
 }
 
 bool devicesdk_hal_i2c_configure(uint8_t bus, uint8_t sda_pin, uint8_t scl_pin, uint32_t frequency) {
     if (bus > 1) return false;
+    if (devicesdk_hal_gpio_is_reserved(sda_pin) || devicesdk_hal_gpio_is_reserved(scl_pin)) {
+        ESP_LOGE(TAG, "Refusing I2C%d on reserved pin SDA=%d SCL=%d", bus, sda_pin, scl_pin);
+        return false;
+    }
+    if (sda_pin == scl_pin) {
+        ESP_LOGE(TAG, "I2C%d SDA and SCL are the same pin (%d)", bus, sda_pin);
+        return false;
+    }
+    if (frequency == 0) frequency = 100000;
+    if (!i2c_lock()) return false;
 
     // Deinitialize existing bus if configured
     if (i2c_bus_handles[bus]) {
@@ -583,10 +666,13 @@ bool devicesdk_hal_i2c_configure(uint8_t bus, uint8_t sda_pin, uint8_t scl_pin, 
     esp_err_t ret = i2c_new_master_bus(&bus_cfg, &i2c_bus_handles[bus]);
     if (ret != ESP_OK) {
         ESP_LOGE(TAG, "Failed to configure I2C bus %d: %s", bus, esp_err_to_name(ret));
+        i2c_unlock();
         return false;
     }
+    i2c_bus_frequency[bus] = frequency;
 
     ESP_LOGI(TAG, "I2C%d configured: SDA=%d, SCL=%d, freq=%lu Hz", bus, sda_pin, scl_pin, (unsigned long)frequency);
+    i2c_unlock();
     return true;
 }
 
@@ -597,6 +683,7 @@ i2c_scan_result_t devicesdk_hal_i2c_scan(uint8_t bus) {
         ESP_LOGE(TAG, "I2C bus %d not configured", bus);
         return result;
     }
+    if (!i2c_lock()) return result;
 
     ESP_LOGI(TAG, "Scanning I2C bus %d...", bus);
     for (uint8_t addr = 0x08; addr < 0x78; addr++) {
@@ -607,19 +694,28 @@ i2c_scan_result_t devicesdk_hal_i2c_scan(uint8_t bus) {
         }
     }
     ESP_LOGI(TAG, "I2C scan complete, found %d devices", result.count);
+    i2c_unlock();
     return result;
 }
 
 bool devicesdk_hal_i2c_probe(uint8_t bus, uint8_t address) {
     if (bus > 1 || !i2c_bus_handles[bus]) return false;
-    return i2c_master_probe(i2c_bus_handles[bus], address, 50) == ESP_OK;
+    if (!i2c_lock()) return false;
+    bool ok = i2c_master_probe(i2c_bus_handles[bus], address, 50) == ESP_OK;
+    i2c_unlock();
+    return ok;
 }
 
 bool devicesdk_hal_i2c_write(uint8_t bus, uint8_t address, const uint8_t *data, size_t len) {
+    if (!i2c_lock()) return false;
     i2c_master_dev_handle_t dev = get_or_create_i2c_device(bus, address);
-    if (!dev) return false;
+    if (!dev) {
+        i2c_unlock();
+        return false;
+    }
 
     esp_err_t ret = i2c_master_transmit(dev, data, len, 100);
+    i2c_unlock();
     if (ret != ESP_OK) {
         ESP_LOGE(TAG, "I2C write failed to 0x%02X on bus %d: %s", address, bus, esp_err_to_name(ret));
         return false;
@@ -628,8 +724,12 @@ bool devicesdk_hal_i2c_write(uint8_t bus, uint8_t address, const uint8_t *data, 
 }
 
 int devicesdk_hal_i2c_read(uint8_t bus, uint8_t address, uint8_t *buffer, size_t len, int reg) {
+    if (!i2c_lock()) return -1;
     i2c_master_dev_handle_t dev = get_or_create_i2c_device(bus, address);
-    if (!dev) return -1;
+    if (!dev) {
+        i2c_unlock();
+        return -1;
+    }
 
     esp_err_t ret;
     if (reg >= 0) {
@@ -638,6 +738,7 @@ int devicesdk_hal_i2c_read(uint8_t bus, uint8_t address, uint8_t *buffer, size_t
     } else {
         ret = i2c_master_receive(dev, buffer, len, 100);
     }
+    i2c_unlock();
 
     if (ret != ESP_OK) {
         ESP_LOGE(TAG, "I2C read failed from 0x%02X on bus %d: %s", address, bus, esp_err_to_name(ret));
@@ -684,9 +785,25 @@ bool devicesdk_hal_watchdog_configure(uint32_t timeout_ms, bool enable) {
     esp_err_t ret;
 
     if (enable) {
+        // A task watchdog shorter than 1 s interacts badly with the worker's
+        // 1-tick loop and turns a slightly slow command into a panic loop.
+        if (timeout_ms < 1000) {
+            ESP_LOGE(TAG, "Watchdog timeout %lu ms is too short (minimum 1000 ms)",
+                     (unsigned long)timeout_ms);
+            return false;
+        }
         esp_task_wdt_config_t wdt_config = {
             .timeout_ms = timeout_ms,
-            .idle_core_mask = 0,
+            // Preserve the idle-task coverage from sdkconfig instead of
+            // silently disabling it for the rest of the boot.
+            .idle_core_mask = 0
+#ifdef CONFIG_ESP_TASK_WDT_CHECK_IDLE_TASK_CPU0
+                              | (1u << 0)
+#endif
+#ifdef CONFIG_ESP_TASK_WDT_CHECK_IDLE_TASK_CPU1
+                              | (1u << 1)
+#endif
+            ,
             .trigger_panic = true,
         };
         ret = esp_task_wdt_reconfigure(&wdt_config);
@@ -898,6 +1015,14 @@ bool devicesdk_hal_uart_configure(uint8_t port, uint8_t tx_pin, uint8_t rx_pin, 
         ESP_LOGE(TAG, "Invalid UART port: %d (must be 1 or 2)", port);
         return false;
     }
+    if (devicesdk_hal_gpio_is_reserved(tx_pin) || devicesdk_hal_gpio_is_reserved(rx_pin)) {
+        ESP_LOGE(TAG, "Refusing UART%d on reserved pin TX=%d RX=%d", port, tx_pin, rx_pin);
+        return false;
+    }
+    if (tx_pin == rx_pin) {
+        ESP_LOGE(TAG, "UART%d TX and RX are the same pin (%d)", port, tx_pin);
+        return false;
+    }
 
     // Clean up existing port if configured
     if (uart_port_initialized[port]) {
@@ -986,8 +1111,13 @@ uart_read_result_t devicesdk_hal_uart_read(uint8_t port, size_t bytes_to_read, u
     if (bytes_to_read > sizeof(result.data)) {
         bytes_to_read = sizeof(result.data);
     }
+    // Defense in depth: the parser already caps timeout_ms, but a long block
+    // here parks the only worker task and every later command times out.
+    if (timeout_ms > MAX_UART_READ_TIMEOUT_MS) {
+        timeout_ms = MAX_UART_READ_TIMEOUT_MS;
+    }
 
-    TickType_t ticks = timeout_ms / portTICK_PERIOD_MS;
+    TickType_t ticks = pdMS_TO_TICKS(timeout_ms);
     int read_len = uart_read_bytes(port, result.data, bytes_to_read, ticks);
     if (read_len < 0) {
         ESP_LOGE(TAG, "UART read failed on port %d", port);

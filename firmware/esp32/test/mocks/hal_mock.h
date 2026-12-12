@@ -97,6 +97,10 @@ typedef struct {
     // PWM tracking
     mock_pwm_set_call_t pwm_set_calls[MAX_MOCK_CALLS];
     int pwm_set_call_count;
+    bool pwm_set_return;
+
+    // Pins the mock reports as reserved (flash/console). 0xff = none.
+    uint8_t gpio_reserved_pin;
 
     // Addressable LED (WS2812) tracking
     mock_led_strip_configure_call_t led_strip_configure_calls[MAX_MOCK_CALLS];

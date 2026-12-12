@@ -29,6 +29,8 @@ export const MCP_ERROR_CODES = [
 	"handshake_incomplete",
 	"firmware_too_old",
 	"command_not_supported",
+	"simulation_disabled",
+	"simulation_inline_disabled",
 	"simulation_timeout",
 	"simulation_failed",
 	"rate_limited",
@@ -120,6 +122,16 @@ const ERROR_SPECS: Record<McpErrorCode, ErrorSpec> = {
 		retryable: false,
 		docs: `${SITE}/errors/command_not_supported/`,
 		hint: "The connected firmware does not implement this command. Reflash the device with a release that supports it, or use a command it announced.",
+	},
+	simulation_disabled: {
+		retryable: false,
+		docs: `${SITE}/errors/simulation_disabled/`,
+		hint: "The operator disabled simulation with SIMULATE_SANDBOX=off. Use the CLI's `devicesdk test`/harness locally, or ask the operator to enable it.",
+	},
+	simulation_inline_disabled: {
+		retryable: false,
+		docs: `${SITE}/errors/simulation_inline_disabled/`,
+		hint: "This server cannot sandbox inline code. Omit `script` to simulate the device's deployed version, install bubblewrap with user namespaces, or have the operator set SIMULATE_SANDBOX=unsafe (discouraged).",
 	},
 	simulation_timeout: {
 		retryable: true,

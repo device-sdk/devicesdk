@@ -24,7 +24,14 @@ RUN pnpm build --filter @devicesdk/core \
 FROM oven/bun:1.3.14 AS serverbuild
 WORKDIR /repo
 COPY --from=build /repo /repo
+# The simulate tool runs user scripts in a separate Bun child. Bundle that
+# entry too so the runtime image does not need the TypeScript sources.
+# bubblewrap is deliberately NOT installed: a default Docker container blocks
+# unprivileged user namespaces, so the self-test would fail anyway. Without
+# bubblewrap (or on a host that allows userns), `auto` falls back to
+# deployed-script-only simulation; see docs/mcp.md.
 RUN cd apps/server \
+	&& bun build src/mcp/simulateChild.ts --target=bun --format=esm --outfile /out/simulateChild.js \
 	&& bun build src/server.ts --target=bun --outfile /out/server.js
 # Build-time SQLite FTS5 index of apps/docs/src/content/docs (all .md/.mdx)
 # for devicesdk_docs_search / devicesdk_docs_read (offline, version-pinned to
@@ -38,6 +45,7 @@ RUN cd apps/server \
 FROM oven/bun:1.3.14-slim
 WORKDIR /app
 COPY --from=serverbuild /out/server.js /app/server.js
+COPY --from=serverbuild /out/simulateChild.js /app/simulateChild.js
 COPY --from=serverbuild /out/docs-index.sqlite /app/docs-index.sqlite
 COPY --from=build /repo/apps/server/migrations /app/migrations
 COPY --from=build /repo/apps/dashboard/dist/spa /app/public
@@ -46,7 +54,8 @@ ENV PORT=8080 \
 	DATA_DIR=/data \
 	PUBLIC_DIR=/app/public \
 	MIGRATIONS_DIR=/app/migrations \
-	DOCS_INDEX_PATH=/app/docs-index.sqlite
+	DOCS_INDEX_PATH=/app/docs-index.sqlite \
+	SIMULATE_CHILD_BUNDLE=/app/simulateChild.js
 
 # Run as an unprivileged user. The bun image ships a `bun` group/user (uid 1000),
 # so reuse it rather than creating a new account that may collide with the host.

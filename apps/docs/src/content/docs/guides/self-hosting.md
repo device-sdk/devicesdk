@@ -69,6 +69,28 @@ mkdir -p data && sudo chown -R 1000:1000 data
 | `MDNS_ENABLED` | `true` | Advertise server over mDNS for device auto-discovery |
 | `MDNS_HOSTNAME` | `devicesdk` | mDNS short hostname (devices reach `devicesdk.local`) |
 | `LOG_FILE` | `DATA_DIR/server.log` | Server log path |
+| `SIMULATE_SANDBOX` | `auto` | `devicesdk_simulate` policy: `auto` (inline scripts only when bubblewrap passes its startup self-test), `off` (tool disabled) or `unsafe` (inline scripts run **without** an OS sandbox - explicit opt-in) |
+| `SIMULATE_INLINE` | `true` | Set to `false` to allow only the deployed script, even when a sandbox is available |
+
+### Simulation (`devicesdk_simulate`)
+
+The MCP simulation tool executes device scripts away from the main event loop.
+By default (`SIMULATE_SANDBOX=auto`) it allows inline scripts only if
+[bubblewrap](https://github.com/containers/bubblewrap) is installed and its
+startup self-test passes: every namespace is unshared, no `/proc` of the
+server, no `DATA_DIR`, home or `/srv` mounts are visible, network is
+unavailable, `/tmp` is a size-capped tmpfs and the environment is cleared. If
+bubblewrap is missing or cannot create user namespaces (the common case in a
+default Docker container), inline execution is disabled and the tool simulates
+only the device's own deployed script, which already runs in-process.
+
+Install `bubblewrap` on the host and allow unprivileged user namespaces
+(`kernel.unprivileged_userns_clone=1` or an AppArmor profile) to enable
+sandboxed inline runs. `SIMULATE_SANDBOX=unsafe` runs inline code in a hardened
+child process without a sandbox and is only appropriate on a trusted
+single-tenant machine. Each simulation is capped at 5 s (max 15 s), one per
+credential and two per server, with CPU/file/socket limits and process-group
+cleanup.
 
 ## Reverse proxy and HTTPS/TLS
 

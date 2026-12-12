@@ -1,0 +1,255 @@
+import type { DeviceCommand, DeviceCommandType } from "../commands.js";
+import type { DeviceResponse } from "../responses.js";
+import type { DeviceSenderInterface, KVInterface } from "../runtime.js";
+
+/**
+ * Host callbacks the DEVICE sender needs. The engine implements them; the
+ * transport, validators, capability gate and command timeouts stay identical
+ * across server, harness and CLI dev.
+ */
+export interface SenderHost {
+	assertSupported(type: DeviceCommandType): void;
+	send(command: Omit<DeviceCommand, "id">): Promise<void>;
+	sendAndWait(command: Omit<DeviceCommand, "id">): Promise<DeviceResponse>;
+	kvGet<T>(key: string): Promise<T | undefined>;
+	kvPut<T>(key: string, value: T): Promise<void>;
+	kvDelete(key: string): Promise<boolean>;
+	persistLog(level: string, message: string): void;
+	emitState(entityId: string, value: unknown): void;
+}
+
+/**
+ * `this.env.DEVICE` for user scripts. Thin: every command funnels through the
+ * host, which validates the full payload (core/validation), gates on the
+ * firmware capability list and assigns the id.
+ */
+export class EngineDeviceSender implements DeviceSenderInterface {
+	readonly kv: KVInterface;
+
+	constructor(private readonly host: SenderHost) {
+		this.kv = {
+			get: <T = unknown>(key: string) => host.kvGet<T>(key),
+			put: <T>(key: string, value: T) => host.kvPut(key, value),
+			delete: (key: string) => host.kvDelete(key),
+		};
+	}
+
+	sendCommand(command: Omit<DeviceCommand, "id">): Promise<void> {
+		return this.host.send(command);
+	}
+
+	sendCommandAndWait<T extends DeviceCommand>(
+		command: Omit<T, "id">,
+	): Promise<DeviceResponse> {
+		return this.host.sendAndWait(command);
+	}
+
+	async reboot(): Promise<void> {
+		await this.sendCommand({ type: "reboot", payload: {} });
+	}
+
+	async setGpioState(pin: number, state: "high" | "low"): Promise<void> {
+		await this.sendCommand({ type: "set_gpio_state", payload: { pin, state } });
+	}
+
+	async setPwmState(
+		pin: number,
+		frequency: number,
+		dutyCycle: number,
+	): Promise<void> {
+		await this.sendCommand({
+			type: "set_pwm_state",
+			payload: { pin, frequency, duty_cycle: dutyCycle },
+		});
+	}
+
+	getPinState(
+		pin: number,
+		mode: "analog" | "digital",
+	): Promise<DeviceResponse> {
+		return this.sendCommandAndWait({
+			type: "get_pin_state",
+			payload: { pin, mode },
+		});
+	}
+
+	i2cScan(bus: number): Promise<DeviceResponse> {
+		return this.sendCommandAndWait({ type: "i2c_scan", payload: { bus } });
+	}
+
+	async i2cWrite(bus: number, address: string, data: string[]): Promise<void> {
+		await this.sendCommand({
+			type: "i2c_write",
+			payload: { bus, address, data },
+		});
+	}
+
+	i2cRead(
+		bus: number,
+		address: string,
+		bytesToRead: number,
+		registerToRead?: string,
+	): Promise<DeviceResponse> {
+		return this.sendCommandAndWait({
+			type: "i2c_read",
+			payload: {
+				bus,
+				address,
+				bytes_to_read: bytesToRead,
+				register_to_read: registerToRead,
+			},
+		});
+	}
+
+	async configureGpioInputMonitoring(
+		pin: number,
+		enable: boolean,
+		pull: "up" | "down" | "none" = "up",
+	): Promise<void> {
+		await this.sendCommand({
+			type: "configure_gpio_input_monitoring",
+			payload: { pin, enable, pull },
+		});
+	}
+
+	getTemperature(): Promise<DeviceResponse> {
+		return this.sendCommandAndWait({ type: "get_temperature", payload: {} });
+	}
+
+	async watchdogConfigure(timeoutMs: number, enable: boolean): Promise<void> {
+		await this.sendCommand({
+			type: "watchdog_configure",
+			payload: { timeout_ms: timeoutMs, enable },
+		});
+	}
+
+	async watchdogFeed(): Promise<void> {
+		await this.sendCommand({ type: "watchdog_feed", payload: {} });
+	}
+
+	async spiConfigure(
+		bus: number,
+		clkPin: number,
+		mosiPin: number,
+		misoPin: number,
+		csPin: number,
+		frequency: number,
+		mode: 0 | 1 | 2 | 3,
+	): Promise<void> {
+		await this.sendCommand({
+			type: "spi_configure",
+			payload: {
+				bus,
+				clk_pin: clkPin,
+				mosi_pin: mosiPin,
+				miso_pin: misoPin,
+				cs_pin: csPin,
+				frequency,
+				mode,
+			},
+		});
+	}
+
+	spiTransfer(bus: number, data: string[]): Promise<DeviceResponse> {
+		return this.sendCommandAndWait({
+			type: "spi_transfer",
+			payload: { bus, data },
+		});
+	}
+
+	async spiWrite(bus: number, data: string[]): Promise<void> {
+		await this.sendCommand({ type: "spi_write", payload: { bus, data } });
+	}
+
+	spiRead(bus: number, bytesToRead: number): Promise<DeviceResponse> {
+		return this.sendCommandAndWait({
+			type: "spi_read",
+			payload: { bus, bytes_to_read: bytesToRead },
+		});
+	}
+
+	async uartConfigure(
+		port: number,
+		txPin: number,
+		rxPin: number,
+		baudRate: number,
+		dataBits?: 5 | 6 | 7 | 8,
+		stopBits?: 1 | 2,
+		parity?: "none" | "even" | "odd",
+	): Promise<void> {
+		await this.sendCommand({
+			type: "uart_configure",
+			payload: {
+				port,
+				tx_pin: txPin,
+				rx_pin: rxPin,
+				baud_rate: baudRate,
+				data_bits: dataBits,
+				stop_bits: stopBits,
+				parity,
+			},
+		});
+	}
+
+	async uartWrite(port: number, data: string[]): Promise<void> {
+		await this.sendCommand({ type: "uart_write", payload: { port, data } });
+	}
+
+	uartRead(
+		port: number,
+		bytesToRead: number,
+		timeoutMs?: number,
+	): Promise<DeviceResponse> {
+		return this.sendCommandAndWait({
+			type: "uart_read",
+			payload: {
+				port,
+				bytes_to_read: bytesToRead,
+				timeout_ms: timeoutMs,
+			},
+		});
+	}
+
+	async pioWs2812Configure(pin: number, numLeds: number): Promise<void> {
+		await this.sendCommand({
+			type: "pio_ws2812_configure",
+			payload: { pin, num_leds: numLeds },
+		});
+	}
+
+	async pioWs2812Update(pixels: [number, number, number][]): Promise<void> {
+		await this.sendCommand({
+			type: "pio_ws2812_update",
+			payload: { pixels },
+		});
+	}
+
+	onewireSearch(pin: number): Promise<DeviceResponse> {
+		return this.sendCommandAndWait({
+			type: "onewire_search",
+			payload: { pin },
+		});
+	}
+
+	onewireReadTemperature(pin: number, rom?: string): Promise<DeviceResponse> {
+		return this.sendCommandAndWait({
+			type: "onewire_read_temp",
+			payload: rom === undefined ? { pin } : { pin, rom },
+		});
+	}
+
+	dhtRead(pin: number, model: "dht11" | "dht22"): Promise<DeviceResponse> {
+		return this.sendCommandAndWait({
+			type: "dht_read",
+			payload: { pin, model },
+		});
+	}
+
+	async persistLog(level: string, message: string): Promise<void> {
+		this.host.persistLog(level, message);
+	}
+
+	async emitState(entityId: string, value: unknown): Promise<void> {
+		this.host.emitState(entityId, value);
+	}
+}

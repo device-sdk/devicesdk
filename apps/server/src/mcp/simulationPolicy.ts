@@ -107,20 +107,9 @@ async function runProbe(
 async function probeCgroup(): Promise<boolean> {
 	if (process.platform !== "linux") return false;
 	if (!process.env.XDG_RUNTIME_DIR) return false;
+	// Same prefix as the self-test and the runtime (MemoryMax/Swap/TasksMax).
 	const result = await runProbe(
-		[
-			"systemd-run",
-			"--user",
-			"--scope",
-			"-q",
-			"--collect",
-			"-p",
-			`MemoryMax=${SIMULATION_MEMORY_BYTES}`,
-			"-p",
-			"MemorySwapMax=0",
-			"--",
-			"/bin/true",
-		],
+		[...simulationSystemdPrefix("cgroup"), "/bin/true"],
 		2000,
 	);
 	return result.ok;

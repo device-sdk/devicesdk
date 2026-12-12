@@ -51,6 +51,8 @@ function handleFatalError(error: unknown): void {
 process.on("unhandledRejection", (reason) => handleFatalError(reason));
 process.on("uncaughtException", (error) => handleFatalError(error));
 
+const TEST_DOCS = "https://docs.devicesdk.com/cli/test/";
+
 const program = new Command();
 
 /** "env set" for a subcommand, "deploy" for a top-level one. */
@@ -214,6 +216,11 @@ program
 		"--skip-typecheck",
 		"Skip the project typecheck (uses the project's own typescript)",
 	)
+	.option(
+		"--timeout <ms>",
+		"Hard timeout for each device's isolated test process (default 20000)",
+		(value) => parseInt(value, 10),
+	)
 	.option("--json", "Emit a machine-readable JSON document and exit")
 	.addHelpText(
 		"after",
@@ -229,7 +236,19 @@ Examples:
 
 More: https://docs.devicesdk.com/cli/test/`,
 	)
-	.action((device, options) => testCommand(device, options));
+	.action((device, options) => {
+		if (
+			options.timeout !== undefined &&
+			(!Number.isInteger(options.timeout) || options.timeout < 100)
+		) {
+			const msg = "--timeout must be an integer >= 100 (ms)";
+			if (isJsonMode(options))
+				emitJsonError(msg, { code: "invalid_timeout", docs: TEST_DOCS });
+			else console.error(`✗ Error: ${msg}`);
+			process.exit(EXIT.CONFIG_INVALID);
+		}
+		return testCommand(device, options);
+	});
 
 program
 	.command("deploy")

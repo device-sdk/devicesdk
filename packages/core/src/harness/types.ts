@@ -13,6 +13,16 @@ export type HarnessEntrypoint = new (
 ) => Record<string, unknown> & { crons?: Record<string, string> };
 
 /** One captured `console.*` call (or `persistLog`) from the script. */
+/** A lifecycle/handler error caught by the harness (server logs and continues). */
+export interface HarnessError {
+	hook: "onDeviceConnect" | "onDeviceDisconnect" | "onMessage" | "onCron";
+	/** Cron name for onCron. */
+	name?: string;
+	message: string;
+	/** Harness clock timestamp. */
+	at: number;
+}
+
 export interface HarnessLog {
 	level: "log" | "info" | "warn" | "error" | "debug" | string;
 	message: string;
@@ -88,7 +98,9 @@ export interface HarnessOptions {
 	/** Per-step timeout for `connect()`, `message()`, `tick()`, `call()`, ...
 	 * Defaults to 5000 ms. */
 	stepTimeoutMs?: number;
-	/** Timeout for `{timeout:true}` command specs. Defaults to 5000 ms. */
+	/** Timeout for `{timeout:true}` command specs. Defaults to 5000 ms,
+	 * deliberately below the default step timeout so a stalled command is
+	 * reported as a command timeout, not a generic step timeout. */
 	commandTimeoutMs?: number;
 	/** Initial value of the controllable clock. Defaults to wall-clock time. */
 	now?: number;
@@ -150,6 +162,7 @@ export interface Scenario {
 	capabilities?: readonly DeviceCommandType[];
 	commandResponses?: Record<string, CommandResponseSpec>;
 	stepTimeoutMs?: number;
+	commandTimeoutMs?: number;
 	steps: ScenarioStep[];
 }
 

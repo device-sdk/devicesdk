@@ -36,9 +36,11 @@ export interface TypecheckOptions {
 }
 
 /**
- * Resolves `typescript` from the *user's project* (walking up from configDir),
- * never from the CLI's own dependency tree - the project owns its TS version
- * and its tsconfig.
+ * Resolves `typescript` from the *user's project*: `require.resolve` walks up
+ * from the directory containing `devicesdk.ts` through every ancestor
+ * `node_modules` (so a workspace root or an installed CLI can provide it), never
+ * from the CLI's own dependency tree. Run from the project root for the most
+ * predictable result.
  */
 export function resolveTypeScript(
 	configDir: string,
@@ -141,7 +143,13 @@ export async function runProjectTypecheck(
 		options: parsed.options,
 		projectReferences: parsed.projectReferences,
 	});
-	const all = [...configDiagnostics, ...ts.getPreEmitDiagnostics(program)];
+	// parsed.errors also carries tsconfig/option errors that do not appear in
+	// the program diagnostics (unknown compiler options, bad include patterns).
+	const all = [
+		...configDiagnostics,
+		...parsed.errors,
+		...ts.getPreEmitDiagnostics(program),
+	];
 	const diagnostics = all
 		.filter((d) => d.category === ts.DiagnosticCategory.Error)
 		.map((d) => toDiagnostic(ts, d));

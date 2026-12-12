@@ -5,11 +5,8 @@ import type {
 	HarnessLog,
 	RecordedCommand,
 	Scenario,
-	ScenarioExpectation,
-	ScenarioStep,
 	StateEmission,
 } from "@devicesdk/core/harness";
-import { createHarness, type DeviceHarness } from "@devicesdk/core/harness";
 import * as esbuild from "esbuild";
 import { EXIT } from "../exitCodes.js";
 import { emitJsonError, emitJsonSuccess, isJsonMode } from "../output.js";
@@ -21,11 +18,14 @@ import {
 import { getConfigDir, loadConfig } from "../utils.js";
 import { buildDevice } from "./build.js";
 import { loadDevVars } from "./dev.js";
+import { harnessModuleUrl, runDeviceIsolated } from "./testRunner.js";
 
 interface TestOptions {
 	config?: string;
 	json?: boolean;
 	skipTypecheck?: boolean;
+	/** Hard per-device timeout for the isolated child (default 20000 ms). */
+	timeoutMs?: number;
 }
 
 const TEST_DOCS = "https://docs.devicesdk.com/cli/test/";
@@ -105,13 +105,13 @@ export function validateScenario(
 			"`commandResponses` must be an object keyed by command type",
 		);
 	}
-	if (value.stepTimeoutMs !== undefined) {
+	for (const key of ["stepTimeoutMs", "commandTimeoutMs"]) {
+		const timeout = (value as Record<string, unknown>)[key];
 		if (
-			typeof value.stepTimeoutMs !== "number" ||
-			!Number.isFinite(value.stepTimeoutMs) ||
-			value.stepTimeoutMs <= 0
+			timeout !== undefined &&
+			(typeof timeout !== "number" || !Number.isFinite(timeout) || timeout <= 0)
 		) {
-			failScenario(source, "`stepTimeoutMs` must be a positive number");
+			failScenario(source, `\`${key}\` must be a positive number`);
 		}
 	}
 
@@ -183,207 +183,6 @@ export function validateScenario(
 	return value as unknown as Scenario;
 }
 
-function deepEqual(a: unknown, b: unknown): boolean {
-	if (a === b) return true;
-	if (typeof a !== typeof b) return false;
-	if (Array.isArray(a) || Array.isArray(b)) {
-		if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) {
-			return false;
-		}
-		return a.every((item, i) => deepEqual(item, b[i]));
-	}
-	if (isPlainObject(a) && isPlainObject(b)) {
-		const aKeys = Object.keys(a).sort();
-		const bKeys = Object.keys(b).sort();
-		if (aKeys.length !== bKeys.length) return false;
-		return aKeys.every(
-			(key, i) => key === bKeys[i] && deepEqual(a[key], b[key]),
-		);
-	}
-	return false;
-}
-
-function describe(value: unknown): string {
-	try {
-		const json = JSON.stringify(value);
-		return json === undefined ? String(value) : json;
-	} catch {
-		return String(value);
-	}
-}
-
-interface StepOutput {
-	commands: RecordedCommand[];
-	logs: HarnessLog[];
-}
-
-function evaluateExpectation(
-	expect: ScenarioExpectation | undefined,
-	h: DeviceHarness,
-	output: StepOutput,
-): string[] {
-	if (!expect) return [];
-	const failures: string[] = [];
-
-	if (expect.commands) {
-		const expected = expect.commands;
-		const actual = output.commands;
-		if (expected.length !== actual.length) {
-			failures.push(
-				`expected ${expected.length} command(s) [${expected.map((c) => c.type ?? "*").join(", ")}], got ${actual.length} [${actual.map((c) => c.type).join(", ")}]`,
-			);
-		} else {
-			expected.forEach((want, i) => {
-				const got = actual[i];
-				if (want.type !== undefined && got.type !== want.type) {
-					failures.push(
-						`command[${i}]: expected type "${want.type}", got "${got.type}"`,
-					);
-					return;
-				}
-				if (
-					want.payload !== undefined &&
-					!deepEqual(want.payload, got.payload)
-				) {
-					failures.push(
-						`command[${i}] (${got.type}): expected payload ${describe(want.payload)}, got ${describe(got.payload)}`,
-					);
-				}
-			});
-		}
-	}
-
-	if (expect.logs) {
-		for (const want of expect.logs) {
-			const match = output.logs.some(
-				(line) =>
-					(want.level === undefined || line.level === want.level) &&
-					line.message.includes(want.contains),
-			);
-			if (!match) {
-				failures.push(
-					`expected a ${want.level ?? "*"} log containing ${describe(want.contains)}; got ${describe(output.logs.map((l) => `${l.level}: ${l.message}`))}`,
-				);
-			}
-		}
-	}
-
-	if (expect.state) {
-		const last = h.lastState;
-		for (const [entity, value] of Object.entries(expect.state)) {
-			if (!deepEqual(last[entity], value)) {
-				failures.push(
-					`state "${entity}": expected ${describe(value)}, got ${describe(last[entity])}`,
-				);
-			}
-		}
-	}
-
-	if (expect.kv) {
-		const kv = h.kv;
-		for (const [key, value] of Object.entries(expect.kv)) {
-			if (!deepEqual(kv[key], value)) {
-				failures.push(
-					`kv "${key}": expected ${describe(value)}, got ${describe(kv[key])}`,
-				);
-			}
-		}
-	}
-
-	return failures;
-}
-
-async function executeStep(
-	h: DeviceHarness,
-	step: ScenarioStep,
-): Promise<void> {
-	if (step.connect) {
-		await h.connect();
-		return;
-	}
-	if (step.disconnect) {
-		await h.disconnect();
-		return;
-	}
-	if (step.message) {
-		await h.message(step.message);
-		return;
-	}
-	if (step.tick !== undefined) {
-		await h.tick(step.tick);
-		return;
-	}
-	if (step.call !== undefined) {
-		const call =
-			typeof step.call === "string"
-				? { method: step.call, args: [] }
-				: { method: step.call.method, args: step.call.args ?? [] };
-		await h.call(call.method, call.args);
-	}
-	// A step with only `expect` is valid and does nothing here.
-}
-
-/** Runs a validated scenario against an already-created harness. */
-export async function runScenario(
-	h: DeviceHarness,
-	scenario: Scenario,
-): Promise<ScenarioResult> {
-	const errors: ScenarioFailure[] = [];
-	for (let i = 0; i < scenario.steps.length; i++) {
-		const step = scenario.steps[i];
-		const hasAction = ["connect", "disconnect", "message", "tick", "call"].some(
-			(key) => (step as Record<string, unknown>)[key] !== undefined,
-		);
-		const commandStart = hasAction ? h.commands.length : 0;
-		const logStart = hasAction ? h.logs.length : 0;
-
-		let thrown: Error | undefined;
-		try {
-			await executeStep(h, step);
-		} catch (error) {
-			thrown = error instanceof Error ? error : new Error(String(error));
-		}
-
-		const failures: string[] = [];
-		const expectError = step.expect?.error;
-		if (expectError !== undefined) {
-			if (!thrown) {
-				failures.push("expected the step to fail, but it succeeded");
-			} else {
-				const want =
-					typeof expectError === "string"
-						? expectError
-						: (expectError.contains ?? "");
-				if (want && !thrown.message.includes(want)) {
-					failures.push(
-						`expected error containing ${describe(want)}, got ${describe(thrown.message)}`,
-					);
-				}
-			}
-		} else if (thrown) {
-			failures.push(`step failed: ${thrown.message}`);
-		}
-
-		failures.push(
-			...evaluateExpectation(step.expect, h, {
-				commands: h.commands.slice(commandStart),
-				logs: h.logs.slice(logStart),
-			}),
-		);
-
-		if (failures.length > 0) {
-			errors.push({
-				step: i,
-				description: step.description,
-				message: failures.join("; "),
-			});
-			break;
-		}
-	}
-	return { ok: errors.length === 0, steps: scenario.steps.length, errors };
-}
-
-/** Locates `tests/<device>.scenario.ts` (preferred) or `.json`. */
 export async function findScenarioFile(
 	configDir: string,
 	deviceId: string,
@@ -405,10 +204,24 @@ export async function findScenarioFile(
 }
 
 /** Loads and validates a scenario file; TS files are bundled with esbuild. */
+export interface LoadedScenario {
+	/** Parsed and validated JSON scenario (safe to hand to the child). */
+	scenario?: Scenario;
+	/** Bundled .ts scenario module URL (executed only inside the child). */
+	scenarioUrl?: string;
+	filePath: string;
+}
+
+/**
+ * Loads a scenario for the isolated runner. JSON is parsed/validated in the
+ * CLI (no code execution); TypeScript is bundled with esbuild (still no
+ * execution) and imported by the child process, so a loop in a scenario module
+ * cannot hang the CLI.
+ */
 export async function loadScenarioFile(
 	filePath: string,
 	buildDir: string,
-): Promise<Scenario> {
+): Promise<LoadedScenario> {
 	if (filePath.endsWith(".json")) {
 		let raw: string;
 		try {
@@ -426,7 +239,7 @@ export async function loadScenarioFile(
 				`Invalid JSON in ${filePath}: ${error instanceof Error ? error.message : String(error)}`,
 			);
 		}
-		return validateScenario(parsed, filePath);
+		return { scenario: validateScenario(parsed, filePath), filePath };
 	}
 
 	const result = await esbuild.build({
@@ -445,54 +258,7 @@ export async function loadScenarioFile(
 		`${path.basename(filePath).replace(/\.ts$/, "")}.mjs`,
 	);
 	await fs.writeFile(outfile, result.outputFiles[0].text);
-	const mod = (await import(
-		`${pathToFileURL(outfile).href}?v=${Date.now()}`
-	)) as Record<string, unknown>;
-	const scenario = mod.default ?? mod.scenario;
-	if (scenario === undefined) {
-		throw new Error(
-			`Scenario ${filePath} must export default (or a named \`scenario\`) value`,
-		);
-	}
-	return validateScenario(scenario, filePath);
-}
-
-// ---------------------------------------------------------------------- smoke
-
-interface SmokeResult {
-	connect: { ok: boolean; error?: string };
-	crons: Array<{ name: string; ok: boolean; error?: string }>;
-	errors: ScenarioFailure[];
-}
-
-async function runSmoke(h: DeviceHarness): Promise<SmokeResult> {
-	const result: SmokeResult = {
-		connect: { ok: false },
-		crons: [],
-		errors: [],
-	};
-	try {
-		await h.connect();
-		result.connect = { ok: true };
-	} catch (error) {
-		const message = error instanceof Error ? error.message : String(error);
-		result.connect = { ok: false, error: message };
-		result.errors.push({ step: 0, description: "connect", message });
-		return result;
-	}
-
-	const names = Object.keys(h.crons);
-	for (const name of names) {
-		try {
-			await h.runCron(name);
-			result.crons.push({ name, ok: true });
-		} catch (error) {
-			const message = error instanceof Error ? error.message : String(error);
-			result.crons.push({ name, ok: false, error: message });
-			result.errors.push({ step: 0, description: `cron ${name}`, message });
-		}
-	}
-	return result;
+	return { scenarioUrl: pathToFileURL(outfile).href, filePath };
 }
 
 // ----------------------------------------------------------------------- main
@@ -521,6 +287,15 @@ function selectDevices(
 		return null;
 	}
 	return [[deviceId, config.devices[deviceId]]];
+}
+
+function describe(value: unknown): string {
+	try {
+		const json = JSON.stringify(value);
+		return json === undefined ? String(value) : json;
+	} catch {
+		return String(value);
+	}
 }
 
 function printReport(report: TestDeviceReport): void {
@@ -679,15 +454,12 @@ export default async function testCommand(
 	}
 
 	// Load scenarios before creating harnesses so vars/capabilities apply.
-	const scenarios = new Map<string, { scenario: Scenario; filePath: string }>();
+	const scenarios = new Map<string, LoadedScenario>();
 	for (const [id] of selected) {
 		const filePath = await findScenarioFile(configDir, id);
 		if (!filePath) continue;
 		try {
-			scenarios.set(id, {
-				scenario: await loadScenarioFile(filePath, buildDir),
-				filePath,
-			});
+			scenarios.set(id, await loadScenarioFile(filePath, buildDir));
 		} catch (error) {
 			const msg = error instanceof Error ? error.message : String(error);
 			if (json)
@@ -702,37 +474,12 @@ export default async function testCommand(
 		}
 	}
 
-	// One shared registry so `this.env.DEVICES[...]` resolves across selected devices.
-	const registry: Record<string, DeviceHarness> = {};
-	const harnesses = new Map<string, DeviceHarness>();
-	const instantiationErrors = new Map<string, string>();
-	for (const [id, device] of selected) {
-		const entry = built.get(id);
-		if (!entry) continue;
-		const scenario = scenarios.get(id)?.scenario;
-		try {
-			const harness = await createHarness({
-				bundle: pathToFileURL(entry.outfile).href,
-				className: entry.className,
-				name: id,
-				vars: { ...devVars, ...(scenario?.vars ?? {}) },
-				capabilities: scenario?.capabilities,
-				commandResponses: scenario?.commandResponses,
-				stepTimeoutMs: scenario?.stepTimeoutMs,
-				devices: registry,
-			});
-			harnesses.set(id, harness);
-			registry[id] = harness;
-		} catch (error) {
-			instantiationErrors.set(
-				id,
-				error instanceof Error ? error.message : String(error),
-			);
-		}
-	}
-
+	const harnessUrl = harnessModuleUrl();
 	const reports: TestDeviceReport[] = [];
+	let invalidScenario: string | null = null;
+
 	for (const [id] of selected) {
+		const entry = built.get(id);
 		const scenarioEntry = scenarios.get(id);
 		const mode: "smoke" | "scenario" = scenarioEntry ? "scenario" : "smoke";
 		const report: TestDeviceReport = {
@@ -749,52 +496,64 @@ export default async function testCommand(
 			durationMs: 0,
 		};
 		const deviceStart = Date.now();
-		const harness = harnesses.get(id);
-		const instantiationError = instantiationErrors.get(id);
-
-		try {
-			if (!harness) {
-				throw new Error(
-					instantiationError ?? `Could not instantiate device "${id}"`,
-				);
-			}
-			if (scenarioEntry) {
-				const result = await runScenario(harness, scenarioEntry.scenario);
-				report.errors = result.errors;
-			} else {
-				const smoke = await runSmoke(harness);
-				report.connect = smoke.connect;
-				report.crons = smoke.crons;
-				report.errors.push(...smoke.errors);
-			}
-			if (harness.connected) {
-				try {
-					await harness.disconnect();
-				} catch (error) {
-					report.errors.push({
-						step: 0,
-						description: "disconnect",
-						message: error instanceof Error ? error.message : String(error),
-					});
-				}
-			}
-		} catch (error) {
+		if (!entry) {
 			report.errors.push({
 				step: 0,
-				description: mode === "scenario" ? "run" : "smoke",
-				message: error instanceof Error ? error.message : String(error),
+				description: "build",
+				message: `Device "${id}" was not built`,
 			});
-		} finally {
-			if (harness) {
-				report.logs = harness.logs;
-				report.commands = harness.commands;
-				report.state = harness.state;
-				report.kv = harness.kv;
-			}
 			report.durationMs = Date.now() - deviceStart;
-			report.ok = report.errors.length === 0;
 			reports.push(report);
+			continue;
 		}
+
+		const outcome = await runDeviceIsolated({
+			harnessUrl,
+			bundleUrl: pathToFileURL(entry.outfile).href,
+			className: entry.className,
+			vars: devVars,
+			scenario: scenarioEntry?.scenario,
+			scenarioUrl: scenarioEntry?.scenarioUrl,
+			timeoutMs: options.timeoutMs,
+		});
+
+		if (!outcome.ok) {
+			if (outcome.kind === "invalid_scenario") {
+				invalidScenario = outcome.message;
+			} else {
+				report.errors.push({
+					step: 0,
+					description: mode === "scenario" ? "run" : "smoke",
+					message: outcome.message,
+				});
+			}
+		} else {
+			const child = outcome.report;
+			report.connect = child.connect ?? report.connect;
+			report.crons = child.crons ?? [];
+			report.errors = child.errors ?? [];
+			report.logs = child.logs ?? [];
+			report.commands = (child.commands ?? []) as RecordedCommand[];
+			report.state = child.state ?? [];
+			report.kv = child.kv ?? {};
+		}
+		report.durationMs = Date.now() - deviceStart;
+		report.ok = report.errors.length === 0 && invalidScenario === null;
+		reports.push(report);
+		if (invalidScenario !== null) break;
+	}
+
+	if (invalidScenario !== null) {
+		const msg = `Invalid scenario: ${invalidScenario}`;
+		if (json)
+			emitJsonError(msg, {
+				code: "scenario_invalid",
+				hint: "Fix the scenario file shape (see the docs) and re-run `devicesdk test`.",
+				docs: TEST_DOCS,
+			});
+		else console.error(`✗ ${msg}`);
+		process.exit(EXIT.CONFIG_INVALID);
+		return;
 	}
 
 	const passed = reports.filter((r) => r.ok).length;

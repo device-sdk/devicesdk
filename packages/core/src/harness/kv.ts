@@ -63,10 +63,21 @@ export class MemoryKv implements KVInterface {
 		return out;
 	}
 
-	/** Seed values without going through the async interface (tests/fixtures). */
+	/** Seed values with the same limits as `put` (tests/fixtures). */
 	seed(values: Record<string, unknown>): void {
 		for (const [key, value] of Object.entries(values)) {
+			assertNotInternal(key);
+			if (key.length > MAX_KV_KEY_LENGTH) {
+				throw new Error(
+					`DeviceSDK: kv key exceeds ${MAX_KV_KEY_LENGTH} characters (got ${key.length})`,
+				);
+			}
 			const serialized = JSON.stringify(value ?? null);
+			if (byteLength(serialized) > MAX_KV_VALUE_BYTES) {
+				throw new Error(
+					`DeviceSDK: kv value exceeds ${MAX_KV_VALUE_BYTES} bytes when serialized`,
+				);
+			}
 			this.data.set(key, serialized);
 		}
 	}

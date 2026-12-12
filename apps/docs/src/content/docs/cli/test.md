@@ -42,9 +42,11 @@ For every selected device the harness:
 4. reports logs, commands, emitted state, KV and any error.
 
 A script that throws in load/connect/cron, or whose async code never finishes,
-fails the device. Synchronous infinite loops cannot be interrupted in-process;
-the CLI isolates each run in a worker it can kill (the harness module documents
-the same limitation).
+fails the device. A synchronous infinite loop cannot be interrupted inside the
+harness, so `devicesdk test` runs every device in a **separate child process**
+with a hard per-device timeout (`--timeout`, default 20 s) and kills its process
+group; a stuck bundle or scenario can never hang the CLI or CI. The child exits
+explicitly after reporting, so user timers cannot keep it alive.
 
 ### Scenario mode
 
@@ -80,6 +82,10 @@ Add `tests/<device>.scenario.json` (or `.ts`, which exports
 | `message: { type, payload?, id? }` | Deliver a device event to `onMessage`. |
 | `tick: "*/5 * * * *"` | Advance the controllable clock to the next UTC match and fire due crons once (missed slots are skipped, never replayed). |
 | `tick: 1767225600000` | Advance to an absolute epoch-ms timestamp. Must be after the current harness time. |
+
+Optional top-level `stepTimeoutMs` (default 10000) and `commandTimeoutMs`
+(default 5000, below the step timeout so a stalled command reports a command
+timeout) tune the per-step limits.
 | `call: "method"` or `{ method, args }` | Call a public method (same rules as inter-device RPC; lifecycle hooks are blocked). |
 
 A step with only `expect` is allowed and checks cumulative state/KV plus
@@ -95,6 +101,13 @@ everything recorded since the start.
 - `kv` - final value for each key (JSON deep equality).
 - `error` - the step must fail; a string or `{ "contains": "..." }`.
   Without it, any thrown error fails the step.
+
+A throwing lifecycle handler is recorded as a step error and does not stop the
+remaining lifecycle work (matching the server, which logs and continues); one
+failing cron does not skip the other due crons. Concurrent `message()` calls are
+serialized FIFO per device. The harness's inter-device RPC limit (depth 3) is
+stricter than the current server scriptHost, which does not propagate the depth
+counter; this is documented and intentional.
 
 The harness answers commands with realistic defaults (LED off, ADC midpoint,
 `21.5 °C`, one DS18B20 ROM, zeros for reads) and `command_error` responses

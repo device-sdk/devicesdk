@@ -9,6 +9,7 @@ import { ConsoleCapture } from "./logs.js";
 import type {
 	CommandResponseSource,
 	HarnessEntrypoint,
+	HarnessError,
 	HarnessLog,
 	HarnessOptions,
 	RecordedCommand,
@@ -50,7 +51,7 @@ export class HarnessTimeoutError extends Error {
 		super(
 			`Harness step "${step}" did not finish within ${timeoutMs}ms. ` +
 				"Async code that never settles times out; a synchronous infinite loop " +
-				"cannot be interrupted in-process - run the script in a worker with a hard kill.",
+				"cannot be interrupted in-process - run the script in a child process (or worker) with a hard kill.",
 		);
 		this.name = "HarnessTimeoutError";
 		this.step = step;
@@ -179,14 +180,26 @@ async function loadEntrypoint(
  * network, no database. Works in Bun and Node; the only runtime-specific call
  * is the dynamic `import()` used to load the bundle.
  *
+ * Handlers are serialized FIFO, like the server's per-device dispatch chain,
+ * and a throwing lifecycle handler is recorded in `h.errors` while the device
+ * stays connected and other crons still run.
+ *
+ * **RPC depth.** The harness enforces `MAX_CALL_DEPTH` (3) by threading the
+ * depth through a scope-bound `this.env`. The server's scriptHost currently
+ * binds the scoped method to the raw instance, so its depth counter does not
+ * propagate; the harness is therefore stricter and correct, and this divergence
+ * is intentional until scriptHost is aligned.
+ *
  * **Limitations.** Each harness is single-threaded and not reentrant: call one
  * lifecycle method at a time. `stepTimeoutMs` covers async work, but a
- * synchronous infinite loop cannot be interrupted without a separate worker -
- * the CLI runner executes every script in a worker thread it can kill.
+ * synchronous infinite loop cannot be interrupted without a separate process/
+ * worker - the CLI runner executes every script in a child process it kills.
  */
 export class DeviceHarness implements HarnessCore {
 	readonly name: string;
 	readonly logs: HarnessLog[] = [];
+	/** Handler/lifecycle errors caught and recorded (server logs and continues). */
+	readonly errors: HarnessError[] = [];
 	readonly commands: RecordedCommand[] = [];
 	readonly state: StateEmission[] = [];
 	readonly capabilities: ReadonlySet<string>;
@@ -201,6 +214,7 @@ export class DeviceHarness implements HarnessCore {
 	private readonly stepTimeoutMs: number;
 	private readonly vars: Record<string, string>;
 	private schedules = new Map<string, CronSchedule>();
+	private chain: Promise<unknown> = Promise.resolve();
 	private commandCounter = 0;
 	private messageCounter = 0;
 	private _now: number;
@@ -213,7 +227,9 @@ export class DeviceHarness implements HarnessCore {
 	 */
 	constructor(cls: HarnessEntrypoint, options: HarnessOptions, name: string) {
 		this.name = name;
-		this.stepTimeoutMs = options.stepTimeoutMs ?? 5000;
+		this.stepTimeoutMs = options.stepTimeoutMs ?? 10_000;
+		// Below the step timeout: a stalled command reports a command timeout,
+		// matching the server's 5 s acknowledgement window.
 		this.commandTimeoutMs = options.commandTimeoutMs ?? 5000;
 		this._now = options.now ?? Date.now();
 		this.vars = { ...(options.vars ?? {}) };
@@ -288,6 +304,29 @@ export class DeviceHarness implements HarnessCore {
 		this.logs.push({ level, message, at: this._now });
 	}
 
+	recordError(
+		hook: HarnessError["hook"],
+		message: string,
+		name?: string,
+	): void {
+		this.errors.push({
+			hook,
+			...(name !== undefined ? { name } : {}),
+			message,
+			at: this._now,
+		});
+	}
+
+	/** FIFO serialization matching the server's per-device dispatch chain. */
+	private enqueue<T>(fn: () => Promise<T>): Promise<T> {
+		const run = this.chain.then(fn, fn);
+		this.chain = run.then(
+			() => undefined,
+			() => undefined,
+		);
+		return run;
+	}
+
 	recordState(entityId: string, value: unknown): void {
 		this.state.push({
 			entityId,
@@ -300,23 +339,41 @@ export class DeviceHarness implements HarnessCore {
 
 	/** Mark the device connected and run `onDeviceConnect`, then arm crons. */
 	async connect(): Promise<void> {
-		if (this._connected) {
-			throw new Error(`Harness "${this.name}" is already connected`);
-		}
-		await this.withStep("onDeviceConnect", async () => {
-			this._connected = true;
-			await this.invokeLifecycle("onDeviceConnect");
-			this.armCrons();
+		return this.enqueue(async () => {
+			if (this._connected) {
+				throw new Error(`Harness "${this.name}" is already connected`);
+			}
+			await this.withStep("onDeviceConnect", async () => {
+				this._connected = true;
+				try {
+					await this.invokeLifecycle("onDeviceConnect");
+				} catch (error) {
+					this.recordError(
+						"onDeviceConnect",
+						error instanceof Error ? error.message : String(error),
+					);
+				}
+				this.armCrons();
+			});
 		});
 	}
 
 	/** Mark the device offline and run `onDeviceDisconnect`. Idempotent. */
 	async disconnect(): Promise<void> {
-		if (!this._connected) return;
-		this._connected = false;
-		this.schedules.clear();
-		await this.withStep("onDeviceDisconnect", async () => {
-			await this.invokeLifecycle("onDeviceDisconnect");
+		return this.enqueue(async () => {
+			if (!this._connected) return;
+			this._connected = false;
+			this.schedules.clear();
+			await this.withStep("onDeviceDisconnect", async () => {
+				try {
+					await this.invokeLifecycle("onDeviceDisconnect");
+				} catch (error) {
+					this.recordError(
+						"onDeviceDisconnect",
+						error instanceof Error ? error.message : String(error),
+					);
+				}
+			});
 		});
 	}
 
@@ -326,13 +383,22 @@ export class DeviceHarness implements HarnessCore {
 		payload?: unknown;
 		id?: string;
 	}): Promise<void> {
-		this.assertConnected("message");
-		const normalized = {
-			...message,
-			id: message.id ?? `msg-${++this.messageCounter}`,
-		};
-		await this.withStep(`onMessage(${message.type})`, async () => {
-			await this.invokeLifecycle("onMessage", normalized);
+		return this.enqueue(async () => {
+			this.assertConnected("message");
+			const normalized = {
+				...message,
+				id: message.id ?? `msg-${++this.messageCounter}`,
+			};
+			await this.withStep(`onMessage(${message.type})`, async () => {
+				try {
+					await this.invokeLifecycle("onMessage", normalized);
+				} catch (error) {
+					this.recordError(
+						"onMessage",
+						error instanceof Error ? error.message : String(error),
+					);
+				}
+			});
 		});
 	}
 
@@ -343,16 +409,18 @@ export class DeviceHarness implements HarnessCore {
 	 * are not replayed: each due cron fires once and reschedules after `now`.
 	 */
 	async tick(input: string | number | Date): Promise<void> {
-		const target = this.resolveTickTarget(input);
-		if (target <= this._now) {
-			throw new Error(
-				`tick target (${new Date(target).toISOString()}) must be after the current harness time (${new Date(this._now).toISOString()})`,
-			);
-		}
-		await this.withStep(`tick(${String(input)})`, async () => {
-			this._now = target;
-			if (!this._connected) return;
-			await this.fireDueCrons();
+		return this.enqueue(async () => {
+			const target = this.resolveTickTarget(input);
+			if (target <= this._now) {
+				throw new Error(
+					`tick target (${new Date(target).toISOString()}) must be after the current harness time (${new Date(this._now).toISOString()})`,
+				);
+			}
+			await this.withStep(`tick(${String(input)})`, async () => {
+				this._now = target;
+				if (!this._connected) return;
+				await this.fireDueCrons();
+			});
 		});
 	}
 
@@ -362,18 +430,28 @@ export class DeviceHarness implements HarnessCore {
 	 * single schedule.
 	 */
 	async runCron(name: string): Promise<void> {
-		this.assertConnected(`cron "${name}"`);
-		const entry = this.schedules.get(name);
-		if (!entry) {
-			throw new Error(
-				`Cron "${name}" is not scheduled (declared: ${Object.keys(this.crons).join(", ") || "none"}; invalid expressions are skipped with a warning log)`,
-			);
-		}
-		await this.withStep(`onCron(${name})`, async () => {
-			if (entry.nextFireAt > this._now) this._now = entry.nextFireAt;
-			// Skip missed slots: always compute the next fire after the new now.
-			entry.nextFireAt = nextCronTime(entry.expr, this._now);
-			await this.invokeLifecycle("onCron", name);
+		return this.enqueue(async () => {
+			this.assertConnected(`cron "${name}"`);
+			const entry = this.schedules.get(name);
+			if (!entry) {
+				throw new Error(
+					`Cron "${name}" is not scheduled (declared: ${Object.keys(this.crons).join(", ") || "none"}; invalid expressions are skipped with a warning log)`,
+				);
+			}
+			await this.withStep(`onCron(${name})`, async () => {
+				if (entry.nextFireAt > this._now) this._now = entry.nextFireAt;
+				// Skip missed slots: always compute the next fire after the new now.
+				entry.nextFireAt = nextCronTime(entry.expr, this._now);
+				try {
+					await this.invokeLifecycle("onCron", name);
+				} catch (error) {
+					this.recordError(
+						"onCron",
+						error instanceof Error ? error.message : String(error),
+						name,
+					);
+				}
+			});
 		});
 	}
 
@@ -448,7 +526,17 @@ export class DeviceHarness implements HarnessCore {
 		);
 		for (const [name, entry] of due) {
 			entry.nextFireAt = nextCronTime(entry.expr, this._now);
-			await this.invokeLifecycle("onCron", name);
+			try {
+				await this.invokeLifecycle("onCron", name);
+			} catch (error) {
+				// Parity with the server: one failing cron is logged and the
+				// remaining due crons still run.
+				this.recordError(
+					"onCron",
+					error instanceof Error ? error.message : String(error),
+					name,
+				);
+			}
 		}
 	}
 

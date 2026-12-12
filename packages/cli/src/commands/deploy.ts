@@ -18,7 +18,7 @@ import {
 	runProjectTypecheck,
 } from "../typecheck.js";
 import { getConfigDir, loadConfig } from "../utils.js";
-import { buildDevice, formatSize } from "./build.js";
+import { buildDevice, formatSize, generateDeviceTypes } from "./build.js";
 
 interface DeployOptions {
 	device?: string;
@@ -82,6 +82,10 @@ export default async function deploy(
 		const config = await loadConfig(options.config);
 		const configDir = getConfigDir(options.config);
 		const buildDir = path.join(configDir, ".devicesdk", "build");
+
+		// Generate the RPC types before typechecking so a fresh checkout does
+		// not fail on a missing devicesdk-env.d.ts.
+		await generateDeviceTypes(config, configDir, { silent: json });
 
 		// Typecheck before bundling/uploading: the server only parses the
 		// bundle, so a type error would deploy a script that fails at runtime.

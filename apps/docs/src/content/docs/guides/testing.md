@@ -86,8 +86,9 @@ fire time and calls `onCron(name)` exactly once.
 
 `stepTimeoutMs` covers async work that never settles (the promise rejects with
 `HarnessTimeoutError`). A synchronous infinite loop cannot be interrupted
-in-process: run untrusted code in a worker you can terminate. The CLI does this
-per test run; the harness itself is single-threaded and not reentrant.
+in-process: run untrusted code in a child process (or worker) you can terminate.
+The CLI runs every device in a separate killed-on-timeout child process; the
+harness itself is single-threaded and not reentrant.
 
 ## Related
 

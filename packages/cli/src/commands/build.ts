@@ -165,8 +165,12 @@ export default async function build(options: BuildOptions = {}): Promise<void> {
 			? path.resolve(process.cwd(), options.outdir)
 			: path.join(configDir, ".devicesdk", "build");
 
-		// Type-level gate before generating/bundling. The server only parses the
-		// uploaded bundle, so type errors would otherwise surface only at runtime.
+		// Generate inter-device RPC types first: a fresh checkout would otherwise
+		// fail the typecheck on the missing devicesdk-env.d.ts.
+		await generateDeviceTypes(config, configDir, { silent: json });
+
+		// Type-level gate before bundling. The server only parses the uploaded
+		// bundle, so type errors would otherwise surface only at runtime.
 		const typecheck = await runProjectTypecheck({
 			configDir,
 			skip: options.skipTypecheck,
@@ -195,9 +199,6 @@ export default async function build(options: BuildOptions = {}): Promise<void> {
 		}
 		const skipMessage = typecheckSkipMessage(typecheck);
 		if (skipMessage && !json) console.warn(`⚠ ${skipMessage}`);
-
-		// Generate inter-device RPC type definitions
-		await generateDeviceTypes(config, configDir, { silent: json });
 
 		// Create output directory
 		await fs.mkdir(outdir, { recursive: true });

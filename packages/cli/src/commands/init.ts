@@ -218,7 +218,7 @@ function generateTsConfig(): string {
 				skipLibCheck: true,
 				outDir: "./dist",
 			},
-			include: ["src/**/*", "devicesdk.ts"],
+			include: ["src/**/*", "devicesdk.ts", "devicesdk-env.d.ts"],
 			exclude: ["node_modules"],
 		},
 		null,

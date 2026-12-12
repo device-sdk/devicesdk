@@ -1,14 +1,18 @@
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { createHarness, type HarnessEntrypoint } from "@devicesdk/core/harness";
+import {
+	createHarness,
+	type HarnessEntrypoint,
+	runHarnessScenario,
+} from "@devicesdk/core/harness";
 import { afterEach, describe, expect, it } from "vitest";
 import {
 	findScenarioFile,
 	loadScenarioFile,
-	runScenario,
 	validateScenario,
 } from "./test.js";
+import { harnessModuleUrl, runDeviceIsolated } from "./testRunner.js";
 
 const tempDirs: string[] = [];
 
@@ -101,7 +105,7 @@ describe("validateScenario", () => {
 describe("runScenario", () => {
 	it("passes when commands/logs/state/kv match", async () => {
 		const h = await harness();
-		const result = await runScenario(h, {
+		const result = await runHarnessScenario(h, {
 			steps: [
 				{
 					connect: true,
@@ -132,7 +136,7 @@ describe("runScenario", () => {
 
 	it("reports command and log mismatches with the step index", async () => {
 		const h = await harness();
-		const result = await runScenario(h, {
+		const result = await runHarnessScenario(h, {
 			steps: [
 				{
 					connect: true,
@@ -153,7 +157,7 @@ describe("runScenario", () => {
 
 	it("supports expected failures and stops after the first real failure", async () => {
 		const expectedHarness = await harness();
-		const expected = await runScenario(expectedHarness, {
+		const expected = await runHarnessScenario(expectedHarness, {
 			steps: [
 				{ connect: true },
 				{ message: { type: "boom" }, expect: { error: "handler exploded" } },
@@ -162,7 +166,7 @@ describe("runScenario", () => {
 		expect(expected.ok).toBe(true);
 
 		const unexpectedHarness = await harness();
-		const unexpected = await runScenario(unexpectedHarness, {
+		const unexpected = await runHarnessScenario(unexpectedHarness, {
 			steps: [{ connect: true }, { message: { type: "boom" } }],
 		});
 		expect(unexpected.ok).toBe(false);
@@ -188,13 +192,14 @@ describe("scenario files", () => {
 
 		const buildDir = path.join(dir, ".devicesdk", "build");
 		const tsScenario = await loadScenarioFile(found as string, buildDir);
-		expect(tsScenario.description).toBe("ts");
+		expect(tsScenario.scenario).toBeUndefined();
+		expect(tsScenario.scenarioUrl).toMatch(/demo\.scenario\.mjs$/);
 
 		const jsonScenario = await loadScenarioFile(
 			path.join(dir, "tests", "demo.scenario.json"),
 			buildDir,
 		);
-		expect(jsonScenario.steps).toHaveLength(1);
+		expect(jsonScenario.scenario?.steps).toHaveLength(1);
 	});
 
 	it("surfaces invalid JSON with the file path", async () => {
@@ -210,5 +215,47 @@ describe("scenario files", () => {
 	it("returns null when no scenario exists", async () => {
 		const dir = await makeDir();
 		expect(await findScenarioFile(dir, "missing")).toBeNull();
+	});
+});
+
+describe("isolated runner", () => {
+	it("kills a synchronous infinite loop without hanging the test process", async () => {
+		const started = Date.now();
+		const outcome = await runDeviceIsolated({
+			harnessUrl: harnessModuleUrl(),
+			bundleUrl: `data:text/javascript,${encodeURIComponent(
+				"export class Loop { constructor(c,e){this.env=e} async onDeviceConnect(){ while(true){} } }",
+			)}`,
+			className: "Loop",
+			vars: {},
+			timeoutMs: 300,
+		});
+		expect(outcome.ok).toBe(false);
+		if (!outcome.ok) expect(outcome.kind).toBe("timeout");
+		expect(Date.now() - started).toBeLessThan(5000);
+	});
+
+	it("runs a scenario delivered as JSON in the child and reports results", async () => {
+		const outcome = await runDeviceIsolated({
+			harnessUrl: harnessModuleUrl(),
+			bundleUrl: `data:text/javascript,${encodeURIComponent(
+				"export class Ok { constructor(c,e){this.env=e} async onDeviceConnect(){ console.log('ok') } }",
+			)}`,
+			className: "Ok",
+			vars: {},
+			scenario: {
+				steps: [
+					{
+						connect: true,
+						expect: { logs: [{ level: "log", contains: "ok" }] },
+					},
+				],
+			},
+		});
+		expect(outcome.ok).toBe(true);
+		if (outcome.ok) {
+			expect(outcome.report.errors).toEqual([]);
+			expect(outcome.report.logs?.[0]?.message).toBe(JSON.stringify(["ok"]));
+		}
 	});
 });

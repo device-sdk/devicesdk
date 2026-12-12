@@ -5,6 +5,7 @@ import {
 	HarnessTimeoutError,
 	MAX_CALL_DEPTH,
 } from "../../src/harness/harness";
+import { executeHarnessStep } from "../../src/harness/steps";
 import {
 	defineScenario,
 	type HarnessEntrypoint,
@@ -65,6 +66,29 @@ class DemoScript {
 		await this.env.DEVICE.kv.put("__internal:secret", 1);
 	}
 
+	async failMessage() {
+		throw new Error("message boom");
+	}
+
+	async failCron(name: string) {
+		throw new Error(`cron boom ${name}`);
+	}
+
+	async delayed(value: number, ms: number) {
+		await new Promise((resolve) => setTimeout(resolve, ms));
+		this.order.push(value);
+	}
+
+	order: number[] = [];
+
+	async invalidPin() {
+		await this.env.DEVICE.setGpioState(100, "high");
+	}
+
+	async invalidDuty() {
+		await this.env.DEVICE.setPwmState(1, 1000, 50);
+	}
+
 	async readVar(key: string) {
 		return this.env.VARS.get(key);
 	}
@@ -120,9 +144,11 @@ describe("createHarness", () => {
 			type: "set_gpio_state",
 			payload: { pin: 99, state: "high" },
 		});
+		expect(typeof h.commands[0].at).toBe("number");
+		// Same serialization as the server: JSON.stringify(args).
 		expect(h.logs.map((l) => [l.level, l.message])).toContainEqual([
 			"log",
-			"connected",
+			JSON.stringify(["connected"]),
 		]);
 		expect(h.kv).toEqual({ boots: 1 });
 		expect(await h.call("ping")).toBe("pong");
@@ -182,7 +208,7 @@ describe("createHarness", () => {
 		});
 		await timedOut.connect();
 		await expect(timedOut.call("readTemperature")).rejects.toThrow(
-			/Timeout: No response for 'get_temperature'/,
+			/Timeout: No response from device for command 'get_temperature'/,
 		);
 	});
 
@@ -190,6 +216,19 @@ describe("createHarness", () => {
 		const h = await harness({ stepTimeoutMs: 30 });
 		await h.connect();
 		await expect(h.call("hang")).rejects.toBeInstanceOf(HarnessTimeoutError);
+	});
+
+	test("FakeDevice applies the same argument validation as the server", async () => {
+		const h = await harness();
+		await h.connect();
+		await expect(h.call("invalidPin")).rejects.toMatchObject({
+			code: "invalid_argument",
+		});
+		await expect(h.call("invalidDuty")).rejects.toMatchObject({
+			code: "invalid_argument",
+		});
+		// Rejected commands never reach the device bus.
+		expect(h.commands.some((c) => c.type === "set_pwm_state")).toBe(false);
 	});
 
 	test("KV rejects reserved keys and oversized keys", async () => {
@@ -206,6 +245,20 @@ describe("createHarness", () => {
 		await expect(h.call("readVar", ["API_KEY"])).resolves.toBe("abc");
 		await expect(h.call("allVars")).resolves.toEqual({ API_KEY: "abc" });
 	});
+
+	test("executeHarnessStep drives the shared connect/message/tick/call steps", async () => {
+		const h = await harness();
+		await executeHarnessStep(h, { connect: true });
+		await executeHarnessStep(h, {
+			message: { type: "temperature_result", payload: { celsius: 20 } },
+		});
+		await executeHarnessStep(h, { tick: "*/5 * * * *" });
+		await executeHarnessStep(h, { call: { method: "double", args: [4] } });
+		await executeHarnessStep(h, { disconnect: true });
+		expect(h.connected).toBe(false);
+		expect(h.kv.last_temp).toBe(20);
+		expect(h.state.map((s) => s.entityId)).toEqual(["temp", "cron"]);
+	});
 });
 
 describe("cron scheduling", () => {
@@ -215,7 +268,7 @@ describe("cron scheduling", () => {
 		const start = h.now;
 		await h.tick("*/5 * * * *");
 		expect(h.now).toBe(start + 5 * 60_000);
-		expect(h.logs.some((l) => l.message === "cron tick")).toBe(true);
+		expect(h.logs.some((l) => l.message.includes("cron tick"))).toBe(true);
 		expect(h.commands.filter((c) => c.type === "get_temperature")).toHaveLength(
 			1,
 		);
@@ -225,7 +278,9 @@ describe("cron scheduling", () => {
 		const h = await harness();
 		await h.connect();
 		await h.runCron("hourly");
-		expect(h.logs.filter((l) => l.message === "cron hourly")).toHaveLength(1);
+		expect(
+			h.logs.filter((l) => l.message.includes("cron hourly")),
+		).toHaveLength(1);
 		expect(h.now).toBe(Date.UTC(2026, 0, 1, 1, 0, 0));
 	});
 
@@ -233,8 +288,12 @@ describe("cron scheduling", () => {
 		const h = await harness();
 		await h.connect();
 		await h.tick(Date.UTC(2026, 0, 1, 1, 2, 0));
-		expect(h.logs.filter((l) => l.message === "cron tick")).toHaveLength(1);
-		expect(h.logs.filter((l) => l.message === "cron hourly")).toHaveLength(1);
+		expect(h.logs.filter((l) => l.message.includes("cron tick"))).toHaveLength(
+			1,
+		);
+		expect(
+			h.logs.filter((l) => l.message.includes("cron hourly")),
+		).toHaveLength(1);
 	});
 
 	test("crons do not fire while disconnected", async () => {
@@ -342,6 +401,113 @@ describe("inter-device RPC", () => {
 		};
 		await expect(target.invokeRemote("onDeviceConnect", [], 1)).rejects.toThrow(
 			/Cannot call "onDeviceConnect" remotely/,
+		);
+	});
+});
+
+describe("handler errors and FIFO (server parity)", () => {
+	test("onMessage errors are recorded, not thrown", async () => {
+		const h = await createHarness({
+			entrypoint: class {
+				env: any;
+				constructor(_c: unknown, env: unknown) {
+					this.env = env;
+				}
+				async onMessage() {
+					throw new Error("message boom");
+				}
+			} as unknown as HarnessEntrypoint,
+		});
+		await h.connect();
+		await expect(h.message({ type: "x" })).resolves.toBeUndefined();
+		expect(h.errors).toEqual([
+			expect.objectContaining({ hook: "onMessage", message: "message boom" }),
+		]);
+	});
+
+	test("a failing lifecycle hook is recorded and the device stays connected", async () => {
+		const h = await createHarness({
+			entrypoint: class {
+				env: any;
+				constructor(_c: unknown, env: unknown) {
+					this.env = env;
+				}
+				async onDeviceConnect() {
+					throw new Error("connect boom");
+				}
+			} as unknown as HarnessEntrypoint,
+		});
+		await h.connect();
+		expect(h.connected).toBe(true);
+		expect(h.errors).toEqual([
+			expect.objectContaining({
+				hook: "onDeviceConnect",
+				message: "connect boom",
+			}),
+		]);
+	});
+
+	test("one failing cron does not stop the other due crons", async () => {
+		const h = await createHarness({
+			entrypoint: class {
+				env: any;
+				crons = { a: "* * * * *", b: "* * * * *" };
+				constructor(_c: unknown, env: unknown) {
+					this.env = env;
+				}
+				async onCron(name: string) {
+					if (name === "a") throw new Error("a failed");
+					await this.env.DEVICE.setGpioState(1, "high");
+				}
+			} as unknown as HarnessEntrypoint,
+			now: Date.UTC(2026, 0, 1, 0, 0, 0),
+		});
+		await h.connect();
+		await h.tick("* * * * *");
+		expect(h.errors).toEqual([
+			expect.objectContaining({
+				hook: "onCron",
+				name: "a",
+				message: "a failed",
+			}),
+		]);
+		expect(h.commands.map((c) => c.type)).toContain("set_gpio_state");
+	});
+
+	test("concurrent message() calls are serialized FIFO", async () => {
+		const h = await createHarness({
+			entrypoint: class {
+				env: any;
+				order: number[] = [];
+				constructor(_c: unknown, env: unknown) {
+					this.env = env;
+				}
+				async onMessage(message: { payload: { id: number; ms: number } }) {
+					await new Promise((resolve) =>
+						setTimeout(resolve, message.payload.ms),
+					);
+					this.order.push(message.payload.id);
+				}
+			} as unknown as HarnessEntrypoint,
+		});
+		await h.connect();
+		await Promise.all([
+			h.message({ type: "x", payload: { id: 1, ms: 20 } }),
+			h.message({ type: "x", payload: { id: 2, ms: 0 } }),
+		]);
+		// The second call would finish first without the FIFO chain.
+		expect(
+			(h as unknown as { instance: { order: number[] } }).instance.order,
+		).toEqual([1, 2]);
+	});
+
+	test("default command timeout is below the default step timeout", async () => {
+		const h = await harness();
+		expect(
+			(h as unknown as { commandTimeoutMs: number }).commandTimeoutMs,
+		).toBe(5000);
+		expect((h as unknown as { stepTimeoutMs: number }).stepTimeoutMs).toBe(
+			10_000,
 		);
 	});
 });

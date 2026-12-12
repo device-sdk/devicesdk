@@ -371,4 +371,28 @@ describe("init command", () => {
 		expect(written.some((p) => p.endsWith(".mcp.json"))).toBe(false);
 		expect(exitSpy).not.toHaveBeenCalled();
 	});
+	it("scaffolds a scenario, typecheck/test scripts and TypeScript", async () => {
+		await init();
+		const writes = writeFileSpy.mock.calls;
+		const pkg = writes.find(([p]) => String(p).endsWith("package.json"));
+		const packageJson = JSON.parse(String(pkg?.[1])) as {
+			scripts: Record<string, string>;
+			devDependencies: Record<string, string>;
+		};
+		expect(packageJson.scripts.test).toBe("devicesdk test");
+		expect(packageJson.scripts.typecheck).toBe("tsc --noEmit");
+		expect(packageJson.devDependencies.typescript).toBeDefined();
+
+		const tsconfig = writes.find(([p]) => String(p).endsWith("tsconfig.json"));
+		expect(String(tsconfig?.[1])).toContain("devicesdk-env.d.ts");
+
+		const scenario = writes.find(([p]) =>
+			String(p).endsWith("tests/device.scenario.json"),
+		);
+		expect(scenario).toBeDefined();
+		const parsed = JSON.parse(String(scenario?.[1])) as {
+			steps: Array<{ connect?: boolean }>;
+		};
+		expect(parsed.steps[0]?.connect).toBe(true);
+	});
 });

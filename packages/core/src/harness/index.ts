@@ -3,7 +3,7 @@
  *
  * Runs a `devicesdk build` bundle with fake DEVICE / DEVICES / VARS bindings,
  * an in-memory KV, a controllable clock and console capture. Designed for unit
- * tests, `devicesdk test`, and the (planned) `devicesdk_simulate` MCP tool.
+ * tests, `devicesdk test`, and the `devicesdk_simulate` MCP tool.
  * No Bun/Node-specific APIs beyond the dynamic `import()` used to load the
  * bundle, so it works in both runtimes.
  */
@@ -29,12 +29,19 @@ export {
 	MemoryKv,
 } from "./kv.js";
 export {
+	executeHarnessStep,
+	runHarnessScenario,
+	type ScenarioRunFailure,
+	type ScenarioRunResult,
+} from "./steps.js";
+export {
 	type CommandResponseSource,
 	type CommandResponseSpec,
 	defineScenario,
 	type ExpectedCommand,
 	type ExpectedLog,
 	type HarnessEntrypoint,
+	type HarnessError,
 	type HarnessLog,
 	type HarnessOptions,
 	type RecordedCommand,

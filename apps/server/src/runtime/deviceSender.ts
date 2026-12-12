@@ -1,4 +1,8 @@
-import type { DeviceCommand, DeviceResponse } from "@devicesdk/core";
+import {
+	type DeviceCommand,
+	type DeviceResponse,
+	validateDeviceCommandPayload,
+} from "@devicesdk/core";
 import {
 	commandNotSupportedError,
 	type FirmwareCapabilityMatrix,
@@ -182,6 +186,7 @@ export class LocalDeviceSender {
 
 	async sendCommand(command: Omit<DeviceCommand, "id">): Promise<void> {
 		this.assertCommandSupported(command.type);
+		validateDeviceCommandPayload(command);
 		const fullCommand = {
 			...command,
 			id: crypto.randomUUID(),

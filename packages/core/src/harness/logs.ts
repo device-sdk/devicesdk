@@ -1,3 +1,4 @@
+import { serializeLogArgs } from "../logFormat.js";
 import type { HarnessLog } from "./types.js";
 
 const LEVELS = ["log", "info", "warn", "error", "debug"] as const;
@@ -32,7 +33,7 @@ function formatArgs(args: unknown[]): string {
  * step) only patch once: `enter`/`exit` are depth-counted. Calls made from
  * detached async work after the step returns are not captured (same limitation
  * as a "console prefix" approach); the CLI runner isolates each test in its own
- * worker thread anyway.
+ * child process anyway.
  */
 export class ConsoleCapture {
 	private depth = 0;
@@ -54,7 +55,7 @@ export class ConsoleCapture {
 				if (this.echo) original(...args);
 				this.logs.push({
 					level,
-					message: formatArgs(args),
+					message: serializeLogArgs(args),
 					at: this.now(),
 				});
 			};

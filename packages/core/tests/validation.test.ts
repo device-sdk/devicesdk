@@ -1,0 +1,180 @@
+import { describe, expect, test } from "vitest";
+import { validateDeviceCommandPayload } from "../src/validation";
+
+describe("validateDeviceCommandPayload", () => {
+	test("accepts valid payloads for every command family", () => {
+		const valid = [
+			{ type: "set_gpio_state", payload: { pin: 99, state: "high" } },
+			{
+				type: "set_pwm_state",
+				payload: { pin: 16, frequency: 1000, duty_cycle: 0.5 },
+			},
+			{ type: "get_pin_state", payload: { pin: 26, mode: "analog" } },
+			{ type: "i2c_scan", payload: { bus: 0 } },
+			{
+				type: "i2c_write",
+				payload: { bus: 0, address: "0x3C", data: ["0xAE", "0xD5"] },
+			},
+			{
+				type: "i2c_read",
+				payload: {
+					bus: 1,
+					address: "0x76",
+					bytes_to_read: 2,
+					register_to_read: "0xD0",
+				},
+			},
+			{
+				type: "spi_configure",
+				payload: {
+					bus: 0,
+					clk_pin: 2,
+					mosi_pin: 3,
+					miso_pin: 4,
+					cs_pin: 5,
+					frequency: 1_000_000,
+					mode: 0,
+				},
+			},
+			{
+				type: "uart_configure",
+				payload: {
+					port: 0,
+					tx_pin: 0,
+					rx_pin: 1,
+					baud_rate: 115200,
+					data_bits: 8,
+					stop_bits: 1,
+					parity: "none",
+				},
+			},
+			{
+				type: "pio_ws2812_update",
+				payload: {
+					pixels: [
+						[255, 0, 0],
+						[0, 255, 0],
+					],
+				},
+			},
+			{
+				type: "onewire_read_temp",
+				payload: { pin: 4, rom: "28FF641E8D3C4A41" },
+			},
+			{ type: "dht_read", payload: { pin: 15, model: "dht22" } },
+		] as const;
+		for (const command of valid) {
+			expect(() =>
+				validateDeviceCommandPayload(command as never),
+			).not.toThrow();
+		}
+	});
+
+	test("rejects the same bad arguments the server rejects", () => {
+		const invalid = [
+			[{ type: "set_gpio_state", payload: { pin: 100, state: "high" } }, "pin"],
+			[{ type: "set_gpio_state", payload: { pin: 1, state: "on" } }, "state"],
+			[
+				{
+					type: "set_pwm_state",
+					payload: { pin: 1, frequency: 1000, duty_cycle: 50 },
+				},
+				"dutyCycle",
+			],
+			[
+				{
+					type: "set_pwm_state",
+					payload: { pin: 1, frequency: 0, duty_cycle: 0.5 },
+				},
+				"frequency",
+			],
+			[
+				{ type: "i2c_write", payload: { bus: 8, address: "0x3C", data: [] } },
+				"bus",
+			],
+			[
+				{ type: "i2c_write", payload: { bus: 0, address: "60", data: [] } },
+				"I2C address",
+			],
+			[
+				{
+					type: "i2c_write",
+					payload: { bus: 0, address: "0x3C", data: ["AE"] },
+				},
+				"data byte",
+			],
+			[
+				{
+					type: "i2c_read",
+					payload: { bus: 0, address: "0x3C", bytes_to_read: 0 },
+				},
+				"bytesToRead",
+			],
+			[
+				{
+					type: "i2c_read",
+					payload: {
+						bus: 0,
+						address: "0x3C",
+						bytes_to_read: 1,
+						register_to_read: "D0",
+					},
+				},
+				"registerToRead",
+			],
+			[
+				{
+					type: "spi_configure",
+					payload: {
+						bus: 0,
+						clk_pin: 2,
+						mosi_pin: 3,
+						miso_pin: 4,
+						cs_pin: 5,
+						frequency: 1_000_000,
+						mode: 4,
+					},
+				},
+				"mode",
+			],
+			[
+				{
+					type: "uart_configure",
+					payload: { port: 0, tx_pin: 0, rx_pin: 1, baud_rate: 10 },
+				},
+				"baudRate",
+			],
+			[
+				{ type: "pio_ws2812_update", payload: { pixels: [[256, 0, 0]] } },
+				"pixels[0]",
+			],
+			[
+				{
+					type: "onewire_read_temp",
+					payload: { pin: 4, rom: "28ff641e8d3c4a41" },
+				},
+				"rom",
+			],
+			[{ type: "dht_read", payload: { pin: 29, model: "dht22" } }, "pin"],
+			[{ type: "dht_read", payload: { pin: 4, model: "dht20" } }, "model"],
+		] as const;
+		for (const [command, field] of invalid) {
+			expect(() => validateDeviceCommandPayload(command as never)).toThrow(
+				new RegExp(`invalid ${field.replace(/[[\]]/g, "\\$&")}`),
+			);
+		}
+	});
+
+	test("throws invalid_argument with a docs link", () => {
+		try {
+			validateDeviceCommandPayload({
+				type: "set_gpio_state",
+				payload: { pin: 100, state: "high" },
+			} as never);
+			expect.unreachable();
+		} catch (error) {
+			expect(error).toMatchObject({ code: "invalid_argument" });
+			expect((error as { docs: string }).docs).toContain("docs.devicesdk.com");
+		}
+	});
+});

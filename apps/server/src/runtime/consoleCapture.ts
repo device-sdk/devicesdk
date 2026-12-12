@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks";
+import { serializeLogArgs } from "@devicesdk/core";
 
 export interface LogSink {
 	persistLog(level: string, message: string): void;
@@ -7,14 +8,6 @@ export interface LogSink {
 const logSinkStorage = new AsyncLocalStorage<LogSink>();
 
 let installed = false;
-
-function serialize(args: unknown[]): string {
-	try {
-		return JSON.stringify(args);
-	} catch {
-		return JSON.stringify(args.map(String));
-	}
-}
 
 /**
  * Patches global console once so user-script console.* calls are persisted as
@@ -36,7 +29,7 @@ export function installConsoleCapture(): void {
 			const sink = logSinkStorage.getStore();
 			if (sink) {
 				try {
-					sink.persistLog(level, serialize(args));
+					sink.persistLog(level, serializeLogArgs(args));
 				} catch {
 					// Log capture must never break user code.
 				}

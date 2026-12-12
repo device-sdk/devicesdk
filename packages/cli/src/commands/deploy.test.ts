@@ -70,12 +70,21 @@ vi.mock("../utils.js", () => ({
 	getConfigDir: vi.fn().mockReturnValue("/project"),
 }));
 
+const typecheckMock = vi.hoisted(() => vi.fn());
+vi.mock("../typecheck.js", async (importOriginal) => {
+	const original = await importOriginal<typeof import("../typecheck.js")>();
+	return { ...original, runProjectTypecheck: typecheckMock };
+});
+
 const buildDeviceMock = vi.hoisted(() => vi.fn());
 vi.mock("./build.js", async (importOriginal) => {
 	const original = await importOriginal<typeof import("./build.js")>();
 	return {
 		...original,
 		buildDevice: buildDeviceMock,
+		// Type generation writes to the (mock) project dir; deploy tests focus
+		// on the upload flow.
+		generateDeviceTypes: vi.fn().mockResolvedValue(undefined),
 	};
 });
 
@@ -120,6 +129,12 @@ describe("deploy command", () => {
 	};
 
 	beforeEach(() => {
+		typecheckMock.mockResolvedValue({
+			skipped: true,
+			reason: "disabled",
+			diagnostics: [],
+			errorCount: 0,
+		});
 		vi.clearAllMocks();
 		apiMocks.getProject.mockResolvedValue({});
 		apiMocks.createProject.mockResolvedValue({});
@@ -502,5 +517,26 @@ describe("deploy command", () => {
 		// the successful device is not reported as failed
 		expect(messages).not.toContain("sensor-1:");
 		errorSpy.mockRestore();
+	});
+	it("fails before uploading when typecheck reports errors", async () => {
+		typecheckMock.mockResolvedValueOnce({
+			skipped: false,
+			errorCount: 1,
+			diagnostics: [
+				{
+					file: "/project/src/device.ts",
+					line: 3,
+					column: 7,
+					code: 2322,
+					message: "bad",
+				},
+			],
+		});
+		await expect(deploy({ device: "sensor-1" })).rejects.toThrow(/exit:/);
+		// The outer catch re-exits as 6 when process.exit is mocked to throw;
+		// the first exit is the typecheck BUILD_ERROR, and nothing was uploaded.
+		expect(exitSpy).toHaveBeenCalledWith(EXIT.BUILD_ERROR);
+		expect(apiMocks.uploadScriptsBatch).not.toHaveBeenCalled();
+		expect(apiMocks.uploadScript).not.toHaveBeenCalled();
 	});
 });

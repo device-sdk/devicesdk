@@ -2,6 +2,7 @@ import type { DeviceCommand, DeviceCommandType } from "../commands.js";
 import { DEVICE_COMMAND_TYPES } from "../commands.js";
 import type { DeviceResponse } from "../responses.js";
 import type { DeviceSenderInterface, KVInterface } from "../runtime.js";
+import { validateDeviceCommandPayload } from "../validation.js";
 import { MemoryKv } from "./kv.js";
 import type {
 	CommandResponseSource,
@@ -198,6 +199,7 @@ export class FakeDevice implements DeviceSenderInterface {
 		const full = {
 			...command,
 			id: this.harness.nextCommandId(),
+			at: this.harness.now,
 		} as RecordedCommand;
 		this.harness.recordCommand(full);
 		return full;
@@ -206,6 +208,7 @@ export class FakeDevice implements DeviceSenderInterface {
 	async sendCommand(command: Omit<DeviceCommand, "id">): Promise<void> {
 		this.assertConnected(command.type);
 		this.assertSupported(command.type);
+		validateDeviceCommandPayload(command);
 		this.record(command);
 	}
 
@@ -214,6 +217,7 @@ export class FakeDevice implements DeviceSenderInterface {
 	): Promise<DeviceResponse> {
 		this.assertConnected(command.type);
 		this.assertSupported(command.type);
+		validateDeviceCommandPayload(command);
 		const recorded = this.record(command);
 		return this.respond(recorded);
 	}
@@ -231,7 +235,7 @@ export class FakeDevice implements DeviceSenderInterface {
 			const ms = this.harness.commandTimeoutMs;
 			await sleep(ms);
 			throw new Error(
-				`Timeout: No response for '${command.type}' (${command.id}) within ${ms}ms`,
+				`Timeout: No response from device for command '${command.type}' with id '${command.id}' within ${Math.round(ms / 1000)} seconds.`,
 			);
 		}
 

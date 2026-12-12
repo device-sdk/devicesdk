@@ -71,9 +71,6 @@ tokens) for AI coding agents.
 script surface), the headless harness (`@devicesdk/core/harness`) and the shared
 device engine (`@devicesdk/core/engine`). No runtime deps.
 
-**`packages/device-engine`** - private (`private: true`) re-export of
-`@devicesdk/core/engine`; the server-only boundary. Never published.
-
 **`packages/cli`** - `devicesdk` binary: login/build/deploy/flash/logs/status/dev.
 Host resolution precedence: `DEVICESDK_API_URL` env → `--host` flag → host stored
 in `~/.devicesdk/credentials.json` → mDNS auto-discovery (`devicesdk.local`).
@@ -124,8 +121,7 @@ image never 404s on first boot.
   `src/endpoints/cli-auth/`. First registered user is always allowed;
   `ALLOW_REGISTRATION=false` closes signups after that.
 - **Device runtime**: user-script semantics live in
-  `@devicesdk/core/engine` (published, consumed through the private
-  `@devicesdk/device-engine`): FIFO dispatch, console capture, cron schedule
+  `@devicesdk/core/engine` (published): FIFO dispatch, console capture, cron schedule
   (missed slots skipped), inter-device RPC depth, command ids/validation/
   capability gate/timeouts and KV rules. `src/runtime/` is the server adapters:
   - `deviceHub.ts` - session registry keyed `${projectId}:${deviceId}` (UUIDs);

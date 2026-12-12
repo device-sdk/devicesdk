@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
+import { nextCronTime as serverNextCronTime } from "@devicesdk/core/engine";
 import { nextCronTime as harnessNextCronTime } from "@devicesdk/core/harness";
-import { nextCronTime as serverNextCronTime } from "@devicesdk/device-engine";
 
 /**
  * The server and the published harness now consume the same engine parser;

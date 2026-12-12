@@ -10,6 +10,22 @@ sidebar:
 
 Devices in the same project can call public methods on each other using `this.env.DEVICES`. The call routes through your DeviceSDK server, so both devices don't need to be online simultaneously - methods that only use KV storage work even when hardware is disconnected.
 
+## Call depth limit
+
+Nested inter-device calls are limited to **3 hops**. A method that calls another
+device counts as one hop; the target method calling a third device counts as
+the next. A mutual cycle (`A -> B -> A -> ...`) or a chain deeper than three
+fails with:
+
+```text
+Inter-device RPC call depth limit (3) exceeded. This usually means devices are calling each other in a cycle.
+```
+
+The error is delivered to the calling script as a rejected `DEVICES` promise,
+so catch it like any other failed call. Keep call graphs shallow: prefer
+returning data to the caller and letting it decide the next call, instead of
+building recursive chains between devices.
+
 ## Walkthrough: Sensor + Light Controller
 
 ### Step 1: Define Your Devices

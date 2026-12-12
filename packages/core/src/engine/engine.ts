@@ -1,7 +1,11 @@
 import type { DeviceCommand, DeviceCommandType } from "../commands.js";
 import type { DeviceResponse } from "../responses.js";
 import { validateDeviceCommandPayload } from "../validation.js";
-import { installConsoleCapture, runWithLogCapture } from "./console.js";
+import {
+	installConsoleCapture,
+	runOutsideScriptContext,
+	runWithLogCapture,
+} from "./console.js";
 import {
 	CRON_STORAGE_KEY,
 	type CronStorage,
@@ -69,11 +73,13 @@ export interface EngineOptions {
 	 * Server-specific capability gate. When set, it replaces the generic
 	 * `capabilities` check and can throw the server's rich error (code/hint/
 	 * docs, firmware version). The engine still owns the call ordering.
+	 * @internal Server adapter seam, not part of the user-facing API.
 	 */
 	gateCommand?(type: DeviceCommandType): void;
 	/**
 	 * Synchronous connection gate for adapters whose socket can close before a
 	 * queued dispatch runs. Defaults to the engine's own connected flag.
+	 * @internal Server adapter seam.
 	 */
 	isConnectionAlive?(): boolean;
 	commandTimeoutMs?: number;
@@ -414,7 +420,10 @@ export class DeviceEngine implements SenderHost {
 
 	// ----------------------------------------------------------------- sender
 
-	/** Replaces the command list after a firmware handshake. */
+	/**
+	 * Replaces the command list after a firmware handshake.
+	 * @internal Server adapter seam.
+	 */
 	setCapabilities(capabilities: EngineCapabilities): void {
 		this.capabilities = capabilities;
 	}
@@ -460,6 +469,7 @@ export class DeviceEngine implements SenderHost {
 	 * the timeout, but leaves payload validation to the HTTP contract (the
 	 * endpoint already validated its body and historically forwarded it
 	 * verbatim). Script-originated commands must use sendAndWait().
+	 * @internal Server adapter seam.
 	 */
 	sendCommandAndWaitRaw(
 		command: Omit<DeviceCommand, "id">,
@@ -499,14 +509,16 @@ export class DeviceEngine implements SenderHost {
 				id: crypto.randomUUID(),
 			} as DeviceCommand;
 			const timeoutSeconds = this.commandTimeoutMs / 1000;
-			const timer = setTimeout(() => {
-				this.pending.delete(full.id);
-				reject(
-					new Error(
-						`Timeout: No response from device for command '${command.type}' with id '${full.id}' within ${timeoutSeconds} seconds.`,
-					),
-				);
-			}, this.commandTimeoutMs);
+			const timer = runOutsideScriptContext(() =>
+				setTimeout(() => {
+					this.pending.delete(full.id);
+					reject(
+						new Error(
+							`Timeout: No response from device for command '${command.type}' with id '${full.id}' within ${timeoutSeconds} seconds.`,
+						),
+					);
+				}, this.commandTimeoutMs),
+			);
 
 			this.pending.set(full.id, { resolve, reject, timer });
 			try {
@@ -520,7 +532,10 @@ export class DeviceEngine implements SenderHost {
 		});
 	}
 
-	/** Rejects pending command promises (socket replaced / torn down). */
+	/**
+	 * Rejects pending command promises (socket replaced / torn down).
+	 * @internal Server adapter seam.
+	 */
 	rejectPendingCommands(reason: string): void {
 		this.rejectPending(reason);
 	}

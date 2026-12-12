@@ -127,6 +127,77 @@ describe("observable script errors", () => {
 		await device.close();
 	});
 
+	test("REST commands, reboot and KV work when the script failed to load", async () => {
+		const scaffold = await srv.scaffold({ projectSlug: "errfallback" });
+		const token = scaffold.auth.token;
+		await deploy(token, "errfallback", BROKEN_IMPORT_SCRIPT, "Broken");
+		const watcher = await srv.connectWatcher(token, "errfallback", "dev");
+		const device = await srv.connectDevice(token, "errfallback", "dev");
+		device.sendConnected();
+		await waitForLogged(watcher, "import-explosion");
+
+		const commands: Array<Record<string, unknown>> = [];
+		let stopped = false;
+		void (async () => {
+			while (!stopped && !device.closed) {
+				try {
+					const command = await device.nextCommand(5_000);
+					commands.push(command);
+					device.respond(String(command.id), "command_ack", {});
+				} catch {
+					return;
+				}
+			}
+		})();
+
+		const res = await srv.post("/v1/projects/errfallback/devices/dev/command", {
+			token,
+			body: { type: "get_pin_state", payload: { pin: 1 } },
+		});
+		expect(res.status).toBe(200);
+		expect(commands[0].type).toBe("get_pin_state");
+
+		// KV is independent of the script engine.
+		const session = srv.services.DEVICE.get(
+			scaffold.projectId,
+			scaffold.deviceId,
+		);
+		await session.kvPut("fallback", { a: 1 });
+		await expect(session.kvGet("fallback")).resolves.toEqual({ a: 1 });
+		await expect(session.kvDelete("fallback")).resolves.toBe(true);
+		await expect(session.kvDelete("__internal:x")).resolves.toBe(false);
+
+		// A corrected deploy reboots the device even though no engine loaded.
+		const fixed = `
+export class Fixed {
+	constructor(ctx, env) { this.env = env; }
+	async onDeviceConnect() { console.log("fixed-connected"); }
+}
+`;
+		const upload = await srv.put(
+			"/v1/projects/errfallback/devices/dev/script",
+			{ token, body: { script: fixed, entrypoint: "Fixed" } },
+		);
+		expect(upload.status).toBe(201);
+		const rebootDeadline = Date.now() + 5_000;
+		while (
+			Date.now() < rebootDeadline &&
+			!commands.some((command) => command.type === "reboot")
+		) {
+			await Bun.sleep(25);
+		}
+		expect(commands.some((command) => command.type === "reboot")).toBe(true);
+		stopped = true;
+		await device.close();
+
+		// A real reboot reconnects with the new version id; the same socket
+		// would keep the old meta.
+		const fixedDevice = await srv.connectDevice(token, "errfallback", "dev");
+		fixedDevice.sendConnected();
+		await waitForLogged(watcher, "fixed-connected");
+		await fixedDevice.close();
+	});
+
 	test("a throwing onMessage handler is logged, updates status and is rate limited", async () => {
 		const { auth, projectSlug } = await srv.scaffold({
 			projectSlug: "errhandler",

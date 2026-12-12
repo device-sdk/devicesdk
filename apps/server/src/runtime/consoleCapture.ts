@@ -4,7 +4,7 @@ import {
 	installConsoleCapture as installEngineConsoleCapture,
 	runOutsideScriptContext as runEngineOutsideScriptContext,
 	runWithLogCapture as runEngineWithLogCapture,
-} from "@devicesdk/device-engine";
+} from "@devicesdk/core/engine";
 
 /**
  * Server adapter for the engine's console capture.

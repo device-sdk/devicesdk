@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { CRON_STORAGE_KEY } from "@devicesdk/device-engine";
+import { CRON_STORAGE_KEY } from "@devicesdk/core/engine";
 import { TestServer } from "../harness";
 
 const CRON_SCRIPT = `

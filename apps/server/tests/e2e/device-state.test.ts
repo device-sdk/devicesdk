@@ -118,6 +118,16 @@ describe("persisted entity state", () => {
 		});
 		expect(page.next_cursor).toBeNull();
 
+		// Invalid persisted JSON must be skipped during replay, not sent
+		// double-encoded.
+		srv.db
+			.query(
+				`INSERT INTO device_entity_state_latest
+				 (device_id, entity_id, value, source, updated_at)
+				 VALUES (?1, 'corrupt', '{not-json', 'user', ?2)`,
+			)
+			.run(deviceUuid(), Date.now());
+
 		// A watcher that attaches after the emission still gets the values as
 		// replay frames.
 		const lateWatcher = await srv.connectWatcher(token, projectSlug, "dev");
@@ -134,6 +144,15 @@ describe("persisted entity state", () => {
 				"number",
 			);
 		}
+
+		await Bun.sleep(100);
+		expect(
+			lateWatcher.events.some(
+				(event) =>
+					event.event === "state" &&
+					(event.data as { entity_id?: string }).entity_id === "corrupt",
+			),
+		).toBe(false);
 
 		// A newer reading updates the last-known value.
 		device.send({ type: "temp2", payload: {} });

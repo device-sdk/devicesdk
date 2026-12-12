@@ -1,5 +1,5 @@
 import type { Database } from "bun:sqlite";
-import type { EngineLogger, EngineStorage } from "@devicesdk/device-engine";
+import type { EngineLogger, EngineStorage } from "@devicesdk/core/engine";
 import type { ServerLogger } from "../foundation/logger";
 
 /** Engine KV storage backed by the existing `device_kv` table. */
@@ -7,9 +7,11 @@ export class SqliteEngineStorage implements EngineStorage {
 	constructor(
 		private readonly db: Database,
 		private readonly deviceId: string,
+		private readonly isDisposed: () => boolean = () => false,
 	) {}
 
 	async get(key: string): Promise<string | undefined> {
+		if (this.isDisposed()) return undefined;
 		const row = this.db
 			.query("SELECT value FROM device_kv WHERE device_id = ?1 AND key = ?2")
 			.get(this.deviceId, key) as { value: string | null } | null;
@@ -17,6 +19,7 @@ export class SqliteEngineStorage implements EngineStorage {
 	}
 
 	async put(key: string, serialized: string): Promise<void> {
+		if (this.isDisposed()) return;
 		this.db
 			.query(
 				`INSERT INTO device_kv (device_id, key, value, updated_at)
@@ -27,6 +30,7 @@ export class SqliteEngineStorage implements EngineStorage {
 	}
 
 	async delete(key: string): Promise<boolean> {
+		if (this.isDisposed()) return false;
 		const before = this.db
 			.query("SELECT 1 AS one FROM device_kv WHERE device_id = ?1 AND key = ?2")
 			.get(this.deviceId, key);
@@ -47,6 +51,14 @@ export class SqliteEngineStorage implements EngineStorage {
 	deleteInternal(key: string): Promise<void> {
 		return this.delete(key).then(() => undefined);
 	}
+}
+
+/**
+ * Lower bound for a cron re-arm. A past fire time (e.g. a replacement socket
+ * that has not handshaken yet) must not produce a 0 ms timer spin.
+ */
+export function cronRearmTarget(next: number | null, now: number): number {
+	return next !== null && next > now ? next : now + 1_000;
 }
 
 /** Maps the server logger to the engine's logger port. */

@@ -7,16 +7,20 @@ import type {
 	DeviceType,
 	FirmwareLimits,
 } from "@devicesdk/core";
-import type { EngineBridge } from "@devicesdk/device-engine";
+import type { EngineBridge } from "@devicesdk/core/engine";
 import {
+	assertUserKey,
 	CRON_STORAGE_KEY,
 	DeviceEngine,
 	type EngineSink,
 	type EngineStorage,
 	type EngineTransport,
+	INTERNAL_KEY_PREFIX,
 	loadEntrypoint,
 	MAX_TIMER_DELAY_MS,
-} from "@devicesdk/device-engine";
+	parseKvValue,
+	serializeKvValue,
+} from "@devicesdk/core/engine";
 import { z } from "zod";
 import {
 	type LogLevel,
@@ -39,7 +43,11 @@ import type { ServerLogger } from "../foundation/logger";
 import { recordDeviceUsage } from "../foundation/usageMetrics";
 import type { FsBlobStore } from "../storage/fsBlobStore";
 import { runOutsideScriptContext } from "./consoleCapture";
-import { engineLogger, SqliteEngineStorage } from "./engineAdapters";
+import {
+	cronRearmTarget,
+	engineLogger,
+	SqliteEngineStorage,
+} from "./engineAdapters";
 import {
 	broadcastStateFromMessage,
 	emitStatusEvent,
@@ -187,6 +195,15 @@ export class DeviceSession {
 	private cronTimer: ReturnType<typeof setTimeout> | null = null;
 
 	private readonly engineStorage: EngineStorage;
+	/** Ack map for endpoint commands while no script engine is connected. */
+	private readonly directCommands = new Map<
+		string,
+		{
+			resolve: (value: DeviceResponse) => void;
+			reject: (reason?: unknown) => void;
+			timer: ReturnType<typeof setTimeout>;
+		}
+	>();
 	/**
 	 * Stable sink identity for this session. crashIsolation keys its rate-limit
 	 * window by the engine sink, so this object must never be recreated.
@@ -198,7 +215,11 @@ export class DeviceSession {
 		this.projectId = projectId;
 		this.deviceId = deviceId;
 		this.deps = deps;
-		this.engineStorage = new SqliteEngineStorage(deps.db, deviceId);
+		this.engineStorage = new SqliteEngineStorage(
+			deps.db,
+			deviceId,
+			() => this.disposed,
+		);
 		this.engineSink = {
 			log: (level, message) => this.persistLog(level, message),
 			state: (entityId, value) => this.emitState(entityId, value),
@@ -486,7 +507,7 @@ export class DeviceSession {
 		if (parsed.data.type === "ping") return;
 		const message = parsed.data as DeviceResponse;
 
-		this.recordUsage({ bytesIn: data.length });
+		this.recordUsage({ messagesIn: 1, bytesIn: data.length });
 
 		try {
 			if (message.type === "device_connected") {
@@ -513,6 +534,9 @@ export class DeviceSession {
 			// Fan out structured state events to watchers for known hardware
 			// messages, alongside pending-command resolution and user dispatch.
 			broadcastStateFromMessage(this.watchers, message);
+
+			// Endpoint commands work even when the script failed to load.
+			if (this.settleDirect(message)) return;
 
 			// Enqueue behind the handshake engine connect: a firmware can send
 			// its first event in the same tick as device_connected.
@@ -543,6 +567,7 @@ export class DeviceSession {
 	private finalizeOutgoingSocket(reason: string): void {
 		this.clearUsageTick();
 		this.engine?.rejectPendingCommands(reason);
+		this.rejectDirect(reason);
 
 		const connectedSince = this.connectedSince;
 		if (connectedSince !== null) {
@@ -784,7 +809,13 @@ export class DeviceSession {
 			storage: this.engineStorage,
 			logger: engineLogger(this.deps.logger),
 			sink: this.engineSink,
-			hooks: { onUsage: (delta) => this.recordUsage(delta) },
+			hooks: {
+				onUsage: (delta) =>
+					this.recordUsage({
+						messagesOut: delta.messagesOut,
+						cronFires: delta.cronFires,
+					}),
+			},
 			bridge: this.deps.makeBridge(meta),
 			getVars: () => this.readEnvVars(meta.projectId),
 			gateCommand: (type) => this.gateCommand(type),
@@ -917,21 +948,92 @@ export class DeviceSession {
 				}),
 			};
 		}
-		const meta = this.meta;
-		if (!meta) {
-			return { status: 503, body: "Device not connected" };
+		const engine = this.engine;
+		if (engine?.isConnected) {
+			try {
+				const response = await engine.sendCommandAndWaitRaw(command);
+				return { status: 200, body: JSON.stringify(response) };
+			} catch (error) {
+				const errorMessage =
+					error instanceof Error ? error.message : "An unknown error occurred";
+				const isTimeout = errorMessage.toLowerCase().includes("timeout");
+				return { status: isTimeout ? 504 : 500, body: errorMessage };
+			}
 		}
-		try {
-			await this.engineReady;
-			const engine = await this.getEngine(meta);
-			const response = await engine.sendCommandAndWaitRaw(command);
-			return { status: 200, body: JSON.stringify(response) };
-		} catch (error) {
-			const errorMessage =
-				error instanceof Error ? error.message : "An unknown error occurred";
-			const isTimeout = errorMessage.toLowerCase().includes("timeout");
-			return { status: isTimeout ? 504 : 500, body: errorMessage };
+		// The script failed to load (or never connected): commands still go to
+		// the live socket so an operator can reflash/reboot and fix it.
+		return this.directCommand(command);
+	}
+
+	private directCommand(
+		command: Omit<DeviceCommand, "id">,
+	): Promise<{ status: number; body: string }> {
+		return this.sendDirectAndWait(command).then(
+			(response) => ({ status: 200, body: JSON.stringify(response) }),
+			(error: unknown) => {
+				const message =
+					error instanceof Error ? error.message : "An unknown error occurred";
+				const isTimeout = message.toLowerCase().includes("timeout");
+				return { status: isTimeout ? 504 : 500, body: message };
+			},
+		);
+	}
+
+	private sendDirectAndWait(
+		command: Omit<DeviceCommand, "id">,
+	): Promise<DeviceResponse> {
+		return new Promise<DeviceResponse>((resolve, reject) => {
+			const ws = this.deviceWs;
+			if (!ws) {
+				reject(new Error("No active session"));
+				return;
+			}
+			const full = { ...command, id: crypto.randomUUID() } as DeviceCommand;
+			const timer = runOutsideScriptContext(() =>
+				setTimeout(() => {
+					this.directCommands.delete(full.id);
+					reject(
+						new Error(
+							`Timeout: No response from device for command '${command.type}' with id '${full.id}' within 5 seconds.`,
+						),
+					);
+				}, 5000),
+			);
+			this.directCommands.set(full.id, { resolve, reject, timer });
+			try {
+				const serialized = JSON.stringify(full);
+				ws.send(serialized);
+				this.recordUsage({ bytesOut: serialized.length });
+			} catch (error) {
+				clearTimeout(timer);
+				this.directCommands.delete(full.id);
+				reject(error);
+			}
+		});
+	}
+
+	private settleDirect(message: DeviceResponse): boolean {
+		const pending = message.id
+			? this.directCommands.get(message.id)
+			: undefined;
+		if (!pending) return false;
+		clearTimeout(pending.timer);
+		this.directCommands.delete(message.id as string);
+		if (message.type === "command_error") {
+			const error = (message.payload as { error?: string }).error;
+			pending.reject(new Error(`Device error: ${error}`));
+		} else {
+			pending.resolve(message);
 		}
+		return true;
+	}
+
+	private rejectDirect(reason: string): void {
+		for (const [, pending] of this.directCommands) {
+			clearTimeout(pending.timer);
+			pending.reject(new Error(reason));
+		}
+		this.directCommands.clear();
 	}
 
 	async triggerRebootForDeploy(): Promise<{
@@ -946,17 +1048,26 @@ export class DeviceSession {
 		} catch (error) {
 			return { rebooted: false, reason: (error as Error).message };
 		}
-		const meta = this.meta;
-		if (!meta) {
-			return { rebooted: false, reason: "Device not connected" };
-		}
 		try {
-			await this.engineReady;
-			const engine = await this.getEngine(meta);
-			// Don't close the WebSocket - the device reboots and the connection
-			// drops naturally. A close frame in the same TCP segment as the
-			// reboot command hard-faults the Pico (tcp_close inside lwIP recv).
-			await engine.device.sendCommand({ type: "reboot", payload: {} });
+			const engine = this.engine;
+			if (engine?.isConnected) {
+				// Don't close the WebSocket - the device reboots and the
+				// connection drops naturally. A close frame in the same TCP
+				// segment as the reboot command hard-faults the Pico
+				// (tcp_close inside lwIP recv).
+				await engine.device.sendCommand({ type: "reboot", payload: {} });
+			} else {
+				const ws = this.deviceWs;
+				if (!ws) return { rebooted: false, reason: "Device not connected" };
+				const frame = {
+					id: crypto.randomUUID(),
+					type: "reboot",
+					payload: {},
+				} as DeviceCommand;
+				const serialized = JSON.stringify(frame);
+				ws.send(serialized);
+				this.recordUsage({ bytesOut: serialized.length });
+			}
 			return { rebooted: true, reason: "Reboot command sent" };
 		} catch (error) {
 			return {
@@ -1069,13 +1180,21 @@ export class DeviceSession {
 				return;
 			}
 			if (liveSkips.has(row.entity_id)) continue;
+			let value: unknown;
+			try {
+				value = JSON.parse(row.value);
+			} catch {
+				// Invalid stored JSON: skip the row instead of replaying it
+				// double-encoded.
+				continue;
+			}
 			try {
 				ws.send(
 					JSON.stringify({
 						event: "state",
 						data: {
 							entity_id: row.entity_id,
-							value: row.value,
+							value,
 							source: row.source,
 							updated_at: row.updated_at,
 						},
@@ -1155,6 +1274,7 @@ export class DeviceSession {
 		}
 		this.engine?.dispose("Device deleted");
 		this.engine = null;
+		this.rejectDirect("Device deleted");
 
 		const closeSocket = (ws: RuntimeSocket | null) => {
 			if (!ws) return;
@@ -1206,43 +1326,51 @@ export class DeviceSession {
 
 	async kvGet<T = unknown>(key: string): Promise<T | undefined> {
 		if (this.disposed) return undefined;
-		return this.engine?.device.kv.get<T>(key);
+		assertUserKey(key);
+		return parseKvValue<T>(await this.engineStorage.get(key));
 	}
 
 	async kvPut<T>(key: string, value: T): Promise<void> {
 		if (this.disposed) return;
-		await this.engine?.device.kv.put(key, value);
+		assertUserKey(key);
+		await this.engineStorage.put(key, serializeKvValue(key, value));
 	}
 
 	async kvDelete(key: string): Promise<boolean> {
 		if (this.disposed) return false;
-		return (await this.engine?.device.kv.delete(key)) ?? false;
+		if (key.startsWith(INTERNAL_KEY_PREFIX)) return false;
+		return this.engineStorage.delete(key);
 	}
 
 	// ------------------------------------------------------------------- crons
 
 	/** Reads the persisted schedule and arms a timer without loading a script. */
 	private async armCronTimerFromStorage(): Promise<void> {
+		const next = this.nextStoredCronFireAt();
+		if (next !== null) await this.armCronTimer(next);
+	}
+
+	private nextStoredCronFireAt(): number | null {
 		const row = this.deps.db
 			.query("SELECT value FROM device_kv WHERE device_id = ?1 AND key = ?2")
 			.get(this.deviceId, CRON_STORAGE_KEY) as {
 			value: string | null;
 		} | null;
-		if (!row?.value) return;
-		let next: number | null = null;
+		if (!row?.value) return null;
 		try {
 			const schedules = JSON.parse(row.value) as Record<
 				string,
 				{ nextFireAt: number }
 			>;
+			let next: number | null = null;
 			for (const entry of Object.values(schedules)) {
 				if (!Number.isFinite(entry.nextFireAt)) continue;
 				if (next === null || entry.nextFireAt < next) next = entry.nextFireAt;
 			}
+			return next;
 		} catch {
-			return;
+			return null;
 		}
-		if (next !== null) await this.armCronTimer(next);
 	}
 
 	private async armCronTimer(target: number | null): Promise<void> {
@@ -1274,12 +1402,29 @@ export class DeviceSession {
 
 	private async onCronTimerFire(): Promise<void> {
 		if (this.disposed || !this.deviceWs) return;
+		// A replacement socket may still be handshaking while the engine is
+		// marked connected from the previous one. Do not spin on a past fire
+		// time: wait at least a second for the handshake.
+		if (!this.handshakeDone) {
+			await this.armCronTimer(
+				cronRearmTarget(this.nextStoredCronFireAt(), Date.now()),
+			);
+			return;
+		}
 		const engine = this.engine;
-		if (!engine?.isConnected) return;
+		if (!engine?.isConnected) {
+			await this.armCronTimer(Date.now() + 1_000);
+			return;
+		}
 		try {
 			await engine.fireDueCrons(Date.now());
-			if (!this.disposed && this.deviceWs) {
-				await this.armCronTimer(await engine.nextCronFireAt());
+			let next = await engine.nextCronFireAt();
+			if (next !== null && next <= Date.now()) {
+				// Connection gate returned without advancing the schedule.
+				next = Date.now() + 1_000;
+			}
+			if (!this.disposed && this.deviceWs && this.handshakeDone) {
+				await this.armCronTimer(next);
 			}
 		} catch (error) {
 			this.deps.logger.error(error, "Error in user worker onCron", {

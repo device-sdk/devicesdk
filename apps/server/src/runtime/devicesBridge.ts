@@ -1,5 +1,5 @@
 import type { Database } from "bun:sqlite";
-import { type EngineBridge, MAX_CALL_DEPTH } from "@devicesdk/device-engine";
+import { type EngineBridge, MAX_CALL_DEPTH } from "@devicesdk/core/engine";
 import type { DeviceMeta } from "./types";
 
 export interface BridgeTarget {

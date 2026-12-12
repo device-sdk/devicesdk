@@ -3,7 +3,7 @@ import {
 	DEVICE_COMMAND_TYPES,
 	validateDeviceCommandPayload,
 } from "@devicesdk/core";
-import { EngineDeviceSender, type SenderHost } from "@devicesdk/device-engine";
+import { EngineDeviceSender, type SenderHost } from "@devicesdk/core/engine";
 import {
 	commandNotSupportedError,
 	type FirmwareCapabilityMatrix,

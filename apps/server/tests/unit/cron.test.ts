@@ -3,7 +3,7 @@ import {
 	type CronStorage,
 	nextCronTime,
 	resolveDueCrons,
-} from "@devicesdk/device-engine";
+} from "@devicesdk/core/engine";
 
 /** UTC epoch ms for a Date.UTC tuple - keeps the cron assertions readable. */
 function utc(y: number, mo: number, d: number, h = 0, mi = 0, s = 0): number {

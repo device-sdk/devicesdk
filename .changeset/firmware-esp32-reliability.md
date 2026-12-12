@@ -13,6 +13,8 @@ never drive flash/console pins, and add an opt-in diagnostic heartbeat.
 Behaviour changes worth noting: SPI/UART payloads with more than 1024 entries
 are now rejected with `command_error` instead of being silently truncated, and
 `uart_read.timeout_ms` above 10 s is rejected by both the firmware and the
-server-side `uartRead()` helper (previously accepted up to 60 s). The
+server-side `uartRead()` helper (previously accepted up to 60 s), and SPI,
+OneWire and DHT commands on a reserved flash/console pin now fail with
+`command_error` instead of being configured. The
 reassembly state machine moved to `main/ws_rx_state.c` so the fragmentation
 and oversize paths are host-tested.

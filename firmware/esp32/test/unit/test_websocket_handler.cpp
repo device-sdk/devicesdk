@@ -32,6 +32,23 @@ TEST_F(WebSocketHandlerTest, InvalidJson) {
     EXPECT_FALSE(handle_websocket_message("{invalid json"));
 }
 
+TEST_F(WebSocketHandlerTest, RejectsDeeplyNestedFrameBeforeParsing) {
+    // 900 nested arrays would reach cJSON's recursion limit inside the 16 KB
+    // WebSocket task. The guard must reject it up front.
+    std::string bomb(900, '[');
+    bomb.append(900, ']');
+    EXPECT_FALSE(handle_websocket_message(bomb.c_str()));
+}
+
+TEST_F(WebSocketHandlerTest, DeepButLegalCommandStillWorks) {
+    // 10 levels is deeper than any real command but under WS_JSON_MAX_DEPTH.
+    std::string msg = "{\"type\":\"get_temperature\",\"payload\":{\"x\":";
+    msg.append(10, '[');
+    msg.append(10, ']');
+    msg += "}}";
+    EXPECT_TRUE(handle_websocket_message(msg.c_str()));
+}
+
 TEST_F(WebSocketHandlerTest, MissingType) {
     EXPECT_FALSE(handle_websocket_message("{\"payload\":{}}"));
 }
@@ -55,6 +72,9 @@ TEST_F(WebSocketHandlerTest, SetGpioStateLow) {
 TEST_F(WebSocketHandlerTest, SetGpioStateMissingPayload) {
     const char *msg = "{\"type\":\"set_gpio_state\"}";
     EXPECT_TRUE(handle_websocket_message(msg));
+    // Nothing may reach the worker for a malformed command: the error frame
+    // (a no-op under UNIT_TEST) is what resolves the caller's promise.
+    EXPECT_EQ(test_get_last_queued_command(), nullptr);
 }
 
 TEST_F(WebSocketHandlerTest, SetGpioStateMissingPin) {

@@ -54,6 +54,8 @@ set(TEST_SOURCES
     unit/test_device_capabilities.cpp
     unit/test_display_segment.cpp
     unit/test_ws_frame_tail.cpp
+    unit/test_ws_rx_frame.cpp
+    unit/test_ws_json_guard.cpp
     unit/test_sensor_utils.cpp
 )
 

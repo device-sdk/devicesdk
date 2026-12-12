@@ -5,6 +5,7 @@
 #include "shared_buffers.h"
 #include "base64.h"
 #include "display_segment.h"
+#include "ws_json_guard.h"
 #include "cJSON.h"
 #include <string.h>
 #include <stdlib.h>
@@ -62,6 +63,17 @@ void websocket_handler_init(void *cmd_queue_handle) {
 // by the GPIO driver itself when the command runs.
 #define MAX_SENSOR_PIN 48
 
+// Every command handler that needs a payload uses this instead of a bare
+// `goto done`, so a malformed frame resolves the caller's promise with a
+// command_error instead of letting it time out after 5 s.
+#define REQUIRE_PAYLOAD()                                                    \
+    do {                                                                     \
+        if (!cJSON_IsObject(payload)) {                                      \
+            send_command_error(msg_id, "Missing payload object");            \
+            goto done;                                                       \
+        }                                                                    \
+    } while (0)
+
 // Sends a `command_error` frame for a message that failed to parse, so the
 // script's promise resolves (or rejects) with the error instead of timing out
 // after 5 s. Under UNIT_TEST the host tests assert that nothing was queued, so
@@ -71,11 +83,15 @@ void devicesdk_ws_send_error(const char *message_id, const char *error);
 static void send_command_error(const char *msg_id, const char *error) {
     devicesdk_ws_send_error(msg_id, error);
 }
+// Implemented in devicesdk_main.c: marks that user code has taken over the
+// hardware so decorative LED/OLED updates stop.
+void devicesdk_on_user_command(void);
 #else
 static void send_command_error(const char *msg_id, const char *error) {
     (void)msg_id;
     (void)error;
 }
+static void devicesdk_on_user_command(void) {}
 #endif
 
 // Parse a full hex byte string ("0x3C" or "3C"). Rejects trailing garbage and
@@ -159,16 +175,34 @@ bool handle_websocket_message(const char *message) {
         return false;
     }
 
-    cJSON *json = cJSON_Parse(message);
-    if (!json) {
-        LOG_E(TAG, "Failed to parse JSON: %s", message);
+    size_t len = strlen(message);
+    if (!ws_json_depth_ok(message, len, WS_JSON_MAX_DEPTH)) {
+        // cJSON_Parse/cJSON_Delete are recursive; a hostile frame could
+        // overflow the WebSocket task stack before cJSON's own 1000-level
+        // limit kicks in. Reject it before allocating anything.
+        LOG_E(TAG, "Frame nesting exceeds %d levels, dropping", WS_JSON_MAX_DEPTH);
         return false;
     }
+
+    cJSON *json = cJSON_Parse(message);
+    if (!json) {
+        // Truncate: a 4.6 KB frame dumped to the serial log is unreadable and
+        // slow, and may contain partial credentials from a corrupted frame.
+        LOG_E(TAG, "Failed to parse JSON: %.64s", message);
+        return false;
+    }
+
+    bool ok = handle_websocket_message_json(json);
+    cJSON_Delete(json);
+    return ok;
+}
+
+bool handle_websocket_message_json(cJSON *json) {
+    if (!json) return false;
 
     cJSON *type_obj = cJSON_GetObjectItem(json, "type");
     if (!cJSON_IsString(type_obj)) {
         LOG_E(TAG, "Message missing 'type' field");
-        cJSON_Delete(json);
         return false;
     }
 #ifdef UNIT_TEST
@@ -195,6 +229,11 @@ bool handle_websocket_message(const char *message) {
         goto done;
     }
 
+    // A real (supported) command is about to reach the worker: from now on the
+    // user's script owns the pins/panel, so the firmware stops painting
+    // decorative boot/connection messages on it.
+    devicesdk_on_user_command();
+
     worker_command_t cmd;
     memset(&cmd, 0, sizeof(cmd));
     strncpy(cmd.message_id, msg_id, MAX_MESSAGE_ID_LEN - 1);
@@ -207,7 +246,7 @@ bool handle_websocket_message(const char *message) {
     }
     // === SET GPIO STATE ===
     else if (strcmp(type, "set_gpio_state") == 0) {
-        if (!cJSON_IsObject(payload)) goto done;
+        REQUIRE_PAYLOAD();
         cJSON *pin_obj = cJSON_GetObjectItem(payload, "pin");
         cJSON *state_obj = cJSON_GetObjectItem(payload, "state");
 
@@ -216,12 +255,13 @@ bool handle_websocket_message(const char *message) {
             goto done;
         }
 
-        if (pin_obj->valuedouble < 0 || pin_obj->valuedouble > 255) {
+        int pin = 0;
+        if (!parse_json_integer(pin_obj, 0, 255, &pin)) {
             send_command_error(msg_id, "Invalid pin number");
             goto done;
         }
         cmd.type = CMD_GPIO_SET;
-        cmd.payload.gpio.pin = (uint8_t)pin_obj->valuedouble;
+        cmd.payload.gpio.pin = (uint8_t)pin;
 
         if (strcmp(state_obj->valuestring, "high") == 0) {
             cmd.payload.gpio.state = WORKER_GPIO_HIGH;
@@ -235,7 +275,7 @@ bool handle_websocket_message(const char *message) {
     }
     // === GET PIN STATE ===
     else if (strcmp(type, "get_pin_state") == 0) {
-        if (!cJSON_IsObject(payload)) goto done;
+        REQUIRE_PAYLOAD();
         cJSON *pin_obj = cJSON_GetObjectItem(payload, "pin");
         cJSON *mode_obj = cJSON_GetObjectItem(payload, "mode");
 
@@ -244,11 +284,12 @@ bool handle_websocket_message(const char *message) {
             goto done;
         }
 
-        if (pin_obj->valuedouble < 0 || pin_obj->valuedouble > 255) {
+        int pin = 0;
+        if (!parse_json_integer(pin_obj, 0, 255, &pin)) {
             send_command_error(msg_id, "Invalid pin number");
             goto done;
         }
-        cmd.payload.gpio.pin = (uint8_t)pin_obj->valuedouble;
+        cmd.payload.gpio.pin = (uint8_t)pin;
 
         if (strcmp(mode_obj->valuestring, "digital") == 0) {
             cmd.type = CMD_GPIO_GET_DIGITAL;
@@ -262,7 +303,7 @@ bool handle_websocket_message(const char *message) {
     }
     // === SET PWM STATE ===
     else if (strcmp(type, "set_pwm_state") == 0) {
-        if (!cJSON_IsObject(payload)) goto done;
+        REQUIRE_PAYLOAD();
         cJSON *pin_obj = cJSON_GetObjectItem(payload, "pin");
         cJSON *freq_obj = cJSON_GetObjectItem(payload, "frequency");
         cJSON *duty_obj = cJSON_GetObjectItem(payload, "duty_cycle");
@@ -272,7 +313,8 @@ bool handle_websocket_message(const char *message) {
             goto done;
         }
 
-        if (pin_obj->valuedouble < 0 || pin_obj->valuedouble > 255) {
+        int pin = 0;
+        if (!parse_json_integer(pin_obj, 0, 255, &pin)) {
             send_command_error(msg_id, "Invalid pin number");
             goto done;
         }
@@ -281,14 +323,14 @@ bool handle_websocket_message(const char *message) {
             goto done;
         }
         cmd.type = CMD_PWM_SET;
-        cmd.payload.pwm.pin = (uint8_t)pin_obj->valuedouble;
+        cmd.payload.pwm.pin = (uint8_t)pin;
         cmd.payload.pwm.frequency = (uint32_t)freq_obj->valuedouble;
         cmd.payload.pwm.duty_cycle = (float)duty_obj->valuedouble;
         queue_command(&cmd);
     }
     // === CONFIGURE GPIO INPUT MONITORING ===
     else if (strcmp(type, "configure_gpio_input_monitoring") == 0) {
-        if (!cJSON_IsObject(payload)) goto done;
+        REQUIRE_PAYLOAD();
         cJSON *pin_obj = cJSON_GetObjectItem(payload, "pin");
         cJSON *enable_obj = cJSON_GetObjectItem(payload, "enable");
 
@@ -297,11 +339,12 @@ bool handle_websocket_message(const char *message) {
             goto done;
         }
 
-        if (pin_obj->valuedouble < 0 || pin_obj->valuedouble > 255) {
+        int pin_value = 0;
+        if (!parse_json_integer(pin_obj, 0, 255, &pin_value)) {
             send_command_error(msg_id, "Invalid pin number");
             goto done;
         }
-        uint8_t pin = (uint8_t)pin_obj->valuedouble;
+        uint8_t pin = (uint8_t)pin_value;
         bool enable = cJSON_IsTrue(enable_obj);
 
         if (enable) {
@@ -329,7 +372,7 @@ bool handle_websocket_message(const char *message) {
     }
     // === I2C CONFIGURE ===
     else if (strcmp(type, "i2c_configure") == 0) {
-        if (!cJSON_IsObject(payload)) goto done;
+        REQUIRE_PAYLOAD();
         cJSON *bus_obj = cJSON_GetObjectItem(payload, "bus");
         cJSON *sda_obj = cJSON_GetObjectItem(payload, "sda_pin");
         cJSON *scl_obj = cJSON_GetObjectItem(payload, "scl_pin");
@@ -367,7 +410,7 @@ bool handle_websocket_message(const char *message) {
     }
     // === I2C SCAN ===
     else if (strcmp(type, "i2c_scan") == 0) {
-        if (!cJSON_IsObject(payload)) goto done;
+        REQUIRE_PAYLOAD();
         cJSON *bus_obj = cJSON_GetObjectItem(payload, "bus");
         if (!cJSON_IsNumber(bus_obj)) {
             send_command_error(msg_id, "Missing bus parameter");
@@ -384,7 +427,7 @@ bool handle_websocket_message(const char *message) {
     }
     // === I2C WRITE ===
     else if (strcmp(type, "i2c_write") == 0) {
-        if (!cJSON_IsObject(payload)) goto done;
+        REQUIRE_PAYLOAD();
         cJSON *bus_obj = cJSON_GetObjectItem(payload, "bus");
         cJSON *addr_obj = cJSON_GetObjectItem(payload, "address");
         cJSON *data_obj = cJSON_GetObjectItem(payload, "data");
@@ -431,7 +474,7 @@ bool handle_websocket_message(const char *message) {
     }
     // === I2C READ ===
     else if (strcmp(type, "i2c_read") == 0) {
-        if (!cJSON_IsObject(payload)) goto done;
+        REQUIRE_PAYLOAD();
         cJSON *bus_obj = cJSON_GetObjectItem(payload, "bus");
         cJSON *addr_obj = cJSON_GetObjectItem(payload, "address");
         // SDK contract (core I2cReadCommand) sends "bytes_to_read"; the optional
@@ -476,7 +519,7 @@ bool handle_websocket_message(const char *message) {
     }
     // === ONEWIRE SEARCH ===
     else if (strcmp(type, "onewire_search") == 0) {
-        if (!cJSON_IsObject(payload)) goto done;
+        REQUIRE_PAYLOAD();
         int pin = parse_sensor_pin(cJSON_GetObjectItem(payload, "pin"));
         if (pin < 0) {
             LOG_E(TAG, "Invalid pin number");
@@ -489,7 +532,7 @@ bool handle_websocket_message(const char *message) {
     }
     // === ONEWIRE READ TEMP ===
     else if (strcmp(type, "onewire_read_temp") == 0) {
-        if (!cJSON_IsObject(payload)) goto done;
+        REQUIRE_PAYLOAD();
         int pin = parse_sensor_pin(cJSON_GetObjectItem(payload, "pin"));
         if (pin < 0) {
             LOG_E(TAG, "Invalid pin number");
@@ -519,7 +562,7 @@ bool handle_websocket_message(const char *message) {
     }
     // === DHT READ ===
     else if (strcmp(type, "dht_read") == 0) {
-        if (!cJSON_IsObject(payload)) goto done;
+        REQUIRE_PAYLOAD();
         int pin = parse_sensor_pin(cJSON_GetObjectItem(payload, "pin"));
         cJSON *model_obj = cJSON_GetObjectItem(payload, "model");
         if (pin < 0 || !cJSON_IsString(model_obj)) {
@@ -551,7 +594,7 @@ bool handle_websocket_message(const char *message) {
     }
     // === I2C BATCH WRITE (inline — variable-length writes can't fit in fixed command) ===
     else if (strcmp(type, "i2c_batch_write") == 0) {
-        if (!cJSON_IsObject(payload)) goto done;
+        REQUIRE_PAYLOAD();
         cJSON *bus_obj = cJSON_GetObjectItem(payload, "bus");
         cJSON *addr_obj = cJSON_GetObjectItem(payload, "address");
         cJSON *writes_obj = cJSON_GetObjectItem(payload, "writes");
@@ -643,7 +686,7 @@ bool handle_websocket_message(const char *message) {
     }
     // === WATCHDOG CONFIGURE ===
     else if (strcmp(type, "watchdog_configure") == 0) {
-        if (!cJSON_IsObject(payload)) goto done;
+        REQUIRE_PAYLOAD();
         cJSON *timeout_obj = cJSON_GetObjectItem(payload, "timeout_ms");
         cJSON *enable_obj = cJSON_GetObjectItem(payload, "enable");
 
@@ -668,7 +711,7 @@ bool handle_websocket_message(const char *message) {
     }
     // === SPI CONFIGURE ===
     else if (strcmp(type, "spi_configure") == 0) {
-        if (!cJSON_IsObject(payload)) goto done;
+        REQUIRE_PAYLOAD();
         cJSON *bus_obj = cJSON_GetObjectItem(payload, "bus");
         cJSON *clk_obj = cJSON_GetObjectItem(payload, "clk_pin");
         cJSON *mosi_obj = cJSON_GetObjectItem(payload, "mosi_pin");
@@ -724,7 +767,7 @@ bool handle_websocket_message(const char *message) {
     }
     // === SPI TRANSFER ===
     else if (strcmp(type, "spi_transfer") == 0) {
-        if (!cJSON_IsObject(payload)) goto done;
+        REQUIRE_PAYLOAD();
         cJSON *bus_obj = cJSON_GetObjectItem(payload, "bus");
         cJSON *data_obj = cJSON_GetObjectItem(payload, "data");
 
@@ -758,7 +801,7 @@ bool handle_websocket_message(const char *message) {
     }
     // === SPI WRITE ===
     else if (strcmp(type, "spi_write") == 0) {
-        if (!cJSON_IsObject(payload)) goto done;
+        REQUIRE_PAYLOAD();
         cJSON *bus_obj = cJSON_GetObjectItem(payload, "bus");
         cJSON *data_obj = cJSON_GetObjectItem(payload, "data");
 
@@ -792,7 +835,7 @@ bool handle_websocket_message(const char *message) {
     }
     // === SPI READ ===
     else if (strcmp(type, "spi_read") == 0) {
-        if (!cJSON_IsObject(payload)) goto done;
+        REQUIRE_PAYLOAD();
         cJSON *bus_obj = cJSON_GetObjectItem(payload, "bus");
         // SDK contract (core SpiReadCommand) sends "bytes_to_read", not "length".
         cJSON *len_obj = cJSON_GetObjectItem(payload, "bytes_to_read");
@@ -819,7 +862,7 @@ bool handle_websocket_message(const char *message) {
     }
     // === UART CONFIGURE ===
     else if (strcmp(type, "uart_configure") == 0) {
-        if (!cJSON_IsObject(payload)) goto done;
+        REQUIRE_PAYLOAD();
         cJSON *port_obj = cJSON_GetObjectItem(payload, "port");
         cJSON *tx_obj = cJSON_GetObjectItem(payload, "tx_pin");
         cJSON *rx_obj = cJSON_GetObjectItem(payload, "rx_pin");
@@ -874,7 +917,7 @@ bool handle_websocket_message(const char *message) {
     }
     // === UART WRITE ===
     else if (strcmp(type, "uart_write") == 0) {
-        if (!cJSON_IsObject(payload)) goto done;
+        REQUIRE_PAYLOAD();
         cJSON *port_obj = cJSON_GetObjectItem(payload, "port");
         cJSON *data_obj = cJSON_GetObjectItem(payload, "data");
 
@@ -908,7 +951,7 @@ bool handle_websocket_message(const char *message) {
     }
     // === UART READ ===
     else if (strcmp(type, "uart_read") == 0) {
-        if (!cJSON_IsObject(payload)) goto done;
+        REQUIRE_PAYLOAD();
         cJSON *port_obj = cJSON_GetObjectItem(payload, "port");
         // SDK contract (core UartReadCommand) sends "bytes_to_read", not "length".
         cJSON *len_obj = cJSON_GetObjectItem(payload, "bytes_to_read");
@@ -929,10 +972,13 @@ bool handle_websocket_message(const char *message) {
             send_command_error(msg_id, "UART read length too large");
             goto done;
         }
-        if (cJSON_IsNumber(timeout_obj) && (timeout_obj->valuedouble < 0 || timeout_obj->valuedouble > UINT32_MAX)) {
-            send_command_error(msg_id, "Invalid timeout_ms");
+        if (cJSON_IsNumber(timeout_obj) && (timeout_obj->valuedouble < 0 || timeout_obj->valuedouble > MAX_UART_READ_TIMEOUT_MS)) {
+            char error[80];
+            snprintf(error, sizeof(error), "Invalid timeout_ms (max %d)", MAX_UART_READ_TIMEOUT_MS);
+            send_command_error(msg_id, error);
             goto done;
         }
+
         cmd.type = CMD_UART_READ;
         cmd.payload.uart_read.port = (uint8_t)port_obj->valuedouble;
         cmd.payload.uart_read.bytes_to_read = (size_t)len_obj->valuedouble;
@@ -941,7 +987,7 @@ bool handle_websocket_message(const char *message) {
     }
     // === DISPLAY UPDATE ===
     else if (strcmp(type, "display_update") == 0) {
-        if (!cJSON_IsObject(payload)) goto done;
+        REQUIRE_PAYLOAD();
         cJSON *bus_obj = cJSON_GetObjectItem(payload, "bus");
         cJSON *addr_obj = cJSON_GetObjectItem(payload, "address");
         cJSON *controller_obj = cJSON_GetObjectItem(payload, "controller");
@@ -954,33 +1000,45 @@ bool handle_websocket_message(const char *message) {
 
         if (!cJSON_IsNumber(bus_obj) || !cJSON_IsString(addr_obj) ||
             !cJSON_IsString(controller_obj) || !cJSON_IsNumber(width_obj) ||
-            !cJSON_IsNumber(height_obj) || !cJSON_IsArray(segments_obj)) goto done;
+            !cJSON_IsNumber(height_obj) || !cJSON_IsArray(segments_obj)) {
+            send_command_error(msg_id, "Missing bus, address, controller, width, height or segments");
+            goto done;
+        }
 
         if (bus_obj->valuedouble < 0 || bus_obj->valuedouble > 255) {
             LOG_E(TAG, "Invalid bus number");
+            send_command_error(msg_id, "Invalid bus number");
             goto done;
         }
         if (width_obj->valuedouble <= 0 || width_obj->valuedouble > 128) {
             LOG_E(TAG, "Invalid width (must be 1-128)");
+            send_command_error(msg_id, "Invalid width (must be 1-128)");
             goto done;
         }
         if (height_obj->valuedouble <= 0 || height_obj->valuedouble > 64 ||
             ((uint32_t)height_obj->valuedouble % 8) != 0) {
             LOG_E(TAG, "Invalid height (must be 1-64 and a multiple of 8)");
+            send_command_error(msg_id, "Invalid height (must be 1-64 and a multiple of 8)");
             goto done;
         }
         if (cJSON_IsNumber(col_off_obj) &&
             (col_off_obj->valuedouble < 0 || col_off_obj->valuedouble > 127)) {
             LOG_E(TAG, "Invalid columnOffset (must be 0-127)");
+            send_command_error(msg_id, "Invalid columnOffset (must be 0-127)");
             goto done;
         }
         if (cJSON_IsNumber(page_off_obj) &&
             (page_off_obj->valuedouble < 0 || page_off_obj->valuedouble > 7)) {
             LOG_E(TAG, "Invalid pageOffset (must be 0-7)");
+            send_command_error(msg_id, "Invalid pageOffset (must be 0-7)");
             goto done;
         }
         uint8_t bus = (uint8_t)bus_obj->valuedouble;
-        uint8_t address = (uint8_t)strtol(addr_obj->valuestring, NULL, 16);
+        uint8_t address = 0;
+        if (!parse_hex_byte(addr_obj->valuestring, &address) || address < 0x03 || address > 0x77) {
+            send_command_error(msg_id, "Invalid I2C address");
+            goto done;
+        }
         const char *controller = controller_obj->valuestring;
         uint8_t width = (uint8_t)width_obj->valuedouble;
         uint8_t height = (uint8_t)height_obj->valuedouble;
@@ -989,19 +1047,27 @@ bool handle_websocket_message(const char *message) {
 
         if ((uint32_t)col_offset + width > 128) {
             LOG_E(TAG, "columnOffset + width exceeds 128");
+            send_command_error(msg_id, "columnOffset + width exceeds 128");
             goto done;
         }
         if ((uint32_t)page_offset + (height / 8) > 8) {
             LOG_E(TAG, "pageOffset + height/8 exceeds 8");
+            send_command_error(msg_id, "pageOffset + height/8 exceeds 8");
             goto done;
         }
 
         bool is_ssd1306 = (strcmp(controller, "ssd1306") == 0);
         bool is_sh1106 = (strcmp(controller, "sh1106") == 0);
-        if (!is_ssd1306 && !is_sh1106) goto done;
+        if (!is_ssd1306 && !is_sh1106) {
+            send_command_error(msg_id, "Invalid controller (use 'ssd1306' or 'sh1106')");
+            goto done;
+        }
 
         size_t fb_size = (size_t)width * height / 8;
-        if (fb_size > MAX_DISPLAY_BUFFER_SIZE) goto done;
+        if (fb_size > MAX_DISPLAY_BUFFER_SIZE) {
+            send_command_error(msg_id, "Framebuffer too large");
+            goto done;
+        }
 
         uint8_t fb_data[MAX_DISPLAY_BUFFER_SIZE];
         memset(fb_data, 0, sizeof(fb_data));
@@ -1034,6 +1100,7 @@ bool handle_websocket_message(const char *message) {
 
         // Write to shared buffer
         if (!shared_display_buffer_write(fb_data, fb_size, seg_info, seg_count)) {
+            send_command_error(msg_id, "Display buffer unavailable");
             goto done;
         }
 
@@ -1047,11 +1114,15 @@ bool handle_websocket_message(const char *message) {
         cmd.payload.display.col_offset = col_offset;
         cmd.payload.display.page_offset = page_offset;
         cmd.payload.display.init = cJSON_IsTrue(init_obj);
-        queue_command(&cmd);
+        if (!queue_command(&cmd)) {
+            // The command never reached the worker; drop the framebuffer so it
+            // is not painted by the next display_update.
+            shared_display_buffer_discard();
+        }
     }
     // === ADDRESSABLE LED: CONFIGURE ===
     else if (strcmp(type, "pio_ws2812_configure") == 0) {
-        if (!cJSON_IsObject(payload)) goto done;
+        REQUIRE_PAYLOAD();
         cJSON *pin_obj = cJSON_GetObjectItem(payload, "pin");
         cJSON *num_obj = cJSON_GetObjectItem(payload, "num_leds");
 
@@ -1077,7 +1148,7 @@ bool handle_websocket_message(const char *message) {
     }
     // === ADDRESSABLE LED: UPDATE PIXELS ===
     else if (strcmp(type, "pio_ws2812_update") == 0) {
-        if (!cJSON_IsObject(payload)) goto done;
+        REQUIRE_PAYLOAD();
         cJSON *pixels_obj = cJSON_GetObjectItem(payload, "pixels");
         if (!cJSON_IsArray(pixels_obj)) {
             send_command_error(msg_id, "Missing pixels array");
@@ -1115,6 +1186,5 @@ bool handle_websocket_message(const char *message) {
     }
 
 done:
-    cJSON_Delete(json);
     return true;
 }

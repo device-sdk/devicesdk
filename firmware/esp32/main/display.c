@@ -154,6 +154,11 @@ bool display_write_fb_sh1106(uint8_t bus, uint8_t addr, uint8_t width, uint8_t h
 #define BOOT_DISPLAY_FB_SIZE     (BOOT_DISPLAY_WIDTH * BOOT_DISPLAY_PAGES)
 
 static bool s_boot_display_ready = false;
+static bool s_boot_display_user_owned = false;
+
+void display_boot_owned_by_user(void) {
+    s_boot_display_user_owned = true;
+}
 
 static void boot_set_pixel(uint8_t *fb, int x, int y) {
     if (x < 0 || x >= BOOT_DISPLAY_WIDTH || y < 0 || y >= BOOT_DISPLAY_HEIGHT) return;
@@ -210,7 +215,7 @@ bool display_boot_init(void) {
 }
 
 void display_boot_text(const char *text) {
-    if (!s_boot_display_ready || !text) return;
+    if (!s_boot_display_ready || !text || s_boot_display_user_owned) return;
 
     uint8_t fb[BOOT_DISPLAY_FB_SIZE] = {0};
 

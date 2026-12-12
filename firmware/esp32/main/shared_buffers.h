@@ -30,4 +30,8 @@ bool shared_display_buffer_write(const uint8_t *data, size_t length,
 bool shared_display_buffer_read(uint8_t *data, size_t *length,
                                  display_segment_t *segments, size_t *segment_count);
 
+// Drop any pending framebuffer (e.g. the command could not be queued). Keeps a
+// stale image from being rendered by an unrelated later display_update.
+void shared_display_buffer_discard(void);
+
 #endif // SHARED_BUFFERS_H

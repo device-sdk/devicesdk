@@ -19,4 +19,8 @@ void worker_task_entry(void *pvParameters);
 // Execute a single command and produce a response (exposed for unit testing)
 worker_response_t worker_execute_command(const worker_command_t *cmd);
 
+// Responses dropped because the response queue stayed full for 1 s (the
+// server was not draining). Surfaced in the diagnostic heartbeat.
+uint32_t worker_response_queue_drops(void);
+
 #endif // WORKER_TASK_H

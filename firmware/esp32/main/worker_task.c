@@ -32,6 +32,11 @@ typedef struct {
 
 static monitored_pin_t s_monitored_pins[MAX_MONITORED_PINS];
 static int s_monitored_pin_count = 0;
+static uint32_t s_response_queue_drops = 0;
+
+uint32_t worker_response_queue_drops(void) {
+    return s_response_queue_drops;
+}
 
 // Local framebuffer for display operations
 static uint8_t s_framebuffer[1024];
@@ -211,8 +216,12 @@ void worker_task_entry(void *pvParameters) {
             worker_response_t response = worker_execute_command(&cmd);
             // Never block the worker forever: the response queue is only
             // drained while the WebSocket is connected, so a long outage would
-            // otherwise park the worker (and every later command) here.
+            // otherwise park the worker (and every later command) here. A full
+            // queue means the server is slower than the command rate; the ack
+            // is dropped, counted and the caller times out (5 s) instead of
+            // stalling all later commands.
             if (xQueueSend(response_queue, &response, pdMS_TO_TICKS(1000)) != pdTRUE) {
+                s_response_queue_drops++;
                 ESP_LOGW(TAG, "Response queue full, dropping %s response",
                          response.message_id[0] ? response.message_id : "(no id)");
             }
@@ -437,6 +446,10 @@ static void handle_get_temperature(const worker_command_t *cmd, worker_response_
 
 static void handle_onewire_search(const worker_command_t *cmd, worker_response_t *resp) {
     uint8_t pin = cmd->payload.onewire_search.pin;
+    if (devicesdk_hal_gpio_is_reserved(pin)) {
+        set_error(resp, "GPIO pin is reserved (flash/console)");
+        return;
+    }
     uint8_t roms[MAX_ONEWIRE_ROMS][ONEWIRE_ROM_LEN];
     int count = devicesdk_hal_onewire_search(pin, roms, MAX_ONEWIRE_ROMS);
 
@@ -457,6 +470,10 @@ static void handle_onewire_search(const worker_command_t *cmd, worker_response_t
 
 static void handle_onewire_read_temp(const worker_command_t *cmd, worker_response_t *resp) {
     uint8_t pin = cmd->payload.onewire_read_temp.pin;
+    if (devicesdk_hal_gpio_is_reserved(pin)) {
+        set_error(resp, "GPIO pin is reserved (flash/console)");
+        return;
+    }
     bool has_rom = cmd->payload.onewire_read_temp.has_rom;
     const uint8_t *rom = has_rom ? cmd->payload.onewire_read_temp.rom : NULL;
 
@@ -479,6 +496,10 @@ static void handle_onewire_read_temp(const worker_command_t *cmd, worker_respons
 
 static void handle_dht_read(const worker_command_t *cmd, worker_response_t *resp) {
     uint8_t pin = cmd->payload.dht_read.pin;
+    if (devicesdk_hal_gpio_is_reserved(pin)) {
+        set_error(resp, "GPIO pin is reserved (flash/console)");
+        return;
+    }
     uint8_t model = cmd->payload.dht_read.model;
 
     float celsius = 0.0f;
@@ -525,6 +546,19 @@ static void handle_spi_configure(const worker_command_t *cmd, worker_response_t 
     uint8_t cs = cmd->payload.spi_configure.cs_pin;
     uint32_t freq = cmd->payload.spi_configure.frequency;
     uint8_t mode = cmd->payload.spi_configure.mode;
+
+    if (devicesdk_hal_gpio_is_reserved(clk) ||
+        devicesdk_hal_gpio_is_reserved(mosi) ||
+        devicesdk_hal_gpio_is_reserved(miso) ||
+        devicesdk_hal_gpio_is_reserved(cs)) {
+        set_error(resp, "SPI pin is reserved (flash/console)");
+        return;
+    }
+    if (clk == mosi || clk == miso || clk == cs ||
+        mosi == miso || mosi == cs || miso == cs) {
+        set_error(resp, "SPI reuses the same pin for two signals");
+        return;
+    }
 
     if (!devicesdk_hal_spi_configure(bus, clk, mosi, miso, cs, freq, mode)) {
         set_error(resp, "Failed to configure SPI");

@@ -150,6 +150,58 @@ TEST_F(WorkerCommandTest, GpioReadOnReservedPinIsReported) {
     EXPECT_EQ(resp.status, RESPONSE_ERROR);
 }
 
+TEST_F(WorkerCommandTest, OneWireAndDhtOnReservedPinAreReported) {
+    g_hal_mock.gpio_reserved_pin = 16;
+
+    worker_command_t search = make_cmd(CMD_ONEWIRE_SEARCH);
+    search.payload.onewire_search.pin = 16;
+    EXPECT_EQ(worker_execute_command(&search).status, RESPONSE_ERROR);
+    EXPECT_EQ(g_hal_mock.onewire_search_call_count, 0);
+
+    worker_command_t temp = make_cmd(CMD_ONEWIRE_READ_TEMP);
+    temp.payload.onewire_read_temp.pin = 16;
+    EXPECT_EQ(worker_execute_command(&temp).status, RESPONSE_ERROR);
+    EXPECT_EQ(g_hal_mock.onewire_read_call_count, 0);
+
+    worker_command_t dht = make_cmd(CMD_DHT_READ);
+    dht.payload.dht_read.pin = 16;
+    dht.payload.dht_read.model = DHT_MODEL_DHT22;
+    EXPECT_EQ(worker_execute_command(&dht).status, RESPONSE_ERROR);
+    EXPECT_EQ(g_hal_mock.dht_read_call_count, 0);
+}
+
+TEST_F(WorkerCommandTest, SpiOnReservedPinIsReported) {
+    g_hal_mock.gpio_reserved_pin = 16;
+    worker_command_t cmd = make_cmd(CMD_SPI_CONFIGURE);
+    cmd.payload.spi_configure.bus = 0;
+    cmd.payload.spi_configure.clk_pin = 4;
+    cmd.payload.spi_configure.mosi_pin = 5;
+    cmd.payload.spi_configure.miso_pin = 6;
+    cmd.payload.spi_configure.cs_pin = 16;
+    cmd.payload.spi_configure.frequency = 1000000;
+
+    worker_response_t resp = worker_execute_command(&cmd);
+
+    EXPECT_EQ(resp.status, RESPONSE_ERROR);
+    EXPECT_NE(std::string(resp.error_msg).find("reserved"), std::string::npos);
+}
+
+TEST_F(WorkerCommandTest, SpiRepeatedPinIsReported) {
+    g_hal_mock.gpio_reserved_pin = 0xff;
+    worker_command_t cmd = make_cmd(CMD_SPI_CONFIGURE);
+    cmd.payload.spi_configure.bus = 0;
+    cmd.payload.spi_configure.clk_pin = 4;
+    cmd.payload.spi_configure.mosi_pin = 5;
+    cmd.payload.spi_configure.miso_pin = 6;
+    cmd.payload.spi_configure.cs_pin = 5;  // same as MOSI
+    cmd.payload.spi_configure.frequency = 1000000;
+
+    worker_response_t resp = worker_execute_command(&cmd);
+
+    EXPECT_EQ(resp.status, RESPONSE_ERROR);
+    EXPECT_NE(std::string(resp.error_msg).find("same pin"), std::string::npos);
+}
+
 TEST_F(WorkerCommandTest, I2cConfigure) {
     worker_command_t cmd = make_cmd(CMD_I2C_CONFIGURE);
     cmd.payload.i2c_configure.bus = 0;

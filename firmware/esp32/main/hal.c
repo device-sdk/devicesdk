@@ -64,24 +64,39 @@ static const char *TAG = "HAL";
 
 #define ONBOARD_LED_PIN CONFIG_DEVICESDK_LED_PIN
 
-// Pins wired to the SPI flash (and optional PSRAM) are owned by the MSPI
+// Pins wired to the SPI flash (and PSRAM, when enabled) are owned by the MSPI
 // controller; driving one would corrupt the bus at runtime and crash the chip.
 static bool pin_is_flash_pin(uint8_t pin) {
-    return pin == MSPI_IOMUX_PIN_NUM_CS0
-#ifdef MSPI_IOMUX_PIN_NUM_CS1
-           || pin == MSPI_IOMUX_PIN_NUM_CS1
+    if (pin == MSPI_IOMUX_PIN_NUM_CS0
+        || pin == MSPI_IOMUX_PIN_NUM_CLK
+        || pin == MSPI_IOMUX_PIN_NUM_MOSI
+        || pin == MSPI_IOMUX_PIN_NUM_MISO
+        || pin == MSPI_IOMUX_PIN_NUM_WP
+        || pin == MSPI_IOMUX_PIN_NUM_HD) {
+        return true;
+    }
+#if CONFIG_SPIRAM
+    // CS1 is only wired to a chip (PSRAM) when PSRAM is enabled. On the
+    // classic ESP32-WROVER the PSRAM takes GPIO16 (CS) and GPIO17 (CLK)
+    // instead of the MSPI macros the newer targets expose; reserving CS1
+    // unconditionally would block a free pin on PSRAM-less C3/C61 boards.
+#if defined(CONFIG_IDF_TARGET_ESP32)
+    if (pin == 16 || pin == 17) return true;
 #endif
-           || pin == MSPI_IOMUX_PIN_NUM_CLK
-           || pin == MSPI_IOMUX_PIN_NUM_MOSI
-           || pin == MSPI_IOMUX_PIN_NUM_MISO
-           || pin == MSPI_IOMUX_PIN_NUM_WP
-           || pin == MSPI_IOMUX_PIN_NUM_HD;
+#ifdef MSPI_IOMUX_PIN_NUM_CS1
+    if (pin == MSPI_IOMUX_PIN_NUM_CS1) return true;
+#endif
+#endif
+    return false;
 }
 
 bool devicesdk_hal_gpio_is_reserved(uint8_t pin) {
     if (pin >= GPIO_NUM_MAX) return true;
     if (pin_is_flash_pin(pin)) return true;
-    // UART0 is the recovery/console console; -1 (USB-only targets) never matches.
+    // UART0 is the firmware console *and* the only recovery path when a bad
+    // image breaks Wi-Fi or the native USB. Reserve its default pins on every
+    // target; note this also blocks GPIO20/21 on the ESP32-C3, which is
+    // intentional. -1 (USB-only targets) never matches.
     if ((int)pin == UART_NUM_0_TXD_DIRECT_GPIO_NUM) return true;
     if ((int)pin == UART_NUM_0_RXD_DIRECT_GPIO_NUM) return true;
     return false;
@@ -448,7 +463,10 @@ void devicesdk_hal_set_gpio(uint8_t pin, gpio_state_t state) {
     }
     gpio_config_t io_conf = {
         .pin_bit_mask = (1ULL << pin),
-        .mode = GPIO_MODE_OUTPUT,
+        // INPUT_OUTPUT keeps the input buffer enabled so get_pin_state can
+        // read back the real level of a pin we drive (a pure OUTPUT pin reads
+        // as 0 regardless of the latch).
+        .mode = GPIO_MODE_INPUT_OUTPUT,
         .pull_up_en = GPIO_PULLUP_DISABLE,
         .pull_down_en = GPIO_PULLDOWN_DISABLE,
         .intr_type = GPIO_INTR_DISABLE,
@@ -610,6 +628,9 @@ bool devicesdk_hal_set_pwm(uint8_t pin, uint32_t frequency, float duty_cycle) {
         }
         ledc_channel_map[pin] = channel;
         ledc_next_channel++;
+        // Keep the input buffer enabled so get_pin_state can read the pin
+        // while LEDC still drives it (the output routing is untouched).
+        gpio_set_direction(pin, GPIO_MODE_INPUT_OUTPUT);
     }
 
     // Update frequency
@@ -683,18 +704,20 @@ i2c_scan_result_t devicesdk_hal_i2c_scan(uint8_t bus) {
         ESP_LOGE(TAG, "I2C bus %d not configured", bus);
         return result;
     }
-    if (!i2c_lock()) return result;
-
     ESP_LOGI(TAG, "Scanning I2C bus %d...", bus);
+    // One lock per probe, not for the whole sweep: 112 probes at up to 100 ms
+    // each would otherwise block the boot/status display (other task) for
+    // more than ten seconds.
     for (uint8_t addr = 0x08; addr < 0x78; addr++) {
+        if (!i2c_lock()) return result;
         esp_err_t ret = i2c_master_probe(i2c_bus_handles[bus], addr, 100);
+        i2c_unlock();
         if (ret == ESP_OK) {
             result.addresses[result.count++] = addr;
             ESP_LOGI(TAG, "  Found device at 0x%02X", addr);
         }
     }
     ESP_LOGI(TAG, "I2C scan complete, found %d devices", result.count);
-    i2c_unlock();
     return result;
 }
 
@@ -858,6 +881,19 @@ bool devicesdk_hal_spi_configure(uint8_t bus, uint8_t clk_pin, uint8_t mosi_pin,
 
     if (bus > 1) {
         ESP_LOGE(TAG, "Invalid SPI bus: %d (must be 0 or 1)", bus);
+        return false;
+    }
+    if (devicesdk_hal_gpio_is_reserved(clk_pin) ||
+        devicesdk_hal_gpio_is_reserved(mosi_pin) ||
+        devicesdk_hal_gpio_is_reserved(miso_pin) ||
+        devicesdk_hal_gpio_is_reserved(cs_pin)) {
+        ESP_LOGE(TAG, "Refusing SPI%d on a reserved pin (CLK=%d MOSI=%d MISO=%d CS=%d)",
+                 bus, clk_pin, mosi_pin, miso_pin, cs_pin);
+        return false;
+    }
+    if (clk_pin == mosi_pin || clk_pin == miso_pin || clk_pin == cs_pin ||
+        mosi_pin == miso_pin || mosi_pin == cs_pin || miso_pin == cs_pin) {
+        ESP_LOGE(TAG, "SPI%d reuses the same pin for two signals", bus);
         return false;
     }
 #if SOC_SPI_PERIPH_NUM < 3

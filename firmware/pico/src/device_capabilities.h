@@ -16,12 +16,16 @@
 static constexpr int DEVICESDK_PROTOCOL_VERSION = 1;
 
 /**
- * Largest incoming WS frame this firmware buffers. Must stay equal to
- * WS_MAX_MESSAGE_BYTES (lib/lwip_ws/ws_frame.h); device_capabilities.cpp
- * asserts it. The announced value is the reassembled message bound: frames
- * larger than this are rejected as a protocol error.
+ * Largest incoming WS message this firmware accepts (reassembled fragments).
+ * This is the number announced as `limits.max_frame_bytes`; the frame
+ * parser/reassembler (lib/lwip_ws/ws_frame.h, WS_MAX_MESSAGE_BYTES) and the
+ * command dispatcher (websocket_handler.h, MAX_WS_MESSAGE_SIZE) must use the
+ * same value, enforced by static_asserts.
+ *
+ * 4608 = the server's 4096-byte command payload plus the type/id envelope and
+ * JSON punctuation, matching the core buildDeviceConnectedFrame default.
  */
-static constexpr int DEVICESDK_MAX_FRAME_BYTES = 16384;
+static constexpr int DEVICESDK_MAX_FRAME_BYTES = 4608;
 
 /** Largest command payload accepted by the server and firmware (bytes). */
 static constexpr int DEVICESDK_MAX_COMMAND_PAYLOAD_BYTES = 4096;

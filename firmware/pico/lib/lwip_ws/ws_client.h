@@ -7,17 +7,31 @@
 #include <cstddef>
 #include <cstdint>
 #include <string>
-#include <vector>
-#include <queue>
 
 /**
  * Largest incoming WebSocket message this client buffers, in bytes. Exposed so
  * the connect handshake (src/device_capabilities.cpp) can announce the same
- * number the client enforces; keep WS_MAX_MESSAGE_BYTES in ws_frame.h equal
- * (static_assert there).
+ * number the client enforces; both must equal WS_MAX_MESSAGE_BYTES
+ * (ws_frame.h), enforced with static_asserts.
  */
 static constexpr size_t WS_CLIENT_MAX_RX_FRAME_BYTES = WS_MAX_MESSAGE_BYTES;
 
+/**
+ * WebsocketClient threading model
+ * -------------------------------
+ * lwIP callbacks (connected/recv/err/dns) run on the CYW43 background task,
+ * i.e. interrupt context. They must not allocate, throw, or tear down the PCB.
+ * The recv callback only:
+ *   - copies pbuf bytes into the fixed rx buffer,
+ *   - parses frame headers, unmasks in place, and pushes raw frames into the
+ *     bounded SPSC ring owned by src/websocket_handler.cpp,
+ *   - answers PINGs (small fixed frame) and sets close_requested on CLOSE or a
+ *     protocol error.
+ * JSON parsing, fragment assembly and command dispatch run on the main loop
+ * (main.cpp). PCB/TLS setup and teardown run on the main loop too (poll()).
+ *
+ * Fields written by the callbacks and read by the main loop are volatile.
+ */
 class WebsocketClient {
 public:
     WebsocketClient();
@@ -29,42 +43,26 @@ public:
     bool send_ping();
     bool is_connected() const;
     // DNS lookup, TCP connect or the HTTP upgrade is in flight. The caller
-    // must not start another connect() meanwhile (that used to leave a second
-    // PCB dangling when DNS was slow).
+    // must not start another connect() meanwhile.
     bool is_connecting() const;
+    // Ask the main loop to tear the connection down. Safe from callbacks.
+    void request_close();
+    // Main loop only.
     void close_connection();
 
     // Rate limiting support
-    uint16_t last_close_code = 0;
-    uint32_t rate_limit_retry_after_ms = 0;
+    volatile uint16_t last_close_code = 0;
+    volatile uint32_t rate_limit_retry_after_ms = 0;
 
     // HTTP status of the last handshake response (0 if none was received).
-    // 401 means the server rejected the API token - the caller can use this
-    // to stop reconnecting on every cycle instead of hammering the server.
-    uint16_t last_http_status = 0;
+    volatile uint16_t last_http_status = 0;
 
 private:
-    // Protocol-level keepalive: we send PING frames periodically and the
-    // server PONGs them, so last_rx_ms advances even on an idle connection.
-    // A silent NAT idle-drop stops the PONGs and the dead-socket timeout
-    // closes the connection so the caller can reconnect.
-    std::string ws_key;
-    uint32_t last_rx_ms = 0;
-    uint32_t connect_started_ms = 0;
-    uint32_t last_ping_ms = 0;
-    bool dns_in_progress = false;
-    // Set from the lwIP callback context (server close, handshake failure,
-    // protocol error) to signal poll() on the main loop to tear the connection
-    // down. Teardown must not run inside an lwIP callback.
-    bool close_requested = false;
-    // Set from the lwIP callback context to signal poll() that queued
-    // responses must be dropped before the next flush. tx_queue is only ever
-    // mutated from the main loop.
-    bool discard_pending_tx = false;
-    WsMessageAssembler assembler;
+    char ws_key[32];           // base64 of 16 random bytes (24 chars + NUL)
+    std::string http_request;  // upgrade request, built once on the main loop
 
-    struct altcp_pcb* tls_pcb;
-    struct altcp_tls_config* tls_config;
+    struct altcp_pcb* volatile tls_pcb;
+    struct altcp_tls_config* volatile tls_config;
     // Plain-WS support for self-hosted servers: an explicit port in the host
     // (e.g. "192.168.1.10:8080") selects plain TCP; a bare hostname uses TLS
     // on 443 with the embedded CA bundle (same heuristic as the ESP32 client).
@@ -74,11 +72,19 @@ private:
     uint16_t port;
     std::string path;
     std::string token;
-    int connected_state;  // 0 idle, 1 connecting (DNS/TCP/handshake), 2 open
-    bool http_response_complete;
-    bool in_callback;
-    std::vector<char> rx_buffer;
-    std::queue<std::string> tx_queue;
+
+    volatile uint8_t connected_state;  // 0 idle, 1 connecting, 2 open
+    volatile bool http_response_complete;
+    volatile bool dns_in_progress;
+    volatile bool dns_complete;
+    volatile bool dns_failed;
+    volatile bool close_requested;
+    volatile uint32_t last_rx_ms;
+    volatile uint32_t connect_started_ms;
+    volatile uint32_t last_ping_ms;
+
+    char rx_buffer[WS_MAX_MESSAGE_BYTES + 32];
+    size_t rx_size;  // only touched from the recv callback
 
     static err_t tcp_connected_callback(void *arg, struct altcp_pcb *tpcb, err_t err);
     static err_t tcp_recv_callback(void *arg, struct altcp_pcb *tpcb, struct pbuf *p, err_t err);
@@ -90,14 +96,14 @@ private:
     void on_tcp_connected(struct altcp_pcb *tpcb, err_t err);
     void on_tcp_recv(struct altcp_pcb *tpcb, struct pbuf *p, err_t err);
     void on_tcp_err(err_t err);
-    void on_dns_found(const ip_addr_t *ipaddr);
-
-    void request_close();
-    size_t build_frame(char* buffer, size_t buffer_len, const char* payload, size_t payload_len, uint8_t opcode);
+    // Creates the PCB/TLS context and starts the TCP connect. Main loop only
+    // (it allocates the TLS config), called from poll() once DNS resolves.
+    void start_connection();
+    // Handshake + frame processing, allocation-free: safe in the recv callback.
     void process_rx_buffer();
-    size_t parse_frame(const char* buffer, size_t len);
-    bool send_text_internal(const char* payload);
-    bool send_ctrl_frame(uint8_t opcode, const char* payload, size_t len);
+    bool handle_upgrade_response();  // true when the upgrade succeeded
+
+    size_t build_frame(char* buffer, size_t buffer_len, const char* payload, size_t payload_len, uint8_t opcode);
     bool send_frame_buffered(uint8_t opcode, const char* payload, size_t len,
                              char* buffer, size_t buffer_len);
     bool send_pong(const char* payload, size_t len);

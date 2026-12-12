@@ -5,6 +5,7 @@
 #include "hardware/adc.h"
 #include "hardware/i2c.h"
 #include "hardware/watchdog.h"
+#include "utils/boot_flags.h"
 #include "hardware/spi.h"
 #include "hardware/uart.h"
 #include "hardware/pio.h"
@@ -42,6 +43,7 @@ void hal_init() {
 
 void hal_reboot() {
     printf("Rebooting device...\n");
+    watchdog_hw->scratch[0] = DEVICESDK_REBOOT_SCRATCH_MAGIC;
     watchdog_reboot(0, 0, 0);
     while(1) { tight_loop_contents(); }
 }
@@ -328,6 +330,12 @@ static bool wdt_enabled = false;
 
 bool hal_watchdog_configure(uint32_t timeout_ms, bool enable) {
     if (enable) {
+        // The main loop enables an 8 s watchdog by default and feeds it every
+        // iteration. A user-configured value only tunes that same timer, so
+        // clamp it to the hardware-safe range: >8 s would make a stalled main
+        // loop look alive, and 0 would reset immediately.
+        if (timeout_ms < 1000) timeout_ms = 1000;
+        if (timeout_ms > 8000) timeout_ms = 8000;
         watchdog_enable(timeout_ms, true);  // true = pause on debug
         wdt_enabled = true;
         printf("Watchdog enabled with timeout %lu ms\n", timeout_ms);

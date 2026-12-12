@@ -1,5 +1,7 @@
 #include "ws_frame.h"
 
+#include <cstring>
+
 WsFrameParseResult ws_parse_frame_header(const uint8_t* data, size_t len,
                                          WsFrameHeader* out) {
     if (!data || !out || len < 2) return WsFrameParseResult::NeedMore;
@@ -72,7 +74,7 @@ void ws_unmask_payload(const uint8_t mask[4], uint8_t* data, size_t len) {
 }
 
 void WsMessageAssembler::reset() {
-    buffer_.clear();
+    size_ = 0;
     fragmenting_ = false;
     opcode_ = 0;
     error_ = nullptr;
@@ -99,19 +101,20 @@ WsMessageAssembler::Result WsMessageAssembler::add(const WsFrameHeader& header,
             error_ = "new data frame inside a fragmented message";
             return Result::ProtocolError;
         }
-        buffer_.clear();
+        size_ = 0;
         opcode_ = header.opcode;
         fragmenting_ = !header.fin;
     }
 
     if (header.payload_len > WS_MAX_MESSAGE_BYTES ||
-        buffer_.size() + header.payload_len > WS_MAX_MESSAGE_BYTES) {
+        size_ + header.payload_len > WS_MAX_MESSAGE_BYTES) {
         error_ = "message exceeds size limit";
         return Result::ProtocolError;
     }
 
     if (payload && header.payload_len > 0) {
-        buffer_.append(reinterpret_cast<const char*>(payload), header.payload_len);
+        memcpy(buffer_ + size_, payload, header.payload_len);
+        size_ += header.payload_len;
     }
 
     if (header.fin) {

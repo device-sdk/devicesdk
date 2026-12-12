@@ -69,3 +69,37 @@ TEST(JsonGuard, ReasonStringsAreHumanReadable) {
     EXPECT_STREQ(json_guard_reason(JsonGuardResult::Malformed), "Malformed JSON");
     EXPECT_STREQ(json_guard_reason(JsonGuardResult::UnterminatedString), "Truncated JSON");
 }
+
+TEST(JsonIdExtraction, ReturnsTopLevelId) {
+    const char* frame = "{\"id\":\"abc-123\",\"type\":\"reboot\",\"payload\":{}}";
+    EXPECT_EQ(json_extract_top_level_id(frame, strlen(frame)), "abc-123");
+}
+
+TEST(JsonIdExtraction, PrefersTopLevelOverNestedIds) {
+    const char* frame =
+        "{\"type\":\"set_gpio_state\",\"payload\":{\"id\":\"nested\"},\"id\":\"top\"}";
+    EXPECT_EQ(json_extract_top_level_id(frame, strlen(frame)), "top");
+}
+
+TEST(JsonIdExtraction, IgnoresStringValueThatLooksLikeAnIdKey) {
+    const char* frame = "{\"type\":\"id\",\"x\":\"id\",\"id\":\"real\"}";
+    EXPECT_EQ(json_extract_top_level_id(frame, strlen(frame)), "real");
+}
+
+TEST(JsonIdExtraction, DecodesEscapes) {
+    const char* frame = "{\"id\":\"a\\\"b\\\\c\\u0041\",\"type\":\"reboot\"}";
+    EXPECT_EQ(json_extract_top_level_id(frame, strlen(frame)), "a\"b\\cA");
+}
+
+TEST(JsonIdExtraction, ReturnsEmptyWhenMissingOrTruncated) {
+    EXPECT_EQ(json_extract_top_level_id("{\"type\":\"reboot\"}", 17), "");
+    const char* truncated = "{\"id\":\"abc";
+    EXPECT_EQ(json_extract_top_level_id(truncated, strlen(truncated)), "");
+    EXPECT_EQ(json_extract_top_level_id("", 0), "");
+    EXPECT_EQ(json_extract_top_level_id(nullptr, 10), "");
+}
+
+TEST(JsonIdExtraction, CapsTheIdLength) {
+    const char* frame = "{\"id\":\"0123456789abcdef\",\"type\":\"reboot\"}";
+    EXPECT_EQ(json_extract_top_level_id(frame, strlen(frame), 4).size(), 4u);
+}

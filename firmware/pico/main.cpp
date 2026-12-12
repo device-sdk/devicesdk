@@ -15,6 +15,7 @@
 #include "lwip/ip4_addr.h"
 #include "backoff.h"
 #include "utils/json_guard.h"
+#include "utils/boot_flags.h"
 #include <cstring>
 #include <cstdlib>
 #include <malloc.h>
@@ -33,12 +34,16 @@ queue_t g_command_queue;
 queue_t g_response_queue;
 queue_t g_gpio_notification_queue;
 
-// Raw WS message queue (producer: WS recv callback on the CYW43 background
-// task; consumer: the main loop below). Bounded at 4 in-flight messages of up
-// to 4.6 KB - roughly half the heap the 8-entry command queue occupies.
-queue_t g_ws_message_queue;
+// Reassembles WebSocket fragments on the main loop (fixed 4.6 KB buffer, no
+// heap). The CYW43 callback only hands over whole frames via the SPSC ring.
+static WsMessageAssembler g_ws_assembler;
 
 #define WS_PING_INTERVAL_MS 60000
+// Retry/auth counters are cleared only after a connection has stayed up this
+// long, so a server that accepts the 101 and closes immediately cannot cause a
+// reconnect storm at the lowest backoff step.
+#define WS_STABLE_CONNECTION_MS 60000
+
 // Hardware watchdog: reboot if the main loop ever stops feeding it (lwIP/TLS
 // deadlock, runaway blocking call). RP2040/RP2350 cap the period at ~8.3 s.
 #define MAIN_WATCHDOG_TIMEOUT_MS 8000
@@ -52,69 +57,111 @@ void ws_send_response(const char* json) {
     }
 }
 
-// Process raw WS messages queued by the recv callback (see queue_ws_message).
-// Parsing + dispatch run here on the main loop so the CYW43 background task
-// never does heavy JSON work on its small stack. Responses sent from here go
-// through the same single-threaded core0 send path as poll().
-static void process_ws_messages(WebsocketClient& client) {
-    ws_message_t msg;
-    while (queue_try_remove(&g_ws_message_queue, &msg)) {
-        if (!msg.data) continue;
+// Parse + dispatch one complete WS message. Runs on the main loop, so heap
+// allocation (std::string/picojson) is allowed here.
+static void dispatch_ws_message(WebsocketClient& client, const char* data, size_t len) {
+    // Pre-scan before picojson: the parser is recursive and a deeply nested
+    // (or truncated) frame would exhaust the firmware stack before returning
+    // an error. The guard is one allocation-free pass.
+    JsonGuardResult guard = json_guard_check(data, len);
+    if (guard != JsonGuardResult::Ok) {
+        printf("[Main] Rejecting WS message: %s\n", json_guard_reason(guard));
+        websocket_error_for_raw_payload(data, len, json_guard_reason(guard));
+        return;
+    }
 
-        // Pre-scan before picojson: the parser is recursive and a deeply
-        // nested (or truncated) frame would exhaust the firmware stack before
-        // returning an error. The guard is one allocation-free pass.
-        JsonGuardResult guard = json_guard_check(msg.data, msg.len);
-        if (guard != JsonGuardResult::Ok) {
-            printf("[Main] Rejecting WS message: %s\n", json_guard_reason(guard));
-            websocket_error_for_raw_payload(msg.data, msg.len, json_guard_reason(guard));
-            free(msg.data);
-            continue;
-        }
+    std::string msg(data, len);
+    picojson::value v;
+    std::string err = picojson::parse(v, msg);
+    if (!err.empty() || !v.is<picojson::object>()) {
+        if (!err.empty()) printf("[Main] Failed to parse WS message: %s\n", err.c_str());
+        websocket_error_for_raw_payload(data, len, "Invalid JSON");
+        return;
+    }
 
-        picojson::value v;
-        std::string err = picojson::parse(v, msg.data);
-        if (!err.empty() || !v.is<picojson::object>()) {
-            if (!err.empty()) printf("[Main] Failed to parse WS message: %s\n", err.c_str());
-            websocket_error_for_raw_payload(msg.data, msg.len, "Invalid JSON");
-            free(msg.data);
-            continue;
-        }
+    const picojson::object& obj = v.get<picojson::object>();
+    auto type_it = obj.find("type");
+    if (type_it == obj.end() || !type_it->second.is<std::string>()) {
+        websocket_error_for_raw_payload(data, len, "Missing message type");
+        return;
+    }
+    const std::string& type = type_it->second.get<std::string>();
 
-        const picojson::object& obj = v.get<picojson::object>();
-        auto type_it = obj.find("type");
-        if (type_it == obj.end() || !type_it->second.is<std::string>()) {
-            websocket_error_for_raw_payload(msg.data, msg.len, "Missing message type");
-            free(msg.data);
-            continue;
-        }
-        const std::string& type = type_it->second.get<std::string>();
-
-        // Keep the legacy rate_limit handling: a server that sends it still
-        // gets honored before any command dispatch.
-        if (type == "rate_limit") {
-            auto pl_it = obj.find("payload");
-            if (pl_it != obj.end() && pl_it->second.is<picojson::object>()) {
-                const picojson::object& pl = pl_it->second.get<picojson::object>();
-                auto retry_it = pl.find("retry_after");
-                if (retry_it != pl.end() && retry_it->second.is<double>()) {
-                    uint32_t retry_secs = (uint32_t)retry_it->second.get<double>();
-                    client.rate_limit_retry_after_ms = retry_secs * 1000;
-                    printf("[WS] Rate limited: retry after %u seconds\n", retry_secs);
-                }
+    // Keep the legacy rate_limit handling: a server that sends it still gets
+    // honored before any command dispatch.
+    if (type == "rate_limit") {
+        auto pl_it = obj.find("payload");
+        if (pl_it != obj.end() && pl_it->second.is<picojson::object>()) {
+            const picojson::object& pl = pl_it->second.get<picojson::object>();
+            auto retry_it = pl.find("retry_after");
+            if (retry_it != pl.end() && retry_it->second.is<double>()) {
+                // Clamp to 6 h: retry_secs * 1000 must not overflow uint32 and
+                // the reconnect deadline must stay well below 2^31 ms.
+                double retry_val = retry_it->second.get<double>();
+                if (retry_val < 0) retry_val = 0;
+                if (retry_val > 21600.0) retry_val = 21600.0;
+                uint32_t retry_secs = (uint32_t)retry_val;
+                client.rate_limit_retry_after_ms = retry_secs * 1000U;
+                printf("[WS] Rate limited: retry after %u seconds\n", retry_secs);
             }
-            free(msg.data);
-            continue;
         }
+        return;
+    }
 
-        handle_websocket_message(v);
-        free(msg.data);
+    handle_websocket_message(v);
+}
+
+// Consume frames handed over by the recv callback. Fragment assembly happens
+// here (fixed buffer, no IRQ context) and the JSON is parsed once.
+static void process_ws_messages(WebsocketClient& client) {
+    if (!client.is_connected()) {
+        // Drop half-assembled or stale frames from a previous connection.
+        g_ws_assembler.reset();
+        ws_frame_ring_clear();
+        return;
+    }
+
+    ws_frame_t frame;
+    while (ws_frame_ring_peek(&frame)) {
+        WsFrameHeader header;
+        header.opcode = frame.opcode;
+        header.fin = frame.fin;
+        header.payload_len = frame.len;
+
+        WsMessageAssembler::Result result =
+            g_ws_assembler.add(header, (const uint8_t*)frame.data);
+        if (result == WsMessageAssembler::Result::ProtocolError) {
+            printf("[WS] %s, closing connection\n",
+                   g_ws_assembler.error() ? g_ws_assembler.error() : "protocol error");
+            g_ws_assembler.reset();
+            ws_frame_ring_pop();
+            while (ws_frame_ring_peek(&frame)) ws_frame_ring_pop();
+            client.request_close();
+            return;
+        }
+        if (result == WsMessageAssembler::Result::Complete) {
+            dispatch_ws_message(client, (const char*)g_ws_assembler.data(),
+                                g_ws_assembler.size());
+            g_ws_assembler.reset();
+        }
+        ws_frame_ring_pop();
+    }
+
+    if (ws_frame_ring_take_overflow()) {
+        websocket_error_for_raw_payload(nullptr, 0, "Message queue full");
     }
 }
 
 // Boot diagnostics for the handshake telemetry object. The server schema is
 // passthrough, so these fields are additive and older servers ignore them.
 static const char* reset_reason_string() {
+    // A reboot requested by command writes a magic to scratch[0]; that must be
+    // reported separately from a watchdog reset (watchdog_caused_reboot() is
+    // true for both).
+    if (watchdog_hw->scratch[0] == DEVICESDK_REBOOT_SCRATCH_MAGIC) {
+        watchdog_hw->scratch[0] = 0;
+        return "command_reboot";
+    }
     return watchdog_caused_reboot() ? "watchdog" : "power_on";
 }
 
@@ -387,6 +434,7 @@ static void process_worker_responses() {
         // Handle reboot after sending response
         if (resp.original_cmd == CMD_REBOOT && resp.status == RESPONSE_SUCCESS) {
             sleep_ms(100);  // Give time to send the response
+            watchdog_hw->scratch[0] = DEVICESDK_REBOOT_SCRATCH_MAGIC;
             watchdog_reboot(0, 0, 0);
         }
     }
@@ -504,8 +552,6 @@ int main() {
     queue_init(&g_command_queue, sizeof(worker_command_t), 8);
     queue_init(&g_response_queue, sizeof(worker_response_t), 16);
     queue_init(&g_gpio_notification_queue, sizeof(gpio_notification_t), 32);
-    // Raw WS message queue: 4 in-flight messages of up to 4.6 KB (~18 KB heap).
-    queue_init(&g_ws_message_queue, sizeof(ws_message_t), 4);
 
     // Initialize shared buffers
     shared_buffers_init();
@@ -516,7 +562,9 @@ int main() {
     // Launch Core 1 worker
     multicore_launch_core1(core1_entry);
 
-    WebsocketClient client;
+    // Static: the client owns the 4.6 KB rx buffer, which must not sit on the
+    // 8 KB main stack.
+    static WebsocketClient client;
     g_client = &client;
 
     bool initial_message_sent = false;
@@ -528,6 +576,7 @@ int main() {
     uint32_t last_ping_time = 0;
     uint32_t last_ws_ping_time = 0;
     uint32_t next_attempt_at = 0;
+    uint32_t connected_since = 0;
     uint32_t wifi_retry_count = 0;
     uint32_t last_wifi_reconnect_at = 0;
 
@@ -566,7 +615,9 @@ int main() {
                 printf("[Main] wifi link lost (status=%d), retrying after %lu ms down (attempt %lu)\n",
                        link_status, (unsigned long)down_ms, (unsigned long)wifi_retry_count);
                 last_wifi_reconnect_at = now;
-                cyw43_arch_wifi_connect_timeout_ms(wifi_ssid, wifi_password, CYW43_AUTH_WPA2_AES_PSK, 5000);
+                // 3 s is comfortably inside the 8 s watchdog period even if
+                // the call itself overruns slightly.
+                cyw43_arch_wifi_connect_timeout_ms(wifi_ssid, wifi_password, CYW43_AUTH_WPA2_AES_PSK, 3000);
                 wifi_retry_count++;
                 // The blocking connect can take up to 5 s; feed before the
                 // next loop iteration instead of waiting for the reboot.
@@ -591,6 +642,12 @@ int main() {
         if (client.is_connected()) {
             if (!was_connected) {
                 was_connected = true;
+                connected_since = now;
+            }
+            // Only treat the link as healthy after it has stayed up for a
+            // minute: a server that accepts the upgrade and closes right away
+            // must not reset the backoff on every cycle.
+            if ((uint32_t)(now - connected_since) >= WS_STABLE_CONNECTION_MS) {
                 ws_retry_count = 0;
                 auth_failures = 0;
                 rate_limit_logged = false;

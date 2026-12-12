@@ -7,6 +7,9 @@
 
 static_assert(DEVICESDK_MAX_FRAME_BYTES == (int)WS_MAX_MESSAGE_BYTES,
               "announced max_frame_bytes must match the WS frame limit");
+// The command dispatcher cap (MAX_WS_MESSAGE_SIZE) is wired to
+// DEVICESDK_MAX_FRAME_BYTES, so the handshake, reassembly and dispatcher
+// cannot drift apart.
 
 /**
  * Keep this list in sync with `handle_websocket_message()`: it is the

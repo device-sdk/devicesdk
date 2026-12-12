@@ -661,8 +661,10 @@ static worker_response_t execute_command(const worker_command_t* cmd) {
             handle_i2c_read(cmd, &resp);
             break;
         case CMD_I2C_BATCH_WRITE:
-            // TODO: implement batch write
-            set_error(&resp, "Batch write not yet implemented");
+            // i2c_batch_write is handled inline on Core 0 (variable-length
+            // writes do not fit the fixed command queue); this case is
+            // unreachable and kept only so the enum stays exhaustive.
+            set_error(&resp, "i2c_batch_write must run on Core 0");
             break;
         case CMD_GET_TEMPERATURE:
             handle_get_temperature(cmd, &resp);

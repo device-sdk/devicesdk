@@ -22,6 +22,10 @@ TEST(DeviceCapabilities, AnnouncesProtocolIdentityLimitsAndCommands) {
 
     const picojson::object& limits = payload.at("limits").get<picojson::object>();
     EXPECT_EQ((int)limits.at("max_frame_bytes").get<double>(), DEVICESDK_MAX_FRAME_BYTES);
+    // Contract: the announced frame bound is the real command-frame cap
+    // (4608 = 4096-byte payload + type/id envelope), matching the core default
+    // used by buildDeviceConnectedFrame.
+    EXPECT_EQ(DEVICESDK_MAX_FRAME_BYTES, 4608);
     EXPECT_EQ((int)limits.at("max_command_payload_bytes").get<double>(),
               DEVICESDK_MAX_COMMAND_PAYLOAD_BYTES);
 

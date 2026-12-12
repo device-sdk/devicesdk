@@ -55,14 +55,6 @@ void handle_i2c_batch_write(const picojson::object& payload) {
         return;
     }
 
-    // Bound the work per command: this handler runs on the main loop, so an
-    // unbounded array starves the WebSocket keepalive. Reject rather than
-    // silently truncating.
-    if (writes_arr.size() > 16) {
-        i2c_cmd_send_error("Too many writes (max 16 per batch)");
-        return;
-    }
-
     // Execute each write operation
     size_t write_index = 0;
     for (const auto& write_op : writes_arr) {

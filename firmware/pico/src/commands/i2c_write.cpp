@@ -49,8 +49,14 @@ void handle_i2c_write(const picojson::object& payload) {
     // Parse data array (hex strings)
     uint8_t data[128];
     size_t len = 0;
+    // Same bound as the ESP32 client: 128 data bytes per write. Reject larger
+    // arrays instead of silently truncating them.
+    if (data_arr.size() > sizeof(data)) {
+        i2c_cmd_send_error("I2C data too large (max 128 bytes)");
+        return;
+    }
     for (const auto& item : data_arr) {
-        if (item.is<std::string>() && len < sizeof(data)) {
+        if (item.is<std::string>()) {
             uint8_t byte;
             if (!parse_hex_byte(item.get<std::string>(), &byte)) {
                 i2c_cmd_send_error("Invalid hex byte in data");

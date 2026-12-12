@@ -8,7 +8,7 @@
 // These tests verify the algorithms work correctly
 
 // Constants from ws_client.cpp
-#define MAX_RX_BUFFER_SIZE 16384
+#define MAX_RX_BUFFER_SIZE 4640  // 4608-byte message bound + frame header
 #define MAX_TX_QUEUE_SIZE 10
 
 // ==================== RX BUFFER LIMIT TESTS ====================

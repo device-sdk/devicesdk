@@ -24,15 +24,32 @@ void handle_i2c_configure(const picojson::object& payload) {
         return;
     }
 
-    uint8_t bus = (uint8_t)bus_it->second.get<double>();
-    uint8_t sda_pin = (uint8_t)sda_it->second.get<double>();
-    uint8_t scl_pin = (uint8_t)scl_it->second.get<double>();
+    double bus_val = bus_it->second.get<double>();
+    double sda_val = sda_it->second.get<double>();
+    double scl_val = scl_it->second.get<double>();
+    // Reject fractional pins (4.5 must not become GP4) and pins outside the
+    // board range before the HAL combination check.
+    if (bus_val != (double)(uint8_t)bus_val ||
+        sda_val != (double)(uint8_t)sda_val || sda_val < 0 || sda_val > 28 ||
+        scl_val != (double)(uint8_t)scl_val || scl_val < 0 || scl_val > 28) {
+        i2c_cmd_send_error("Invalid bus or pin (integer pins 0-28)");
+        return;
+    }
+    uint8_t bus = (uint8_t)bus_val;
+    uint8_t sda_pin = (uint8_t)sda_val;
+    uint8_t scl_pin = (uint8_t)scl_val;
 
     // Extract optional frequency (default 100kHz)
     uint32_t frequency = 100000;
     auto freq_it = payload.find("frequency");
     if (freq_it != payload.end() && freq_it->second.is<double>()) {
-        frequency = (uint32_t)freq_it->second.get<double>();
+        double freq_val = freq_it->second.get<double>();
+        if (!(freq_val >= 1000.0 && freq_val <= 1000000.0) ||
+            freq_val != (double)(uint32_t)freq_val) {
+            i2c_cmd_send_error("Invalid frequency (1000-1000000 Hz)");
+            return;
+        }
+        frequency = (uint32_t)freq_val;
     }
 
     // Validate bus number

@@ -77,7 +77,17 @@ const HandshakePayloadSchema = z
 		// and simply never match a command this server knows.
 		capabilities: z.array(z.string().min(1).max(64)).min(1).max(128),
 		limits: HandshakeLimitsSchema,
-		telemetry: HandshakeTelemetrySchema.optional(),
+		// Telemetry is advisory: a malformed object must not reject an
+		// otherwise valid handshake (a bad RSSI should not knock a device
+		// offline). Parse it in isolation and drop it on failure.
+		telemetry: z
+			.unknown()
+			.optional()
+			.transform((value) => {
+				if (value === undefined) return undefined;
+				const parsed = HandshakeTelemetrySchema.safeParse(value);
+				return parsed.success ? parsed.data : undefined;
+			}),
 	})
 	.passthrough();
 

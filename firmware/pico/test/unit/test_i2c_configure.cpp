@@ -240,3 +240,36 @@ TEST_F(I2CConfigureTest, HalConfigureFailure) {
     EXPECT_TRUE(errors[0].find("Failed to configure") != std::string::npos);
     EXPECT_EQ(responses.size(), 0);
 }
+
+TEST_F(I2CConfigureTest, RejectsFractionalPins) {
+    picojson::object payload = makePayload(0, 4, 5);
+    payload["sda_pin"] = picojson::value(4.5);
+
+    handle_i2c_configure(payload);
+
+    ASSERT_EQ(errors.size(), 1);
+    EXPECT_TRUE(errors[0].find("Invalid") != std::string::npos);
+    EXPECT_TRUE(g_hal_mock.i2c_configure_calls.empty());
+}
+
+TEST_F(I2CConfigureTest, RejectsOutOfRangeFrequency) {
+    for (double freq : {0.0, 500.0, 1000001.0}) {
+        picojson::object payload = makePayload(0, 4, 5);
+        payload["frequency"] = picojson::value(freq);
+
+        handle_i2c_configure(payload);
+
+        ASSERT_EQ(errors.size(), 1) << "freq " << freq;
+        EXPECT_TRUE(errors[0].find("frequency") != std::string::npos);
+        errors.clear();
+    }
+    EXPECT_TRUE(g_hal_mock.i2c_configure_calls.empty());
+}
+
+TEST_F(I2CConfigureTest, RejectsPinAboveBoardRange) {
+    picojson::object payload = makePayload(0, 29, 30);
+    handle_i2c_configure(payload);
+
+    ASSERT_EQ(errors.size(), 1);
+    EXPECT_TRUE(g_hal_mock.i2c_configure_calls.empty());
+}

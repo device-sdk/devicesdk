@@ -377,13 +377,16 @@ TEST_F(I2CCommandsTest, BatchWriteEmptyWrites) {
     EXPECT_TRUE(errors[0].find("empty") != std::string::npos);
 }
 
-TEST_F(I2CCommandsTest, BatchWriteRejectsTooManyWrites) {
+TEST_F(I2CCommandsTest, BatchWriteAllowsMoreThanSixteenSmallWrites) {
+    // The protocol does not cap the write count; the 4608-byte command frame
+    // already bounds it. Only the per-write 128-byte buffer is a hard cap
+    // (ESP32 parity).
     picojson::object payload;
     payload["bus"] = picojson::value(0.0);
     payload["address"] = picojson::value("0x76");
 
     picojson::array writes;
-    for (int i = 0; i < 17; i++) {
+    for (int i = 0; i < 20; i++) {
         picojson::array write;
         write.push_back(picojson::value("0x01"));
         writes.push_back(picojson::value(write));
@@ -392,8 +395,26 @@ TEST_F(I2CCommandsTest, BatchWriteRejectsTooManyWrites) {
 
     handle_i2c_batch_write(payload);
 
+    ASSERT_EQ(errors.size(), 0);
+    ASSERT_EQ(responses.size(), 1);
+    EXPECT_EQ(g_hal_mock.i2c_write_calls.size(), 20u);
+}
+
+TEST_F(I2CCommandsTest, WriteRejectsOversizeDataInsteadOfTruncating) {
+    picojson::object payload;
+    payload["bus"] = picojson::value(0.0);
+    payload["address"] = picojson::value("0x76");
+
+    picojson::array data;
+    for (int i = 0; i < 129; i++) {
+        data.push_back(picojson::value("0x01"));
+    }
+    payload["data"] = picojson::value(data);
+
+    handle_i2c_write(payload);
+
     ASSERT_EQ(errors.size(), 1);
-    EXPECT_TRUE(errors[0].find("Too many writes") != std::string::npos);
+    EXPECT_TRUE(errors[0].find("too large") != std::string::npos);
     EXPECT_TRUE(g_hal_mock.i2c_write_calls.empty());
 }
 

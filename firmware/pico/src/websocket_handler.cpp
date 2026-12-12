@@ -10,12 +10,21 @@
 #include "base64.h"
 #include "utils/display_segment.h"
 #include "utils/hex.h"
+#include "utils/json_guard.h"
 #include "utils/pin_guard.h"
+#include "ws_frame.h"
+#include "pico/platform.h"
 #include "pico/stdlib.h"
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
 #include <climits>
+
+// The announced max_frame_bytes, the WS reassembly bound and the dispatcher
+// cap must be the same number: the server sizes/splits frames from the
+// handshake, so a mismatch would let it send frames this firmware rejects.
+static_assert(MAX_WS_MESSAGE_SIZE == (int)WS_MAX_MESSAGE_BYTES,
+              "MAX_WS_MESSAGE_SIZE must equal WS_MAX_MESSAGE_BYTES");
 
 // Forward declarations for callbacks used by i2c_command_handler
 static void send_response(const char* type, const picojson::value& data);
@@ -75,28 +84,8 @@ static bool queue_command(worker_command_t* cmd) {
     return true;
 }
 
-// Best-effort id extraction from a raw (possibly truncated) JSON payload.
-static std::string extract_id_from_payload(const char* data, size_t len) {
-    const char needle[] = "\"id\"";
-    for (size_t i = 0; i + 4 <= len; i++) {
-        if (memcmp(data + i, needle, 4) != 0) continue;
-        size_t p = i + 4;
-        while (p < len && (data[p] == ' ' || data[p] == '\t' || data[p] == '\r' || data[p] == '\n')) p++;
-        if (p >= len || data[p] != ':') continue;
-        p++;
-        while (p < len && (data[p] == ' ' || data[p] == '\t' || data[p] == '\r' || data[p] == '\n')) p++;
-        if (p >= len || data[p] != '"') continue;
-        p++;
-        std::string id;
-        while (p < len && data[p] != '"') {
-            id.push_back(data[p++]);
-            if (id.size() >= MAX_MESSAGE_ID_LEN - 1) break;
-        }
-        return id;
-    }
-    return "";
-}
-
+// Best-effort id extraction lives in utils/json_guard.cpp so the host tests can
+// exercise it: only a top-level "id" key counts and JSON escapes are decoded.
 void websocket_error_for_raw_payload(const char* data, size_t len, const char* message) {
     if (!g_send_response) return;
 
@@ -105,7 +94,7 @@ void websocket_error_for_raw_payload(const char* data, size_t len, const char* m
     response["type"] = picojson::value("command_error");
     payload["error"] = picojson::value(message ? message : "Invalid message");
     response["payload"] = picojson::value(payload);
-    std::string id = (data && len) ? extract_id_from_payload(data, len) : std::string();
+    std::string id = (data && len) ? json_extract_top_level_id(data, len) : std::string();
     if (!id.empty()) {
         response["id"] = picojson::value(id);
     }
@@ -113,48 +102,127 @@ void websocket_error_for_raw_payload(const char* data, size_t len, const char* m
     g_send_response(json.c_str());
 }
 
-// Enqueue a raw WS payload for the main-loop consumer. Heap-allocates a
-// NUL-terminated copy so the recv callback (CYW43 background task, small
-// stack) never copies the payload into a stack buffer.
-void queue_ws_message(const char* data, size_t len) {
-    if (!data || len == 0) return;
+// --- Frame ring: CYW43 recv callback (producer) -> main loop (consumer) -----
+// Fixed slots, no heap: the callback must never malloc while the main loop may
+// be inside malloc. Volatile indices + a compiler/CPU barrier on publish.
+#define WS_RING_SLOTS 2
 
-    if (len >= MAX_WS_MESSAGE_SIZE) {
-        printf("[WS] Dropping %u-byte message (exceeds %d bytes)\n",
-               (unsigned)len, MAX_WS_MESSAGE_SIZE - 1);
-        websocket_error_for_raw_payload(data, len, "Message too large");
-        return;
+typedef struct {
+    volatile uint16_t len;
+    volatile uint8_t opcode;
+    volatile uint8_t fin;
+    char data[MAX_WS_MESSAGE_SIZE];
+} ws_ring_slot_t;
+
+static ws_ring_slot_t s_ring[WS_RING_SLOTS];
+static volatile uint32_t s_ring_head = 0;
+static volatile uint32_t s_ring_tail = 0;
+static volatile bool s_ring_overflow = false;
+
+bool ws_frame_ring_push(uint8_t opcode, bool fin, const char* data, size_t len) {
+    if (len > MAX_WS_MESSAGE_SIZE) {
+        s_ring_overflow = true;
+        return false;
     }
 
-    char* copy = (char*)malloc(len + 1);
-    if (!copy) {
-        printf("[WS] Out of memory, dropping message\n");
-        websocket_error_for_raw_payload(data, len, "Out of memory");
-        return;
+    uint32_t tail = s_ring_tail;
+    uint32_t next = (tail + 1) % WS_RING_SLOTS;
+    if (next == s_ring_head) {
+        s_ring_overflow = true;
+        return false;
     }
-    memcpy(copy, data, len);
-    copy[len] = '\0';
 
-    ws_message_t msg = { copy, len };
-    if (!queue_try_add(&g_ws_message_queue, &msg)) {
-        // Bounded queue: drop rather than block the recv callback, but tell
-        // the server so the pending command resolves instead of timing out.
-        printf("[WS] Message queue full, dropping message\n");
-        websocket_error_for_raw_payload(data, len, "Message queue full");
-        free(copy);
+    if (len > 0 && data) {
+        memcpy(s_ring[tail].data, data, len);
     }
+    s_ring[tail].len = (uint16_t)len;
+    s_ring[tail].opcode = opcode;
+    s_ring[tail].fin = fin ? 1 : 0;
+    __dmb();
+    s_ring_tail = next;
+    return true;
 }
 
-static uint8_t hex_to_byte(const char* hex) {
-    uint8_t result = 0;
-    for (int i = 0; i < 2; i++) {
-        result <<= 4;
-        char c = hex[i];
-        if (c >= '0' && c <= '9') result |= (c - '0');
-        else if (c >= 'a' && c <= 'f') result |= (c - 'a' + 10);
-        else if (c >= 'A' && c <= 'F') result |= (c - 'A' + 10);
+bool ws_frame_ring_peek(ws_frame_t* out) {
+    if (!out) return false;
+    uint32_t head = s_ring_head;
+    if (head == s_ring_tail) return false;
+    __dmb();
+    out->data = s_ring[head].data;
+    out->len = s_ring[head].len;
+    out->opcode = s_ring[head].opcode;
+    out->fin = s_ring[head].fin != 0;
+    return true;
+}
+
+void ws_frame_ring_pop() {
+    __dmb();
+    s_ring_head = (s_ring_head + 1) % WS_RING_SLOTS;
+}
+
+void ws_frame_ring_clear() {
+    s_ring_head = 0;
+    s_ring_tail = 0;
+    s_ring_overflow = false;
+}
+
+bool ws_frame_ring_take_overflow() {
+    bool overflow = s_ring_overflow;
+    s_ring_overflow = false;
+    return overflow;
+}
+
+// Strict pin parsing: JSON numbers are doubles, so 4.5 must not be truncated
+// to GP4. Pins follow the SDK validator (0..28, plus 99 for the onboard LED
+// where the command supports it); GP23-25 (CYW43) and GP29 (VSYS sense) are
+// rejected by pin_valid_for_peripheral().
+static bool parse_pin_value(double value, bool allow_led, uint8_t* out) {
+    if (value < 0 || value > 99) return false;
+    if (value != (double)(long)value) return false;
+    uint8_t pin = (uint8_t)value;
+    if (pin == 99) return allow_led;
+    return pin_valid_for_peripheral(pin);
+}
+
+// I2C/SPI/UART bus index: this firmware implements exactly two buses.
+static bool parse_bus_value(double value, uint8_t* out) {
+    if (value != 0.0 && value != 1.0) return false;
+    *out = (uint8_t)value;
+    return true;
+}
+
+// Parses a JSON byte array (hex strings and/or integer bytes). Rejects
+// fractional, out-of-range and non-scalar elements instead of counting them as
+// zero bytes. `error` receives a static message on failure.
+static bool parse_byte_data(const picojson::array& arr, uint8_t* out, size_t cap,
+                            size_t* out_len, const char** error) {
+    size_t len = 0;
+    for (const auto& item : arr) {
+        uint8_t byte;
+        if (item.is<std::string>()) {
+            if (!parse_hex_byte(item.get<std::string>(), &byte)) {
+                *error = "Invalid hex byte in data";
+                return false;
+            }
+        } else if (item.is<double>()) {
+            double v = item.get<double>();
+            if (v < 0 || v > 255 || v != (double)(uint8_t)v) {
+                *error = "Byte values must be integers 0-255";
+                return false;
+            }
+            byte = (uint8_t)v;
+        } else {
+            *error = "Data elements must be hex strings or bytes";
+            return false;
+        }
+        if (len >= cap) {
+            *error = "Data too large";
+            return false;
+        }
+        out[len++] = byte;
     }
-    return result;
+    *out_len = len;
+    return true;
 }
 
 void handle_websocket_message(const picojson::value& v) {
@@ -204,14 +272,14 @@ void handle_websocket_message(const picojson::value& v) {
             state_it != payload.end() && state_it->second.is<std::string>()) {
 
             double pin_val = pin_it->second.get<double>();
-            if (pin_val < 0 || pin_val > 255) { send_error("Invalid pin number"); return; }
-            if (pin_reserved_for_cyw43((uint8_t)pin_val)) {
-                send_error("Pin is reserved for the WiFi chip");
+            uint8_t pin;
+            if (!parse_pin_value(pin_val, true, &pin)) {
+                send_error("Pin not usable on this board");
                 return;
             }
 
             cmd.type = CMD_GPIO_SET;
-            cmd.payload.gpio.pin = (uint8_t)pin_val;
+            cmd.payload.gpio.pin = pin;
 
             const std::string& state_str = state_it->second.get<std::string>();
             if (state_str == "high") {
@@ -239,9 +307,9 @@ void handle_websocket_message(const picojson::value& v) {
             duty_it != payload.end() && duty_it->second.is<double>()) {
 
             double pin_val = pin_it->second.get<double>();
-            if (pin_val < 0 || pin_val > 255) { send_error("Invalid pin number"); return; }
-            if (pin_reserved_for_cyw43((uint8_t)pin_val)) {
-                send_error("Pin is reserved for the WiFi chip");
+            uint8_t pin;
+            if (!parse_pin_value(pin_val, false, &pin)) {
+                send_error("Pin not usable for PWM on this board");
                 return;
             }
             double freq_val = freq_it->second.get<double>();
@@ -256,7 +324,7 @@ void handle_websocket_message(const picojson::value& v) {
             }
 
             cmd.type = CMD_PWM_SET;
-            cmd.payload.pwm.pin = (uint8_t)pin_val;
+            cmd.payload.pwm.pin = pin;
             cmd.payload.pwm.frequency = (uint32_t)freq_val;
             cmd.payload.pwm.duty_cycle = (float)duty_val;
 
@@ -274,12 +342,11 @@ void handle_websocket_message(const picojson::value& v) {
             mode_it != payload.end() && mode_it->second.is<std::string>()) {
 
             double pin_val = pin_it->second.get<double>();
-            if (pin_val < 0 || pin_val > 255) { send_error("Invalid pin number"); return; }
-            if (pin_reserved_for_cyw43((uint8_t)pin_val)) {
-                send_error("Pin is reserved for the WiFi chip");
+            uint8_t pin;
+            if (!parse_pin_value(pin_val, true, &pin)) {
+                send_error("Pin not usable on this board");
                 return;
             }
-            uint8_t pin = (uint8_t)pin_val;
             const std::string& mode = mode_it->second.get<std::string>();
 
             if (mode == "digital") {
@@ -307,12 +374,11 @@ void handle_websocket_message(const picojson::value& v) {
             enable_it != payload.end() && enable_it->second.is<bool>()) {
 
             double pin_val = pin_it->second.get<double>();
-            if (pin_val < 0 || pin_val > 255) { send_error("Invalid pin number"); return; }
-            if (pin_reserved_for_cyw43((uint8_t)pin_val)) {
-                send_error("Pin is reserved for the WiFi chip");
+            uint8_t pin;
+            if (!parse_pin_value(pin_val, true, &pin)) {
+                send_error("Pin not usable on this board");
                 return;
             }
-            uint8_t pin = (uint8_t)pin_val;
             bool enable = enable_it->second.get<bool>();
 
             if (enable) {
@@ -358,31 +424,35 @@ void handle_websocket_message(const picojson::value& v) {
             scl_it != payload.end() && scl_it->second.is<double>()) {
 
             double bus_val = bus_it->second.get<double>();
-            if (bus_val < 0 || bus_val > 255) { send_error("Invalid bus number"); return; }
+            uint8_t bus;
+            if (!parse_bus_value(bus_val, &bus)) { send_error("Invalid bus number (must be 0 or 1)"); return; }
             double sda_val = sda_it->second.get<double>();
-            if (sda_val < 0 || sda_val > 255) { send_error("Invalid sda_pin number"); return; }
-            if (pin_reserved_for_cyw43((uint8_t)sda_val)) {
-                send_error("SDA pin is reserved for the WiFi chip");
+            double scl_val = scl_it->second.get<double>();
+            uint8_t sda_pin, scl_pin;
+            if (!parse_pin_value(sda_val, false, &sda_pin)) {
+                send_error("SDA pin not usable on this board");
                 return;
             }
-            double scl_val = scl_it->second.get<double>();
-            if (scl_val < 0 || scl_val > 255) { send_error("Invalid scl_pin number"); return; }
-            if (pin_reserved_for_cyw43((uint8_t)scl_val)) {
-                send_error("SCL pin is reserved for the WiFi chip");
+            if (!parse_pin_value(scl_val, false, &scl_pin)) {
+                send_error("SCL pin not usable on this board");
                 return;
             }
 
             uint32_t frequency = 100000;  // Default 100kHz
             if (freq_it != payload.end() && freq_it->second.is<double>()) {
                 double freq_val = freq_it->second.get<double>();
-                if (freq_val < 0 || freq_val > UINT32_MAX) { send_error("Invalid frequency"); return; }
+                if (!(freq_val >= 1000.0 && freq_val <= 1000000.0) ||
+                    freq_val != (double)(uint32_t)freq_val) {
+                    send_error("Invalid I2C frequency (1000-1000000 Hz)");
+                    return;
+                }
                 frequency = (uint32_t)freq_val;
             }
 
             cmd.type = CMD_I2C_CONFIGURE;
-            cmd.payload.i2c_configure.bus = (uint8_t)bus_val;
-            cmd.payload.i2c_configure.sda_pin = (uint8_t)sda_val;
-            cmd.payload.i2c_configure.scl_pin = (uint8_t)scl_val;
+            cmd.payload.i2c_configure.bus = bus;
+            cmd.payload.i2c_configure.sda_pin = sda_pin;
+            cmd.payload.i2c_configure.scl_pin = scl_pin;
             cmd.payload.i2c_configure.frequency = frequency;
 
             queue_command(&cmd);
@@ -396,10 +466,11 @@ void handle_websocket_message(const picojson::value& v) {
 
         if (bus_it != payload.end() && bus_it->second.is<double>()) {
             double bus_val = bus_it->second.get<double>();
-            if (bus_val < 0 || bus_val > 255) { send_error("Invalid bus number"); return; }
+            uint8_t bus;
+            if (!parse_bus_value(bus_val, &bus)) { send_error("Invalid bus number (must be 0 or 1)"); return; }
 
             cmd.type = CMD_I2C_SCAN;
-            cmd.payload.i2c_scan.bus = (uint8_t)bus_val;
+            cmd.payload.i2c_scan.bus = bus;
             queue_command(&cmd);
         } else {
             send_error("Missing bus parameter");
@@ -416,10 +487,11 @@ void handle_websocket_message(const picojson::value& v) {
             data_it != payload.end() && data_it->second.is<picojson::array>()) {
 
             double bus_val = bus_it->second.get<double>();
-            if (bus_val < 0 || bus_val > 255) { send_error("Invalid bus number"); return; }
+            uint8_t bus;
+            if (!parse_bus_value(bus_val, &bus)) { send_error("Invalid bus number (must be 0 or 1)"); return; }
 
             cmd.type = CMD_I2C_WRITE;
-            cmd.payload.i2c_write.bus = (uint8_t)bus_val;
+            cmd.payload.i2c_write.bus = bus;
 
             std::string addr_str = addr_it->second.get<std::string>();
             uint8_t address;
@@ -438,19 +510,14 @@ void handle_websocket_message(const picojson::value& v) {
                 return;
             }
 
-            for (size_t i = 0; i < len; i++) {
-                if (data_arr[i].is<std::string>()) {
-                    uint8_t byte;
-                    if (!parse_hex_byte(data_arr[i].get<std::string>(), &byte)) {
-                        send_error("Invalid hex byte in data");
-                        return;
-                    }
-                    cmd.payload.i2c_write.data[i] = byte;
-                } else if (data_arr[i].is<double>()) {
-                    cmd.payload.i2c_write.data[i] = (uint8_t)data_arr[i].get<double>();
-                }
+            size_t data_len = 0;
+            const char* parse_err = nullptr;
+            if (!parse_byte_data(data_arr, cmd.payload.i2c_write.data,
+                                 sizeof(cmd.payload.i2c_write.data), &data_len, &parse_err)) {
+                send_error(parse_err);
+                return;
             }
-            cmd.payload.i2c_write.data_len = len;
+            cmd.payload.i2c_write.data_len = data_len;
 
             queue_command(&cmd);
         } else {
@@ -473,12 +540,17 @@ void handle_websocket_message(const picojson::value& v) {
             len_it != payload.end() && len_it->second.is<double>()) {
 
             double bus_val = bus_it->second.get<double>();
-            if (bus_val < 0 || bus_val > 255) { send_error("Invalid bus number"); return; }
+            uint8_t bus;
+            if (!parse_bus_value(bus_val, &bus)) { send_error("Invalid bus number (must be 0 or 1)"); return; }
             double len_val = len_it->second.get<double>();
-            if (len_val < 0 || len_val > MAX_I2C_DATA_LEN) { send_error("I2C read length too large"); return; }
+            if (len_val < 0 || len_val > MAX_I2C_DATA_LEN ||
+                len_val != (double)(size_t)len_val) {
+                send_error("I2C read length must be an integer 0-256");
+                return;
+            }
 
             cmd.type = CMD_I2C_READ;
-            cmd.payload.i2c_read.bus = (uint8_t)bus_val;
+            cmd.payload.i2c_read.bus = bus;
 
             std::string addr_str = addr_it->second.get<std::string>();
             uint8_t address;
@@ -525,7 +597,11 @@ void handle_websocket_message(const picojson::value& v) {
             enable_it != payload.end() && enable_it->second.is<bool>()) {
 
             double timeout_val = timeout_it->second.get<double>();
-            if (timeout_val < 0 || timeout_val > UINT32_MAX) { send_error("Invalid timeout_ms"); return; }
+            if (timeout_val < 0 || timeout_val > 10000 ||
+                timeout_val != (double)(uint32_t)timeout_val) {
+                send_error("Invalid timeout_ms (0-10000)");
+                return;
+            }
 
             cmd.type = CMD_WATCHDOG_CONFIGURE;
             cmd.payload.watchdog_configure.timeout_ms = (uint32_t)timeout_val;
@@ -558,36 +634,38 @@ void handle_websocket_message(const picojson::value& v) {
             cs_it != payload.end() && cs_it->second.is<double>()) {
 
             double bus_val = bus_it->second.get<double>();
-            if (bus_val < 0 || bus_val > 255) { send_error("Invalid bus number"); return; }
+            uint8_t bus;
+            if (!parse_bus_value(bus_val, &bus)) { send_error("Invalid bus number (must be 0 or 1)"); return; }
             double clk_val = clk_it->second.get<double>();
-            if (clk_val < 0 || clk_val > 255) { send_error("Invalid clk_pin number"); return; }
-            if (pin_reserved_for_cyw43((uint8_t)clk_val)) {
-                send_error("CLK pin is reserved for the WiFi chip");
-                return;
-            }
             double mosi_val = mosi_it->second.get<double>();
-            if (mosi_val < 0 || mosi_val > 255) { send_error("Invalid mosi_pin number"); return; }
-            if (pin_reserved_for_cyw43((uint8_t)mosi_val)) {
-                send_error("MOSI pin is reserved for the WiFi chip");
-                return;
-            }
             double miso_val = miso_it->second.get<double>();
-            if (miso_val < 0 || miso_val > 255) { send_error("Invalid miso_pin number"); return; }
-            if (pin_reserved_for_cyw43((uint8_t)miso_val)) {
-                send_error("MISO pin is reserved for the WiFi chip");
+            double cs_val = cs_it->second.get<double>();
+            uint8_t clk_pin, mosi_pin, miso_pin, cs_pin;
+            if (!parse_pin_value(clk_val, false, &clk_pin)) {
+                send_error("CLK pin not usable on this board");
                 return;
             }
-            double cs_val = cs_it->second.get<double>();
-            if (cs_val < 0 || cs_val > 255) { send_error("Invalid cs_pin number"); return; }
-            if (pin_reserved_for_cyw43((uint8_t)cs_val)) {
-                send_error("CS pin is reserved for the WiFi chip");
+            if (!parse_pin_value(mosi_val, false, &mosi_pin)) {
+                send_error("MOSI pin not usable on this board");
+                return;
+            }
+            if (!parse_pin_value(miso_val, false, &miso_pin)) {
+                send_error("MISO pin not usable on this board");
+                return;
+            }
+            if (!parse_pin_value(cs_val, false, &cs_pin)) {
+                send_error("CS pin not usable on this board");
                 return;
             }
 
             uint32_t frequency = 1000000;  // Default 1MHz
             if (freq_it != payload.end() && freq_it->second.is<double>()) {
                 double freq_val = freq_it->second.get<double>();
-                if (freq_val < 0 || freq_val > UINT32_MAX) { send_error("Invalid frequency"); return; }
+                if (!(freq_val >= 1000.0 && freq_val <= 62500000.0) ||
+                    freq_val != (double)(uint32_t)freq_val) {
+                    send_error("Invalid SPI frequency (1000-62500000 Hz)");
+                    return;
+                }
                 frequency = (uint32_t)freq_val;
             }
 
@@ -599,11 +677,11 @@ void handle_websocket_message(const picojson::value& v) {
             }
 
             cmd.type = CMD_SPI_CONFIGURE;
-            cmd.payload.spi_configure.bus = (uint8_t)bus_val;
-            cmd.payload.spi_configure.clk_pin = (uint8_t)clk_val;
-            cmd.payload.spi_configure.mosi_pin = (uint8_t)mosi_val;
-            cmd.payload.spi_configure.miso_pin = (uint8_t)miso_val;
-            cmd.payload.spi_configure.cs_pin = (uint8_t)cs_val;
+            cmd.payload.spi_configure.bus = bus;
+            cmd.payload.spi_configure.clk_pin = clk_pin;
+            cmd.payload.spi_configure.mosi_pin = mosi_pin;
+            cmd.payload.spi_configure.miso_pin = miso_pin;
+            cmd.payload.spi_configure.cs_pin = cs_pin;
             cmd.payload.spi_configure.frequency = frequency;
             cmd.payload.spi_configure.mode = mode;
 
@@ -621,10 +699,11 @@ void handle_websocket_message(const picojson::value& v) {
             data_it != payload.end() && data_it->second.is<picojson::array>()) {
 
             double bus_val = bus_it->second.get<double>();
-            if (bus_val < 0 || bus_val > 255) { send_error("Invalid bus number"); return; }
+            uint8_t bus;
+            if (!parse_bus_value(bus_val, &bus)) { send_error("Invalid bus number (must be 0 or 1)"); return; }
 
             cmd.type = CMD_SPI_TRANSFER;
-            cmd.payload.spi_transfer.bus = (uint8_t)bus_val;
+            cmd.payload.spi_transfer.bus = bus;
 
             const picojson::array& data_arr = data_it->second.get<picojson::array>();
             size_t len = data_arr.size();
@@ -633,19 +712,14 @@ void handle_websocket_message(const picojson::value& v) {
                 return;
             }
 
-            for (size_t i = 0; i < len; i++) {
-                if (data_arr[i].is<std::string>()) {
-                    uint8_t byte;
-                    if (!parse_hex_byte(data_arr[i].get<std::string>(), &byte)) {
-                        send_error("Invalid hex byte in data");
-                        return;
-                    }
-                    cmd.payload.spi_transfer.data[i] = byte;
-                } else if (data_arr[i].is<double>()) {
-                    cmd.payload.spi_transfer.data[i] = (uint8_t)data_arr[i].get<double>();
-                }
+            size_t data_len = 0;
+            const char* parse_err = nullptr;
+            if (!parse_byte_data(data_arr, cmd.payload.spi_transfer.data,
+                                 sizeof(cmd.payload.spi_transfer.data), &data_len, &parse_err)) {
+                send_error(parse_err);
+                return;
             }
-            cmd.payload.spi_transfer.data_len = len;
+            cmd.payload.spi_transfer.data_len = data_len;
 
             queue_command(&cmd);
         } else {
@@ -661,10 +735,11 @@ void handle_websocket_message(const picojson::value& v) {
             data_it != payload.end() && data_it->second.is<picojson::array>()) {
 
             double bus_val = bus_it->second.get<double>();
-            if (bus_val < 0 || bus_val > 255) { send_error("Invalid bus number"); return; }
+            uint8_t bus;
+            if (!parse_bus_value(bus_val, &bus)) { send_error("Invalid bus number (must be 0 or 1)"); return; }
 
             cmd.type = CMD_SPI_WRITE;
-            cmd.payload.spi_transfer.bus = (uint8_t)bus_val;
+            cmd.payload.spi_transfer.bus = bus;
 
             const picojson::array& data_arr = data_it->second.get<picojson::array>();
             size_t len = data_arr.size();
@@ -673,19 +748,14 @@ void handle_websocket_message(const picojson::value& v) {
                 return;
             }
 
-            for (size_t i = 0; i < len; i++) {
-                if (data_arr[i].is<std::string>()) {
-                    uint8_t byte;
-                    if (!parse_hex_byte(data_arr[i].get<std::string>(), &byte)) {
-                        send_error("Invalid hex byte in data");
-                        return;
-                    }
-                    cmd.payload.spi_transfer.data[i] = byte;
-                } else if (data_arr[i].is<double>()) {
-                    cmd.payload.spi_transfer.data[i] = (uint8_t)data_arr[i].get<double>();
-                }
+            size_t data_len = 0;
+            const char* parse_err = nullptr;
+            if (!parse_byte_data(data_arr, cmd.payload.spi_transfer.data,
+                                 sizeof(cmd.payload.spi_transfer.data), &data_len, &parse_err)) {
+                send_error(parse_err);
+                return;
             }
-            cmd.payload.spi_transfer.data_len = len;
+            cmd.payload.spi_transfer.data_len = data_len;
 
             queue_command(&cmd);
         } else {
@@ -702,12 +772,17 @@ void handle_websocket_message(const picojson::value& v) {
             len_it != payload.end() && len_it->second.is<double>()) {
 
             double bus_val = bus_it->second.get<double>();
-            if (bus_val < 0 || bus_val > 255) { send_error("Invalid bus number"); return; }
+            uint8_t bus;
+            if (!parse_bus_value(bus_val, &bus)) { send_error("Invalid bus number (must be 0 or 1)"); return; }
             double len_val = len_it->second.get<double>();
-            if (len_val < 0 || len_val > MAX_SPI_DATA_LEN) { send_error("SPI read length too large"); return; }
+            if (len_val < 0 || len_val > MAX_SPI_DATA_LEN ||
+                len_val != (double)(size_t)len_val) {
+                send_error("SPI read length must be an integer 0-4096");
+                return;
+            }
 
             cmd.type = CMD_SPI_READ;
-            cmd.payload.spi_read.bus = (uint8_t)bus_val;
+            cmd.payload.spi_read.bus = bus;
             cmd.payload.spi_read.length = (size_t)len_val;
 
             queue_command(&cmd);
@@ -730,24 +805,28 @@ void handle_websocket_message(const picojson::value& v) {
             rx_it != payload.end() && rx_it->second.is<double>()) {
 
             double port_val = port_it->second.get<double>();
-            if (port_val < 0 || port_val > 255) { send_error("Invalid port number"); return; }
+            uint8_t port;
+            if (!parse_bus_value(port_val, &port)) { send_error("Invalid port number (must be 0 or 1)"); return; }
             double tx_val = tx_it->second.get<double>();
-            if (tx_val < 0 || tx_val > 255) { send_error("Invalid tx_pin number"); return; }
-            if (pin_reserved_for_cyw43((uint8_t)tx_val)) {
-                send_error("TX pin is reserved for the WiFi chip");
+            double rx_val = rx_it->second.get<double>();
+            uint8_t tx_pin, rx_pin;
+            if (!parse_pin_value(tx_val, false, &tx_pin)) {
+                send_error("TX pin not usable on this board");
                 return;
             }
-            double rx_val = rx_it->second.get<double>();
-            if (rx_val < 0 || rx_val > 255) { send_error("Invalid rx_pin number"); return; }
-            if (pin_reserved_for_cyw43((uint8_t)rx_val)) {
-                send_error("RX pin is reserved for the WiFi chip");
+            if (!parse_pin_value(rx_val, false, &rx_pin)) {
+                send_error("RX pin not usable on this board");
                 return;
             }
 
             uint32_t baud_rate = 115200;  // Default 115200
             if (baud_it != payload.end() && baud_it->second.is<double>()) {
                 double baud_val = baud_it->second.get<double>();
-                if (baud_val < 0 || baud_val > UINT32_MAX) { send_error("Invalid baud_rate"); return; }
+                if (!(baud_val >= 300.0 && baud_val <= 4000000.0) ||
+                    baud_val != (double)(uint32_t)baud_val) {
+                    send_error("Invalid baud_rate (300-4000000)");
+                    return;
+                }
                 baud_rate = (uint32_t)baud_val;
             }
 
@@ -773,9 +852,9 @@ void handle_websocket_message(const picojson::value& v) {
             }
 
             cmd.type = CMD_UART_CONFIGURE;
-            cmd.payload.uart_configure.port = (uint8_t)port_val;
-            cmd.payload.uart_configure.tx_pin = (uint8_t)tx_val;
-            cmd.payload.uart_configure.rx_pin = (uint8_t)rx_val;
+            cmd.payload.uart_configure.port = port;
+            cmd.payload.uart_configure.tx_pin = tx_pin;
+            cmd.payload.uart_configure.rx_pin = rx_pin;
             cmd.payload.uart_configure.baud_rate = baud_rate;
             cmd.payload.uart_configure.data_bits = data_bits;
             cmd.payload.uart_configure.stop_bits = stop_bits;
@@ -795,10 +874,11 @@ void handle_websocket_message(const picojson::value& v) {
             data_it != payload.end() && data_it->second.is<picojson::array>()) {
 
             double port_val = port_it->second.get<double>();
-            if (port_val < 0 || port_val > 255) { send_error("Invalid port number"); return; }
+            uint8_t port;
+            if (!parse_bus_value(port_val, &port)) { send_error("Invalid port number (must be 0 or 1)"); return; }
 
             cmd.type = CMD_UART_WRITE;
-            cmd.payload.uart_write.port = (uint8_t)port_val;
+            cmd.payload.uart_write.port = port;
 
             const picojson::array& data_arr = data_it->second.get<picojson::array>();
             size_t len = data_arr.size();
@@ -807,19 +887,14 @@ void handle_websocket_message(const picojson::value& v) {
                 return;
             }
 
-            for (size_t i = 0; i < len; i++) {
-                if (data_arr[i].is<std::string>()) {
-                    uint8_t byte;
-                    if (!parse_hex_byte(data_arr[i].get<std::string>(), &byte)) {
-                        send_error("Invalid hex byte in data");
-                        return;
-                    }
-                    cmd.payload.uart_write.data[i] = byte;
-                } else if (data_arr[i].is<double>()) {
-                    cmd.payload.uart_write.data[i] = (uint8_t)data_arr[i].get<double>();
-                }
+            size_t data_len = 0;
+            const char* parse_err = nullptr;
+            if (!parse_byte_data(data_arr, cmd.payload.uart_write.data,
+                                 sizeof(cmd.payload.uart_write.data), &data_len, &parse_err)) {
+                send_error(parse_err);
+                return;
             }
-            cmd.payload.uart_write.data_len = len;
+            cmd.payload.uart_write.data_len = data_len;
 
             queue_command(&cmd);
         } else {
@@ -837,19 +912,28 @@ void handle_websocket_message(const picojson::value& v) {
             len_it != payload.end() && len_it->second.is<double>()) {
 
             double port_val = port_it->second.get<double>();
-            if (port_val < 0 || port_val > 255) { send_error("Invalid port number"); return; }
+            uint8_t port;
+            if (!parse_bus_value(port_val, &port)) { send_error("Invalid port number (must be 0 or 1)"); return; }
             double len_val = len_it->second.get<double>();
-            if (len_val < 0 || len_val > MAX_UART_DATA_LEN) { send_error("UART read length too large"); return; }
+            if (len_val < 0 || len_val > MAX_UART_DATA_LEN ||
+                len_val != (double)(size_t)len_val) {
+                send_error("UART read length must be an integer 0-4096");
+                return;
+            }
 
             uint32_t timeout_ms = 1000;  // Default 1 second timeout
             if (timeout_it != payload.end() && timeout_it->second.is<double>()) {
                 double timeout_val = timeout_it->second.get<double>();
-                if (timeout_val < 0 || timeout_val > UINT32_MAX) { send_error("Invalid timeout_ms"); return; }
+                if (timeout_val < 0 || timeout_val > 10000 ||
+                    timeout_val != (double)(uint32_t)timeout_val) {
+                    send_error("Invalid timeout_ms (0-10000)");
+                    return;
+                }
                 timeout_ms = (uint32_t)timeout_val;
             }
 
             cmd.type = CMD_UART_READ;
-            cmd.payload.uart_read.port = (uint8_t)port_val;
+            cmd.payload.uart_read.port = port;
             cmd.payload.uart_read.bytes_to_read = (size_t)len_val;
             cmd.payload.uart_read.timeout_ms = timeout_ms;
 
@@ -885,16 +969,20 @@ void handle_websocket_message(const picojson::value& v) {
             num_leds_it != payload.end() && num_leds_it->second.is<double>()) {
 
             double pin_val = pin_it->second.get<double>();
-            if (pin_val < 0 || pin_val > 255) { send_error("Invalid pin number"); return; }
-            if (pin_reserved_for_cyw43((uint8_t)pin_val)) {
-                send_error("Pin is reserved for the WiFi chip");
+            uint8_t pin;
+            if (!parse_pin_value(pin_val, false, &pin)) {
+                send_error("Pin not usable for WS2812 on this board");
                 return;
             }
             double num_val = num_leds_it->second.get<double>();
-            if (num_val < 0 || num_val > MAX_WS2812_LEDS) { send_error("Invalid num_leds"); return; }
+            if (num_val < 0 || num_val > MAX_WS2812_LEDS ||
+                num_val != (double)(uint16_t)num_val) {
+                send_error("Invalid num_leds (integer 0-256)");
+                return;
+            }
 
             cmd.type = CMD_PIO_WS2812_CONFIGURE;
-            cmd.payload.pio_ws2812_configure.pin = (uint8_t)pin_val;
+            cmd.payload.pio_ws2812_configure.pin = pin;
             cmd.payload.pio_ws2812_configure.num_leds = (uint16_t)num_val;
 
             queue_command(&cmd);
@@ -919,13 +1007,35 @@ void handle_websocket_message(const picojson::value& v) {
             size_t pixel_len = 0;
 
             for (size_t i = 0; i < num_pixels; i++) {
-                if (!pixels[i].is<picojson::array>()) continue;
+                if (!pixels[i].is<picojson::array>()) {
+                    send_error("Each pixel must be an [r,g,b] array");
+                    return;
+                }
                 const picojson::array& rgb = pixels[i].get<picojson::array>();
-                if (rgb.size() < 3) continue;
-
-                pixel_data[pixel_len++] = rgb[0].is<double>() ? (uint8_t)rgb[0].get<double>() : 0;
-                pixel_data[pixel_len++] = rgb[1].is<double>() ? (uint8_t)rgb[1].get<double>() : 0;
-                pixel_data[pixel_len++] = rgb[2].is<double>() ? (uint8_t)rgb[2].get<double>() : 0;
+                if (rgb.size() < 3) {
+                    send_error("Each pixel must be an [r,g,b] array");
+                    return;
+                }
+                uint8_t rgb_bytes[3];
+                for (int c = 0; c < 3; c++) {
+                    if (!rgb[c].is<double>()) {
+                        send_error("Pixel components must be integers 0-255");
+                        return;
+                    }
+                    double v = rgb[c].get<double>();
+                    if (v < 0 || v > 255 || v != (double)(uint8_t)v) {
+                        send_error("Pixel components must be integers 0-255");
+                        return;
+                    }
+                    rgb_bytes[c] = (uint8_t)v;
+                }
+                if (pixel_len + 3 > sizeof(pixel_data)) {
+                    send_error("Too many pixels");
+                    return;
+                }
+                pixel_data[pixel_len++] = rgb_bytes[0];
+                pixel_data[pixel_len++] = rgb_bytes[1];
+                pixel_data[pixel_len++] = rgb_bytes[2];
             }
 
             // Write pixel data to shared buffer
@@ -963,8 +1073,11 @@ void handle_websocket_message(const picojson::value& v) {
         }
 
         double bus_val = bus_it->second.get<double>();
-        if (bus_val < 0 || bus_val > 255) { send_error("Invalid bus number"); return; }
-        uint8_t bus = (uint8_t)bus_val;
+        uint8_t bus;
+        if (!parse_bus_value(bus_val, &bus)) {
+            send_error("Invalid bus number (must be 0 or 1)");
+            return;
+        }
         std::string addr_str = addr_it->second.get<std::string>();
         std::string controller = controller_it->second.get<std::string>();
         double width_val = width_it->second.get<double>();

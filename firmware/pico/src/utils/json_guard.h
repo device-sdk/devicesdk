@@ -2,6 +2,7 @@
 #define JSON_GUARD_H
 
 #include <cstddef>
+#include <string>
 
 // picojson parses recursively, so a hostile or corrupt frame with thousands of
 // nested arrays/objects can exhaust the small firmware stack before the parser
@@ -25,5 +26,16 @@ JsonGuardResult json_guard_check(const char* data, size_t len,
 
 // Human-readable reason for logging / command_error messages.
 const char* json_guard_reason(JsonGuardResult result);
+
+/**
+ * Best-effort extraction of the top-level `"id"` string from a raw frame whose
+ * JSON may be malformed or truncated (used to attach an id to command_error).
+ *
+ * Only a key at depth 1 is considered (a nested or string-valued "id" is
+ * ignored), and JSON escapes are decoded. Returns an empty string when no id
+ * is found. Main-loop only: it allocates the returned std::string.
+ */
+std::string json_extract_top_level_id(const char* data, size_t len,
+                                      size_t max_len = 63);
 
 #endif // JSON_GUARD_H

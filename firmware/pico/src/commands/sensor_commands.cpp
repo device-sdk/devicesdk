@@ -143,7 +143,7 @@ static bool parse_pin(const picojson::object& payload, uint8_t* pin,
         return false;
     }
     if (pin_reserved_for_wifi(pin_val)) {
-        *error = "Invalid pin number (23-25 reserved for WiFi)";
+        *error = "Invalid pin number (GP23-25 are used by WiFi, GP29 is VSYS sense)";
         return false;
     }
     *pin = (uint8_t)pin_val;

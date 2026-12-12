@@ -207,7 +207,7 @@ TEST(WsMessageAssembler, EnforcesMessageSizeAcrossFragments) {
     EXPECT_EQ(asm_.add(header_of(WS_OPCODE_CONTINUATION, chunk.size(), false),
                        (const uint8_t*)chunk.data()),
               WsMessageAssembler::Result::NeedMore);
-    // A third fragment would exceed the 16 KB message bound.
+    // A third fragment would exceed the 4608-byte message bound.
     EXPECT_EQ(asm_.add(header_of(WS_OPCODE_CONTINUATION, 1, true),
                        (const uint8_t*)"a"),
               WsMessageAssembler::Result::ProtocolError);

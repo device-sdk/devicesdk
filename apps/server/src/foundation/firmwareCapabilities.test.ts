@@ -67,13 +67,19 @@ describe("parseDeviceHandshake", () => {
 		expect(result.ok).toBe(true);
 	});
 
-	test("rejects malformed telemetry instead of dropping the handshake shape", () => {
-		const result = parseDeviceHandshake(
-			payload({ telemetry: { uptime_ms: -1 } }),
-		);
-		expect(result.ok).toBe(false);
-		if (result.ok) return;
-		expect(result.code).toBe("invalid_handshake");
+	test("ignores malformed telemetry instead of rejecting the handshake", () => {
+		// A negative uptime or an oversized reset_reason is advisory data: the
+		// device stays connected and the bad object is dropped.
+		for (const telemetry of [
+			{ uptime_ms: -1 },
+			{ reset_reason: "x".repeat(64) },
+			{ rssi_dbm: "loud" },
+		]) {
+			const result = parseDeviceHandshake(payload({ telemetry }));
+			expect(result.ok).toBe(true);
+			if (!result.ok) return;
+			expect(result.matrix.telemetry).toBeUndefined();
+		}
 	});
 
 	test("rejects legacy firmware without protocol/capabilities as too old", () => {

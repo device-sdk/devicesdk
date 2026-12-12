@@ -111,6 +111,9 @@ if (result.type === 'uart_read_result') {
 ```
 
 If `timeoutMs` is omitted, the read returns immediately with whatever data is available in the buffer.
+The maximum is **10000 ms**: a blocking read runs on the device's single command
+worker, so a longer wait would stall every later command (and the ack already
+times out after 5 s). The server rejects larger values before sending.
 
 ## Example: Reading GPS Data Over UART
 

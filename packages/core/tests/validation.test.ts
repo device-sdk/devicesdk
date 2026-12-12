@@ -49,6 +49,10 @@ describe("validateDeviceCommandPayload", () => {
 				},
 			},
 			{
+				type: "uart_read",
+				payload: { port: 1, bytes_to_read: 8, timeout_ms: 10_000 },
+			},
+			{
 				type: "pio_ws2812_update",
 				payload: {
 					pixels: [
@@ -143,6 +147,14 @@ describe("validateDeviceCommandPayload", () => {
 					payload: { port: 0, tx_pin: 0, rx_pin: 1, baud_rate: 10 },
 				},
 				"baudRate",
+			],
+			[
+				// One millisecond above the firmware ceiling (10 s).
+				{
+					type: "uart_read",
+					payload: { port: 1, bytes_to_read: 8, timeout_ms: 10_001 },
+				},
+				"timeoutMs",
 			],
 			[
 				{ type: "pio_ws2812_update", payload: { pixels: [[256, 0, 0]] } },

@@ -370,14 +370,18 @@ export function validateDeviceCommandPayload(
 			validateBytesToRead(payload.bytes_to_read, UART_DOCS);
 			if (
 				payload.timeout_ms !== undefined &&
+				// Same ceiling as the ESP32 firmware (MAX_UART_READ_TIMEOUT_MS):
+				// a longer blocking read parks the device's single command
+				// worker while the 5 s ack has already expired, so reject it
+				// here instead of burning a round-trip on a command_error.
 				(!Number.isFinite(payload.timeout_ms) ||
 					(payload.timeout_ms as number) < 0 ||
-					(payload.timeout_ms as number) > 60_000)
+					(payload.timeout_ms as number) > 10_000)
 			) {
 				fail(
 					"timeoutMs",
 					payload.timeout_ms,
-					"a number in 0..60000 ms, or omit",
+					"a number in 0..10000 ms, or omit",
 					UART_DOCS,
 				);
 			}

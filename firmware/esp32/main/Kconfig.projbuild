@@ -18,4 +18,14 @@ menu "DeviceSDK Configuration"
             sdkconfig.defaults.<target> file): ESP32-C61-DevKitC-1 uses GPIO 8;
             ESP32-C3-DevKitM-1 uses GPIO 8 as well; ESP32 DevKit uses GPIO 2.
 
+    config DEVICESDK_HEARTBEAT_INTERVAL_S
+        int "Diagnostic heartbeat interval (seconds, 0 = off)"
+        range 0 3600
+        default 0
+        help
+            Periodically logs free/minimum free heap, largest free block, the
+            WebSocket retry/auth counters and the stack high-water marks of the
+            WebSocket and worker tasks. Useful for long reliability soaks; it
+            is noisy, so it stays off in production builds.
+
 endmenu

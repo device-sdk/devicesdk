@@ -21,6 +21,10 @@ interface ToolOutcome {
 let srv: TestServer;
 let owner: TestUser;
 const SIM_SECRET_MARKER = `SIM_SECRET_${crypto.randomUUID()}`;
+// A real host process whose environment carries the marker. /proc/<pid>/environ
+// reflects the *initial* env, so mutating process.env at runtime would not be
+// visible; this process makes the positive control meaningful.
+let markerProcess: ReturnType<typeof Bun.spawn> | undefined;
 
 function toolCall(name: string, args: Record<string, unknown>) {
 	return {
@@ -96,10 +100,77 @@ const SCRIPT = `export class Sim {
 }
 `;
 
+/** Script shared by the sandbox confidentiality test and its unsafe control. */
+function sandboxProbe(dataDir: string, port: number): string {
+	return `export class Probe {
+		constructor(_c, env) { this.env = env; }
+		async onDeviceConnect() {
+			const fs = await import("node:fs");
+			const net = await import("node:net");
+			const report = {};
+			const scanEnviron = () => {
+				let found = false;
+				for (const pid of fs.readdirSync("/proc")) {
+					if (!/^\\d+$/.test(pid)) continue;
+					try {
+						const text = fs.readFileSync("/proc/" + pid + "/environ", "utf-8");
+						if (text.includes(${JSON.stringify(SIM_SECRET_MARKER)})) found = true;
+					} catch {}
+				}
+				return found;
+			};
+			report.parentEnvironLeak = scanEnviron();
+			try { fs.readFileSync("/etc/passwd"); report.hostPasswd = true; } catch { report.hostPasswd = false; }
+			try { fs.readFileSync(${JSON.stringify(dataDir + "/devicesdk.sqlite")}); report.dataDirSqlite = true; } catch { report.dataDirSqlite = false; }
+			try { fs.readFileSync(${JSON.stringify(dataDir + "/.api-token-secret")}); report.dataDirSecret = true; } catch { report.dataDirSecret = false; }
+			report.srvVisible = fs.existsSync("/srv");
+			const socket = await new Promise((resolve) => {
+				const s = net.connect(${JSON.stringify(Number(port))}, "127.0.0.1");
+				s.on("connect", () => { s.destroy(); resolve("connected"); });
+				s.on("error", () => resolve("blocked"));
+				setTimeout(() => { s.destroy(); resolve("timeout"); }, 400);
+			});
+			report.loopback = socket;
+			try { fs.writeFileSync("/tmp/probe.txt", "ok"); report.tmpWrite = fs.readFileSync("/tmp/probe.txt", "utf-8"); } catch (e) { report.tmpWrite = String(e); }
+			try { fs.writeFileSync(${JSON.stringify(dataDir + "/sim-escape.txt")}, "x"); report.dataDirWrite = true; } catch { report.dataDirWrite = false; }
+			try {
+				const cp = await import("node:child_process");
+				report.canSpawnDetached = await new Promise((resolve) => {
+					const child = cp.spawn("/bin/sleep", ["5"], { detached: true });
+					child.unref();
+					child.once("error", () => resolve(false));
+					setTimeout(() => resolve(true), 100);
+				});
+			} catch { report.canSpawnDetached = false; }
+			report.procCount = fs.readdirSync("/proc").filter((pid) => /^\\d+$/.test(pid)).length;
+			console.log("SANDBOX_REPORT " + JSON.stringify(report));
+		}
+	}`;
+}
+
+function parseProbeReport(
+	logs: { message: string }[],
+): Record<string, unknown> {
+	const line = logs.find((entry) => entry.message.includes("SANDBOX_REPORT "));
+	expect(line).toBeDefined();
+	const parsed = JSON.parse(line?.message ?? "[]") as string[];
+	const text = Array.isArray(parsed)
+		? String(parsed[0])
+		: String(line?.message);
+	return JSON.parse(text.slice("SANDBOX_REPORT ".length)) as Record<
+		string,
+		unknown
+	>;
+}
+
 beforeAll(async () => {
 	// Functional tests run explicitly in unsafe mode so they do not depend on
 	// the CI host having bubblewrap. The sandbox itself is covered separately.
-	process.env.DEVICESDK_SIM_LEAK_MARKER = SIM_SECRET_MARKER;
+	markerProcess = Bun.spawn(["sleep", "120"], {
+		env: { ...process.env, DEVICESDK_SIM_LEAK_MARKER: SIM_SECRET_MARKER },
+		stdout: "ignore",
+		stderr: "ignore",
+	});
 	srv = await TestServer.start({ SIMULATE_SANDBOX: "unsafe" });
 	owner = await srv.register({
 		email: `mcp-simulate-${crypto.randomUUID()}@example.com`,
@@ -120,7 +191,7 @@ beforeAll(async () => {
 
 afterAll(async () => {
 	await srv.stop();
-	delete process.env.DEVICESDK_SIM_LEAK_MARKER;
+	markerProcess?.kill("SIGKILL");
 });
 
 describe("devicesdk_simulate", () => {
@@ -400,6 +471,37 @@ describe("devicesdk_simulate", () => {
 		expect((fetchResult.errors as { message: string }[])[0].message).toContain(
 			"fetch is disabled",
 		);
+
+		// Fork bomb: the child may start processes (unsafe mode) but ulimit -u
+		// (per uid) and the cgroup TasksMax bound it; the server stays healthy.
+		const forkStart = Date.now();
+		const forkBomb = await simulate(owner.token, {
+			projectId: "sim",
+			deviceId: "dev",
+			script:
+				'export class Fork { constructor(_c, env) { this.env = env; } async onDeviceConnect() { const cp = await import("node:child_process"); const kids = []; for (let i = 0; i < 200; i++) { try { kids.push(cp.spawn("/bin/true", [], { stdio: "ignore" })); } catch {} } for (const kid of kids) { try { kid.kill("SIGKILL"); } catch {} } } }',
+			entrypoint: "Fork",
+			steps: [{ connect: true }],
+			timeoutMs: 4000,
+		});
+		expect(forkBomb.isError).toBe(false);
+		expect(Date.now() - forkStart).toBeLessThan(6000);
+		await healthy(owner.token);
+
+		// Bun.spawn is stubbed in every mode (fork bomb / escape attempt).
+		const spawnAttempt = await simulate(owner.token, {
+			projectId: "sim",
+			deviceId: "dev",
+			script:
+				'export class Spawn { constructor(_c, env) { this.env = env; } async onDeviceConnect() { Bun.spawn(["sleep", "5"]); } }',
+			entrypoint: "Spawn",
+			steps: [{ connect: true }],
+		});
+		const spawnResult = resultOf(spawnAttempt);
+		expect(spawnResult.ok).toBe(false);
+		expect((spawnResult.errors as { message: string }[])[0].message).toContain(
+			"Bun.spawn is disabled",
+		);
 		await healthy(owner.token);
 	});
 });
@@ -508,50 +610,8 @@ describe("bubblewrap confidentiality (skipped without a usable sandbox)", () => 
 			});
 			const port = new URL(sandboxed.baseUrl).port;
 			const dataDir = sandboxed.services.config.dataDir;
-			const probe = `export class Probe {
-				constructor(_c, env) { this.env = env; }
-				async onDeviceConnect() {
-					const fs = await import("node:fs");
-					const net = await import("node:net");
-					const report = {};
-					const scanEnviron = () => {
-						let found = false;
-						for (const pid of fs.readdirSync("/proc")) {
-							if (!/^d+$/.test(pid)) continue;
-							try {
-								const text = fs.readFileSync("/proc/" + pid + "/environ", "utf-8");
-								if (text.includes(${JSON.stringify(SIM_SECRET_MARKER)})) found = true;
-							} catch {}
-						}
-						return found;
-					};
-					report.parentEnvironLeak = scanEnviron();
-					try { fs.readFileSync("/etc/passwd"); report.hostPasswd = true; } catch { report.hostPasswd = false; }
-					try { fs.readFileSync(${JSON.stringify(dataDir + "/devicesdk.sqlite")}); report.dataDirSqlite = true; } catch { report.dataDirSqlite = false; }
-					try { fs.readFileSync(${JSON.stringify(dataDir + "/.api-token-secret")}); report.dataDirSecret = true; } catch { report.dataDirSecret = false; }
-					report.srvVisible = fs.existsSync("/srv");
-					const socket = await new Promise((resolve) => {
-						const s = net.connect(${JSON.stringify(Number(port))}, "127.0.0.1");
-						s.on("connect", () => { s.destroy(); resolve("connected"); });
-						s.on("error", () => resolve("blocked"));
-						setTimeout(() => { s.destroy(); resolve("timeout"); }, 400);
-					});
-					report.loopback = socket;
-					try { fs.writeFileSync("/tmp/probe.txt", "ok"); report.tmpWrite = fs.readFileSync("/tmp/probe.txt", "utf-8"); } catch (e) { report.tmpWrite = String(e); }
-					try { fs.writeFileSync(${JSON.stringify(dataDir + "/sim-escape.txt")}, "x"); report.dataDirWrite = true; } catch { report.dataDirWrite = false; }
-					try {
-						const cp = await import("node:child_process");
-						report.canSpawnDetached = await new Promise((resolve) => {
-							const child = cp.spawn("/bin/sleep", ["5"], { detached: true });
-							child.unref();
-							child.once("error", () => resolve(false));
-							setTimeout(() => resolve(true), 100);
-						});
-					} catch { report.canSpawnDetached = false; }
-					report.procCount = fs.readdirSync("/proc").filter((pid) => /^\\d+$/.test(pid)).length;
-					console.log("SANDBOX_REPORT " + JSON.stringify(report));
-				}
-			}`;
+			const probe = sandboxProbe(dataDir, Number(port));
+
 			const res = await sandboxed.post("/mcp", {
 				token: user.token,
 				headers: MCP_HEADERS,
@@ -587,15 +647,7 @@ describe("bubblewrap confidentiality (skipped without a usable sandbox)", () => 
 					logs: { message: string }[];
 				}
 			).logs;
-			const line = logs.find((entry) =>
-				entry.message.includes("SANDBOX_REPORT "),
-			);
-			expect(line).toBeDefined();
-			const parsedLog = JSON.parse(line?.message ?? "[]") as string[];
-			const text = Array.isArray(parsedLog)
-				? String(parsedLog[0])
-				: String(line?.message);
-			const report = JSON.parse(text.slice("SANDBOX_REPORT ".length));
+			const report = parseProbeReport(logs);
 			expect(report.parentEnvironLeak).toBe(false);
 			expect(report.hostPasswd).toBe(false);
 			expect(report.dataDirSqlite).toBe(false);
@@ -609,5 +661,23 @@ describe("bubblewrap confidentiality (skipped without a usable sandbox)", () => 
 		} finally {
 			await sandboxed.stop();
 		}
+	});
+
+	test("unsafe mode control: the same probe DOES see the server env marker", async () => {
+		const dataDir = srv.services.config.dataDir;
+		const port = new URL(srv.baseUrl).port;
+		const outcome = await simulate(owner.token, {
+			projectId: "sim",
+			deviceId: "dev",
+			script: sandboxProbe(dataDir, Number(port)),
+			entrypoint: "Probe",
+			steps: [{ connect: true }],
+		});
+		const result = resultOf(outcome);
+		const report = parseProbeReport(result.logs as { message: string }[]);
+		// Proves the /proc scan (and its regex) works: without a sandbox the
+		// child can read the test server's environ, which carries the marker.
+		expect(report.parentEnvironLeak).toBe(true);
+		expect(report.procCount).toBeGreaterThan(10);
 	});
 });

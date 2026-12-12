@@ -13,6 +13,8 @@ describe("bubblewrap argument construction", () => {
 		expect(args).toContain("--unshare-all");
 		expect(args).toContain("--die-with-parent");
 		expect(args).toContain("--new-session");
+		// Bun is PID 1 so /proc/1/environ is the cleared env, not bwrap's.
+		expect(args).toContain("--as-pid-1");
 		expect(args).toContain("--clearenv");
 		expect(args.slice(args.indexOf("--cap-drop"))).toContain("ALL");
 	});

@@ -14,7 +14,10 @@
 #include "lwip/netif.h"
 #include "lwip/ip4_addr.h"
 #include "backoff.h"
+#include "utils/json_guard.h"
 #include <cstring>
+#include <cstdlib>
+#include <malloc.h>
 #include <string>
 
 // mbedTLS platform time function (required by MBEDTLS_PLATFORM_MS_TIME_ALT)
@@ -30,6 +33,16 @@ queue_t g_command_queue;
 queue_t g_response_queue;
 queue_t g_gpio_notification_queue;
 
+// Raw WS message queue (producer: WS recv callback on the CYW43 background
+// task; consumer: the main loop below). Bounded at 4 in-flight messages of up
+// to 4.6 KB - roughly half the heap the 8-entry command queue occupies.
+queue_t g_ws_message_queue;
+
+#define WS_PING_INTERVAL_MS 60000
+// Hardware watchdog: reboot if the main loop ever stops feeding it (lwIP/TLS
+// deadlock, runaway blocking call). RP2040/RP2350 cap the period at ~8.3 s.
+#define MAIN_WATCHDOG_TIMEOUT_MS 8000
+
 // Global WebSocket client pointer for sending responses
 static WebsocketClient* g_client = nullptr;
 
@@ -37,6 +50,77 @@ void ws_send_response(const char* json) {
     if (g_client && g_client->is_connected()) {
         g_client->send_text(json);
     }
+}
+
+// Process raw WS messages queued by the recv callback (see queue_ws_message).
+// Parsing + dispatch run here on the main loop so the CYW43 background task
+// never does heavy JSON work on its small stack. Responses sent from here go
+// through the same single-threaded core0 send path as poll().
+static void process_ws_messages(WebsocketClient& client) {
+    ws_message_t msg;
+    while (queue_try_remove(&g_ws_message_queue, &msg)) {
+        if (!msg.data) continue;
+
+        // Pre-scan before picojson: the parser is recursive and a deeply
+        // nested (or truncated) frame would exhaust the firmware stack before
+        // returning an error. The guard is one allocation-free pass.
+        JsonGuardResult guard = json_guard_check(msg.data, msg.len);
+        if (guard != JsonGuardResult::Ok) {
+            printf("[Main] Rejecting WS message: %s\n", json_guard_reason(guard));
+            websocket_error_for_raw_payload(msg.data, msg.len, json_guard_reason(guard));
+            free(msg.data);
+            continue;
+        }
+
+        picojson::value v;
+        std::string err = picojson::parse(v, msg.data);
+        if (!err.empty() || !v.is<picojson::object>()) {
+            if (!err.empty()) printf("[Main] Failed to parse WS message: %s\n", err.c_str());
+            websocket_error_for_raw_payload(msg.data, msg.len, "Invalid JSON");
+            free(msg.data);
+            continue;
+        }
+
+        const picojson::object& obj = v.get<picojson::object>();
+        auto type_it = obj.find("type");
+        if (type_it == obj.end() || !type_it->second.is<std::string>()) {
+            websocket_error_for_raw_payload(msg.data, msg.len, "Missing message type");
+            free(msg.data);
+            continue;
+        }
+        const std::string& type = type_it->second.get<std::string>();
+
+        // Keep the legacy rate_limit handling: a server that sends it still
+        // gets honored before any command dispatch.
+        if (type == "rate_limit") {
+            auto pl_it = obj.find("payload");
+            if (pl_it != obj.end() && pl_it->second.is<picojson::object>()) {
+                const picojson::object& pl = pl_it->second.get<picojson::object>();
+                auto retry_it = pl.find("retry_after");
+                if (retry_it != pl.end() && retry_it->second.is<double>()) {
+                    uint32_t retry_secs = (uint32_t)retry_it->second.get<double>();
+                    client.rate_limit_retry_after_ms = retry_secs * 1000;
+                    printf("[WS] Rate limited: retry after %u seconds\n", retry_secs);
+                }
+            }
+            free(msg.data);
+            continue;
+        }
+
+        handle_websocket_message(v);
+        free(msg.data);
+    }
+}
+
+// Boot diagnostics for the handshake telemetry object. The server schema is
+// passthrough, so these fields are additive and older servers ignore them.
+static const char* reset_reason_string() {
+    return watchdog_caused_reboot() ? "watchdog" : "power_on";
+}
+
+static uint32_t free_heap_bytes() {
+    struct mallinfo mi = mallinfo();
+    return (uint32_t)(mi.fordblks > 0 ? mi.fordblks : 0);
 }
 
 void send_gpio_state_notification(uint8_t pin, bool state) {
@@ -397,10 +481,19 @@ int main() {
     cyw43_arch_lwip_end();
     printf("[Main] DHCP hostname: %s\n", dhcp_hostname);
 
-    if (cyw43_arch_wifi_connect_timeout_ms(wifi_ssid, wifi_password, CYW43_AUTH_WPA2_AES_PSK, 30000)) {
-        return 1;
-    } else {
-        blink(2); // 2. Wi-Fi connected blink
+    // Retry the initial association with exponential backoff instead of
+    // halting: a router that is still booting after a power cut should not
+    // brick the device until someone re-plugs it.
+    uint32_t boot_wifi_attempt = 0;
+    while (cyw43_arch_wifi_connect_timeout_ms(wifi_ssid, wifi_password, CYW43_AUTH_WPA2_AES_PSK, 30000)) {
+        uint32_t delay_ms = wifi_backoff_delay_ms(boot_wifi_attempt, get_rand_32());
+        printf("[Main] WiFi connect failed (attempt %lu), retrying in %lu ms\n",
+               (unsigned long)boot_wifi_attempt, (unsigned long)delay_ms);
+        sleep_ms(delay_ms);
+        boot_wifi_attempt++;
+    }
+    blink(2); // 2. Wi-Fi connected blink
+    {
         int32_t rssi = 0;
         cyw43_wifi_get_rssi(&cyw43_state, &rssi);
         printf("[Main] connected to %s, IP %s, RSSI %d dBm\n",
@@ -411,6 +504,8 @@ int main() {
     queue_init(&g_command_queue, sizeof(worker_command_t), 8);
     queue_init(&g_response_queue, sizeof(worker_response_t), 16);
     queue_init(&g_gpio_notification_queue, sizeof(gpio_notification_t), 32);
+    // Raw WS message queue: 4 in-flight messages of up to 4.6 KB (~18 KB heap).
+    queue_init(&g_ws_message_queue, sizeof(ws_message_t), 4);
 
     // Initialize shared buffers
     shared_buffers_init();
@@ -427,8 +522,12 @@ int main() {
     bool initial_message_sent = false;
     bool was_connected = false;
     bool rate_limit_logged = false;
+    bool attempt_in_flight = false;
+    uint32_t ws_retry_count = 0;
+    uint32_t auth_failures = 0;
     uint32_t last_ping_time = 0;
-    uint32_t last_reconnect_attempt = 0;
+    uint32_t last_ws_ping_time = 0;
+    uint32_t next_attempt_at = 0;
     uint32_t wifi_retry_count = 0;
     uint32_t last_wifi_reconnect_at = 0;
 
@@ -436,10 +535,19 @@ int main() {
 
     char ws_path[256];
     snprintf(ws_path, sizeof(ws_path), "/v1/projects/%s/devices/%s/connect/websocket", project_id, device_id);
+
+    // Default-on watchdog: if the main loop ever stops feeding it (lwIP/TLS
+    // deadlock, runaway blocking call) the board reboots and the handshake
+    // telemetry reports "watchdog" as the reset reason.
+    watchdog_enable(MAIN_WATCHDOG_TIMEOUT_MS, true);
+
     client.connect(api_host, ws_path, WEBSOCKET_TOKEN);
-    last_reconnect_attempt = to_ms_since_boot(get_absolute_time());
+    attempt_in_flight = true;
+    next_attempt_at = to_ms_since_boot(get_absolute_time());
 
     while (true) {
+        watchdog_update();
+
         // WiFi link monitoring with exponential backoff reconnect. The initial
         // connect above is synchronous; this handles the link dropping later.
         int link_status = cyw43_wifi_link_status(&cyw43_state, CYW43_ITF_STA);
@@ -460,11 +568,17 @@ int main() {
                 last_wifi_reconnect_at = now;
                 cyw43_arch_wifi_connect_timeout_ms(wifi_ssid, wifi_password, CYW43_AUTH_WPA2_AES_PSK, 5000);
                 wifi_retry_count++;
+                // The blocking connect can take up to 5 s; feed before the
+                // next loop iteration instead of waiting for the reboot.
+                watchdog_update();
             }
         }
         // CYW43_LINK_JOIN / CYW43_LINK_NOIP: association or DHCP in progress; wait.
         cyw43_arch_poll();
         client.poll(); // Poll for WebSocket events
+
+        // Process raw WS messages (parsed here, off the recv callback)
+        process_ws_messages(client);
 
         // Process responses from Core 1
         process_worker_responses();
@@ -475,60 +589,132 @@ int main() {
         uint32_t now = to_ms_since_boot(get_absolute_time());
 
         if (client.is_connected()) {
-            was_connected = true;
+            if (!was_connected) {
+                was_connected = true;
+                ws_retry_count = 0;
+                auth_failures = 0;
+                rate_limit_logged = false;
+            }
+            attempt_in_flight = false;
 
             if (!initial_message_sent) {
                 blink(3); // 3. WebSocket connected blink
                 // Capabilities handshake: protocol version, identity, the
                 // command table this firmware implements (single source of
-                // truth in src/device_capabilities.cpp) and its frame limits.
+                // truth in src/device_capabilities.cpp), its frame limits and
+                // optional boot telemetry (uptime, heap, RSSI, reset reason).
+                int32_t rssi = 0;
+                cyw43_wifi_get_rssi(&cyw43_state, &rssi);
+                devicesdk_telemetry_t telemetry;
+                telemetry.present = true;
+                telemetry.uptime_ms = now;
+                telemetry.free_heap_bytes = free_heap_bytes();
+                telemetry.rssi_dbm = (int16_t)rssi;
+                telemetry.reset_reason = reset_reason_string();
                 std::string conn_msg = devicesdk_build_connected_message(
-                    DEVICESDK_FIRMWARE_VERSION, DEVICESDK_DEVICE_TYPE);
+                    DEVICESDK_FIRMWARE_VERSION, DEVICESDK_DEVICE_TYPE, &telemetry);
                 client.send_text(conn_msg.c_str());
                 initial_message_sent = true;
                 last_ping_time = now;
+                last_ws_ping_time = now;
             }
 
-            if (now - last_ping_time > 60000) {
+            if (now - last_ping_time > WS_PING_INTERVAL_MS) {
                 client.send_text("{\"type\": \"ping\"}");
                 last_ping_time = now;
             }
-        } else {
-            // Connection lost or not yet established
-            if (was_connected) {
-                was_connected = false;
-                last_reconnect_attempt = now;
-            }
 
+            // Protocol-level PING: the server PONGs it, which keeps NAT
+            // mappings warm and feeds the dead-socket detection in poll().
+            if (now - last_ws_ping_time > WS_PING_INTERVAL_MS) {
+                client.send_ping();
+                last_ws_ping_time = now;
+            }
+        } else {
             initial_message_sent = false;
 
-            // Determine reconnect delay: use rate limit retry_after if set, otherwise default 5s
-            uint32_t reconnect_delay_ms = 5000;
-            if (client.rate_limit_retry_after_ms > 0) {
-                reconnect_delay_ms = client.rate_limit_retry_after_ms;
-                if (!rate_limit_logged) {
-                    printf("[Main] Rate limited (close code %u): waiting %u ms before reconnect\n",
-                           client.last_close_code, reconnect_delay_ms);
-                    rate_limit_logged = true;
+            // A working connection dropped (server close, dead socket, WiFi
+            // loss): schedule the next attempt with exponential backoff and
+            // jitter instead of the old fixed 5 s retry loop.
+            if (was_connected) {
+                was_connected = false;
+                uint32_t delay_ms;
+                if (client.rate_limit_retry_after_ms > 0) {
+                    delay_ms = client.rate_limit_retry_after_ms;
+                    if (!rate_limit_logged) {
+                        printf("[Main] Rate limited (close code %u): waiting %lu ms before reconnect\n",
+                               client.last_close_code, (unsigned long)delay_ms);
+                        rate_limit_logged = true;
+                    }
+                } else {
+                    delay_ms = ws_reconnect_delay_ms(ws_retry_count, get_rand_32());
+                    ws_retry_count = ws_retry_count < 10 ? ws_retry_count + 1 : ws_retry_count;
+                    printf("[WS] connection lost (close code %u), reconnecting in %lu ms\n",
+                           client.last_close_code, (unsigned long)delay_ms);
                 }
+                next_attempt_at = now + delay_ms;
             }
 
-            if (cyw43_wifi_link_status(&cyw43_state, CYW43_ITF_STA) == CYW43_LINK_UP &&
-                now - last_reconnect_attempt >= reconnect_delay_ms) {
-                // Reset rate limit state before reconnecting
+            // Classify the attempt that just ended, exactly once: 401 means
+            // the token is invalid/revoked, so stop hammering the server on a
+            // short cycle (probe again after a long suspension instead).
+            if (attempt_in_flight && !client.is_connecting()) {
+                attempt_in_flight = false;
+                uint32_t delay_ms;
+                if (client.last_http_status == 401) {
+                    auth_failures++;
+                    uint32_t suspend_ms = auth_suspend_delay_ms(auth_failures);
+                    if (suspend_ms > 0) {
+                        delay_ms = suspend_ms;
+                        printf("[Main] API token rejected %lu times (HTTP 401); "
+                               "suspending reconnect probes for %lu ms\n",
+                               (unsigned long)auth_failures, (unsigned long)delay_ms);
+                    } else {
+                        delay_ms = ws_reconnect_delay_ms(ws_retry_count, get_rand_32());
+                        ws_retry_count = ws_retry_count < 10 ? ws_retry_count + 1 : ws_retry_count;
+                        printf("[Main] API token rejected (HTTP 401), retrying in %lu ms\n",
+                               (unsigned long)delay_ms);
+                    }
+                } else {
+                    auth_failures = 0;
+                    if (client.rate_limit_retry_after_ms > 0) {
+                        delay_ms = client.rate_limit_retry_after_ms;
+                        if (!rate_limit_logged) {
+                            printf("[Main] Rate limited (close code %u): waiting %lu ms before reconnect\n",
+                                   client.last_close_code, (unsigned long)delay_ms);
+                            rate_limit_logged = true;
+                        }
+                    } else {
+                        delay_ms = ws_reconnect_delay_ms(ws_retry_count, get_rand_32());
+                        ws_retry_count = ws_retry_count < 10 ? ws_retry_count + 1 : ws_retry_count;
+                        printf("[WS] connect attempt failed (HTTP %u), retrying in %lu ms\n",
+                               (unsigned)client.last_http_status, (unsigned long)delay_ms);
+                    }
+                }
+                next_attempt_at = now + delay_ms;
+            }
+
+            if (!attempt_in_flight &&
+                cyw43_wifi_link_status(&cyw43_state, CYW43_ITF_STA) == CYW43_LINK_UP &&
+                (int32_t)(now - next_attempt_at) >= 0) {
+                // Reset per-attempt state before reconnecting.
                 client.rate_limit_retry_after_ms = 0;
                 client.last_close_code = 0;
+                client.last_http_status = 0;
                 rate_limit_logged = false;
 
                 client.close_connection();
-                client.connect(api_host, ws_path, WEBSOCKET_TOKEN);
-                last_reconnect_attempt = now;
-
-                // Blink twice to indicate reconnection attempt
-                blink(2);
+                if (client.connect(api_host, ws_path, WEBSOCKET_TOKEN)) {
+                    attempt_in_flight = true;
+                    // Blink twice to indicate reconnection attempt
+                    blink(2);
+                } else {
+                    next_attempt_at = now + 1000;
+                }
             }
         }
 
+        watchdog_update();
         sleep_ms(1);
     }
 }

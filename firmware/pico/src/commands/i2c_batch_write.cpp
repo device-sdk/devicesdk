@@ -1,6 +1,7 @@
 #include "i2c_batch_write.h"
 #include "i2c_command_handler.h"
 #include "hal.h"
+#include "utils/hex.h"
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -37,7 +38,11 @@ void handle_i2c_batch_write(const picojson::object& payload) {
     }
 
     // Parse address (hex string like "0x76")
-    uint8_t address = (uint8_t)strtol(addr_str.c_str(), nullptr, 16);
+    uint8_t address;
+    if (!parse_hex_byte(addr_str, &address)) {
+        i2c_cmd_send_error("Invalid I2C address");
+        return;
+    }
 
     // Validate address range
     if (address < 0x08 || address > 0x77) {
@@ -47,6 +52,14 @@ void handle_i2c_batch_write(const picojson::object& payload) {
 
     if (writes_arr.empty()) {
         i2c_cmd_send_error("Writes array is empty");
+        return;
+    }
+
+    // Bound the work per command: this handler runs on the main loop, so an
+    // unbounded array starves the WebSocket keepalive. Reject rather than
+    // silently truncating.
+    if (writes_arr.size() > 16) {
+        i2c_cmd_send_error("Too many writes (max 16 per batch)");
         return;
     }
 
@@ -61,13 +74,24 @@ void handle_i2c_batch_write(const picojson::object& payload) {
         }
 
         const picojson::array& data_arr = write_op.get<picojson::array>();
+        if (data_arr.size() > 128) {
+            char error_msg[64];
+            snprintf(error_msg, sizeof(error_msg), "Write %zu data too large (max 128 bytes)", write_index);
+            i2c_cmd_send_error(error_msg);
+            return;
+        }
 
         // Parse data bytes
         uint8_t data[128];
         size_t len = 0;
         for (const auto& item : data_arr) {
-            if (item.is<std::string>() && len < sizeof(data)) {
-                data[len++] = (uint8_t)strtol(item.get<std::string>().c_str(), nullptr, 16);
+            if (item.is<std::string>()) {
+                uint8_t byte;
+                if (!parse_hex_byte(item.get<std::string>(), &byte)) {
+                    i2c_cmd_send_error("Invalid hex byte in write data");
+                    return;
+                }
+                data[len++] = byte;
             }
         }
 

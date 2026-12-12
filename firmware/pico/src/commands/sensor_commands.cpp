@@ -1,11 +1,13 @@
 #include "sensor_commands.h"
 #include "hal.h"
+#include "utils/pin_guard.h"
 #include <cstring>
 
-// GP23..GP25 drive the CYW43439 radio on the Pico W / Pico 2 W; bit-banging a
-// sensor bus on them fights the WiFi. GP0..GP28 covers every other usable pin.
+// GP23..GP25 drive the CYW43439 radio on the Pico W / Pico 2 W and GP29 is
+// wired to the same chip (VSYS/clock); bit-banging a sensor bus on them fights
+// the WiFi. GP0..GP28 covers every other usable pin.
 static bool pin_reserved_for_wifi(double pin) {
-    return pin >= 23 && pin <= 25;
+    return pin >= 0 && pin <= 255 && pin_reserved_for_cyw43((uint8_t)pin);
 }
 
 static int hex_nibble(char c) {

@@ -80,9 +80,9 @@ TEST_F(SensorCommandsTest, RejectsFractionalPin) {
 }
 
 TEST_F(SensorCommandsTest, RejectsPinsReservedForWifi) {
-    // GP23..GP25 drive the CYW43439 on the Pico W; a sensor bus there fights
-    // the radio.
-    for (double pin : {23.0, 24.0, 25.0}) {
+    // GP23..GP25 drive the CYW43439 on the Pico W and GP29 is wired to it; a
+    // sensor bus there fights the radio.
+    for (double pin : {23.0, 24.0, 25.0, 29.0}) {
         picojson::object payload;
         payload["pin"] = picojson::value(pin);
         EXPECT_FALSE(parse_onewire_search(payload, &cmd, &error));

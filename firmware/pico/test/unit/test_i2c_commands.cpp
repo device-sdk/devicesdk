@@ -377,6 +377,46 @@ TEST_F(I2CCommandsTest, BatchWriteEmptyWrites) {
     EXPECT_TRUE(errors[0].find("empty") != std::string::npos);
 }
 
+TEST_F(I2CCommandsTest, BatchWriteRejectsTooManyWrites) {
+    picojson::object payload;
+    payload["bus"] = picojson::value(0.0);
+    payload["address"] = picojson::value("0x76");
+
+    picojson::array writes;
+    for (int i = 0; i < 17; i++) {
+        picojson::array write;
+        write.push_back(picojson::value("0x01"));
+        writes.push_back(picojson::value(write));
+    }
+    payload["writes"] = picojson::value(writes);
+
+    handle_i2c_batch_write(payload);
+
+    ASSERT_EQ(errors.size(), 1);
+    EXPECT_TRUE(errors[0].find("Too many writes") != std::string::npos);
+    EXPECT_TRUE(g_hal_mock.i2c_write_calls.empty());
+}
+
+TEST_F(I2CCommandsTest, BatchWriteRejectsOversizeDataInsteadOfTruncating) {
+    picojson::object payload;
+    payload["bus"] = picojson::value(0.0);
+    payload["address"] = picojson::value("0x76");
+
+    picojson::array write;
+    for (int i = 0; i < 129; i++) {
+        write.push_back(picojson::value("0x01"));
+    }
+    picojson::array writes;
+    writes.push_back(picojson::value(write));
+    payload["writes"] = picojson::value(writes);
+
+    handle_i2c_batch_write(payload);
+
+    ASSERT_EQ(errors.size(), 1);
+    EXPECT_TRUE(errors[0].find("too large") != std::string::npos);
+    EXPECT_TRUE(g_hal_mock.i2c_write_calls.empty());
+}
+
 TEST_F(I2CCommandsTest, BatchWriteInvalidAddress) {
     picojson::object payload;
     payload["bus"] = picojson::value(0.0);

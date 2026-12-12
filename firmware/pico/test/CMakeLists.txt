@@ -22,6 +22,11 @@ enable_testing()
 set(TESTABLE_SOURCES
     ../src/backoff.cpp
     ../src/utils/base64.cpp
+    ../src/utils/hex.cpp
+    ../src/utils/json_guard.cpp
+    ../src/utils/pin_guard.cpp
+    ../src/device_capabilities.cpp
+    ../lib/lwip_ws/ws_frame.cpp
     ../src/commands/i2c_command_handler.cpp
     ../src/commands/i2c_configure.cpp
     ../src/commands/i2c_scan.cpp
@@ -40,6 +45,11 @@ set(MOCK_SOURCES
 # Test sources
 set(TEST_SOURCES
     unit/test_base64.cpp
+    unit/test_hex.cpp
+    unit/test_json_guard.cpp
+    unit/test_pin_guard.cpp
+    unit/test_ws_frame.cpp
+    unit/test_device_capabilities.cpp
     unit/test_i2c_configure.cpp
     unit/test_i2c_commands.cpp
     unit/test_display_update.cpp
@@ -61,6 +71,7 @@ target_include_directories(run_tests PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/../src/commands
     ${CMAKE_CURRENT_SOURCE_DIR}/../src/utils
     ${CMAKE_CURRENT_SOURCE_DIR}/../lib/picojson
+    ${CMAKE_CURRENT_SOURCE_DIR}/../lib/lwip_ws
     ${CMAKE_CURRENT_SOURCE_DIR}/mocks
 )
 

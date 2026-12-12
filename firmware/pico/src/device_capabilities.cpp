@@ -3,10 +3,10 @@
 #include <cstring>
 
 #include "picojson.h"
-#include "ws_client.h"
+#include "ws_frame.h"
 
-static_assert(DEVICESDK_MAX_FRAME_BYTES == WS_CLIENT_MAX_RX_FRAME_BYTES,
-              "announced max_frame_bytes must match the WS rx buffer limit");
+static_assert(DEVICESDK_MAX_FRAME_BYTES == (int)WS_MAX_MESSAGE_BYTES,
+              "announced max_frame_bytes must match the WS frame limit");
 
 /**
  * Keep this list in sync with `handle_websocket_message()`: it is the
@@ -55,7 +55,8 @@ bool devicesdk_command_is_supported(const char *type) {
 }
 
 std::string devicesdk_build_connected_message(const char *firmware_version,
-                                              const char *device_type) {
+                                              const char *device_type,
+                                              const devicesdk_telemetry_t *telemetry) {
     picojson::object payload;
     payload["protocol"] = picojson::value(static_cast<double>(DEVICESDK_PROTOCOL_VERSION));
     payload["firmware_version"] = picojson::value(firmware_version);
@@ -73,6 +74,15 @@ std::string devicesdk_build_connected_message(const char *firmware_version,
     limits["max_command_payload_bytes"] =
         picojson::value(static_cast<double>(DEVICESDK_MAX_COMMAND_PAYLOAD_BYTES));
     payload["limits"] = picojson::value(limits);
+
+    if (telemetry && telemetry->present) {
+        picojson::object t;
+        t["uptime_ms"] = picojson::value(static_cast<double>(telemetry->uptime_ms));
+        t["free_heap_bytes"] = picojson::value(static_cast<double>(telemetry->free_heap_bytes));
+        t["rssi_dbm"] = picojson::value(static_cast<double>(telemetry->rssi_dbm));
+        t["reset_reason"] = picojson::value(telemetry->reset_reason ? telemetry->reset_reason : "unknown");
+        payload["telemetry"] = picojson::value(t);
+    }
 
     picojson::object root;
     root["type"] = picojson::value("device_connected");

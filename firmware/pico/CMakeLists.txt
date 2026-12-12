@@ -52,12 +52,16 @@ pico_sdk_init()
 add_executable(devicesdk-client
         main.cpp
         lib/lwip_ws/ws_client.cpp
+        lib/lwip_ws/ws_frame.cpp
         src/backoff.cpp
         src/websocket_handler.cpp
         src/device_capabilities.cpp
         src/hal.cpp
         src/hal_onewire_dht.cpp
         src/utils/base64.cpp
+        src/utils/hex.cpp
+        src/utils/json_guard.cpp
+        src/utils/pin_guard.cpp
         src/multicore/shared_buffers.cpp
         src/multicore/core1_worker.cpp
         src/commands/i2c_command_handler.cpp

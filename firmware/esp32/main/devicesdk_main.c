@@ -24,7 +24,9 @@
 #include "display.h"
 #include "ws_frame_tail.h"
 #include "ws_rx_frame.h"
+#include "ws_rx_state.h"
 #include "ws_json_guard.h"
+#include "ws_rate_limit.h"
 #include "websocket_handler.h"
 #include "device_capabilities.h"
 #include "command_queue.h"
@@ -110,14 +112,25 @@ static volatile bool ws_auth_suspended = false;
 static uint32_t ws_auth_retry_at_ms = 0;
 static uint32_t ws_restart_at_ms = 0;
 static uint32_t ws_retry_count = 0;
-static bool ws_user_commands_seen = false;
-static volatile bool ws_show_connected = false;
-static volatile bool ws_show_disconnected = false;
+// Written by the WebSocket client task, read by the websocket task. A bool is
+// a single-byte store on this core; volatile documents the cross-task access.
+static volatile bool ws_user_commands_seen = false;
+// One desired panel state instead of independent flags: a flap could set both
+// and leave the panel showing the wrong thing.
+typedef enum {
+    WS_DISPLAY_NONE = 0,
+    WS_DISPLAY_CONNECTED,
+    WS_DISPLAY_SERVER,
+} ws_display_state_t;
+static volatile ws_display_state_t ws_display_target = WS_DISPLAY_NONE;
+static ws_display_state_t ws_display_shown = WS_DISPLAY_NONE;
 #define WS_MAX_AUTH_FAILURES 5
-// 30 minutes between probes while the credential is rejected.
+// After the 5 fast probes, the device retries at most once every 30 minutes
+// (i.e. 5 handshakes + 2 probes per hour), which keeps a revoked token off
+// the server without bricking the device on a transient 401.
 #define WS_AUTH_RETRY_MS (30u * 60u * 1000u)
 
-// Reassembly buffer for WS frames larger than the client's rx buffer
+// Reassembly buffer for WS messages larger than the client's rx buffer
 // (buffer_size = 2048). The REST sendCommand endpoint caps the payload at
 // 4096 bytes of JSON (plus type/id envelope), so 4.5 KB covers those; the
 // runtime DEVICE.sendCommand path is not capped, and such frames go through
@@ -128,19 +141,7 @@ _Static_assert(WS_RX_FRAME_MAX == DEVICESDK_MAX_FRAME_BYTES,
 // +1 for the NUL terminator: a frame of exactly WS_RX_FRAME_MAX bytes is
 // accepted, matching the announced limit.
 static char s_ws_rx_frame[WS_RX_FRAME_MAX + 1];
-static size_t s_ws_rx_frame_len = 0;
-static bool s_ws_rx_frame_dropped = false;
-// Bytes already consumed from the current WS *frame* (resets when a new frame
-// starts, i.e. payload_offset==0). Distinct from s_ws_rx_frame_len, which
-// counts the whole message across continuation frames.
-static size_t s_ws_frame_bytes = 0;
-// Opcode of the frame that started the message being reassembled: 0x1 while a
-// text message is open, 0 when idle.
-static uint8_t s_ws_message_opcode = 0;
-// Sliding tail kept while an oversize frame is dropped. The server serialises
-// commands as `{...command, id}`, so the id arrives at the end and is still in
-// the last chunks even though the payload was discarded.
-static ws_frame_tail_t s_ws_dropped_tail;
+static ws_rx_state_t s_ws_rx;
 
 // Global queues for inter-task communication
 QueueHandle_t cmd_queue;
@@ -161,6 +162,7 @@ void devicesdk_on_user_command(void) {
 
 // Counters for the diagnostic heartbeat (Kconfig, off by default).
 static uint32_t s_ws_oversize_drops = 0;
+static uint32_t s_ws_out_of_order_drops = 0;
 
 static const char *reset_reason_name(esp_reset_reason_t reason) {
     switch (reason) {
@@ -187,13 +189,16 @@ static void heartbeat_cb(void *arg) {
     uint32_t stack_ws = s_ws_task_handle ? (uint32_t)uxTaskGetStackHighWaterMark(s_ws_task_handle) : 0;
     uint32_t stack_worker = s_worker_task_handle ? (uint32_t)uxTaskGetStackHighWaterMark(s_worker_task_handle) : 0;
     ESP_LOGI("Heartbeat",
-             "up=%llds free=%u min_free=%u largest=%u oversize=%lu ws_conn=%d "
-             "ws_retry=%lu auth_fail=%d ws_stack_free=%lu worker_stack_free=%lu",
+             "up=%llds free=%u min_free=%u largest=%u rx_over=%lu rx_ooo=%lu "
+             "resp_drop=%lu ws_conn=%d ws_retry=%lu auth_fail=%d "
+             "ws_stack_free=%lu worker_stack_free=%lu",
              (long long)(esp_timer_get_time() / 1000000),
              (unsigned)esp_get_free_heap_size(),
              (unsigned)esp_get_minimum_free_heap_size(),
              (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_DEFAULT),
              (unsigned long)s_ws_oversize_drops,
+             (unsigned long)s_ws_out_of_order_drops,
+             (unsigned long)worker_response_queue_drops(),
              (int)ws_connected,
              (unsigned long)ws_retry_count,
              ws_auth_failure_count,
@@ -209,17 +214,21 @@ static void heartbeat_cb(void *arg) {
 // the server's pending command resolves instead of timing out.
 void devicesdk_ws_send_error(const char *message_id, const char *error);
 
-static void report_oversize_frame(void) {
-    s_ws_oversize_drops++;
-    char id[MAX_MESSAGE_ID_LEN];
-    if (ws_frame_tail_last_id(&s_ws_dropped_tail, id, sizeof(id))) {
-        devicesdk_ws_send_error(id, "Message too large");
+static void report_dropped_message(ws_rx_drop_reason_t reason) {
+    const char *error = "Message too large";
+    if (reason == WS_RX_DROP_OUT_OF_ORDER) {
+        s_ws_out_of_order_drops++;
+        error = "WebSocket frame out of order";
     } else {
-        devicesdk_ws_send_error("", "Message too large");
+        s_ws_oversize_drops++;
     }
-    ws_frame_tail_reset(&s_ws_dropped_tail);
-    s_ws_rx_frame_len = 0;
-    s_ws_rx_frame_dropped = false;
+    char id[MAX_MESSAGE_ID_LEN];
+    if (ws_frame_tail_last_id(&s_ws_rx.tail, id, sizeof(id))) {
+        devicesdk_ws_send_error(id, error);
+    } else {
+        devicesdk_ws_send_error("", error);
+    }
+    ws_rx_state_reset(&s_ws_rx);
 }
 
 static void ws_send_text(const char *text) {
@@ -566,16 +575,18 @@ static void wifi_reconnect_timer_cb(void *arg) {
 // CLOSED). Must run in the WS client event task: it only sets flags, never
 // calls stop()/start() (the client forbids those from its own event handler).
 static void handle_ws_link_down(const char *why) {
+    // The client may report DISCONNECTED and CLOSED for the same drop; only
+    // the first one may bump the retry counter or rewrite the timers.
+    if (!ws_connected) {
+        ESP_LOGD(TAG, "WebSocket link down (%s) ignored: already down", why);
+        return;
+    }
     ESP_LOGI(TAG, "WebSocket link down (%s)", why);
     ws_connected = false;
-    s_ws_rx_frame_len = 0;
-    s_ws_rx_frame_dropped = false;
-    s_ws_frame_bytes = 0;
-    s_ws_message_opcode = 0;
-    ws_frame_tail_reset(&s_ws_dropped_tail);
+    ws_rx_state_reset(&s_ws_rx);
     // The panel swap and the blink run from websocket_task: doing I2C/GPIO
     // work (and 600 ms of delays) inside this task used to stall PING/PONG.
-    ws_show_disconnected = true;
+    ws_display_target = WS_DISPLAY_SERVER;
 
     if (rate_limit_retry_after_ms > 0) {
         uint32_t now_ms = xTaskGetTickCount() * portTICK_PERIOD_MS;
@@ -734,10 +745,14 @@ static void websocket_event_handler(void *handler_args, esp_event_base_t base, i
             ws_auth_failure_count = 0;
             ws_auth_suspended = false;
             ws_retry_count = 0;
+            // A successful handshake supersedes every pending restart timer.
+            ws_restart_at_ms = 0;
+            rate_limit_reconnect_at_ms = 0;
+            ws_auth_retry_at_ms = 0;
             if (ws_client) esp_websocket_client_set_reconnect_timeout(ws_client, 1000);
             // Panel/blink work is deferred to websocket_task so this task keeps
             // servicing PING/PONG while the display renders.
-            ws_show_connected = true;
+            ws_display_target = WS_DISPLAY_CONNECTED;
             {
                 // Capabilities handshake: protocol version, identity, the
                 // command table this firmware implements (single source of
@@ -785,162 +800,91 @@ static void websocket_event_handler(void *handler_args, esp_event_base_t base, i
             // otherwise the device stays offline until a power cycle.
             ESP_LOGW(TAG, "WEBSOCKET_EVENT_FINISH");
             ws_connected = false;
-            s_ws_rx_frame_len = 0;
-            s_ws_rx_frame_dropped = false;
-            s_ws_frame_bytes = 0;
-            s_ws_message_opcode = 0;
+            ws_rx_state_reset(&s_ws_rx);
+            // stop() dispatches FINISH synchronously, so ws_stop_by_us tells
+            // an expected exit from a task that died on its own.
             if (!ws_stop_by_us && !ws_auth_stop_requested &&
-                !ws_rate_limit_stop_requested) {
+                !ws_rate_limit_stop_requested && !ws_auth_suspended &&
+                ws_auth_retry_at_ms == 0 && rate_limit_reconnect_at_ms == 0) {
                 uint32_t now_ms = xTaskGetTickCount() * portTICK_PERIOD_MS;
                 ws_restart_at_ms = now_ms + 2000;
+                ws_display_target = WS_DISPLAY_SERVER;
                 ESP_LOGW(TAG, "WebSocket task exited unexpectedly; restarting in 2 s");
             }
-            ws_stop_by_us = false;
             break;
         case WEBSOCKET_EVENT_DATA: {
-            if (data->data_len <= 0) break;
-            // Control frames (PING/PONG/CLOSE, opcodes 0x8-0xa) are propagated
-            // to the app by this client version. Their payload is not JSON and
-            // a PING can interleave a partially-received text frame; only text
-            // (0x1) and continuation (0x0) frames may reach the parser.
-            uint8_t opcode = data->op_code & 0x0f;
-            if (opcode != 0x0 && opcode != 0x1) {
-                ESP_LOGD(TAG, "Ignoring WS frame with opcode 0x%x", (unsigned)opcode);
+            // The reassembly state machine (ws_rx_state.c) handles the
+            // chunked-single-frame case, RFC 6455 continuation frames, control
+            // opcodes, out-of-order chunks and the exact size limit. It returns
+            // at most one event per chunk.
+            ws_rx_chunk_t chunk = {
+                .data = data->data_ptr,
+                .len = (size_t)(data->data_len > 0 ? data->data_len : 0),
+                .offset = (size_t)(data->payload_offset > 0 ? data->payload_offset : 0),
+                .total = (size_t)(data->payload_len > 0 ? data->payload_len : 0),
+                .opcode = (uint8_t)(data->op_code & 0x0f),
+                .fin = data->fin,
+            };
+            ws_rx_event_t event = ws_rx_state_feed(&s_ws_rx, &chunk);
+            if (event == WS_RX_DROPPED) {
+                ESP_LOGE(TAG, "Dropping WS message (%s)",
+                         s_ws_rx.drop_reason == WS_RX_DROP_OVERSIZE
+                             ? "too large" : "frame out of order");
+                report_dropped_message(s_ws_rx.drop_reason);
                 break;
             }
-            // A message may arrive as one frame split across several DATA
-            // events (payload_len > buffer_size) and, per RFC 6455, as several
-            // frames (text + continuations, FIN only on the last). Reassemble
-            // the whole message and parse it once at the end.
-            if (data->payload_offset == 0) {
-                s_ws_frame_bytes = 0;
-                if (opcode == 0x1) {
-                    // New text message: any partial message is abandoned.
-                    s_ws_rx_frame_len = 0;
-                    s_ws_rx_frame_dropped = false;
-                    ws_frame_tail_reset(&s_ws_dropped_tail);
-                    s_ws_message_opcode = 0x1;
-                } else {
-                    // Continuation without a text frame first: protocol error.
-                    s_ws_message_opcode = 0;
-                }
-            }
-            if (opcode == 0x0 && s_ws_message_opcode != 0x1) {
-                ESP_LOGW(TAG, "Ignoring continuation frame without a text message");
-                break;
-            }
-            if (s_ws_rx_frame_dropped) {
-                // Keep reading (and retaining the tail of) an oversize
-                // frame so the id at the end can still be recovered.
-                ws_frame_tail_push(&s_ws_dropped_tail, data->data_ptr, data->data_len);
-                s_ws_frame_bytes += (size_t)data->data_len;
-                if (data->payload_offset + data->data_len >= data->payload_len &&
-                    data->fin) {
-                    report_oversize_frame();
-                    s_ws_message_opcode = 0;
-                }
-                break;
-            }
-            if ((size_t)data->payload_offset != s_ws_frame_bytes) {
-                ESP_LOGE(TAG, "WS frame chunk out of order (offset=%d, expected=%u), dropping",
-                         data->payload_offset, (unsigned)s_ws_frame_bytes);
-                ws_frame_tail_reset(&s_ws_dropped_tail);
-                ws_frame_tail_push(&s_ws_dropped_tail, data->data_ptr, data->data_len);
-                s_ws_rx_frame_len = 0;
-                s_ws_rx_frame_dropped = true;
-                s_ws_frame_bytes = (size_t)(data->payload_offset + data->data_len);
-                if (data->payload_offset + data->data_len >= data->payload_len &&
-                    data->fin) {
-                    report_oversize_frame();
-                    s_ws_message_opcode = 0;
-                }
-                break;
-            }
-            if (!ws_rx_frame_append(s_ws_rx_frame, WS_RX_FRAME_MAX,
-                                    &s_ws_rx_frame_len, data->data_ptr,
-                                    (size_t)data->data_len)) {
-                ESP_LOGE(TAG, "WS message exceeds %u bytes, dropping",
-                         (unsigned)WS_RX_FRAME_MAX);
-                // Start the sliding tail with the bytes already buffered
-                // plus this chunk, then wait for the final chunk (which
-                // carries the id) before sending the command_error.
-                ws_frame_tail_reset(&s_ws_dropped_tail);
-                ws_frame_tail_push(&s_ws_dropped_tail, s_ws_rx_frame, s_ws_rx_frame_len);
-                ws_frame_tail_push(&s_ws_dropped_tail, data->data_ptr, data->data_len);
-                s_ws_rx_frame_len = 0;
-                s_ws_rx_frame_dropped = true;
-                s_ws_frame_bytes = (size_t)(data->payload_offset + data->data_len);
-                if (data->payload_offset + data->data_len >= data->payload_len &&
-                    data->fin) {
-                    report_oversize_frame();
-                    s_ws_message_opcode = 0;
-                }
-                break;
-            }
-            s_ws_frame_bytes += (size_t)data->data_len;
-            if (data->payload_offset + data->data_len < data->payload_len) {
-                break;  // more chunks of this frame pending
-            }
-            if (!data->fin) {
-                break;  // more frames of this message pending
-            }
-            s_ws_message_opcode = 0;
-            s_ws_rx_frame[s_ws_rx_frame_len] = '\0';
-            ESP_LOGD(TAG, "Received: %s", s_ws_rx_frame);
+            if (event != WS_RX_MESSAGE) break;
+
+            const char *message = s_ws_rx.buf;
+            size_t message_len = s_ws_rx.len;
+            ESP_LOGD(TAG, "Received: %s", message);
 
             // Nesting guard before cJSON_Parse/cJSON_Delete (both recursive).
-            if (!ws_json_depth_ok(s_ws_rx_frame, s_ws_rx_frame_len, WS_JSON_MAX_DEPTH)) {
+            if (!ws_json_depth_ok(message, message_len, WS_JSON_MAX_DEPTH)) {
                 ESP_LOGE(TAG, "Frame nesting exceeds %d levels, dropping", WS_JSON_MAX_DEPTH);
                 ws_frame_tail_t tail;
                 ws_frame_tail_reset(&tail);
-                ws_frame_tail_push(&tail, s_ws_rx_frame, s_ws_rx_frame_len);
+                ws_frame_tail_push(&tail, message, message_len);
                 char id[MAX_MESSAGE_ID_LEN];
                 if (ws_frame_tail_last_id(&tail, id, sizeof(id))) {
                     devicesdk_ws_send_error(id, "Message nesting too deep");
                 }
+                ws_rx_state_reset(&s_ws_rx);
+                break;
+            }
+
+            // Parse once: the rate_limit check and the dispatcher share the
+            // same tree (this used to parse/delete every frame twice).
+            cJSON *json = cJSON_Parse(message);
+            if (!json) {
+                ESP_LOGE(TAG, "Failed to parse JSON: %.64s", message);
+                ws_frame_tail_t tail;
+                ws_frame_tail_reset(&tail);
+                ws_frame_tail_push(&tail, message, message_len);
+                char id[MAX_MESSAGE_ID_LEN];
+                if (ws_frame_tail_last_id(&tail, id, sizeof(id))) {
+                    devicesdk_ws_send_error(id, "Invalid JSON");
+                } else {
+                    devicesdk_ws_send_error("", "Invalid JSON");
+                }
             } else {
-                // Parse once: the rate_limit check and the dispatcher share
-                // the same tree (this used to parse/delete every frame twice).
-                cJSON *json = cJSON_Parse(s_ws_rx_frame);
-                if (!json) {
-                    ESP_LOGE(TAG, "Failed to parse JSON: %.64s", s_ws_rx_frame);
-                    ws_frame_tail_t tail;
-                    ws_frame_tail_reset(&tail);
-                    ws_frame_tail_push(&tail, s_ws_rx_frame, s_ws_rx_frame_len);
-                    char id[MAX_MESSAGE_ID_LEN];
-                    if (ws_frame_tail_last_id(&tail, id, sizeof(id))) {
-                        devicesdk_ws_send_error(id, "Invalid JSON");
-                    } else {
-                        devicesdk_ws_send_error("", "Invalid JSON");
+                cJSON *type_field = cJSON_GetObjectItem(json, "type");
+                if (type_field && cJSON_IsString(type_field) &&
+                    strcmp(type_field->valuestring, "rate_limit") == 0) {
+                    cJSON *payload_field = cJSON_GetObjectItem(json, "payload");
+                    cJSON *retry_after = payload_field
+                        ? cJSON_GetObjectItem(payload_field, "retry_after") : NULL;
+                    if (retry_after && cJSON_IsNumber(retry_after)) {
+                        rate_limit_retry_after_ms = ws_retry_after_ms(retry_after->valuedouble);
+                        ESP_LOGW(TAG, "Rate limited: retry after %lu ms",
+                                 (unsigned long)rate_limit_retry_after_ms);
                     }
                 } else {
-                    cJSON *type_field = cJSON_GetObjectItem(json, "type");
-                    if (type_field && cJSON_IsString(type_field) &&
-                        strcmp(type_field->valuestring, "rate_limit") == 0) {
-                        cJSON *payload_field = cJSON_GetObjectItem(json, "payload");
-                        cJSON *retry_after = payload_field
-                            ? cJSON_GetObjectItem(payload_field, "retry_after") : NULL;
-                        if (retry_after && cJSON_IsNumber(retry_after) &&
-                            retry_after->valuedouble > 0) {
-                            // Clamp to [1 s, 1 h]: a bogus 0 disables the wait,
-                            // and a hostile value parks the device for days.
-                            double seconds = retry_after->valuedouble;
-                            if (seconds < 1.0) seconds = 1.0;
-                            if (seconds > 3600.0) seconds = 3600.0;
-                            rate_limit_retry_after_ms = (uint32_t)(seconds * 1000.0);
-                            ESP_LOGW(TAG, "Rate limited: retry after %u seconds",
-                                     (unsigned)seconds);
-                        }
-                    } else {
-                        handle_websocket_message_json(json);
-                    }
-                    cJSON_Delete(json);
+                    handle_websocket_message_json(json);
                 }
+                cJSON_Delete(json);
             }
-            s_ws_rx_frame_len = 0;
-            s_ws_rx_frame_dropped = false;
-            s_ws_frame_bytes = 0;
-            ws_frame_tail_reset(&s_ws_dropped_tail);
+            ws_rx_state_reset(&s_ws_rx);
             break;
         }
         case WEBSOCKET_EVENT_ERROR:
@@ -970,6 +914,36 @@ static void websocket_event_handler(void *handler_args, esp_event_base_t base, i
             }
             break;
     }
+}
+
+// stop()/start() wrappers. Both must only run from websocket_task: the client
+// forbids them inside its own event handler.
+static void ws_client_stop(void) {
+    if (!ws_client) return;
+    ws_stop_by_us = true;
+    // stop() blocks until the client task has dispatched FINISH and set
+    // STOPPED_BIT, so a FINISH seen from here on belongs to this stop. It
+    // returns ESP_FAIL when the client is not running, in which case no
+    // FINISH will ever arrive.
+    esp_err_t err = esp_websocket_client_stop(ws_client);
+    // Do not depend on a DISCONNECTED event to observe the stop: some paths
+    // (server close with reconnect disabled, a failed start) emit none.
+    ws_connected = false;
+    ws_stop_by_us = false;
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "esp_websocket_client_stop: %s", esp_err_to_name(err));
+    }
+}
+
+static bool ws_client_start(void) {
+    if (!ws_client) return false;
+    esp_err_t err = esp_websocket_client_start(ws_client);
+    if (err == ESP_OK) return true;
+    // ESP_FAIL is also what "The client has started" returns; the task is
+    // alive and will reconnect by itself, which is success for the caller.
+    ESP_LOGW(TAG, "esp_websocket_client_start: %s (treating as started)",
+             esp_err_to_name(err));
+    return true;
 }
 
 static void websocket_task(void *pvParameters) {
@@ -1047,17 +1021,19 @@ static void websocket_task(void *pvParameters) {
         uint32_t now = xTaskGetTickCount() * portTICK_PERIOD_MS;
 
         // Deferred panel/LED feedback from the connection events (I2C/GPIO
-        // work must not run in the WS client task).
-        if (ws_show_connected) {
-            ws_show_connected = false;
-            display_boot_text("Connected");
-            // Only announce the connection before user code has touched the
-            // hardware; blinking afterwards could stomp a user PWM/strip.
-            if (!ws_user_commands_seen) devicesdk_hal_blink_led(3);
-        }
-        if (ws_show_disconnected) {
-            ws_show_disconnected = false;
-            display_boot_text("Server");
+        // work must not run in the WS client task). Only the latest desired
+        // state is painted, so a flap cannot leave a stale message.
+        ws_display_state_t want_display = ws_display_target;
+        if (want_display != ws_display_shown) {
+            ws_display_shown = want_display;
+            if (want_display == WS_DISPLAY_CONNECTED) {
+                display_boot_text("Connected");
+                // Only announce the connection before user code has touched
+                // the hardware; blinking later could stomp a user PWM/strip.
+                if (!ws_user_commands_seen) devicesdk_hal_blink_led(3);
+            } else if (want_display == WS_DISPLAY_SERVER) {
+                display_boot_text("Server");
+            }
         }
 
         if (ws_connected) {
@@ -1080,22 +1056,24 @@ static void websocket_task(void *pvParameters) {
         }
 
         // Stops are requested by the event handler (which must never call
-        // stop() itself) and executed here.
+        // stop() itself) and executed here. Every branch ends with ws_connected
+        // false and a timer that restarts the client.
         if (ws_rate_limit_stop_requested) {
             ws_rate_limit_stop_requested = false;
-            ws_stop_by_us = true;
-            esp_websocket_client_stop(ws_client);
+            ws_client_stop();
+            if (rate_limit_reconnect_at_ms == 0) {
+                ws_restart_at_ms = now + 5000;
+            }
         } else if (ws_auth_stop_requested) {
             ws_auth_stop_requested = false;
-            ws_stop_by_us = true;
-            esp_websocket_client_stop(ws_client);
+            ws_client_stop();
             ws_auth_retry_at_ms = now + WS_AUTH_RETRY_MS;
+            ws_restart_at_ms = 0;
             ESP_LOGW(TAG, "WebSocket suspended; next token probe in %u min",
                      (unsigned)(WS_AUTH_RETRY_MS / 60000));
         } else if (ws_reconnect_stop_requested) {
             ws_reconnect_stop_requested = false;
-            ws_stop_by_us = true;
-            esp_websocket_client_stop(ws_client);
+            ws_client_stop();
             ws_restart_at_ms = now + 1500;
         }
 
@@ -1106,25 +1084,19 @@ static void websocket_task(void *pvParameters) {
                 (int32_t)(now - rate_limit_reconnect_at_ms) >= 0) {
                 rate_limit_reconnect_at_ms = 0;
                 ESP_LOGI(TAG, "Reconnecting after rate limit delay");
-                if (esp_websocket_client_start(ws_client) != ESP_OK) {
-                    ESP_LOGE(TAG, "esp_websocket_client_start failed after rate limit");
-                    ws_restart_at_ms = now + 5000;
-                }
+                if (!ws_client_start()) ws_restart_at_ms = now + 5000;
             } else if (ws_auth_retry_at_ms != 0 &&
                        (int32_t)(now - ws_auth_retry_at_ms) >= 0) {
                 ws_auth_retry_at_ms = 0;
                 ws_auth_failure_count = 0;
                 ws_auth_suspended = false;
                 ESP_LOGI(TAG, "Retrying the API token after the suspension window");
-                if (esp_websocket_client_start(ws_client) != ESP_OK) {
-                    ESP_LOGE(TAG, "esp_websocket_client_start failed after auth suspension");
-                    ws_restart_at_ms = now + 5000;
-                }
+                if (!ws_client_start()) ws_restart_at_ms = now + 5000;
             } else if (ws_restart_at_ms != 0 &&
                        (int32_t)(now - ws_restart_at_ms) >= 0) {
                 ws_restart_at_ms = 0;
                 ESP_LOGW(TAG, "Restarting the WebSocket client");
-                if (esp_websocket_client_start(ws_client) != ESP_OK) {
+                if (!ws_client_start()) {
                     ESP_LOGE(TAG, "esp_websocket_client_start failed; retrying in 5 s");
                     ws_restart_at_ms = now + 5000;
                 }
@@ -1164,11 +1136,15 @@ void app_main(void) {
 
     // Initialize inter-task queues
     cmd_queue = xQueueCreate(8, sizeof(worker_command_t));
-    response_queue = xQueueCreate(16, sizeof(worker_response_t));
+    // 24 slots: a short burst of acks must not be dropped while the server is
+    // reading slower than the script sends. Drops are counted and surfaced in
+    // the heartbeat (worker_response_queue_drops).
+    response_queue = xQueueCreate(24, sizeof(worker_response_t));
     gpio_notification_queue = xQueueCreate(32, sizeof(gpio_notification_t));
 
-    // Initialize shared buffers
+    // Initialize shared buffers and the WebSocket reassembly state machine
     shared_buffers_init();
+    ws_rx_state_init(&s_ws_rx, s_ws_rx_frame, WS_RX_FRAME_MAX);
 
     // Initialize worker task state
     worker_task_init();

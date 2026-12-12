@@ -1,6 +1,7 @@
 #ifndef WS_FRAME_RING_H
 #define WS_FRAME_RING_H
 
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -8,15 +9,12 @@
 #include "ws_frame.h"
 
 // Memory barrier between the CYW43 interrupt-context producer and the main
-// loop consumer. Host unit tests build without the Pico SDK.
+// loop consumer. std::atomic_thread_fence lowers to DMB on Cortex-M and FENCE
+// on RISC-V (and to a no-op/compiler barrier in host tests) without depending
+// on Pico SDK include order or architecture-specific asm.
 #ifndef WS_FRAME_RING_BARRIER
-#if defined(UNIT_TEST)
-#define WS_FRAME_RING_BARRIER() ((void)0)
-#else
-// Full-system memory barrier (ARMv6-M/ARMv8-M). Inline asm keeps this header
-// independent of the Pico SDK include order.
-#define WS_FRAME_RING_BARRIER() __asm volatile("dmb" ::: "memory")
-#endif
+#define WS_FRAME_RING_BARRIER() \
+    std::atomic_thread_fence(std::memory_order_seq_cst)
 #endif
 
 // One raw data frame handed from the lwIP recv callback to the main loop. The

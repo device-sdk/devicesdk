@@ -1,5 +1,76 @@
 # @devicesdk/core
 
+## 1.7.0
+
+### Minor Changes
+
+- 3fd0f92: Add a headless device-script harness and `devicesdk test`, plus a typecheck
+  gate on `build`/`deploy`.
+  - `@devicesdk/core/harness` loads a `devicesdk build` bundle (or a class) with
+    fake `DEVICE`/`DEVICES`/`VARS`, in-memory KV with the `__internal:` rule,
+    programmable command responses and capability gating, emitted-state capture,
+    console capture with levels, a controllable UTC cron clock, and a shared RPC
+    registry with the server's depth limit. Works in both Bun and Node.
+  - `devicesdk test [device]` runs a smoke pass (connect + each cron once) or a
+    `tests/<device>.scenario.ts|json` scenario, with the standard `--json`
+    envelope and a new stable exit code `7` (`test_failed`).
+  - `build`, `deploy` and `test` typecheck the project with the project's own
+    `typescript` before bundling/uploading. Errors include
+    `file:line:column TSxxxx`, are exposed as `error.details.diagnostics` in JSON
+    mode, and fail before any upload. `--skip-typecheck` opts out when the
+    project has no TypeScript toolchain.
+  - `init` now generates a `typecheck`/`test` script, a DOM-enabled tsconfig, an
+    example scenario, and an updated `AGENTS.md`.
+
+- d4636bb: Devices now negotiate capabilities in the connection handshake. The first frame
+  (`device_connected`) must announce `protocol`, `firmware_version`,
+  `device_type`, `capabilities` (the command types the firmware implements) and
+  `limits`; the server persists that matrix, exposes it through the device status
+  API and watcher events, and fails commands the firmware did not announce with a
+  `command_not_supported` error before they hit the 5 second timeout. Firmware
+  without the handshake is rejected on connect with close code 4400 and a
+  "firmware too old: reflash" log line; legacy compatibility is intentionally
+  dropped, so reflash ESP32/Pico devices once.
+
+### Patch Changes
+
+- e95d153: Align the public contract with the self-hosted server:
+  - `PROJECT_ID_REGEX`/`DEVICE_ID_REGEX` now match the server's slug schema
+    (`^[a-z][a-z0-9-]{0,35}$`, 1..36 chars) instead of the old cloud-era 3..64,
+    and `asProjectId`/`asDeviceId` throw a consistent, documented error (a
+    `TypeError` for non-strings).
+  - `RemoteDevices` is exported again so users can type inter-device RPC maps;
+    `onAlarm` remains a lifecycle method excluded from the remote interface
+    (the server blocks it from RPC).
+  - The docs no longer promise an offline command queue: the runtime does not
+    queue commands, so void sends throw and response-awaiting sends reject while
+    the device is disconnected. Remote RPC invocations are documented as running
+    outside the per-device serialized event queue.
+
+- baa4741: Post-review fixes for the harness, `devicesdk test` and the typecheck gate.
+  - Device command arguments are validated by one shared module
+    (`@devicesdk/core`) used by both the production sender and the fake harness
+    device: pins 0..99 (sensors 0..28), I2C bus/address/bytes, PWM duty/frequency,
+    WS2812 pixels, UART/SPI settings, ROM/model. A script that passes
+    `devicesdk test` can no longer fail only on real hardware; a parity test runs
+    the same valid/invalid cases through both.
+  - `devicesdk test` now runs every device (and its scenario module) in a separate
+    child process with a hard timeout (`--timeout`, default 20 s), process-group
+    kill and explicit `process.exit` after reporting. A synchronous infinite loop
+    no longer hangs the CLI/CI.
+  - `console.*` serialization is shared with the server (`JSON.stringify(args)`),
+    so harness logs match production.
+  - Harness handler errors are recorded in `h.errors` and do not abort other
+    crons or the connection; concurrent `message()` calls are serialized FIFO;
+    command timeouts use the server's message and default below the step timeout;
+    scenarios can set `commandTimeoutMs`.
+  - `build`/`deploy` generate `devicesdk-env.d.ts` before typechecking (and the
+    generated tsconfig includes it); tsconfig option errors are reported as
+    diagnostics.
+  - Added regression tests for typecheck failure before upload, init scaffolding
+    (scenario, scripts, TypeScript), `test --json` exit code 7, cron-parser
+    parity with the server, the shared log format and KV seed limits.
+
 ## 1.6.0
 
 ### Minor Changes

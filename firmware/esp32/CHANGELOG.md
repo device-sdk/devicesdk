@@ -1,5 +1,52 @@
 # @devicesdk/firmware-esp32
 
+## 0.4.0
+
+### Minor Changes
+
+- b750b10: Announce capabilities in the `device_connected` handshake: protocol version,
+  firmware/device identity, the command types the firmware implements and its
+  frame limits. Each firmware derives the list from its own dispatch table and
+  refuses commands outside it, so the server can gate unsupported commands
+  before the 5 second timeout. Requires a server that speaks protocol 1;
+  firmware older than this handshake is rejected.
+
+### Patch Changes
+
+- 9115fbf: Drive addressable RGB LEDs (WS2812) from ESP32 firmware:
+  - Implement `pio_ws2812_configure` and `pio_ws2812_update` in
+    `firmware/esp32` (HAL + command dispatch) for targets built with
+    `CONFIG_DEVICESDK_LED_IS_ADDRESSABLE`, reusing the `led_strip` component:
+    RMT where the chip has it, SPI backend (2.5 MHz, 3 SPI bits per WS2812 bit)
+    on the ESP32-C61. The classic ESP32 default does not enable or announce them.
+  - Advertise both commands in the `device_connected` capability handshake, so
+    `DeviceSender.pioWs2812Configure/Update` works end to end instead of failing
+    with `command_not_supported`.
+  - Validate pins like the other GPIO commands (integer 0..255 at the parser,
+    target output-capable range in the HAL) and cap updates at the 291 pixels
+    that fit in the server's 4096-byte payload. Reconfiguring a strip restores
+    the previous one on failure, and all strip access is mutex-protected because
+    blink runs on the main task while commands run on the worker.
+  - The command names stay shared with the Pico firmware (only Pico uses PIO);
+    docs now list ESP32 support and the SPI fallback.
+
+- 33a0229: Harden the ESP32 WebSocket client and command handling: reassemble frames
+  larger than the client rx buffer instead of parsing truncated JSON, answer
+  validation failures with `command_error` instead of leaving the server to time
+  out, parse hex addresses and data strictly, include the bus/port in SPI and
+  UART read responses, cap SPI/UART read requests at the response buffer size,
+  acknowledge `configure_gpio_input_monitoring` disable requests, bound the send
+  timeout, and stop reconnecting after repeated HTTP 401 handshake rejections.
+- 277de7a: Point the ESP32-C61 default LED pin at GPIO 8, where the ESP32-C61-DevKitC-1
+  wires its addressable RGB LED, so the boot blink codes and remote control on
+  virtual pin 99 actually light the onboard LED. Only the esp32c61 default
+  changes; the ESP32 (GPIO 2) and ESP32-C3 (GPIO 8) targets are untouched.
+- c07a5ca: Validate firmware command inputs at the boundary: display_update segment offsets
+  and lengths are checked before any cast (rejecting negative, NaN, infinite and
+  out-of-range doubles and preventing the `offset + length` overflow), and PWM/GPIO
+  calls reject pins outside the hardware range. PWM also rejects a zero frequency
+  and clamps the duty cycle.
+
 ## 0.3.3
 
 ### Patch Changes

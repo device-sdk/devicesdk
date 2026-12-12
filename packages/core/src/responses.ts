@@ -22,6 +22,22 @@ export interface FirmwareLimits {
 }
 
 /**
+ * Optional boot diagnostics a firmware may include with the handshake. All
+ * fields are advisory: servers that do not understand them ignore the object,
+ * and fields may be absent on older firmware.
+ */
+export interface FirmwareTelemetry {
+	/** Milliseconds since boot. */
+	uptime_ms?: number;
+	/** Free heap reported by the firmware, in bytes. */
+	free_heap_bytes?: number;
+	/** Wi-Fi RSSI in dBm (negative). */
+	rssi_dbm?: number;
+	/** Why the device last booted, e.g. "power_on" or "watchdog". */
+	reset_reason?: string;
+}
+
+/**
  * First frame a device sends after the WebSocket opens. It is no longer
  * optional: the server closes connections that do not announce the protocol
  * version and a capability list (firmware older than 0.4 must be reflashed).
@@ -35,6 +51,8 @@ export interface DeviceConnected extends BaseResponse {
 		/** Command type names this firmware actually implements. */
 		capabilities: DeviceCommandType[];
 		limits: FirmwareLimits;
+		/** Optional boot diagnostics; unknown fields are ignored by readers. */
+		telemetry?: FirmwareTelemetry;
 	};
 }
 
@@ -49,6 +67,7 @@ export function buildDeviceConnectedFrame(input: {
 	/** Commands the emitter really implements. Defaults to all known commands. */
 	capabilities?: readonly DeviceCommandType[];
 	limits?: FirmwareLimits;
+	telemetry?: FirmwareTelemetry;
 	protocol?: number;
 	id?: string;
 }): DeviceConnected {
@@ -64,6 +83,7 @@ export function buildDeviceConnectedFrame(input: {
 				max_frame_bytes: 4608,
 				max_command_payload_bytes: 4096,
 			},
+			...(input.telemetry ? { telemetry: input.telemetry } : {}),
 		},
 	};
 }

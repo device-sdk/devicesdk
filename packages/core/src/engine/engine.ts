@@ -9,7 +9,12 @@ import {
 	nextCronTime,
 	resolveDueCrons,
 } from "./cron.js";
-import { assertUserKey, parseKvValue, serializeKvValue } from "./kv.js";
+import {
+	assertUserKey,
+	INTERNAL_KEY_PREFIX,
+	parseKvValue,
+	serializeKvValue,
+} from "./kv.js";
 import type {
 	EngineBridge,
 	EngineCapabilities,
@@ -25,6 +30,7 @@ import {
 	type EngineEntrypoint,
 	type EngineWorker,
 	makeDevicesProxy,
+	runWithRpcDepth,
 } from "./script.js";
 import { EngineDeviceSender, type SenderHost } from "./sender.js";
 
@@ -351,21 +357,21 @@ export class DeviceEngine implements SenderHost {
 	}
 
 	/** Calls a public script method (harness/CLI entry point). */
-	call(method: string, args: unknown[] = []): Promise<unknown> {
+	async call(method: string, args: unknown[] = []): Promise<unknown> {
 		this.assertAlive();
-		return this.withCapture(() => this.worker.callMethod(method, args, 0));
+		return await this.withCapture(() =>
+			this.worker.callMethod(method, args, 0),
+		);
 	}
 
 	/** Inter-device RPC entry point; used by the DEVICES proxy. */
-	invokeRemote(
+	async invokeRemote(
 		method: string,
 		args: unknown[],
 		callDepth: number,
 	): Promise<unknown> {
-		if (this.disposed) {
-			return Promise.reject(new Error(this.disposeReason));
-		}
-		return this.withCapture(() =>
+		if (this.disposed) throw new Error(this.disposeReason);
+		return await this.withCapture(() =>
 			this.worker.callMethod(method, args, callDepth),
 		);
 	}
@@ -484,7 +490,7 @@ export class DeviceEngine implements SenderHost {
 	async kvDelete(key: string): Promise<boolean> {
 		if (this.disposed) return false;
 		// Match the server: deleting a reserved key is a silent no-op.
-		if (key.startsWith("__internal:")) return false;
+		if (key.startsWith(INTERNAL_KEY_PREFIX)) return false;
 		return this.storage.delete(key);
 	}
 
@@ -524,7 +530,9 @@ export class DeviceEngine implements SenderHost {
 	): Promise<void> {
 		if (this.disposed) return;
 		try {
-			await this.withCapture(fn);
+			// Event handlers always start at depth 0, even when they are
+			// enqueued synchronously from inside an RPC method.
+			await runWithRpcDepth(0, () => this.withCapture(fn));
 		} catch (error) {
 			const message = error instanceof Error ? error.message : String(error);
 			this.sink.error?.({

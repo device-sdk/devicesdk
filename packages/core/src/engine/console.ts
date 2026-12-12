@@ -5,19 +5,23 @@ import type { EngineSink } from "./ports.js";
 /**
  * AsyncLocalStorage-scoped console capture, shared by the server, the harness
  * and the CLI dev server. The global console is patched once; a call is only
- * persisted when the current async context carries a device sink, so host
+ * persisted when the current async context carries a device context, so host
  * logging (bound to the originals by the server logger) is never captured.
  *
- * The `echo` flag is part of the ALS value, not a module global: a server
- * adapter can echo captured lines to the host while a harness in the same
- * process stays quiet.
+ * The `echo` flag is part of the ALS value, not a module global.
+ *
+ * F2 crash isolation: install exactly ONE console capture layer (the engine's).
+ * The timer wrappers run callbacks in the captured async context; when they
+ * need to route a contained error they capture `getActiveCaptureContext()`
+ * and re-enter with `runWithLogCapture(context, fn)`, so the sink AND the echo
+ * flag are preserved. Never call `installConsoleCapture()` from the server too.
  *
  * Bun 1.3.14 and Node 22+ both propagate ALS through timers, promises and
  * microtasks; `unhandledRejection` does NOT carry the store in Bun (it does in
  * Node), which is why crash isolation still needs timer wrappers.
  */
 
-interface CaptureContext {
+export interface CaptureContext {
 	sink: EngineSink;
 	echo: boolean;
 }
@@ -52,13 +56,28 @@ export function installConsoleCapture(): void {
 	}
 }
 
-/** Runs `fn` with console output routed to the given device sink. */
+/** The full capture context active in this async context, if any. */
+export function getActiveCaptureContext(): CaptureContext | undefined {
+	return logSinkStorage.getStore();
+}
+
+/** Runs `fn` with console output routed to a sink or a captured context. */
+export function runWithLogCapture<T>(context: CaptureContext, fn: () => T): T;
 export function runWithLogCapture<T>(
 	sink: EngineSink,
 	fn: () => T,
+	echo?: boolean,
+): T;
+export function runWithLogCapture<T>(
+	sinkOrContext: EngineSink | CaptureContext,
+	fn: () => T,
 	echo = false,
 ): T {
-	return logSinkStorage.run({ sink, echo }, fn);
+	const context =
+		"sink" in sinkOrContext && typeof sinkOrContext.sink === "object"
+			? sinkOrContext
+			: { sink: sinkOrContext, echo };
+	return logSinkStorage.run(context as CaptureContext, fn);
 }
 
 /**

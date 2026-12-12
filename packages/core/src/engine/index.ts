@@ -1,5 +1,7 @@
 export {
 	asLogSink,
+	type CaptureContext,
+	getActiveCaptureContext,
 	getActiveLogSink,
 	installConsoleCapture,
 	runOutsideScriptContext,
@@ -52,6 +54,7 @@ export {
 	loadEntrypoint,
 	MAX_CALL_DEPTH,
 	makeDevicesProxy,
+	runWithRpcDepth,
 	type ScriptLoader,
 } from "./script.js";
 export { EngineDeviceSender, type SenderHost } from "./sender.js";

@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import type { DeviceEngine } from "../../src/engine/engine.js";
-import type { EngineBridge } from "../../src/engine/ports.js";
+import type { EngineBridge, EngineTransport } from "../../src/engine/ports.js";
 import {
 	type EngineEntrypoint,
 	MAX_CALL_DEPTH,
@@ -75,6 +75,80 @@ describe("engine RPC", () => {
 		await expect(engines.main.call("revealOther")).resolves.toBe(42);
 	});
 
+	test("event handlers enqueued from an RPC method start at depth 0", async () => {
+		const depths: number[] = [];
+		let engineRef: DeviceEngine | undefined;
+		const bridge: EngineBridge = async (_slug, _method, _args, depth) => {
+			depths.push(depth);
+			return null;
+		};
+		const transport: EngineTransport = {
+			send() {
+				engineRef?.receive({ id: "evt", type: "custom", payload: {} } as never);
+			},
+		};
+		const script = scriptClass({
+			async trigger(this: {
+				env: { DEVICE: { sendCommand(c: unknown): Promise<void> } };
+			}) {
+				await this.env.DEVICE.sendCommand({ type: "reboot", payload: {} });
+			},
+			async onMessage(this: {
+				env: { DEVICES: Record<string, { probe(): Promise<unknown> }> };
+			}) {
+				await this.env.DEVICES.other.probe();
+			},
+		});
+		const { engine } = setup(script, { bridge, transport });
+		engineRef = engine;
+		await engine.connect();
+		await engine.invokeRemote("trigger", [], 2);
+		await engine.flush();
+		expect(depths).toEqual([0]);
+	});
+
+	test("Promise.all inside a method keeps the call depth", async () => {
+		const depths: number[] = [];
+		const bridge: EngineBridge = async (_slug, _method, _args, depth) => {
+			depths.push(depth);
+			return null;
+		};
+		const script = scriptClass({
+			async fan(this: {
+				env: { DEVICES: Record<string, { probe(): Promise<unknown> }> };
+			}) {
+				await Promise.all([
+					this.env.DEVICES.other.probe(),
+					this.env.DEVICES.other.probe(),
+				]);
+			},
+		});
+		const { engine } = setup(script, { bridge });
+		await engine.invokeRemote("fan", [], 1);
+		expect(depths).toEqual([1, 1]);
+	});
+
+	test("detached user timers keep the depth of the dispatch (documented)", async () => {
+		const depths: number[] = [];
+		const bridge: EngineBridge = async (_slug, _method, _args, depth) => {
+			depths.push(depth);
+			return null;
+		};
+		const script = scriptClass({
+			start(this: {
+				env: { DEVICES: Record<string, { probe(): Promise<unknown> }> };
+			}) {
+				setTimeout(() => {
+					void this.env.DEVICES.other.probe();
+				}, 0);
+			},
+		});
+		const { engine } = setup(script, { bridge });
+		await engine.invokeRemote("start", [], 2);
+		await new Promise((resolve) => setTimeout(resolve, 20));
+		expect(depths).toEqual([2]);
+	});
+
 	test("blocks lifecycle methods and unknown methods", async () => {
 		const { engine } = setup(scriptClass({}));
 		await expect(engine.call("onMessage")).rejects.toThrow(
@@ -131,6 +205,7 @@ describe("engine lifecycle", () => {
 			engine.device.sendCommand({ type: "reboot", payload: {} }),
 		).rejects.toThrow(/device deleted/);
 		await expect(engine.nextCronFireAt()).resolves.toBeNull();
+		await expect(engine.call("anything")).rejects.toThrow(/device deleted/);
 	});
 
 	test("usage hooks receive command, message and cron deltas", async () => {

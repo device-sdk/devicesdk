@@ -37,6 +37,20 @@ export function currentRpcDepth(): number {
 	return rpcDepthStorage.getStore() ?? 0;
 }
 
+/**
+ * Runs `fn` at an explicit RPC depth. Event handlers (onMessage/onCron/...)
+ * use depth 0 even when they are enqueued from inside an RPC method; otherwise
+ * the dispatch chain would inherit the caller's depth.
+ *
+ * Limitation: async work the user schedules and that outlives the method (for
+ * example `setTimeout(() => this.env.DEVICES.other...(), 0)`) keeps the depth
+ * of the dispatch that created it. Awaiting/promise-chaining inside the method
+ * propagates correctly; detached timers are documented, not rewritten.
+ */
+export function runWithRpcDepth<T>(depth: number, fn: () => T): T {
+	return rpcDepthStorage.run(depth, fn);
+}
+
 export interface EngineEntrypoint {
 	new (
 		ctx: object,

@@ -68,7 +68,11 @@ tokens) for AI coding agents.
 `VITE_API_HOST` only matters for `quasar dev`.
 
 **`packages/core`** - published types + `DeviceEntrypoint` base class (user
-script surface). No runtime deps.
+script surface), the headless harness (`@devicesdk/core/harness`) and the shared
+device engine (`@devicesdk/core/engine`). No runtime deps.
+
+**`packages/device-engine`** - private (`private: true`) re-export of
+`@devicesdk/core/engine`; the server-only boundary. Never published.
 
 **`packages/cli`** - `devicesdk` binary: login/build/deploy/flash/logs/status/dev.
 Host resolution precedence: `DEVICESDK_API_URL` env → `--host` flag → host stored
@@ -119,25 +123,23 @@ image never 404s on first boot.
   `src/endpoints/auth/localAuth.ts`; CLI device-code flow in
   `src/endpoints/cli-auth/`. First registered user is always allowed;
   `ALLOW_REGISTRATION=false` closes signups after that.
-- **Device runtime**: `src/runtime/` - replaces the old per-device Durable
-  Object:
+- **Device runtime**: user-script semantics live in
+  `@devicesdk/core/engine` (published, consumed through the private
+  `@devicesdk/device-engine`): FIFO dispatch, console capture, cron schedule
+  (missed slots skipped), inter-device RPC depth, command ids/validation/
+  capability gate/timeouts and KV rules. `src/runtime/` is the server adapters:
   - `deviceHub.ts` - session registry keyed `${projectId}:${deviceId}` (UUIDs);
     sessions live for the process lifetime and serve watchers/RPC even while the
     device is offline.
-  - `deviceSession.ts` - WS lifecycle, `pendingCommands` ack map (5s timeout),
-    **per-session FIFO promise chain** serializing user-handler dispatch,
-    connection-gated crons (missed slots are skipped, never caught up -
-    documented contract), `device_kv` storage with the `__internal:` prefix
-    reserved, usage recording.
-  - `scriptHost.ts` - dynamic `import()` of version-keyed bundle files + direct
-    class instantiation; replicates the old classProxy contract (DEVICES bridge
-    with call-depth threading, VARS, BLOCKED_METHODS + own-prototype check for
-    RPC).
-  - `consoleCapture.ts` - AsyncLocalStorage-scoped console patch: user
-    `console.*` lands in device logs + watcher stream. `logger.ts` binds the raw
-    console at module load so server logs are never captured.
-  - `devicesBridge.ts` - inter-device RPC (same-project trust model,
-    `MAX_CALL_DEPTH` 3).
+  - `deviceSession.ts` - WS lifecycle and handshake, single live socket,
+    watchers/backfill, SQLite persistence (device_kv/logs/state/errors/usage),
+    destroy/dispose and the engine adapters (transport/storage/logger/sink).
+  - `engineAdapters.ts` - SQLite `EngineStorage` over `device_kv` and the logger
+    port.
+  - `consoleCapture.ts` - adapter for the engine's single AsyncLocalStorage
+    console patch; `logger.ts` binds the raw console at module load so server
+    logs are never captured.
+  - `devicesBridge.ts` - inter-device RPC lookup (same-project trust model).
   - WS routes: `src/endpoints/devices/wsRoutes.ts` via the shared `src/ws.ts`
     `createBunWebSocket` singleton - the same instance must feed both route
     handlers and `Bun.serve({ websocket })`, and the services object must carry
@@ -208,7 +210,7 @@ on the user's own server - that's the trust model).
 | DB adapters + migration runner | `apps/server/src/db/` |
 | Database schema | `apps/server/migrations/` (sequential SQL files) |
 | Table type definitions | `apps/server/src/types.d.ts` |
-| Device runtime (sessions/crons/RPC/logs) | `apps/server/src/runtime/` |
+| Device runtime (sessions/crons/RPC/logs) | `packages/core/src/engine` + `apps/server/src/runtime/` |
 | Script validation (static, Bun.Transpiler) | `apps/server/src/foundation/scriptValidator.ts` |
 | Blob storage (scripts/firmwares) | `apps/server/src/storage/fsBlobStore.ts` |
 | mDNS responder (`<name>.local`) | `apps/server/src/foundation/mdns/` |

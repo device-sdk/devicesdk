@@ -42,6 +42,28 @@ export class Callee {
 }
 `;
 
+// A <-> B cycle: each method calls the other device. The engine must stop at
+// MAX_CALL_DEPTH instead of recursing forever (regression D1).
+const CYCLE_A = `
+export class CycleA {
+	constructor(ctx, env) { this.env = env; }
+	async onDeviceConnect() {}
+	async cycle() { return await this.env.DEVICES.b.cycle(); }
+	async onMessage(message) {
+		if (message.type !== "go") return;
+		try { await this.env.DEVICES.b.cycle(); console.log("cycle-done"); }
+		catch (e) { console.error("rpc error", String(e && e.message)); }
+	}
+}
+`;
+const CYCLE_B = `
+export class CycleB {
+	constructor(ctx, env) { this.env = env; }
+	async onDeviceConnect() {}
+	async cycle() { return await this.env.DEVICES.a.cycle(); }
+}
+`;
+
 let srv: TestServer;
 let token: string;
 
@@ -55,6 +77,8 @@ beforeAll(async () => {
 	for (const [slug, script, entry] of [
 		["caller", CALLER_SCRIPT, "Caller"],
 		["callee", CALLEE_SCRIPT, "Callee"],
+		["a", CYCLE_A, "CycleA"],
+		["b", CYCLE_B, "CycleB"],
 	] as const) {
 		await srv.post("/v1/projects/rpc/devices", {
 			token,
@@ -112,6 +136,29 @@ describe("inter-device RPC bridge", () => {
 
 		watcher.close();
 		await caller.close();
+	});
+
+	test("D1 regression: an A <-> B cycle stops at the depth limit", async () => {
+		const watcher = await srv.connectWatcher(token, "rpc", "a");
+		const a = await srv.connectDevice(token, "rpc", "a");
+		const b = await srv.connectDevice(token, "rpc", "b");
+		a.sendConnected();
+		b.sendConnected();
+		await Bun.sleep(400);
+		a.send({ type: "go", payload: {} });
+		const log = await watcher.waitFor(
+			(e) =>
+				e.event === "log" &&
+				(e.data as { level?: string }).level === "error" &&
+				(e.data as { message: string }).message.includes("depth limit"),
+			5000,
+		);
+		expect(log).toBeTruthy();
+		const health = await srv.get("/health");
+		expect(health.status).toBe(200);
+		watcher.close();
+		await a.close();
+		await b.close();
 	});
 
 	test("RPC to a device with no deployed script errors", async () => {

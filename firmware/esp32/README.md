@@ -86,6 +86,33 @@ The boot panel shows `Booting` → `WiFi` → `Server` (while the WebSocket is c
 connecting to your server. On disconnect it reverts to `Server` and retries (with backoff
 if the server rate-limits reconnections).
 
+## Reliability testing
+
+The firmware is exercised on real hardware, not only in the host unit tests.
+Two code paths exist for that and are worth keeping healthy:
+
+- `main/ws_json_guard.h` rejects frames nested deeper than `WS_JSON_MAX_DEPTH`
+  *before* `cJSON_Parse`/`cJSON_Delete` recurse on the WebSocket task stack.
+  `main/ws_rx_frame.h` is the reassembly accumulator; it accepts a message of
+  exactly the announced `max_frame_bytes` (4608) and rejects 4609+ (the server
+  is told the id so the pending command fails fast instead of timing out).
+- `CONFIG_DEVICESDK_HEARTBEAT_INTERVAL_S` (default `0`, off) logs a periodic
+  line with free/minimum free heap, the largest free block, the WebSocket
+  retry/auth counters and the stack high-water marks of the WebSocket and
+  worker tasks. Enable it (e.g. `=30`) in a **diagnostic** build for long
+  soaks; it is noisy and stays out of production images.
+
+Host tests (`test/`) cover the parser guards, the worker handlers and the
+accumulators. The on-device battery covers: repeated resets (time to
+`device_connected`, reset reasons, panics), continuous command soaks, oversize
+and fragmented frames at/over 4608 bytes, malformed JSON and fuzzed payloads,
+token rotation/revocation while connected, server outages from seconds to
+half an hour, half-open connections (no PONG → teardown), server flapping and
+a slow server (delayed upgrade). Expected recovery behaviour: exponential
+backoff 1, 2, 4, 8, 16, then ~30 s (+/- 20 % jitter), reset on every successful
+handshake; a revoked token is retried 5 times and then suspended for 30 min,
+so a device cannot hammer a server or need a reflash after a transient 401.
+
 ## Remote control protocol
 
 Once connected, the device handles `{ "type": ..., "payload": ... }` command frames over

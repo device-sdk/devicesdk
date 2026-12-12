@@ -34,6 +34,48 @@ describe("parseDeviceHandshake", () => {
 		expect(result.matrix.limits.max_frame_bytes).toBe(4608);
 	});
 
+	test("keeps optional telemetry and accepts handshakes without it", () => {
+		const withTelemetry = parseDeviceHandshake(
+			payload({
+				telemetry: {
+					uptime_ms: 1234,
+					free_heap_bytes: 45678,
+					rssi_dbm: -61,
+					reset_reason: "watchdog",
+				},
+			}),
+		);
+		expect(withTelemetry.ok).toBe(true);
+		if (!withTelemetry.ok) return;
+		expect(withTelemetry.matrix.telemetry).toEqual({
+			uptime_ms: 1234,
+			free_heap_bytes: 45678,
+			rssi_dbm: -61,
+			reset_reason: "watchdog",
+		});
+
+		const withoutTelemetry = parseDeviceHandshake(payload());
+		expect(withoutTelemetry.ok).toBe(true);
+		if (!withoutTelemetry.ok) return;
+		expect(withoutTelemetry.matrix.telemetry).toBeUndefined();
+	});
+
+	test("ignores unknown telemetry fields from newer firmware", () => {
+		const result = parseDeviceHandshake(
+			payload({ telemetry: { uptime_ms: 1, future_field: "x" } }),
+		);
+		expect(result.ok).toBe(true);
+	});
+
+	test("rejects malformed telemetry instead of dropping the handshake shape", () => {
+		const result = parseDeviceHandshake(
+			payload({ telemetry: { uptime_ms: -1 } }),
+		);
+		expect(result.ok).toBe(false);
+		if (result.ok) return;
+		expect(result.code).toBe("invalid_handshake");
+	});
+
 	test("rejects legacy firmware without protocol/capabilities as too old", () => {
 		const result = parseDeviceHandshake({
 			firmware_version: "0.3.2",

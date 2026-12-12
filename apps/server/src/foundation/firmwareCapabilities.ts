@@ -6,6 +6,7 @@ import {
 	type DeviceCommandType,
 	type DeviceType,
 	type FirmwareLimits,
+	type FirmwareTelemetry,
 } from "@devicesdk/core";
 import { z } from "zod";
 
@@ -51,6 +52,20 @@ const HandshakeLimitsSchema = z
 	})
 	.passthrough();
 
+/**
+ * Optional boot diagnostics. Every field is optional and unknown keys pass
+ * through so a newer firmware can add telemetry without an older server
+ * rejecting the connection.
+ */
+const HandshakeTelemetrySchema = z
+	.object({
+		uptime_ms: z.number().int().nonnegative().optional(),
+		free_heap_bytes: z.number().int().nonnegative().optional(),
+		rssi_dbm: z.number().int().optional(),
+		reset_reason: z.string().max(32).optional(),
+	})
+	.passthrough();
+
 const HandshakePayloadSchema = z
 	.object({
 		protocol: z.number().int().positive(),
@@ -62,6 +77,7 @@ const HandshakePayloadSchema = z
 		// and simply never match a command this server knows.
 		capabilities: z.array(z.string().min(1).max(64)).min(1).max(128),
 		limits: HandshakeLimitsSchema,
+		telemetry: HandshakeTelemetrySchema.optional(),
 	})
 	.passthrough();
 
@@ -72,6 +88,8 @@ export interface FirmwareCapabilityMatrix {
 	/** Command type names the firmware announced. Unknown names are kept. */
 	capabilities: string[];
 	limits: FirmwareLimits;
+	/** Optional boot diagnostics reported with the handshake. */
+	telemetry?: FirmwareTelemetry;
 }
 
 export type HandshakeRejectionCode =
@@ -165,6 +183,9 @@ export function parseDeviceHandshake(payload: unknown): HandshakeParseResult {
 			deviceType: parsed.data.device_type,
 			capabilities: [...new Set(parsed.data.capabilities)],
 			limits: parsed.data.limits as FirmwareLimits,
+			...(parsed.data.telemetry
+				? { telemetry: parsed.data.telemetry as FirmwareTelemetry }
+				: {}),
 		},
 	};
 }

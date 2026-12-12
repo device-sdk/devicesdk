@@ -93,9 +93,15 @@ Two code paths exist for that and are worth keeping healthy:
 
 - `main/ws_json_guard.h` rejects frames nested deeper than `WS_JSON_MAX_DEPTH`
   *before* `cJSON_Parse`/`cJSON_Delete` recurse on the WebSocket task stack.
-  `main/ws_rx_frame.h` is the reassembly accumulator; it accepts a message of
-  exactly the announced `max_frame_bytes` (4608) and rejects 4609+ (the server
-  is told the id so the pending command fails fast instead of timing out).
+  `main/ws_rx_state.c` is the reassembly state machine (chunked frames, RFC
+  6455 continuation frames, control opcodes, out-of-order chunks) and
+  `main/ws_rx_frame.h` the byte accumulator; a message of exactly the
+  announced `max_frame_bytes` (4608) is accepted and 4609+ is rejected with a
+  `command_error` carrying the recovered id, so the caller fails fast instead
+  of timing out. Both are covered by host tests.
+- Reserved pins (MSPI flash/PSRAM, UART0) are refused by every hardware
+  command - GPIO, PWM, I2C, SPI, UART, OneWire and DHT - with a
+  `command_error`; driving a flash pin remotely used to crash the chip.
 - `CONFIG_DEVICESDK_HEARTBEAT_INTERVAL_S` (default `0`, off) logs a periodic
   line with free/minimum free heap, the largest free block, the WebSocket
   retry/auth counters and the stack high-water marks of the WebSocket and

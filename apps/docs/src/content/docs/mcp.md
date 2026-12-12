@@ -159,7 +159,7 @@ environment variable to force OAuth over insecure HTTP.
 | `devicesdk_env_set` | Set one or more env vars on a project. |
 | `devicesdk_env_delete` | Delete a single env var. |
 | `devicesdk_upload_script` | Upload a new script version and deploy it immediately (restarts a connected device; `confirm`/`dry_run`). |
-| `devicesdk_simulate` | Run the deployed script, or a new bundle, in an isolated harness with no device, network or database. Returns logs, commands it would send, emitted state, KV and per-step errors; the process is killed on timeout. |
+| `devicesdk_simulate` | Run the deployed script (always) or a new bundle (only when the OS sandbox is usable) in a headless harness. Returns logs, commands it would send, emitted state, KV and per-step errors; the process is killed on timeout. |
 | `devicesdk_deploy_version` | Activate a previously-uploaded version (rollback or promote; restarts a connected device, `confirm`/`dry_run`). |
 | `devicesdk_deploy_batch` | Deploy scripts to many devices at once (creates unknown devices; max 100 devices and 4 MB of script per call; per-device result; `confirm`/`dry_run`). |
 | `devicesdk_send_command` | Send a hardware command (GPIO, PWM, I2C, SPI, UART, display, watchdog, reboot, OneWire/DHT sensor reads) to a connected device and wait for its response. Disruptive commands need `confirm: true`. |
@@ -176,22 +176,35 @@ physical actions. A successful call's structured content is
 ### Simulating without hardware
 
 `devicesdk_simulate` executes a device script in a **separate Bun child
-process** with a hard timeout (default 5 s, max 15 s), a 768 MiB address-space
-limit on Linux, capped output and a minimal environment (no server secrets).
-`fetch`, `WebSocket`, `XMLHttpRequest` and `EventSource` are replaced by
-throwing stubs before the script loads. This protects the server from runaway
-code; it is **not** a security sandbox, and the script is the user's own code
-(the same trust level it already has when deployed).
+process**, never on the server event loop. What it is allowed to run depends on
+the server policy (`SIMULATE_SANDBOX`):
 
-Inputs: `projectId`, `deviceId`, an optional `script` (bundled JavaScript; omit
-to use the deployed version), optional `entrypoint`, ordered `steps`
-(`connect`/`disconnect`/`message`/`tick`/`call`), `vars`, `commandResponses`,
-`capabilities` and `timeoutMs`. Output: `logs`, `commands`, `state`, `kv`,
-`errors`, `truncated`, `duration_ms`, plus `content_trust: "untrusted"` for all
-script-produced fields. A script error is a normal result (`ok: false` with
-`errors`); a timeout or crashed child is the `simulation_timeout` /
-`simulation_failed` error envelope. Requires the `write` scope because it runs
-code, just like a deploy.
+- **`auto` (default), bubblewrap available:** the child runs under
+  [bubblewrap](https://github.com/containers/bubblewrap) with every namespace
+  unshared (`pid`, `net`, `ipc`, `uts`, `mount`), a cleared environment, a
+  size-capped tmpfs for `/tmp` and read-only mounts only of the bun binary,
+  system libraries and the generated harness bundle. There is no `/proc` of the
+  server, no `DATA_DIR`, home or `/srv` mount and no network. Inline `script`
+  is accepted.
+- **`auto`, bubblewrap missing or its self-test failed:** inline execution is
+  **disabled**. Omit `script` to simulate the device's own deployed version,
+  which already runs in-process in production. This is the normal result in a
+  default Docker container (user namespaces are blocked there).
+- **`off`:** the tool is disabled.
+- **`unsafe`:** explicit operator opt-in. The child still gets a hard timeout,
+  resource limits, a minimal environment and blocked network globals, but it
+  runs as the server OS user **without** an OS sandbox and can read the
+  server's filesystem. Use only on a trusted single-tenant machine.
+- `SIMULATE_INLINE=false` keeps the tool enabled for the deployed script only.
+
+Hard limits in every mode: 5 s default timeout (15 s max), one simulation per
+credential and two per server (further calls get `rate_limited`), CPU/file/
+socket/process limits, process-group kill on timeout and capped output. A
+script error is a normal result (`ok: false` with `errors`); a timeout or
+crashed child is `simulation_timeout` / `simulation_failed`. The error
+`simulation_inline_disabled` means inline code was refused because no OS
+sandbox is available. Requires the `write` scope because it runs code, just
+like a deploy.
 
 ## Docs search and reading
 
@@ -474,7 +487,7 @@ descriptions:
 | `env_delete` | no | **yes** | yes | no |
 | `send_command` | no | **yes** (reboot is in the enum) | no | **yes** (physical hardware) |
 | `upload_script`, `deploy_version` | no | **yes** (restart) | yes | no |
-| `simulate` | no (executes the script) | no | yes | no (isolated child, network globals blocked) |
+| `simulate` | no (executes the script) | no | yes | no (child process; OS sandbox network namespace when available) |
 
 ## Rate limits
 

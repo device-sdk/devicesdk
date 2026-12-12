@@ -3,6 +3,16 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+export type SimulateSandboxMode = "auto" | "off" | "unsafe";
+
+/** Execution policy for `devicesdk_simulate` (see mcp/simulationPolicy.ts). */
+export interface SimulateConfig {
+	/** `auto` (bubblewrap if usable), `off` (tool disabled), `unsafe` (opt-in). */
+	mode: SimulateSandboxMode;
+	/** Accept a caller-supplied `script`; SIMULATE_INLINE=false keeps deployed-only. */
+	inlineEnabled: boolean;
+}
+
 export interface McpRateLimits {
 	/** Every POST /mcp request, including tools/list and initialize. */
 	requestsPerMinute: number;
@@ -60,6 +70,8 @@ export interface ServerConfig {
 	 * write tools and hardware tools, plus one bucket for every /mcp request.
 	 */
 	mcpRateLimits: McpRateLimits;
+	/** devicesdk_simulate execution policy (see SIMULATE_SANDBOX). */
+	simulate: SimulateConfig;
 	/**
 	 * Server-side secret used for HMAC-SHA-256 hashing of API/CLI tokens.
 	 * Prefer the API_TOKEN_SECRET env var; when omitted a random secret is
@@ -88,6 +100,16 @@ function parseCount(
 		);
 	}
 	return value;
+}
+
+function parseSimulateMode(raw: string | undefined): SimulateSandboxMode {
+	const value = (raw ?? "auto").trim().toLowerCase();
+	if (value === "auto" || value === "off" || value === "unsafe") {
+		return value;
+	}
+	throw new Error(
+		`Invalid SIMULATE_SANDBOX "${raw}": expected auto, off or unsafe`,
+	);
 }
 
 function parsePort(raw: string | undefined): number {
@@ -151,6 +173,10 @@ export function loadConfig(
 		docsIndexPath:
 			env.DOCS_INDEX_PATH ||
 			fileURLToPath(new URL("../dist/docs-index.sqlite", import.meta.url)),
+		simulate: {
+			mode: parseSimulateMode(env.SIMULATE_SANDBOX),
+			inlineEnabled: parseBool(env.SIMULATE_INLINE, true),
+		},
 		mcpRateLimits: {
 			requestsPerMinute: parseCount(
 				env.MCP_RATE_LIMIT_REQUESTS_PER_MIN,

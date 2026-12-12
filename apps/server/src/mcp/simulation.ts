@@ -1,83 +1,51 @@
+import {
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	readdirSync,
+	readFileSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { z } from "zod";
+import { logger } from "../foundation/logger";
+import type { SimulationPolicy } from "./simulationPolicy";
+import { bwrapCommandArgs, SIMULATION_MEMORY_BYTES } from "./simulationPolicy";
+import {
+	MAX_COMMANDS,
+	MAX_ERROR_CHARS,
+	MAX_KV_KEYS,
+	MAX_LOGS,
+	MAX_MESSAGE_CHARS,
+	MAX_PAYLOAD_CHARS,
+	MAX_STATE,
+	SIMULATION_RESULT_MARKER,
+	type SimulationChildRequest,
+	type SimulationResult,
+} from "./simulationProtocol";
 
-/**
- * Server-side execution of the headless harness for `devicesdk_simulate`.
- *
- * User script code NEVER runs on the server's event loop. Every simulation is
- * a separate short-lived Bun child process:
- *
- * - a synchronous infinite loop cannot block the server: the parent SIGKILLs
- *   the child after `timeoutMs` (hard wall-clock limit);
- * - a huge allocation is contained by `ulimit -v` on Linux (768 MiB) and, in
- *   any case, by process isolation: the OOM only kills the child;
- * - stdout/stderr are read with a hard byte cap, and the child truncates logs,
- *   commands, state and KV before serialising them;
- * - the child gets a minimal environment (PATH/HOME/TMPDIR) so server secrets
- *   in `process.env` are not visible to the script;
- * - common network globals (`fetch`, `WebSocket`, `XMLHttpRequest`) are
- *   replaced by throwing stubs before the script is imported. This is NOT a
- *   security sandbox - dynamic `import("node:fs")` still works inside the
- *   child, and the script is the user's own code (the same trust level it has
- *   in production). The isolation protects server availability, not secrets.
- */
+export type {
+	SimulationCommandResponseSpec,
+	SimulationError,
+	SimulationRequest,
+	SimulationResult,
+	SimulationStep,
+} from "./simulationProtocol";
 
-/** Hard wall-clock limit for a whole simulation (including child startup). */
+/** Hard wall-clock limit for a whole simulation (including startup). */
 export const DEFAULT_SIMULATION_TIMEOUT_MS = 5000;
 export const MAX_SIMULATION_TIMEOUT_MS = 15_000;
-/** Concurrent simulations per server process; the rest get rate_limited. */
+/** Global concurrent simulations per server process. */
 export const MAX_CONCURRENT_SIMULATIONS = 2;
+/** Concurrent simulations per token/user: one token cannot starve others. */
+export const MAX_SIMULATIONS_PER_IDENTITY = 1;
 /** Serialized child result cap; the child truncates arrays well below this. */
 export const MAX_SIMULATION_OUTPUT_BYTES = 1_000_000;
-/** Linux RLIMIT_AS for the child (768 MiB); Bun needs ~40 MiB to start. */
-const CHILD_MEMORY_LIMIT_KB = 786_432;
-/** Marker the child writes once, after any script stdout noise. */
-export const SIMULATION_RESULT_MARKER = "__DEVICESDK_SIMULATION_RESULT__";
 
-export interface SimulationCommandResponseSpec {
-	response?: { type: string; payload?: unknown };
-	error?: string;
-	timeout?: boolean;
-	delayMs?: number;
-}
-
-export interface SimulationStep {
-	connect?: true;
-	disconnect?: true;
-	message?: { type: string; payload?: unknown; id?: string };
-	tick?: string | number;
-	call?: string | { method: string; args?: unknown[] };
-	description?: string;
-}
-
-export interface SimulationRequest {
-	script: string;
-	entrypoint?: string;
-	steps: SimulationStep[];
-	vars: Record<string, string>;
-	commandResponses?: Record<string, SimulationCommandResponseSpec>;
-	capabilities?: string[];
-	timeoutMs?: number;
-	deviceId: string;
-}
-
-export interface SimulationError {
-	step: number;
-	description?: string;
-	message: string;
-}
-
-export interface SimulationResult {
-	ok: boolean;
-	steps: number;
-	errors: SimulationError[];
-	logs: { level: string; message: string; at: number }[];
-	commands: { id: string; type: string; payload: unknown; at: number }[];
-	state: { entityId: string; value: unknown; at: number }[];
-	kv: Record<string, unknown>;
-	truncated: { logs: boolean; commands: boolean; state: boolean; kv: boolean };
-	durationMs: number;
-}
+type SimulationRequest = import("./simulationProtocol").SimulationRequest;
 
 export type SimulationOutcome =
 	| { ok: true; result: SimulationResult }
@@ -90,26 +58,42 @@ export type SimulationOutcome =
 
 // --------------------------------------------------------------- concurrency
 
-let active = 0;
+let activeGlobal = 0;
+const activeByIdentity = new Map<string, number>();
 
-/** Returns true and reserves a slot, or false when both slots are busy. */
-export function acquireSimulationSlot(): boolean {
-	if (active >= MAX_CONCURRENT_SIMULATIONS) return false;
-	active += 1;
-	return true;
+export type SlotDenial =
+	| { ok: true }
+	| { ok: false; scope: "server" | "identity" };
+
+/** Reserves a global + per-identity simulation slot. */
+export function acquireSimulationSlot(identity: string): SlotDenial {
+	if (activeGlobal >= MAX_CONCURRENT_SIMULATIONS) {
+		return { ok: false, scope: "server" };
+	}
+	const mine = activeByIdentity.get(identity) ?? 0;
+	if (mine >= MAX_SIMULATIONS_PER_IDENTITY) {
+		return { ok: false, scope: "identity" };
+	}
+	activeGlobal += 1;
+	activeByIdentity.set(identity, mine + 1);
+	return { ok: true };
 }
 
-export function releaseSimulationSlot(): void {
-	if (active > 0) active -= 1;
+export function releaseSimulationSlot(identity: string): void {
+	if (activeGlobal > 0) activeGlobal -= 1;
+	const mine = activeByIdentity.get(identity) ?? 0;
+	if (mine <= 1) activeByIdentity.delete(identity);
+	else activeByIdentity.set(identity, mine - 1);
 }
 
-/** Test-only: reset the in-process counter. */
+/** Test-only: reset the in-process counters. */
 export function resetSimulationSlots(): void {
-	active = 0;
+	activeGlobal = 0;
+	activeByIdentity.clear();
 }
 
 export function activeSimulations(): number {
-	return active;
+	return activeGlobal;
 }
 
 // ------------------------------------------------------------------ child IO
@@ -164,23 +148,246 @@ function extractResult(stdout: string): unknown | undefined {
 	}
 }
 
-function childCommand(): string[] {
-	const bun = process.execPath || "bun";
-	const childPath = fileURLToPath(
-		new URL("./simulateChild.ts", import.meta.url),
-	);
-	if (process.platform === "linux") {
-		// `ulimit -v` is unavailable on macOS; there the parent kill timeout and
-		// process isolation still contain the simulation.
-		return [
-			"/bin/sh",
-			"-c",
-			`ulimit -v ${CHILD_MEMORY_LIMIT_KB} 2>/dev/null || true; exec "$0" "$1"`,
-			bun,
-			childPath,
-		];
+/** Removes absolute paths from stderr before it reaches an MCP caller. */
+export function redactPaths(text: string, maxChars = 300): string {
+	return text.replace(/(?:\/[A-Za-z0-9._@+-]+)+/g, "<path>").slice(0, maxChars);
+}
+
+/** SIGKILL a process group and every descendant (cross-pidns safety net). */
+function killTree(pid: number): void {
+	const targets = new Set<number>([pid]);
+	try {
+		for (const entry of readdirSync("/proc")) {
+			if (!/^\d+$/.test(entry)) continue;
+			try {
+				const stat = readFileSync(`/proc/${entry}/stat`, "utf-8");
+				// pid (comm) state ppid ... comm may contain spaces/parens.
+				const after = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
+				const ppid = Number(after[1]);
+				const childPid = Number(entry);
+				if (after[0] !== "Z" && (targets.has(ppid) || ppid === pid)) {
+					targets.add(childPid);
+				}
+			} catch {
+				// process vanished or unreadable
+			}
+		}
+	} catch {
+		// /proc unavailable (non-Linux); the group kill below still applies.
 	}
-	return [bun, childPath];
+	for (const target of targets) {
+		try {
+			process.kill(target, "SIGKILL");
+		} catch {
+			// already gone
+		}
+	}
+	try {
+		process.kill(-pid, "SIGKILL");
+	} catch {
+		// no process group
+	}
+}
+
+// ------------------------------------------------------------------- bundle
+
+let childBundlePromise: Promise<string> | null = null;
+
+/**
+ * The child entry as a single self-contained ESM file. Production images ship
+ * a pre-bundled file (`SIMULATE_CHILD_BUNDLE`); source checkouts bundle it once
+ * on first use with Bun.build. Never contains user code.
+ */
+function childBundleSource(): Promise<string> {
+	if (childBundlePromise) return childBundlePromise;
+	childBundlePromise = (async () => {
+		const shipped = process.env.SIMULATE_CHILD_BUNDLE;
+		if (shipped && existsSync(shipped)) {
+			return readFileSync(shipped, "utf-8");
+		}
+		const entry = fileURLToPath(new URL("./simulateChild.ts", import.meta.url));
+		if (!existsSync(entry)) {
+			throw new Error(
+				`Simulation child entry not found (${entry}) and SIMULATE_CHILD_BUNDLE is unset.`,
+			);
+		}
+		const built = await Bun.build({
+			entrypoints: [entry],
+			format: "esm",
+			target: "bun",
+			minify: false,
+		});
+		if (!built.success || built.outputs.length === 0) {
+			throw new Error(
+				`Could not bundle the simulation child: ${built.logs.map((l) => l.message).join("; ")}`,
+			);
+		}
+		return built.outputs[0].text();
+	})();
+	return childBundlePromise;
+}
+
+// ---------------------------------------------------------------- validation
+
+const childResultSchema = z
+	.object({
+		ok: z.boolean(),
+		steps: z.number().int().min(0).max(50),
+		errors: z
+			.array(
+				z
+					.object({
+						step: z.number().int().min(0).max(100),
+						description: z.string().max(MAX_ERROR_CHARS).optional(),
+						message: z.string().max(MAX_ERROR_CHARS),
+					})
+					.strict(),
+			)
+			.max(50),
+		logs: z
+			.array(
+				z
+					.object({
+						level: z.string().max(32),
+						message: z.string().max(MAX_MESSAGE_CHARS),
+						at: z.number(),
+					})
+					.strict(),
+			)
+			.max(MAX_LOGS),
+		commands: z
+			.array(
+				z
+					.object({
+						id: z.string().max(64),
+						type: z.string().max(64),
+						payload: z.unknown(),
+						at: z.number(),
+					})
+					.strict(),
+			)
+			.max(MAX_COMMANDS),
+		state: z
+			.array(
+				z
+					.object({
+						entityId: z.string().max(128),
+						value: z.unknown(),
+						at: z.number(),
+					})
+					.strict(),
+			)
+			.max(MAX_STATE),
+		kv: z
+			.record(z.string().max(128), z.unknown())
+			.refine((kv) => Object.keys(kv).length <= MAX_KV_KEYS, {
+				message: `more than ${MAX_KV_KEYS} keys`,
+			}),
+		truncated: z
+			.object({
+				logs: z.boolean(),
+				commands: z.boolean(),
+				state: z.boolean(),
+				kv: z.boolean(),
+			})
+			.strict(),
+		durationMs: z.number().min(0).max(60_000),
+	})
+	.strict();
+
+type ValidatedResult = z.infer<typeof childResultSchema>;
+
+function toResult(validated: ValidatedResult): SimulationResult {
+	// Copy known fields only; ignore anything else the child might add.
+	return {
+		ok: validated.ok,
+		steps: validated.steps,
+		errors: validated.errors.map((error) => ({
+			step: error.step,
+			...(error.description !== undefined
+				? { description: error.description }
+				: {}),
+			message: error.message,
+		})),
+		logs: validated.logs.map((log) => ({
+			level: log.level,
+			message: log.message,
+			at: log.at,
+		})),
+		commands: validated.commands.map((command) => ({
+			id: command.id,
+			type: command.type,
+			payload: command.payload,
+			at: command.at,
+		})),
+		state: validated.state.map((entry) => ({
+			entityId: entry.entityId,
+			value: entry.value,
+			at: entry.at,
+		})),
+		kv: validated.kv,
+		truncated: validated.truncated,
+		durationMs: validated.durationMs,
+	};
+}
+
+// ---------------------------------------------------------------- execution
+
+function limitsScript(policy: SimulationPolicy, shell: string): string {
+	const limits = ["ulimit -t 10", "ulimit -f 4096", "ulimit -n 64"];
+	if (shell.endsWith("bash")) {
+		// bash-only process limit; dash has no -u.
+		limits.unshift("ulimit -u 1024");
+	}
+	if (policy.memory === "rlimit" && process.platform === "linux") {
+		// JSC may reserve more virtual memory than this; the policy logs a
+		// warning and the fallback is documented. Do not hide failures.
+		limits.push("ulimit -v 786432");
+	}
+	return limits.join("; ");
+}
+
+function launchCommand(policy: SimulationPolicy, childPath: string): string[] {
+	const inner = policy.sandbox
+		? [
+				policy.bwrapPath as string,
+				...bwrapCommandArgs({ bunPath: policy.bunPath, childPath }),
+			]
+		: [policy.bunPath, childPath];
+	const exec =
+		policy.memory === "cgroup"
+			? [
+					"systemd-run",
+					"--user",
+					"--scope",
+					"-q",
+					"--collect",
+					"-p",
+					`MemoryMax=${SIMULATION_MEMORY_BYTES}`,
+					"-p",
+					"MemorySwapMax=0",
+					"--",
+					...inner,
+				]
+			: inner;
+	const shell = existsSync("/bin/bash") ? "/bin/bash" : "/bin/sh";
+	return [
+		"setsid",
+		shell,
+		"-c",
+		`${limitsScript(policy, shell)}; exec "$@"`,
+		"devicesdk-simulate",
+		...exec,
+	];
+}
+
+let baseDir: string | null = null;
+
+function simulationBaseDir(): string {
+	if (!baseDir) {
+		baseDir = mkdtempSync(join(tmpdir(), "devicesdk-simulate-"));
+	}
+	return baseDir;
 }
 
 /**
@@ -189,12 +396,35 @@ function childCommand(): string[] {
  */
 export async function runSimulation(
 	request: SimulationRequest,
+	policy: SimulationPolicy,
 ): Promise<SimulationOutcome> {
 	const timeoutMs = Math.min(
 		Math.max(250, request.timeoutMs ?? DEFAULT_SIMULATION_TIMEOUT_MS),
 		MAX_SIMULATION_TIMEOUT_MS,
 	);
-	const payload = JSON.stringify({
+
+	let bundle: string;
+	try {
+		bundle = await childBundleSource();
+	} catch (error) {
+		return {
+			ok: false,
+			code: "simulation_failed",
+			message:
+				"The server could not prepare the simulation runtime: " +
+				(error instanceof Error ? error.message : String(error)),
+		};
+	}
+
+	const runDir = mkdtempSync(join(simulationBaseDir(), "run-"));
+	const childPath = join(runDir, "child.js");
+	const home = join(runDir, "home");
+	const tmp = join(runDir, "tmp");
+	mkdirSync(home, { recursive: true, mode: 0o700 });
+	mkdirSync(tmp, { recursive: true, mode: 0o700 });
+	writeFileSync(childPath, bundle, { mode: 0o600 });
+
+	const payload: SimulationChildRequest = {
 		script: request.script,
 		entrypoint: request.entrypoint,
 		steps: request.steps,
@@ -203,24 +433,36 @@ export async function runSimulation(
 		capabilities: request.capabilities,
 		timeoutMs,
 		deviceId: request.deviceId,
-	});
+	};
 
 	let timedOut = false;
 	let proc: ReturnType<typeof Bun.spawn>;
 	try {
 		proc = Bun.spawn({
-			cmd: childCommand(),
+			cmd: launchCommand(policy, childPath),
 			stdin: "pipe",
 			stdout: "pipe",
 			stderr: "pipe",
 			env: {
 				// Minimal environment: never leak server secrets to user code.
-				PATH: process.env.PATH ?? "/usr/local/bin:/usr/bin:/bin",
-				HOME: tmpdir(),
-				TMPDIR: tmpdir(),
+				// HOME/TMPDIR are per-run 0700 dirs, removed below.
+				PATH: "/usr/local/bin:/usr/bin:/bin",
+				HOME: home,
+				TMPDIR: tmp,
+				LANG: "C",
+				// Only systemd-run needs these to reach the user bus for the
+				// memory cgroup; bubblewrap clears the environment afterwards.
+				...(policy.memory === "cgroup"
+					? {
+							XDG_RUNTIME_DIR: process.env.XDG_RUNTIME_DIR ?? "",
+							DBUS_SESSION_BUS_ADDRESS:
+								process.env.DBUS_SESSION_BUS_ADDRESS ?? "",
+						}
+					: {}),
 			},
 		});
 	} catch (error) {
+		rmSync(runDir, { recursive: true, force: true });
 		return {
 			ok: false,
 			code: "simulation_failed",
@@ -228,20 +470,13 @@ export async function runSimulation(
 		};
 	}
 
-	const kill = () => {
-		try {
-			proc.kill("SIGKILL");
-		} catch {
-			// already exited
-		}
-	};
+	const kill = () => killTree(proc.pid);
 	const timer = setTimeout(() => {
 		timedOut = true;
 		kill();
 	}, timeoutMs);
 	(timer as { unref?: () => void }).unref?.();
 
-	const overflow = () => kill();
 	try {
 		const stdin = proc.stdin as
 			| { write(data: string): number; end(): Promise<void> }
@@ -253,13 +488,13 @@ export async function runSimulation(
 				message: "Could not open the simulation process stdin.",
 			};
 		}
-		stdin.write(payload);
+		stdin.write(JSON.stringify(payload));
 		await stdin.end();
 		const [stdout, stderr] = await Promise.all([
 			readCapped(
 				proc.stdout as ReadableStream<Uint8Array>,
 				MAX_SIMULATION_OUTPUT_BYTES,
-				overflow,
+				kill,
 			),
 			readCapped(
 				proc.stderr as ReadableStream<Uint8Array>,
@@ -293,22 +528,43 @@ export async function runSimulation(
 				message: `The simulation process exited without a result (exit ${exitCode}).`,
 				details: {
 					exit_code: exitCode,
-					stderr: stderr.text.slice(0, 500),
+					stderr: redactPaths(stderr.text),
 				},
 			};
 		}
-
-		const result = parsed as SimulationResult | { fatal?: string };
-		if ("fatal" in result && result.fatal) {
+		if (typeof parsed === "object" && parsed !== null && "fatal" in parsed) {
+			const fatal = (parsed as { fatal?: unknown }).fatal;
 			return {
 				ok: false,
 				code: "simulation_failed",
 				message: "The simulation failed to start.",
-				details: { reason: result.fatal.slice(0, 500) },
+				details: {
+					reason: redactPaths(
+						typeof fatal === "string" ? fatal : "unknown child failure",
+						500,
+					),
+				},
 			};
 		}
-		return { ok: true, result: result as SimulationResult };
+
+		const validated = childResultSchema.safeParse(parsed);
+		if (!validated.success) {
+			return {
+				ok: false,
+				code: "simulation_failed",
+				message: "The simulation returned a malformed report.",
+				details: {
+					reason: validated.error.issues
+						.slice(0, 5)
+						.map((issue) => `${issue.path.join(".")}: ${issue.message}`)
+						.join("; "),
+				},
+			};
+		}
+
+		return { ok: true, result: toResult(validated.data) };
 	} catch (error) {
+		logger.error(error as Error, "simulation runner failed");
 		return {
 			ok: false,
 			code: "simulation_failed",
@@ -317,5 +573,6 @@ export async function runSimulation(
 	} finally {
 		clearTimeout(timer);
 		kill();
+		rmSync(runDir, { recursive: true, force: true });
 	}
 }

@@ -23,6 +23,7 @@ import {
 	toolResultFromLoopback,
 } from "./errors";
 import type { ToolRateLimiter } from "./rateLimit";
+import type { SimulationPolicy } from "./simulationPolicy";
 
 /**
  * Shared plumbing for every devicesdk_* tool: the in-process loopback into the
@@ -58,6 +59,10 @@ export interface ToolDeps {
 	scopes: readonly Scope[];
 	/** Per-credential, per-class budget (see rateLimit.ts). */
 	consumeRateLimit: ToolRateLimiter;
+	/** Stable credential identity (`token:<id>` / `user:<id>`), for fairness. */
+	identity: string;
+	/** Resolved execution policy for devicesdk_simulate. */
+	simulate: SimulationPolicy;
 }
 
 // Every project/device path parameter is the URL *slug* (project_slug /

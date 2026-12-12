@@ -7,6 +7,7 @@ import {
 	createToolRateLimiter,
 	rateLimitIdentity,
 } from "./rateLimit";
+import { resolveSimulationPolicy } from "./simulationPolicy";
 import type { LoopbackFn } from "./tools";
 
 /**
@@ -141,6 +142,7 @@ export function createMcpPostRoute(appLike: AppRequester) {
 		}
 
 		const loopback = buildLoopback(appLike, c);
+		const simulatePolicy = await resolveSimulationPolicy(c.env.config.simulate);
 		const server = buildMcpServer({
 			loopback,
 			docsIndexPath: c.env.config.docsIndexPath,
@@ -150,6 +152,8 @@ export function createMcpPostRoute(appLike: AppRequester) {
 				c.env.config.mcpRateLimits,
 				identity,
 			),
+			identity,
+			simulate: simulatePolicy,
 		});
 		const transport = new StreamableHTTPTransport({
 			// Stateless mode (MCP SDK): no session id is generated or validated.

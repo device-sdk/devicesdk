@@ -20,6 +20,7 @@ interface ToolOutcome {
 
 let srv: TestServer;
 let owner: TestUser;
+const SIM_SECRET_MARKER = `SIM_SECRET_${crypto.randomUUID()}`;
 
 function toolCall(name: string, args: Record<string, unknown>) {
 	return {
@@ -96,7 +97,10 @@ const SCRIPT = `export class Sim {
 `;
 
 beforeAll(async () => {
-	srv = await TestServer.start();
+	// Functional tests run explicitly in unsafe mode so they do not depend on
+	// the CI host having bubblewrap. The sandbox itself is covered separately.
+	process.env.DEVICESDK_SIM_LEAK_MARKER = SIM_SECRET_MARKER;
+	srv = await TestServer.start({ SIMULATE_SANDBOX: "unsafe" });
 	owner = await srv.register({
 		email: `mcp-simulate-${crypto.randomUUID()}@example.com`,
 	});
@@ -116,6 +120,7 @@ beforeAll(async () => {
 
 afterAll(async () => {
 	await srv.stop();
+	delete process.env.DEVICESDK_SIM_LEAK_MARKER;
 });
 
 describe("devicesdk_simulate", () => {
@@ -169,7 +174,7 @@ describe("devicesdk_simulate", () => {
 		);
 		expect(
 			(result.logs as { level: string; message: string }[]).some(
-				(line) => line.level === "log" && line.message === "connected",
+				(line) => line.level === "log" && line.message.includes("connected"),
 			),
 		).toBe(true);
 		expect(result.errors).toEqual([]);
@@ -400,15 +405,209 @@ describe("devicesdk_simulate", () => {
 });
 
 describe("simulation concurrency slots", () => {
-	test("caps concurrent simulations and releases cleanly", () => {
+	test("caps concurrent simulations globally and per identity", () => {
 		resetSimulationSlots();
-		for (let i = 0; i < MAX_CONCURRENT_SIMULATIONS; i++) {
-			expect(acquireSimulationSlot()).toBe(true);
-		}
-		expect(acquireSimulationSlot()).toBe(false);
+		expect(acquireSimulationSlot("token:a")).toEqual({ ok: true });
+		// Same token cannot take a second slot while one is running.
+		expect(acquireSimulationSlot("token:a")).toEqual({
+			ok: false,
+			scope: "identity",
+		});
+		expect(acquireSimulationSlot("token:b")).toEqual({ ok: true });
+		// Global cap of 2 reached.
+		expect(acquireSimulationSlot("token:c")).toEqual({
+			ok: false,
+			scope: "server",
+		});
 		expect(activeSimulations()).toBe(MAX_CONCURRENT_SIMULATIONS);
-		releaseSimulationSlot();
-		expect(acquireSimulationSlot()).toBe(true);
+		releaseSimulationSlot("token:a");
+		expect(acquireSimulationSlot("token:c")).toEqual({ ok: true });
 		resetSimulationSlots();
+	});
+});
+
+describe("simulation policy", () => {
+	test("SIMULATE_SANDBOX=off disables the tool", async () => {
+		const off = await TestServer.start({ SIMULATE_SANDBOX: "off" });
+		try {
+			const user = await off.register({
+				email: `sim-off-${crypto.randomUUID()}@example.com`,
+			});
+			const res = await off.post("/mcp", {
+				token: user.token,
+				headers: MCP_HEADERS,
+				body: toolCall("devicesdk_simulate", {
+					projectId: "p",
+					deviceId: "d",
+					script: SCRIPT,
+				}),
+			});
+			const result = (
+				res.body as { result?: { structuredContent?: Record<string, unknown> } }
+			).result;
+			expect((result?.structuredContent?.error as { code: string }).code).toBe(
+				"simulation_disabled",
+			);
+		} finally {
+			await off.stop();
+		}
+	});
+
+	test("SIMULATE_INLINE=false refuses an inline script but keeps the tool on", async () => {
+		const deployedOnly = await TestServer.start({
+			SIMULATE_SANDBOX: "unsafe",
+			SIMULATE_INLINE: "0",
+		});
+		try {
+			const user = await deployedOnly.register({
+				email: `sim-deployed-only-${crypto.randomUUID()}@example.com`,
+			});
+			await deployedOnly.post("/v1/projects", {
+				token: user.token,
+				body: { project_slug: "p", name: "P" },
+			});
+			await deployedOnly.post("/v1/projects/p/devices", {
+				token: user.token,
+				body: { device_id: "d", name: "D" },
+			});
+			const res = await deployedOnly.post("/mcp", {
+				token: user.token,
+				headers: MCP_HEADERS,
+				body: toolCall("devicesdk_simulate", {
+					projectId: "p",
+					deviceId: "d",
+					script: SCRIPT,
+				}),
+			});
+			const result = (
+				res.body as { result?: { structuredContent?: Record<string, unknown> } }
+			).result;
+			expect((result?.structuredContent?.error as { code: string }).code).toBe(
+				"simulation_inline_disabled",
+			);
+		} finally {
+			await deployedOnly.stop();
+		}
+	});
+});
+
+describe("bubblewrap confidentiality (skipped without a usable sandbox)", () => {
+	test("inline code cannot read server secrets/DATA_DIR, reach loopback or escape /tmp", async () => {
+		const sandboxed = await TestServer.start({ SIMULATE_SANDBOX: "auto" });
+		try {
+			const user = await sandboxed.register({
+				email: `sim-sandbox-${crypto.randomUUID()}@example.com`,
+			});
+			await sandboxed.post("/v1/projects", {
+				token: user.token,
+				body: { project_slug: "sandbox", name: "Sandbox" },
+			});
+			await sandboxed.post("/v1/projects/sandbox/devices", {
+				token: user.token,
+				body: { device_id: "dev", name: "Dev" },
+			});
+			const port = new URL(sandboxed.baseUrl).port;
+			const dataDir = sandboxed.services.config.dataDir;
+			const probe = `export class Probe {
+				constructor(_c, env) { this.env = env; }
+				async onDeviceConnect() {
+					const fs = await import("node:fs");
+					const net = await import("node:net");
+					const report = {};
+					const scanEnviron = () => {
+						let found = false;
+						for (const pid of fs.readdirSync("/proc")) {
+							if (!/^d+$/.test(pid)) continue;
+							try {
+								const text = fs.readFileSync("/proc/" + pid + "/environ", "utf-8");
+								if (text.includes(${JSON.stringify(SIM_SECRET_MARKER)})) found = true;
+							} catch {}
+						}
+						return found;
+					};
+					report.parentEnvironLeak = scanEnviron();
+					try { fs.readFileSync("/etc/passwd"); report.hostPasswd = true; } catch { report.hostPasswd = false; }
+					try { fs.readFileSync(${JSON.stringify(dataDir + "/devicesdk.sqlite")}); report.dataDirSqlite = true; } catch { report.dataDirSqlite = false; }
+					try { fs.readFileSync(${JSON.stringify(dataDir + "/.api-token-secret")}); report.dataDirSecret = true; } catch { report.dataDirSecret = false; }
+					report.srvVisible = fs.existsSync("/srv");
+					const socket = await new Promise((resolve) => {
+						const s = net.connect(${JSON.stringify(Number(port))}, "127.0.0.1");
+						s.on("connect", () => { s.destroy(); resolve("connected"); });
+						s.on("error", () => resolve("blocked"));
+						setTimeout(() => { s.destroy(); resolve("timeout"); }, 400);
+					});
+					report.loopback = socket;
+					try { fs.writeFileSync("/tmp/probe.txt", "ok"); report.tmpWrite = fs.readFileSync("/tmp/probe.txt", "utf-8"); } catch (e) { report.tmpWrite = String(e); }
+					try { fs.writeFileSync(${JSON.stringify(dataDir + "/sim-escape.txt")}, "x"); report.dataDirWrite = true; } catch { report.dataDirWrite = false; }
+					try {
+						const cp = await import("node:child_process");
+						report.canSpawnDetached = await new Promise((resolve) => {
+							const child = cp.spawn("/bin/sleep", ["5"], { detached: true });
+							child.unref();
+							child.once("error", () => resolve(false));
+							setTimeout(() => resolve(true), 100);
+						});
+					} catch { report.canSpawnDetached = false; }
+					report.procCount = fs.readdirSync("/proc").filter((pid) => /^\\d+$/.test(pid)).length;
+					console.log("SANDBOX_REPORT " + JSON.stringify(report));
+				}
+			}`;
+			const res = await sandboxed.post("/mcp", {
+				token: user.token,
+				headers: MCP_HEADERS,
+				body: toolCall("devicesdk_simulate", {
+					projectId: "sandbox",
+					deviceId: "dev",
+					script: probe,
+					entrypoint: "Probe",
+					steps: [{ connect: true }],
+				}),
+			});
+			const result = (
+				res.body as {
+					result?: {
+						structuredContent?: {
+							error?: { code: string };
+							result?: Record<string, unknown>;
+						};
+					};
+				}
+			).result;
+			const error = result?.structuredContent?.error;
+			if (error?.code === "simulation_inline_disabled") {
+				// No usable sandbox on this host/container: documented fallback.
+				console.warn(
+					"skipping bubblewrap confidentiality test: inline disabled",
+				);
+				return;
+			}
+			expect(result?.structuredContent?.result).toBeDefined();
+			const logs = (
+				result?.structuredContent?.result as {
+					logs: { message: string }[];
+				}
+			).logs;
+			const line = logs.find((entry) =>
+				entry.message.includes("SANDBOX_REPORT "),
+			);
+			expect(line).toBeDefined();
+			const parsedLog = JSON.parse(line?.message ?? "[]") as string[];
+			const text = Array.isArray(parsedLog)
+				? String(parsedLog[0])
+				: String(line?.message);
+			const report = JSON.parse(text.slice("SANDBOX_REPORT ".length));
+			expect(report.parentEnvironLeak).toBe(false);
+			expect(report.hostPasswd).toBe(false);
+			expect(report.dataDirSqlite).toBe(false);
+			expect(report.dataDirSecret).toBe(false);
+			expect(report.srvVisible).toBe(false);
+			expect(report.loopback).toBe("blocked");
+			expect(report.tmpWrite).toBe("ok");
+			expect(report.dataDirWrite).toBe(false);
+			expect(report.canSpawnDetached).toBe(false);
+			expect(report.procCount).toBeLessThan(10);
+		} finally {
+			await sandboxed.stop();
+		}
 	});
 });

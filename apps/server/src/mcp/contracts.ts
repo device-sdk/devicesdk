@@ -348,6 +348,7 @@ export const TOOL_OUTPUT_SCHEMAS = {
 				script_source: z.string(),
 				version_id: z.string().nullable().optional(),
 				script_bytes: num,
+				sandboxed: z.boolean().optional(),
 				ok: z.boolean(),
 				steps: z.number(),
 				errors: z

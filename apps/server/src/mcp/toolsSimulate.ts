@@ -142,11 +142,26 @@ function pickEntrypoint(
 	};
 }
 
+function simulateDescription(deps: ToolDeps): string {
+	const policy = deps.simulate;
+	if (!policy.enabled) {
+		return "Simulation is disabled on this server (SIMULATE_SANDBOX=off).";
+	}
+	if (policy.sandbox) {
+		return "Run a device script against a headless harness inside a bubblewrap sandbox: no device, no network, no database. Pass `script` (bundled JavaScript) or omit it to simulate the deployed version, then ordered steps (connect/disconnect/message/tick/call). Returns logs, commands, emitted state, KV and per-step errors. The child is killed on timeout and its tmpfs is discarded.";
+	}
+	if (policy.inlineAllowed) {
+		return "Run a device script against a headless harness in a separate child process. WARNING: this server runs simulations WITHOUT an OS sandbox (SIMULATE_SANDBOX=unsafe), so the script runs as the server OS user with its filesystem access. Pass `script` or omit it for the deployed version; returns logs, commands, state, KV and errors.";
+	}
+	return "Run the device's deployed script against a headless harness in a separate child process (inline `script` is disabled on this server: install bubblewrap for sandboxed inline runs, or set SIMULATE_SANDBOX=unsafe). No device is touched; returns logs, commands, emitted state, KV and per-step errors.";
+}
+
 /**
  * Registers `devicesdk_simulate` (plans/016 F3.3): runs the script in the
- * headless harness inside an isolated child process and returns everything it
- * would have done - logs, commands, emitted state and KV. It never touches a
- * device, the network or the production database.
+ * headless harness inside a child process and returns everything it would
+ * have done - logs, commands, emitted state and KV. Whether inline scripts are
+ * accepted and whether the child is sandboxed is decided by the server policy
+ * (SIMULATE_SANDBOX); see mcp/simulationPolicy.ts.
  */
 export function registerSimulateTool(
 	server: McpServer,
@@ -162,12 +177,7 @@ export function registerSimulateTool(
 			title: TOOL_ANNOTATIONS.devicesdk_simulate.title,
 			description: scopedDescription(
 				"devicesdk_simulate",
-				"Run a device script against a headless harness with no hardware, no network and no database: " +
-					"pass `script` (bundled JavaScript, like upload_script) or omit it to simulate the currently " +
-					"deployed version, then supply ordered `steps` (connect/message/tick/call/disconnect). Returns " +
-					"the logs, commands it would send, emitted state and final KV, per-step errors and duration. " +
-					"The script runs in an isolated, killed-on-timeout process; `fetch`/`WebSocket` are blocked. " +
-					"Use it to validate a change before devicesdk_upload_script. Never affects a real device.",
+				simulateDescription(deps),
 			),
 			inputSchema: {
 				projectId: projectIdParam,
@@ -225,6 +235,30 @@ export function registerSimulateTool(
 			annotations: TOOL_ANNOTATIONS.devicesdk_simulate,
 		},
 		guarded("devicesdk_simulate", async (args: SimulateArgs) => {
+			const policy = deps.simulate;
+			if (!policy.enabled) {
+				return errorResult(
+					errorEnvelope("simulation_disabled", {
+						message: "devicesdk_simulate is disabled on this server.",
+						hint: "Ask the operator to set SIMULATE_SANDBOX=auto (with bubblewrap) instead of off.",
+						details: { mode: policy.mode, reason: policy.reason },
+					}),
+				);
+			}
+			if (args.script !== undefined && !policy.inlineAllowed) {
+				return errorResult(
+					errorEnvelope("simulation_inline_disabled", {
+						message:
+							"Inline scripts are disabled on this server because no OS sandbox is available.",
+						hint: "Simulate the deployed script (omit `script`), ask the operator to install bubblewrap with user namespaces, or set SIMULATE_SANDBOX=unsafe explicitly.",
+						details: {
+							mode: policy.mode,
+							sandbox: policy.sandbox,
+							reason: policy.reason,
+						},
+					}),
+				);
+			}
 			let script = args.script;
 			let scriptSource: "inline" | "deployed" = "inline";
 			let versionId: string | null = null;
@@ -341,27 +375,37 @@ export function registerSimulateTool(
 				);
 			}
 
-			if (!acquireSimulationSlot()) {
+			const slot = acquireSimulationSlot(deps.identity);
+			if (!slot.ok) {
 				return errorResult(
 					errorEnvelope("rate_limited", {
 						message:
-							"Two simulations are already running on this server; retry shortly.",
-						details: { bucket: "simulations", retry_after_seconds: 1 },
+							slot.scope === "identity"
+								? "This credential already has a simulation running; wait for it to finish."
+								: "Two simulations are already running on this server; retry shortly.",
+						details: {
+							bucket: "simulations",
+							scope: slot.scope,
+							retry_after_seconds: 1,
+						},
 					}),
 				);
 			}
 
 			try {
-				const outcome = await runSimulation({
-					script,
-					entrypoint: picked.entrypoint,
-					steps: args.steps?.length ? args.steps : [{ connect: true }],
-					vars: args.vars ?? {},
-					commandResponses: args.commandResponses,
-					capabilities: args.capabilities,
-					timeoutMs: args.timeoutMs,
-					deviceId: args.deviceId,
-				});
+				const outcome = await runSimulation(
+					{
+						script,
+						entrypoint: picked.entrypoint,
+						steps: args.steps?.length ? args.steps : [{ connect: true }],
+						vars: args.vars ?? {},
+						commandResponses: args.commandResponses,
+						capabilities: args.capabilities,
+						timeoutMs: args.timeoutMs,
+						deviceId: args.deviceId,
+					},
+					policy,
+				);
 
 				if (!outcome.ok) {
 					return errorResult(
@@ -379,19 +423,21 @@ export function registerSimulateTool(
 				return successResult({
 					success: true,
 					result: {
+						...outcome.result,
+						// Identity/trust fields are set AFTER the child result so a
+						// malformed or malicious report cannot control them.
 						project_id: args.projectId,
 						device_id: args.deviceId,
 						script_source: scriptSource,
 						version_id: versionId,
 						script_bytes: scriptBytes,
-						...outcome.result,
-						// Everything the script produced is user/device data.
+						sandboxed: policy.sandbox,
 						content_trust: "untrusted",
 						untrusted_fields: ["logs", "commands", "state", "kv", "errors"],
 					},
 				});
 			} finally {
-				releaseSimulationSlot();
+				releaseSimulationSlot(deps.identity);
 			}
 		}),
 	);

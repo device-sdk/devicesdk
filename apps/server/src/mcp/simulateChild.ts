@@ -8,12 +8,20 @@ import {
 	type ScenarioStep,
 } from "@devicesdk/core/harness";
 import {
+	MAX_COMMANDS,
+	MAX_ERROR_CHARS,
+	MAX_KV_KEYS,
+	MAX_LOGS,
+	MAX_MESSAGE_CHARS,
+	MAX_PAYLOAD_CHARS,
+	MAX_STATE,
 	SIMULATION_RESULT_MARKER,
+	type SimulationChildRequest,
 	type SimulationCommandResponseSpec,
 	type SimulationError,
 	type SimulationResult,
 	type SimulationStep,
-} from "./simulation";
+} from "./simulationProtocol";
 
 /**
  * Child-process entry point for `devicesdk_simulate`.
@@ -23,25 +31,6 @@ import {
  * bundle via a data URL and drives it with the headless harness. The parent
  * kills this process on timeout/overflow, so nothing here can stall the server.
  */
-
-const MAX_LOGS = 200;
-const MAX_COMMANDS = 200;
-const MAX_STATE = 100;
-const MAX_KV_KEYS = 100;
-const MAX_MESSAGE_CHARS = 2000;
-const MAX_PAYLOAD_CHARS = 4000;
-const MAX_ERROR_CHARS = 2000;
-
-interface ChildRequest {
-	script: string;
-	entrypoint?: string;
-	steps: SimulationStep[];
-	vars: Record<string, string>;
-	commandResponses: Record<string, SimulationCommandResponseSpec>;
-	capabilities?: string[];
-	timeoutMs: number;
-	deviceId: string;
-}
 
 function clipText(value: string, max: number): string {
 	return value.length <= max ? value : `${value.slice(0, max)}…[truncated]`;
@@ -117,7 +106,7 @@ function toScenarioSteps(steps: SimulationStep[]): ScenarioStep[] {
 	});
 }
 
-async function run(input: ChildRequest): Promise<SimulationResult> {
+async function run(input: SimulationChildRequest): Promise<SimulationResult> {
 	const started = Date.now();
 	const errors: SimulationError[] = [];
 
@@ -198,6 +187,16 @@ async function run(input: ChildRequest): Promise<SimulationResult> {
 		}
 	}
 
+	// Lifecycle/cron errors are caught by the harness (server parity) and must
+	// still surface in the simulation report.
+	for (const entry of harness.errors) {
+		errors.push({
+			step: 0,
+			description: entry.hook + (entry.name ? `(${entry.name})` : ""),
+			message: clipText(entry.message, MAX_ERROR_CHARS),
+		});
+	}
+
 	const kvEntries = Object.entries(harness.kv);
 	const clippedKv: Record<string, unknown> = {};
 	for (const [key, value] of kvEntries.slice(0, MAX_KV_KEYS)) {
@@ -236,9 +235,9 @@ async function run(input: ChildRequest): Promise<SimulationResult> {
 }
 
 async function main(): Promise<void> {
-	let input: ChildRequest;
+	let input: SimulationChildRequest;
 	try {
-		input = JSON.parse(await Bun.stdin.text()) as ChildRequest;
+		input = JSON.parse(await Bun.stdin.text()) as SimulationChildRequest;
 	} catch (error) {
 		emit({
 			fatal: `Invalid simulation input: ${error instanceof Error ? error.message : String(error)}`,

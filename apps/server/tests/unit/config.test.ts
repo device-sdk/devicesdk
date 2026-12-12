@@ -28,3 +28,26 @@ describe("loadConfig PORT validation", () => {
 		);
 	});
 });
+
+describe("loadConfig SIMULATE_SANDBOX", () => {
+	test("defaults to auto with inline enabled", () => {
+		const config = loadConfig({});
+		expect(config.simulate).toEqual({ mode: "auto", inlineEnabled: true });
+	});
+
+	test("accepts auto/off/unsafe (case-insensitive) and SIMULATE_INLINE", () => {
+		expect(loadConfig({ SIMULATE_SANDBOX: "off" }).simulate.mode).toBe("off");
+		expect(loadConfig({ SIMULATE_SANDBOX: "UNSAFE" }).simulate.mode).toBe(
+			"unsafe",
+		);
+		expect(
+			loadConfig({ SIMULATE_SANDBOX: "auto", SIMULATE_INLINE: "0" }).simulate,
+		).toEqual({ mode: "auto", inlineEnabled: false });
+	});
+
+	test("rejects an unknown mode at boot", () => {
+		expect(() => loadConfig({ SIMULATE_SANDBOX: "bwrap" })).toThrow(
+			/Invalid SIMULATE_SANDBOX "bwrap"/,
+		);
+	});
+});

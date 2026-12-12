@@ -1,0 +1,17 @@
+{
+  "name": "devicesdk",
+  "description": "Official DeviceSDK skills and MCP setup for Claude Code",
+  "owner": {
+    "name": "DeviceSDK",
+    "email": "hello@devicesdk.com",
+    "url": "https://devicesdk.com"
+  },
+  "plugins": [
+    {
+      "name": "devicesdk",
+      "source": "./plugins/devicesdk",
+      "description": "Build, deploy and debug self-hosted DeviceSDK IoT projects: onboarding, scripts, CLI, firmware and the REST API.",
+      "category": "iot"
+    }
+  ]
+}

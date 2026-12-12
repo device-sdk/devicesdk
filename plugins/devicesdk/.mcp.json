@@ -1,0 +1,15 @@
+{
+  "mcpServers": {
+    "devicesdk": {
+      "type": "http",
+      "url": "${user_config.server_url}"
+    },
+    "devicesdk-lan": {
+      "type": "http",
+      "url": "${user_config.lan_server_url}",
+      "headers": {
+        "Authorization": "Bearer ${user_config.api_token}"
+      }
+    }
+  }
+}

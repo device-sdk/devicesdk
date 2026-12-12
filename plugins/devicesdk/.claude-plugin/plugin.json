@@ -1,0 +1,44 @@
+{
+  "name": "devicesdk",
+  "displayName": "DeviceSDK",
+  "version": "0.1.0",
+  "description": "Build, deploy and debug self-hosted DeviceSDK IoT projects. Connects Claude Code to your own DeviceSDK server over MCP and adds skills for onboarding, deployment and device diagnostics.",
+  "author": {
+    "name": "DeviceSDK",
+    "email": "hello@devicesdk.com",
+    "url": "https://devicesdk.com"
+  },
+  "homepage": "https://docs.devicesdk.com/",
+  "repository": "https://github.com/device-sdk/devicesdk",
+  "license": "AGPL-3.0-only",
+  "privacyPolicyUrl": "https://devicesdk.com/privacy/",
+  "keywords": [
+    "iot",
+    "esp32",
+    "raspberry-pi-pico",
+    "typescript",
+    "self-hosted",
+    "mcp"
+  ],
+  "userConfig": {
+    "server_url": {
+      "type": "string",
+      "title": "DeviceSDK MCP URL",
+      "description": "Full URL of your self-hosted server's MCP endpoint, for example https://devicesdk.example.com/mcp or http://devicesdk.local:8080/mcp.",
+      "required": true,
+      "default": "http://devicesdk.local:8080/mcp"
+    },
+    "lan_server_url": {
+      "type": "string",
+      "title": "Plain-HTTP LAN MCP URL (optional)",
+      "description": "Only for a plain-HTTP LAN server that cannot use OAuth. Leave blank to use OAuth over HTTPS or localhost. If you set this, also set the static API token below.",
+      "default": ""
+    },
+    "api_token": {
+      "type": "string",
+      "title": "Static API token (optional)",
+      "description": "Token from your DeviceSDK dashboard Tokens page. Required only for the plain-HTTP LAN URL. Request the minimum scopes: read for inspection, add write to deploy, hardware for physical commands, admin only for deletes and token rotation.",
+      "sensitive": true
+    }
+  }
+}

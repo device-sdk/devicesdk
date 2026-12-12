@@ -1,6 +1,11 @@
 /**
  * Minimal 5-field cron matcher for the local dev simulator (`devicesdk dev`).
  *
+ * NOTE: this is the workerd-side matcher kept until F4 replaces `dev` with the
+ * shared engine. The canonical parser is `@devicesdk/core/engine/cron`
+ * (`nextCronTime`), used by the server and the harness. Do not add behavior
+ * here; parity fixes belong to the engine parser and F4 deletes this file.
+ *
  * Replicates the semantics of the server's scheduler
  * (apps/server/src/runtime/cronParser.ts):
  * - 5 UTC fields: minute hour dom month dow (0-6, 0 = Sunday; 7 also Sunday)

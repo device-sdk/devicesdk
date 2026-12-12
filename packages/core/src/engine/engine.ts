@@ -5,6 +5,7 @@ import { installConsoleCapture, runWithLogCapture } from "./console.js";
 import {
 	CRON_STORAGE_KEY,
 	type CronStorage,
+	earliestFireTime,
 	nextCronTime,
 	resolveDueCrons,
 } from "./cron.js";
@@ -23,8 +24,25 @@ import {
 	createWorker,
 	type EngineEntrypoint,
 	type EngineWorker,
+	makeDevicesProxy,
 } from "./script.js";
 import { EngineDeviceSender, type SenderHost } from "./sender.js";
+
+/** Usage deltas the adapter can aggregate (bytes remain wire-level and adapter-side). */
+export interface EngineUsageDelta {
+	messagesIn?: number;
+	messagesOut?: number;
+	cronFires?: number;
+}
+
+export interface EngineHooks {
+	/**
+	 * Optional usage accounting hook. The server adapter maps these deltas to
+	 * its 5-minute buckets; byte counts and connected_seconds stay adapter-side
+	 * because they depend on the socket and connection lifecycle.
+	 */
+	onUsage?(delta: EngineUsageDelta): void;
+}
 
 export interface EngineOptions {
 	name?: string;
@@ -35,6 +53,7 @@ export interface EngineOptions {
 	clock?: EngineClock;
 	logger?: EngineLogger;
 	sink: EngineSink;
+	hooks?: EngineHooks;
 	/** Inter-device RPC dispatcher. Defaults to a clear "not registered" error. */
 	bridge?: EngineBridge;
 	getVars?: () => Promise<Record<string, string>> | Record<string, string>;
@@ -63,6 +82,11 @@ const DEFAULT_MAX_PENDING_COMMANDS = 100;
  * command id/timeout/capability/validation path, KV limits and
  * state/log emissions. It knows nothing about WebSockets, SQLite, Hono or Bun:
  * those arrive through the ports.
+ *
+ * Alarm contract for adapters: call {@link nextCronFireAt} after connect and
+ * after every fire, arm a timer for that instant, then call
+ * {@link fireDueCrons}. The engine does not own timers; the harness drives the
+ * same path with its fake clock. `dispose()` permanently stops the device.
  */
 export class DeviceEngine implements SenderHost {
 	readonly name: string;
@@ -73,6 +97,7 @@ export class DeviceEngine implements SenderHost {
 	private readonly clock: EngineClock;
 	private readonly logger: EngineLogger;
 	private readonly sink: EngineSink;
+	private readonly hooks: EngineHooks;
 	private readonly bridge: EngineBridge;
 	private readonly getVars: () =>
 		| Promise<Record<string, string>>
@@ -80,6 +105,7 @@ export class DeviceEngine implements SenderHost {
 	private readonly capabilities: EngineCapabilities;
 	private readonly commandTimeoutMs: number;
 	private readonly maxPendingCommands: number;
+	private readonly echoConsole: boolean;
 
 	private instance!: Record<string, unknown> & {
 		crons?: Record<string, string>;
@@ -87,6 +113,8 @@ export class DeviceEngine implements SenderHost {
 	};
 	private worker!: EngineWorker;
 	private connected = false;
+	private disposed = false;
+	private disposeReason = "Device deleted";
 	private chain: Promise<void> = Promise.resolve();
 	private pending = new Map<string, PendingCommand>();
 
@@ -98,11 +126,13 @@ export class DeviceEngine implements SenderHost {
 		this.clock = options.clock ?? realClock;
 		this.logger = options.logger ?? {};
 		this.sink = options.sink;
+		this.hooks = options.hooks ?? {};
 		this.capabilities = options.capabilities ?? null;
 		this.commandTimeoutMs =
 			options.commandTimeoutMs ?? DEFAULT_COMMAND_TIMEOUT_MS;
 		this.maxPendingCommands =
 			options.maxPendingCommands ?? DEFAULT_MAX_PENDING_COMMANDS;
+		this.echoConsole = options.echoConsole ?? false;
 		this.bridge =
 			options.bridge ??
 			(async (slug) => {
@@ -112,11 +142,11 @@ export class DeviceEngine implements SenderHost {
 			});
 		this.getVars = options.getVars ?? (() => ({}));
 
-		installConsoleCapture({ echo: options.echoConsole ?? false });
+		installConsoleCapture();
 
 		this.device = new EngineDeviceSender(this);
 		this.instance = this.createInstance();
-		this.worker = createWorker(this.instance, { bridge: this.bridge });
+		this.worker = createWorker(this.instance);
 	}
 
 	private createInstance(): Record<string, unknown> & {
@@ -129,7 +159,7 @@ export class DeviceEngine implements SenderHost {
 		};
 		const env = Object.freeze({
 			DEVICE: this.device,
-			DEVICES: this.baseDevicesProxy(),
+			DEVICES: makeDevicesProxy(this.bridge),
 			VARS: vars,
 		});
 		try {
@@ -147,32 +177,14 @@ export class DeviceEngine implements SenderHost {
 		}
 	}
 
-	private baseDevicesProxy(): unknown {
-		return new Proxy(
-			{},
-			{
-				get: (_t, slug) => {
-					if (typeof slug !== "string") return undefined;
-					return new Proxy(
-						{},
-						{
-							get: (_i, method) => {
-								if (typeof method !== "string") return undefined;
-								if (method === "then") return undefined;
-								return (...args: unknown[]) =>
-									this.bridge(slug, method, args, 0);
-							},
-						},
-					);
-				},
-			},
-		);
-	}
-
 	// --------------------------------------------------------------- lifecycle
 
 	get isConnected(): boolean {
 		return this.connected;
+	}
+
+	get isDisposed(): boolean {
+		return this.disposed;
 	}
 
 	get now(): number {
@@ -182,6 +194,7 @@ export class DeviceEngine implements SenderHost {
 	/** Connects the device: runs onDeviceConnect, then arms crons. */
 	connect(): Promise<void> {
 		return this.enqueue(async () => {
+			this.assertAlive();
 			if (this.connected) {
 				throw new Error(`Device "${this.name}" is already connected`);
 			}
@@ -196,7 +209,7 @@ export class DeviceEngine implements SenderHost {
 	/** Marks the device offline and runs onDeviceDisconnect. */
 	disconnect(): Promise<void> {
 		return this.enqueue(async () => {
-			if (!this.connected) return;
+			if (this.disposed || !this.connected) return;
 			this.connected = false;
 			this.rejectPending("Connection closed");
 			await this.runHandler("onDeviceDisconnect", () =>
@@ -205,9 +218,24 @@ export class DeviceEngine implements SenderHost {
 		});
 	}
 
+	/**
+	 * Permanently tears the device down: rejects pending commands, stops new
+	 * events and prevents any further user-code dispatch. In-flight handlers
+	 * may still finish; every write path checks `disposed`.
+	 */
+	dispose(reason = "Device deleted"): void {
+		if (this.disposed) return;
+		this.disposed = true;
+		this.connected = false;
+		this.disposeReason = reason;
+		this.rejectPending(reason);
+		this.chain = Promise.resolve();
+	}
+
 	/** Delivers a device event to onMessage (FIFO), resolving pending acks first. */
 	deliverMessage(message: DeviceResponse): Promise<void> {
 		return this.enqueue(async () => {
+			if (this.disposed) return;
 			if (!this.connected) {
 				throw new Error(
 					`Device "${this.name}" is not connected; cannot deliver a message.`,
@@ -222,6 +250,8 @@ export class DeviceEngine implements SenderHost {
 	 * command by id or dispatches onMessage. Returns whether it was an ack.
 	 */
 	receive(message: DeviceResponse): boolean {
+		if (this.disposed) return false;
+		this.hooks.onUsage?.({ messagesIn: 1 });
 		const pending = message.id ? this.pending.get(message.id) : undefined;
 		if (pending) {
 			clearTimeout(pending.timer);
@@ -242,9 +272,10 @@ export class DeviceEngine implements SenderHost {
 		return false;
 	}
 
-	/** Advances the clock to `now` and fires every due cron (only if connected). */
+	/** Advances the clock to `now` and fires every due cron (manual test clock). */
 	tick(now: number): Promise<void> {
 		return this.enqueue(async () => {
+			this.assertAlive();
 			if (!Number.isFinite(now)) {
 				throw new Error(`tick: invalid timestamp ${now}`);
 			}
@@ -255,13 +286,37 @@ export class DeviceEngine implements SenderHost {
 			}
 			this.clock.setNow?.(now);
 			if (!this.connected) return;
-			await this.fireDueCrons();
+			await this.processDueCrons(now);
 		});
+	}
+
+	/**
+	 * Production alarm entry point: dispatches every cron due at `now`. Unlike
+	 * `tick`, it does not advance the clock and has no monotonicity restriction,
+	 * so a real-time adapter can call it from a timer. Returns the names fired.
+	 */
+	fireDueCrons(now = this.clock.now()): Promise<string[]> {
+		return this.enqueue(async () => {
+			if (this.disposed || !this.connected) return [];
+			return await this.processDueCrons(now);
+		});
+	}
+
+	/** Earliest persisted cron fire time, or null when nothing is scheduled. */
+	async nextCronFireAt(): Promise<number | null> {
+		if (this.disposed) return null;
+		const schedules =
+			(await this.storage
+				.getInternal(CRON_STORAGE_KEY)
+				.then((raw) => parseKvValue<CronStorage>(raw))) ?? {};
+		const next = earliestFireTime(schedules);
+		return Number.isFinite(next) ? next : null;
 	}
 
 	/** Advances to a named cron's next fire time and runs onCron(name) once. */
 	runCron(name: string): Promise<void> {
 		return this.enqueue(async () => {
+			this.assertAlive();
 			if (!this.connected) {
 				throw new Error(
 					`Device "${this.name}" is not connected; cannot run a cron.`,
@@ -291,11 +346,13 @@ export class DeviceEngine implements SenderHost {
 				JSON.stringify(schedules),
 			);
 			await this.runHandler("onCron", () => this.worker.onCron(name), name);
+			this.hooks.onUsage?.({ cronFires: 1 });
 		});
 	}
 
 	/** Calls a public script method (harness/CLI entry point). */
 	call(method: string, args: unknown[] = []): Promise<unknown> {
+		this.assertAlive();
 		return this.withCapture(() => this.worker.callMethod(method, args, 0));
 	}
 
@@ -305,6 +362,9 @@ export class DeviceEngine implements SenderHost {
 		args: unknown[],
 		callDepth: number,
 	): Promise<unknown> {
+		if (this.disposed) {
+			return Promise.reject(new Error(this.disposeReason));
+		}
 		return this.withCapture(() =>
 			this.worker.callMethod(method, args, callDepth),
 		);
@@ -347,6 +407,7 @@ export class DeviceEngine implements SenderHost {
 	}
 
 	async send(command: Omit<DeviceCommand, "id">): Promise<void> {
+		this.assertAlive();
 		if (!this.connected) throw new Error("Device not connected");
 		this.assertSupported(command.type);
 		validateDeviceCommandPayload(command);
@@ -357,10 +418,15 @@ export class DeviceEngine implements SenderHost {
 			} as DeviceCommand,
 			false,
 		);
+		this.hooks.onUsage?.({ messagesOut: 1 });
 	}
 
 	sendAndWait(command: Omit<DeviceCommand, "id">): Promise<DeviceResponse> {
 		return new Promise<DeviceResponse>((resolve, reject) => {
+			if (this.disposed) {
+				reject(new Error(this.disposeReason));
+				return;
+			}
 			if (!this.connected) {
 				reject(new Error("No active session"));
 				return;
@@ -381,11 +447,12 @@ export class DeviceEngine implements SenderHost {
 				...command,
 				id: crypto.randomUUID(),
 			} as DeviceCommand;
+			const timeoutSeconds = this.commandTimeoutMs / 1000;
 			const timer = setTimeout(() => {
 				this.pending.delete(full.id);
 				reject(
 					new Error(
-						`Timeout: No response from device for command '${command.type}' with id '${full.id}' within 5 seconds.`,
+						`Timeout: No response from device for command '${command.type}' with id '${full.id}' within ${timeoutSeconds} seconds.`,
 					),
 				);
 			}, this.commandTimeoutMs);
@@ -393,6 +460,7 @@ export class DeviceEngine implements SenderHost {
 			this.pending.set(full.id, { resolve, reject, timer });
 			try {
 				this.transport.send(full, true);
+				this.hooks.onUsage?.({ messagesOut: 1 });
 			} catch (error) {
 				clearTimeout(timer);
 				this.pending.delete(full.id);
@@ -402,29 +470,39 @@ export class DeviceEngine implements SenderHost {
 	}
 
 	async kvGet<T>(key: string): Promise<T | undefined> {
+		if (this.disposed) return undefined;
 		assertUserKey(key);
 		return parseKvValue<T>(await this.storage.get(key));
 	}
 
 	async kvPut<T>(key: string, value: T): Promise<void> {
+		if (this.disposed) return;
 		assertUserKey(key);
 		await this.storage.put(key, serializeKvValue(key, value));
 	}
 
 	async kvDelete(key: string): Promise<boolean> {
-		assertUserKey(key);
+		if (this.disposed) return false;
+		// Match the server: deleting a reserved key is a silent no-op.
+		if (key.startsWith("__internal:")) return false;
 		return this.storage.delete(key);
 	}
 
 	persistLog(level: string, message: string): void {
+		if (this.disposed) return;
 		this.sink.log(level, message);
 	}
 
 	emitState(entityId: string, value: unknown): void {
+		if (this.disposed) return;
 		this.sink.state?.(entityId, value, "user");
 	}
 
 	// --------------------------------------------------------------- internals
+
+	private assertAlive(): void {
+		if (this.disposed) throw new Error(this.disposeReason);
+	}
 
 	private enqueue<T>(fn: () => Promise<T>): Promise<T> {
 		const run = this.chain.then(fn, fn);
@@ -436,7 +514,7 @@ export class DeviceEngine implements SenderHost {
 	}
 
 	private withCapture<T>(fn: () => Promise<T>): Promise<T> {
-		return runWithLogCapture(this.sink, fn);
+		return runWithLogCapture(this.sink, fn, this.echoConsole);
 	}
 
 	private async runHandler(
@@ -444,6 +522,7 @@ export class DeviceEngine implements SenderHost {
 		fn: () => Promise<void>,
 		name?: string,
 	): Promise<void> {
+		if (this.disposed) return;
 		try {
 			await this.withCapture(fn);
 		} catch (error) {
@@ -463,6 +542,7 @@ export class DeviceEngine implements SenderHost {
 
 	private async initializeCrons(): Promise<void> {
 		const crons = await this.worker.getCrons();
+		if (this.disposed) return;
 		if (!crons || Object.keys(crons).length === 0) {
 			await this.storage.deleteInternal(CRON_STORAGE_KEY);
 			return;
@@ -492,12 +572,13 @@ export class DeviceEngine implements SenderHost {
 		await this.storage.putInternal(CRON_STORAGE_KEY, JSON.stringify(storage));
 	}
 
-	private async fireDueCrons(): Promise<void> {
+	private async processDueCrons(now: number): Promise<string[]> {
+		if (this.disposed || !this.connected) return [];
 		const schedules =
 			(await this.storage
 				.getInternal(CRON_STORAGE_KEY)
 				.then((raw) => parseKvValue<CronStorage>(raw))) ?? {};
-		if (Object.keys(schedules).length === 0) return;
+		if (Object.keys(schedules).length === 0) return [];
 
 		let current: Record<string, string>;
 		try {
@@ -509,22 +590,19 @@ export class DeviceEngine implements SenderHost {
 			);
 		}
 
-		let due: string[];
-		let updated: CronStorage;
-		try {
-			({ due, updated } = resolveDueCrons(
-				schedules,
-				current,
-				this.clock.now(),
-			));
-		} catch (error) {
-			this.logger.error?.(error, "Error resolving due crons", {
-				device: this.name,
-			});
-			return;
+		const { due, updated, invalid } = resolveDueCrons(schedules, current, now);
+		for (const name of invalid) {
+			this.sink.log(
+				"warn",
+				`Invalid cron expression for "${name}" (${current[name]}); other crons continue`,
+			);
 		}
 
+		if (due.length > 0) {
+			this.hooks.onUsage?.({ cronFires: due.length });
+		}
 		for (const name of due) {
+			if (this.disposed || !this.connected) break;
 			await this.runHandler("onCron", () => this.worker.onCron(name), name);
 		}
 
@@ -533,6 +611,7 @@ export class DeviceEngine implements SenderHost {
 		} else {
 			await this.storage.deleteInternal(CRON_STORAGE_KEY);
 		}
+		return due;
 	}
 
 	private rejectPending(reason: string): void {

@@ -1,4 +1,5 @@
 export {
+	asLogSink,
 	getActiveLogSink,
 	installConsoleCapture,
 	runOutsideScriptContext,
@@ -17,7 +18,9 @@ export {
 export {
 	createEngine,
 	DeviceEngine,
+	type EngineHooks,
 	type EngineOptions,
+	type EngineUsageDelta,
 } from "./engine.js";
 export {
 	assertUserKey,
@@ -36,18 +39,19 @@ export {
 	type EngineLogger,
 	type EngineSink,
 	type EngineStorage,
-	type EngineTimer,
 	type EngineTransport,
 	realClock,
 } from "./ports.js";
 export {
 	BLOCKED_METHODS,
-	createEnvironment,
 	createWorker,
+	currentRpcDepth,
 	type EngineEntrypoint,
 	type EngineWorker,
+	JS_IDENTIFIER_REGEX,
 	loadEntrypoint,
 	MAX_CALL_DEPTH,
+	makeDevicesProxy,
 	type ScriptLoader,
 } from "./script.js";
 export { EngineDeviceSender, type SenderHost } from "./sender.js";

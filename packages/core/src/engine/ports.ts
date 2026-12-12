@@ -1,21 +1,13 @@
 import type { DeviceCommand, DeviceCommandType } from "../commands.js";
 
-/** A cancellable timer handle returned by {@link EngineClock.schedule}. */
-export interface EngineTimer {
-	cancel(): void;
-	/** Bun/Node unref, when the runtime supports it. */
-	unref?(): void;
-}
-
 /**
  * Time source for the engine. Production uses wall-clock time; tests and the
  * harness use a controllable clock. `setNow` is optional and only for clocks
- * that support jumping (the harness clock).
+ * that support jumping (the harness clock). Timer ownership stays in the
+ * adapter: `nextCronFireAt()` + `fireDueCrons(now)` define the alarm contract.
  */
 export interface EngineClock {
 	now(): number;
-	/** Schedules a callback after `delayMs`. Used only by adapters that arm timers. */
-	schedule(delayMs: number, fn: () => void): EngineTimer;
 	setNow?(now: number): void;
 }
 
@@ -77,18 +69,9 @@ export type EngineBridge = (
 	callDepth: number,
 ) => Promise<unknown>;
 
-/** Runtime clock backed by the platform timers and `Date.now`. */
+/** Runtime clock backed by `Date.now`. */
 export const realClock: EngineClock = {
 	now: () => Date.now(),
-	schedule(delayMs, fn) {
-		const id = setTimeout(fn, delayMs);
-		return {
-			cancel: () => clearTimeout(id),
-			unref: () => {
-				(id as unknown as { unref?: () => void }).unref?.();
-			},
-		};
-	},
 };
 
 /** Command types the caller can simulate. `null`/undefined means no gating. */

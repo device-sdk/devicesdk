@@ -1,5 +1,5 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import type { DeviceResponse } from "../responses.js";
-import type { DeviceSenderInterface } from "../runtime.js";
 import type { EngineBridge } from "./ports.js";
 
 /**
@@ -22,6 +22,20 @@ export const BLOCKED_METHODS = [
 ] as const;
 
 export const MAX_CALL_DEPTH = 3;
+
+/** JS identifier used for entrypoint/class names (mirrors server consts). */
+export const JS_IDENTIFIER_REGEX = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
+
+/**
+ * RPC call depth for the current async call. Threading it through ALS (rather
+ * than a scoped env Proxy) keeps `this` bound to the real user instance, so
+ * methods that use `#private` fields keep working.
+ */
+const rpcDepthStorage = new AsyncLocalStorage<number>();
+
+export function currentRpcDepth(): number {
+	return rpcDepthStorage.getStore() ?? 0;
+}
 
 export interface EngineEntrypoint {
 	new (
@@ -53,34 +67,11 @@ export interface EngineWorker {
 	): Promise<unknown>;
 }
 
-export interface EnvironmentOptions {
-	sender: DeviceSenderInterface;
-	bridge: EngineBridge;
-	getVars: () => Promise<Record<string, string>> | Record<string, string>;
-}
-
-/** Builds the frozen `this.env` handed to the user script class. */
-export async function createEnvironment(
-	options: EnvironmentOptions,
-): Promise<Record<string, unknown>> {
-	const vars = {
-		get: async (key: string) => (await options.getVars())[key],
-		getAll: async () => ({ ...(await options.getVars()) }),
-	};
-	return Object.freeze({
-		DEVICE: options.sender,
-		DEVICES: makeDevicesProxy(options.bridge, 0),
-		VARS: vars,
-	});
-}
-
 /**
- * Proxy for `this.env.DEVICES`. `depth` is threaded by {@link createWorker} so
- * nested calls reach MAX_CALL_DEPTH. This is the fix for the server's current
- * scriptHost bug (it binds the method to the raw instance, so depth restarts
- * at 0 and cycles never bottom out).
+ * Proxy for `this.env.DEVICES`. The depth is read from ALS at call time, so a
+ * method invocation does not need a synthetic `this`/env.
  */
-export function makeDevicesProxy(bridge: EngineBridge, depth: number): unknown {
+export function makeDevicesProxy(bridge: EngineBridge): unknown {
 	return new Proxy(
 		{},
 		{
@@ -93,7 +84,7 @@ export function makeDevicesProxy(bridge: EngineBridge, depth: number): unknown {
 							if (typeof methodName !== "string") return undefined;
 							if (methodName === "then") return undefined;
 							return (...args: unknown[]) =>
-								bridge(deviceSlug, methodName, args, depth);
+								bridge(deviceSlug, methodName, args, currentRpcDepth());
 						},
 					},
 				);
@@ -102,17 +93,12 @@ export function makeDevicesProxy(bridge: EngineBridge, depth: number): unknown {
 	);
 }
 
-export interface WorkerOptions {
-	bridge: EngineBridge;
-}
-
 /** Wraps a user-script instance in the stable worker surface. */
 export function createWorker(
 	instance: Record<string, unknown> & {
 		crons?: Record<string, string>;
 		env: unknown;
 	},
-	options: WorkerOptions,
 ): EngineWorker {
 	const target = instance;
 	const blocked = new Set<string>(BLOCKED_METHODS);
@@ -141,22 +127,8 @@ export function createWorker(
 			if (typeof target[name] !== "function") {
 				throw new Error(`Method "${name}" not found`);
 			}
-			const depth = callDepth ?? 0;
-			const scopedEnv = Object.freeze({
-				...(target.env as object),
-				DEVICES: makeDevicesProxy(options.bridge, depth),
-			});
-			// Bind to the proxy (not the raw instance): `this.env` inside the
-			// method must resolve to the depth-scoped env.
-			const scopedTarget: Record<string, unknown> = new Proxy(target, {
-				get(t, prop) {
-					if (prop === "env") return scopedEnv;
-					const value = t[prop as keyof typeof t];
-					return typeof value === "function" ? value.bind(scopedTarget) : value;
-				},
-			});
-			return await (scopedTarget[name] as (...a: unknown[]) => unknown)(
-				...args,
+			return await rpcDepthStorage.run(callDepth ?? 0, () =>
+				(target[name] as (...a: unknown[]) => Promise<unknown>)(...args),
 			);
 		},
 	};
@@ -167,7 +139,11 @@ export type ScriptLoader = (
 ) => Promise<Record<string, unknown>>;
 
 export interface LoadEntrypointOptions {
-	/** Module specifier (file URL / bare) or an already-loaded namespace. */
+	/**
+	 * Module specifier (file URL / bare specifier) or an already-loaded
+	 * namespace. Resolving and importing the specifier is the caller's
+	 * responsibility; the engine only applies the loader when one is supplied.
+	 */
 	bundle?: string | Record<string, unknown>;
 	/** An already-imported class; takes precedence over `bundle`. */
 	entrypoint?: EngineEntrypoint;
@@ -184,6 +160,12 @@ export async function loadEntrypoint(
 	options: LoadEntrypointOptions,
 ): Promise<EngineEntrypoint> {
 	if (options.entrypoint) return options.entrypoint;
+	if (
+		options.className !== undefined &&
+		!JS_IDENTIFIER_REGEX.test(options.className)
+	) {
+		throw new Error(`Invalid entrypoint name "${options.className}"`);
+	}
 	if (!options.bundle) {
 		throw new Error(
 			"An entrypoint class or a bundle specifier is required to load a device script.",

@@ -246,13 +246,17 @@ export interface CronDispatchResult {
 	due: string[];
 	/** Updated schedule with advanced nextFireAt values for all due crons. */
 	updated: CronStorage;
+	/** Cron names dropped because their expression is invalid. */
+	invalid: string[];
 }
 
 /**
  * Given the stored schedule, the script's current cron definitions and `now`,
- * returns which crons are due and the schedule after advancing them.
- * Removed crons are dropped; added/changed expressions reset; missed slots are
- * not replayed (each due cron advances once to after `now`).
+ * returns which crons are due, the schedule after advancing them, and the
+ * names whose expression could not be parsed.
+ *
+ * Invalid expressions are isolated: they are logged/dropped by the caller and
+ * never prevent other crons from firing. Missed slots are not replayed.
  */
 export function resolveDueCrons(
 	stored: CronStorage,
@@ -261,6 +265,7 @@ export function resolveDueCrons(
 	computeNext: (expr: string, after: number) => number = nextCronTime,
 ): CronDispatchResult {
 	const schedule: CronStorage = { ...stored };
+	const invalid: string[] = [];
 
 	for (const name of Object.keys(schedule)) {
 		if (!(name in currentCrons)) delete schedule[name];
@@ -268,20 +273,29 @@ export function resolveDueCrons(
 
 	for (const [name, expr] of Object.entries(currentCrons)) {
 		if (!(name in schedule) || schedule[name].cron !== expr) {
-			schedule[name] = { cron: expr, nextFireAt: computeNext(expr, now) };
+			try {
+				schedule[name] = { cron: expr, nextFireAt: computeNext(expr, now) };
+			} catch {
+				delete schedule[name];
+				invalid.push(name);
+			}
 		}
 	}
 
 	const due: string[] = [];
 	for (const [name, entry] of Object.entries(schedule)) {
-		if (entry.nextFireAt <= now) {
-			due.push(name);
+		if (entry.nextFireAt > now) continue;
+		try {
 			schedule[name] = {
 				...entry,
 				nextFireAt: computeNext(entry.cron, now),
 			};
+			due.push(name);
+		} catch {
+			delete schedule[name];
+			invalid.push(name);
 		}
 	}
 
-	return { due, updated: schedule };
+	return { due, updated: schedule, invalid };
 }

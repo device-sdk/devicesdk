@@ -8,25 +8,26 @@ import type { EngineSink } from "./ports.js";
  * persisted when the current async context carries a device sink, so host
  * logging (bound to the originals by the server logger) is never captured.
  *
+ * The `echo` flag is part of the ALS value, not a module global: a server
+ * adapter can echo captured lines to the host while a harness in the same
+ * process stays quiet.
+ *
  * Bun 1.3.14 and Node 22+ both propagate ALS through timers, promises and
  * microtasks; `unhandledRejection` does NOT carry the store in Bun (it does in
  * Node), which is why crash isolation still needs timer wrappers.
  */
 
-const logSinkStorage = new AsyncLocalStorage<EngineSink>();
-
-let installed = false;
-let echoConsole = false;
-
-export interface ConsoleCaptureOptions {
-	/** Print captured lines to the host console as well (CLI dev / debugging). */
-	echo?: boolean;
+interface CaptureContext {
+	sink: EngineSink;
+	echo: boolean;
 }
 
-export function installConsoleCapture(
-	options: ConsoleCaptureOptions = {},
-): void {
-	echoConsole = options.echo ?? false;
+const logSinkStorage = new AsyncLocalStorage<CaptureContext>();
+
+let installed = false;
+
+/** Patches the global console once. Idempotent. */
+export function installConsoleCapture(): void {
 	if (installed) return;
 	installed = true;
 
@@ -34,16 +35,16 @@ export function installConsoleCapture(
 	for (const level of levels) {
 		const original = console[level].bind(console);
 		console[level] = (...args: unknown[]) => {
-			const sink = logSinkStorage.getStore();
-			if (!sink) {
+			const context = logSinkStorage.getStore();
+			if (!context) {
 				// Host code (or another capture layer, e.g. a server that
 				// patched first): pass through untouched.
 				original(...args);
 				return;
 			}
-			if (echoConsole) original(...args);
+			if (context.echo) original(...args);
 			try {
-				sink.log(level, serializeLogArgs(args));
+				context.sink.log(level, serializeLogArgs(args));
 			} catch {
 				// Capture must never break user code.
 			}
@@ -52,8 +53,12 @@ export function installConsoleCapture(
 }
 
 /** Runs `fn` with console output routed to the given device sink. */
-export function runWithLogCapture<T>(sink: EngineSink, fn: () => T): T {
-	return logSinkStorage.run(sink, fn);
+export function runWithLogCapture<T>(
+	sink: EngineSink,
+	fn: () => T,
+	echo = false,
+): T {
+	return logSinkStorage.run({ sink, echo }, fn);
 }
 
 /**
@@ -66,5 +71,18 @@ export function runOutsideScriptContext<T>(fn: () => T): T {
 
 /** The sink active in this async context, if any (used by crash isolation). */
 export function getActiveLogSink(): EngineSink | undefined {
-	return logSinkStorage.getStore();
+	return logSinkStorage.getStore()?.sink;
+}
+
+/**
+ * Adapter for the server's crash-isolation `LogSink` shape. The server can
+ * pass this to its uncaught-exception/timer wrappers without importing the
+ * engine's sink interface.
+ */
+export function asLogSink(sink: EngineSink): {
+	persistLog(level: string, message: string): void;
+} {
+	return {
+		persistLog: (level, message) => sink.log(level, message),
+	};
 }

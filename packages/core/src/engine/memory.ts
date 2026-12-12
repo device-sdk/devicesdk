@@ -1,9 +1,4 @@
-import type {
-	EngineClock,
-	EngineSink,
-	EngineStorage,
-	EngineTimer,
-} from "./ports.js";
+import type { EngineClock, EngineSink, EngineStorage } from "./ports.js";
 
 /** In-memory EngineStorage (user KV + internal keys kept separately). */
 export class MemoryStorage implements EngineStorage {
@@ -42,20 +37,12 @@ export class MemoryStorage implements EngineStorage {
 	}
 }
 
-interface QueuedTimer {
-	at: number;
-	fn: () => void;
-	cancelled: boolean;
-}
-
 /**
- * Controllable clock. `tickTo` (or `setNow`) moves time; scheduled callbacks
- * fire when the new time passes them. The engine itself uses `now`/`setNow`;
- * adapters may use `schedule` for cron timers.
+ * Controllable clock for tests. `setNow` moves time; cron timers are driven by
+ * the harness via `DeviceEngine.tick` (the engine does not own timers).
  */
 export class FakeClock implements EngineClock {
 	private current: number;
-	private timers: QueuedTimer[] = [];
 
 	constructor(now = 0) {
 		this.current = now;
@@ -66,32 +53,8 @@ export class FakeClock implements EngineClock {
 	}
 
 	setNow(now: number): void {
-		this.current = now;
-	}
-
-	/** Moves time forward and runs every timer due at/before the new time. */
-	tickTo(now: number): void {
 		if (now < this.current) throw new Error("FakeClock cannot move backwards");
 		this.current = now;
-		const due = this.timers
-			.filter((t) => !t.cancelled && t.at <= now)
-			.sort((a, b) => a.at - b.at);
-		this.timers = this.timers.filter((t) => !t.cancelled && t.at > now);
-		for (const timer of due) timer.fn();
-	}
-
-	schedule(delayMs: number, fn: () => void): EngineTimer {
-		const timer: QueuedTimer = {
-			at: this.current + Math.max(0, delayMs),
-			fn,
-			cancelled: false,
-		};
-		this.timers.push(timer);
-		return {
-			cancel: () => {
-				timer.cancelled = true;
-			},
-		};
 	}
 }
 

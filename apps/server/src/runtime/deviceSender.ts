@@ -534,8 +534,12 @@ export class LocalDeviceSender {
 			fail("bytesToRead", bytesToRead, "an integer in 1..4096", docs);
 		}
 		if (timeoutMs !== undefined) {
-			if (!Number.isFinite(timeoutMs) || timeoutMs < 0 || timeoutMs > 60_000) {
-				fail("timeoutMs", timeoutMs, "a number in 0..60000 ms, or omit", docs);
+			// Same ceiling as the ESP32 firmware (MAX_UART_READ_TIMEOUT_MS): a
+			// longer blocking read parks the single worker task while the ack
+			// timeout has already expired, so reject it here instead of letting
+			// the device answer with command_error after a round-trip.
+			if (!Number.isFinite(timeoutMs) || timeoutMs < 0 || timeoutMs > 10_000) {
+				fail("timeoutMs", timeoutMs, "a number in 0..10000 ms, or omit", docs);
 			}
 		}
 		return this.sendCommandAndWait({

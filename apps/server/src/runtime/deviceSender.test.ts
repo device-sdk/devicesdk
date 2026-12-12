@@ -84,6 +84,36 @@ beforeEach(() => {
 	sender = new LocalDeviceSender(transport);
 });
 
+describe("uartRead timeout alignment", () => {
+	test("accepts the firmware ceiling and rejects one millisecond over", async () => {
+		await sender.uartRead(1, 4, 10_000);
+		expect(transport.sent).toHaveLength(1);
+		expect(transport.sent[0].payload).toMatchObject({
+			port: 1,
+			bytes_to_read: 4,
+			timeout_ms: 10_000,
+		});
+
+		await expect(sender.uartRead(1, 4, 10_001)).rejects.toThrow(
+			/invalid timeoutMs/,
+		);
+		expect(transport.sent).toHaveLength(1);
+	});
+
+	test("omitting the timeout leaves it for the firmware default", async () => {
+		await sender.uartRead(1, 4);
+		expect(transport.sent[0].payload).toMatchObject({
+			port: 1,
+			bytes_to_read: 4,
+		});
+		// JSON.stringify drops undefined keys, so the frame carries no
+		// timeout_ms and the firmware uses its default.
+		expect(
+			(transport.sent[0].payload as { timeout_ms?: number }).timeout_ms,
+		).toBeUndefined();
+	});
+});
+
 describe("onewireSearch", () => {
 	test("sends an onewire_search command carrying the pin", async () => {
 		await sender.onewireSearch(4);

@@ -34,6 +34,7 @@ export interface SetupOptions {
 	storage?: MemoryStorage;
 	clock?: FakeClock;
 	hooks?: EngineHooks;
+	isConnectionAlive?: () => boolean;
 }
 
 export interface Setup {
@@ -68,6 +69,7 @@ export function setup(
 		commandTimeoutMs: options.commandTimeoutMs,
 		echoConsole: options.echoConsole,
 		hooks: options.hooks,
+		isConnectionAlive: options.isConnectionAlive,
 	});
 	return { engine, clock, storage, sink, transport };
 }

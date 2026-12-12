@@ -65,6 +65,7 @@ export class MemorySink implements EngineSink {
 		hook: "onDeviceConnect" | "onDeviceDisconnect" | "onMessage" | "onCron";
 		name?: string;
 		message: string;
+		error?: unknown;
 		at: number;
 	}> = [];
 	readonly states: Array<{ entityId: string; value: unknown; at: number }> = [];

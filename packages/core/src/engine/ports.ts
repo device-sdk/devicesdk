@@ -58,6 +58,8 @@ export interface EngineSink {
 		hook: "onDeviceConnect" | "onDeviceDisconnect" | "onMessage" | "onCron";
 		name?: string;
 		message: string;
+		/** Original thrown value, when available (server keeps stack/code). */
+		error?: unknown;
 	}): void;
 }
 

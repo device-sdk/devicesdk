@@ -65,6 +65,17 @@ export interface EngineOptions {
 	getVars?: () => Promise<Record<string, string>> | Record<string, string>;
 	/** Firmware command list. null/undefined disables the capability gate. */
 	capabilities?: EngineCapabilities;
+	/**
+	 * Server-specific capability gate. When set, it replaces the generic
+	 * `capabilities` check and can throw the server's rich error (code/hint/
+	 * docs, firmware version). The engine still owns the call ordering.
+	 */
+	gateCommand?(type: DeviceCommandType): void;
+	/**
+	 * Synchronous connection gate for adapters whose socket can close before a
+	 * queued dispatch runs. Defaults to the engine's own connected flag.
+	 */
+	isConnectionAlive?(): boolean;
 	commandTimeoutMs?: number;
 	maxPendingCommands?: number;
 	/** Echo captured console output to the host console. */
@@ -108,7 +119,9 @@ export class DeviceEngine implements SenderHost {
 	private readonly getVars: () =>
 		| Promise<Record<string, string>>
 		| Record<string, string>;
-	private readonly capabilities: EngineCapabilities;
+	private capabilities: EngineCapabilities;
+	private readonly gateCommand?: (type: DeviceCommandType) => void;
+	private readonly isConnectionAlive?: () => boolean;
 	private readonly commandTimeoutMs: number;
 	private readonly maxPendingCommands: number;
 	private readonly echoConsole: boolean;
@@ -134,6 +147,8 @@ export class DeviceEngine implements SenderHost {
 		this.sink = options.sink;
 		this.hooks = options.hooks ?? {};
 		this.capabilities = options.capabilities ?? null;
+		this.gateCommand = options.gateCommand;
+		this.isConnectionAlive = options.isConnectionAlive;
 		this.commandTimeoutMs =
 			options.commandTimeoutMs ?? DEFAULT_COMMAND_TIMEOUT_MS;
 		this.maxPendingCommands =
@@ -399,7 +414,16 @@ export class DeviceEngine implements SenderHost {
 
 	// ----------------------------------------------------------------- sender
 
+	/** Replaces the command list after a firmware handshake. */
+	setCapabilities(capabilities: EngineCapabilities): void {
+		this.capabilities = capabilities;
+	}
+
 	assertSupported(type: DeviceCommandType): void {
+		if (this.gateCommand) {
+			this.gateCommand(type);
+			return;
+		}
 		if (!this.capabilities) return;
 		if (this.capabilities.has(type)) return;
 		const available = [...this.capabilities].sort().join(", ") || "none";
@@ -428,6 +452,25 @@ export class DeviceEngine implements SenderHost {
 	}
 
 	sendAndWait(command: Omit<DeviceCommand, "id">): Promise<DeviceResponse> {
+		return this.sendAndWaitInternal(command, true);
+	}
+
+	/**
+	 * Server REST/endpoint path: assigns the id, waits for the ack and applies
+	 * the timeout, but leaves payload validation to the HTTP contract (the
+	 * endpoint already validated its body and historically forwarded it
+	 * verbatim). Script-originated commands must use sendAndWait().
+	 */
+	sendCommandAndWaitRaw(
+		command: Omit<DeviceCommand, "id">,
+	): Promise<DeviceResponse> {
+		return this.sendAndWaitInternal(command, false);
+	}
+
+	private sendAndWaitInternal(
+		command: Omit<DeviceCommand, "id">,
+		validate: boolean,
+	): Promise<DeviceResponse> {
 		return new Promise<DeviceResponse>((resolve, reject) => {
 			if (this.disposed) {
 				reject(new Error(this.disposeReason));
@@ -438,8 +481,10 @@ export class DeviceEngine implements SenderHost {
 				return;
 			}
 			try {
-				this.assertSupported(command.type);
-				validateDeviceCommandPayload(command);
+				if (validate) {
+					this.assertSupported(command.type);
+					validateDeviceCommandPayload(command);
+				}
 			} catch (error) {
 				reject(error);
 				return;
@@ -475,6 +520,11 @@ export class DeviceEngine implements SenderHost {
 		});
 	}
 
+	/** Rejects pending command promises (socket replaced / torn down). */
+	rejectPendingCommands(reason: string): void {
+		this.rejectPending(reason);
+	}
+
 	async kvGet<T>(key: string): Promise<T | undefined> {
 		if (this.disposed) return undefined;
 		assertUserKey(key);
@@ -505,6 +555,11 @@ export class DeviceEngine implements SenderHost {
 	}
 
 	// --------------------------------------------------------------- internals
+
+	private connectionAlive(): boolean {
+		if (this.disposed || !this.connected) return false;
+		return this.isConnectionAlive ? this.isConnectionAlive() : true;
+	}
 
 	private assertAlive(): void {
 		if (this.disposed) throw new Error(this.disposeReason);
@@ -539,6 +594,7 @@ export class DeviceEngine implements SenderHost {
 				hook,
 				...(name !== undefined ? { name } : {}),
 				message,
+				error,
 			});
 			this.logger.error?.(
 				error,
@@ -556,6 +612,10 @@ export class DeviceEngine implements SenderHost {
 			return;
 		}
 		const now = this.clock.now();
+		const existing =
+			(await this.storage
+				.getInternal(CRON_STORAGE_KEY)
+				.then((raw) => parseKvValue<CronStorage>(raw))) ?? {};
 		const storage: CronStorage = {};
 		for (const [name, expr] of Object.entries(crons)) {
 			if (typeof expr !== "string") {
@@ -563,7 +623,14 @@ export class DeviceEngine implements SenderHost {
 				continue;
 			}
 			try {
-				storage[name] = { cron: expr, nextFireAt: nextCronTime(expr, now) };
+				const prev = existing[name];
+				storage[name] = {
+					cron: expr,
+					nextFireAt:
+						prev && prev.cron === expr && prev.nextFireAt > now
+							? prev.nextFireAt
+							: nextCronTime(expr, now),
+				};
 			} catch (error) {
 				this.sink.log(
 					"warn",
@@ -581,7 +648,7 @@ export class DeviceEngine implements SenderHost {
 	}
 
 	private async processDueCrons(now: number): Promise<string[]> {
-		if (this.disposed || !this.connected) return [];
+		if (!this.connectionAlive()) return [];
 		const schedules =
 			(await this.storage
 				.getInternal(CRON_STORAGE_KEY)
@@ -610,9 +677,12 @@ export class DeviceEngine implements SenderHost {
 			this.hooks.onUsage?.({ cronFires: due.length });
 		}
 		for (const name of due) {
-			if (this.disposed || !this.connected) break;
+			if (!this.connectionAlive()) break;
 			await this.runHandler("onCron", () => this.worker.onCron(name), name);
 		}
+
+		// A destroy/disconnect during a handler must not recreate the schedule.
+		if (this.disposed) return due;
 
 		if (Object.keys(updated).length > 0) {
 			await this.storage.putInternal(CRON_STORAGE_KEY, JSON.stringify(updated));

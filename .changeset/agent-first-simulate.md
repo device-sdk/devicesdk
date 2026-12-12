@@ -29,9 +29,10 @@ database, and see what it would do.
   deployed-only mode.
 - Every mode uses a separate Bun child process as a session leader: hard
   timeout (default 5 s, max 15 s), process-group/descendant kill, a cgroup
-  MemoryMax when a user systemd is available (RLIMIT_AS fallback with a logged
-  warning), CPU/file/socket/process limits, a per-run 0700 HOME/TMPDIR removed
-  afterwards, minimal environment, capped output and throwing stubs for
+  with MemoryMax/MemorySwapMax=0/TasksMax=64 when a user systemd is available
+  (RLIMIT_AS and a per-run `ulimit -u` = current uid tasks + 128 otherwise,
+  with a logged warning), CPU/file/socket limits, a per-run 0700 HOME/TMPDIR
+  removed afterwards, minimal environment, capped output and throwing stubs for
   `fetch`/`WebSocket`/`XMLHttpRequest`/`EventSource`/`Bun.spawn`.
 - Child reports are validated with zod and copied field by field; identity and
   trust fields are set after the child result. stderr is path-redacted. One

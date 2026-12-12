@@ -207,9 +207,12 @@ the server policy (`SIMULATE_SANDBOX`):
 
 Hard limits in every mode: 5 s default timeout (15 s max), one simulation per
 credential and two per server (further calls get `rate_limited`), CPU/file/
-socket limits, `ulimit -u 900` (per uid, therefore counting the server's own
-processes) plus a cgroup `TasksMax=64` when a user systemd scope is available,
-process-group/descendant kill (iterated until stable) and capped output. There
+socket limits and capped output. When a user systemd scope is available the
+child runs under a cgroup with `MemoryMax`, `MemorySwapMax=0` and
+`TasksMax=64` (no per-uid `ulimit -u`, which would also count the server).
+Without cgroups it falls back to `ulimit -u` set to the uid's current task
+count + 128 (floor 256), computed per run. Process-group/descendant kill is
+iterated until stable. There
 is no seccomp filter. A
 script error is a normal result (`ok: false` with `errors`); a timeout or
 crashed child is `simulation_timeout` / `simulation_failed`. The error

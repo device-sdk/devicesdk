@@ -1,9 +1,16 @@
 import { describe, expect, test } from "bun:test";
-import { redactPaths } from "../../src/mcp/simulation";
+import {
+	buildSimulationCommand,
+	countUidTasks,
+	nprocLimit,
+	redactPaths,
+} from "../../src/mcp/simulation";
 import {
 	bwrapBaseArgs,
 	bwrapCommandArgs,
 	SIMULATION_TMPFS_BYTES,
+	type SimulationPolicy,
+	simulationSystemdPrefix,
 } from "../../src/mcp/simulationPolicy";
 
 describe("bubblewrap argument construction", () => {
@@ -51,5 +58,42 @@ describe("stderr redaction", () => {
 		expect(text).not.toContain("/home");
 		expect(text).toContain("<path>");
 		expect(redactPaths("x".repeat(1000)).length).toBe(300);
+	});
+});
+
+describe("systemd-run argv parity (self-test and runtime)", () => {
+	const base: SimulationPolicy = {
+		mode: "auto",
+		enabled: true,
+		sandbox: false,
+		inlineAllowed: true,
+		bunPath: "/usr/local/bin/bun",
+		memory: "cgroup",
+		reason: "test",
+	};
+
+	test("runtime uses the same prefix, including TasksMax", () => {
+		const prefix = simulationSystemdPrefix("cgroup");
+		expect(prefix).toContain("TasksMax=64");
+		expect(prefix).toContain("MemoryMax=805306368");
+		const cmd = buildSimulationCommand(base, "/run/child.js", undefined);
+		const inner = cmd.slice(cmd.indexOf("systemd-run"));
+		expect(inner).toEqual([...prefix, "/usr/local/bin/bun", "/run/child.js"]);
+		// With a cgroup the per-uid ulimit is intentionally skipped.
+		expect(cmd[3]).not.toContain("ulimit -u");
+	});
+
+	test("without a cgroup the per-uid limit is current tasks + headroom", () => {
+		const policy: SimulationPolicy = { ...base, memory: "rlimit" };
+		const limit = nprocLimit();
+		expect(limit).toBeGreaterThanOrEqual(256);
+		expect(limit).toBeGreaterThanOrEqual(countUidTasks() + 128);
+		const cmd = buildSimulationCommand(policy, "/run/child.js", limit);
+		expect(cmd[3]).toContain(`ulimit -u ${limit}`);
+	});
+
+	test("counts tasks for this uid on Linux", () => {
+		if (process.platform !== "linux") return;
+		expect(countUidTasks()).toBeGreaterThan(0);
 	});
 });

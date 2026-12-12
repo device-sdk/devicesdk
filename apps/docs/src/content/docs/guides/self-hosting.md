@@ -91,8 +91,9 @@ if it fails, inline execution stays disabled. Without an OS sandbox (including
 `unsafe`), the **deployed** script has the same full OS-user filesystem access
 it has in production. There is no seccomp filter in any mode. Each simulation is
 capped at 5 s (max 15 s), one per credential and two per server, with
-CPU/file/socket limits, `ulimit -u` (per uid) and cgroup `TasksMax` when
-available, plus process-group/descendant cleanup.
+CPU/file/socket limits, cgroup `TasksMax=64` when available (otherwise a
+per-run `ulimit -u` of current uid tasks + 128), plus process-group/descendant
+cleanup.
 
 ## Reverse proxy and HTTPS/TLS
 

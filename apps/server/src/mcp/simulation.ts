@@ -13,7 +13,7 @@ import { fileURLToPath } from "node:url";
 import { z } from "zod";
 import { logger } from "../foundation/logger";
 import type { SimulationPolicy } from "./simulationPolicy";
-import { bwrapCommandArgs, SIMULATION_MEMORY_BYTES } from "./simulationPolicy";
+import { bwrapCommandArgs, simulationSystemdPrefix } from "./simulationPolicy";
 import {
 	MAX_COMMANDS,
 	MAX_ERROR_CHARS,
@@ -346,16 +346,55 @@ function toResult(validated: ValidatedResult): SimulationResult {
 
 let warnedNoBash = false;
 
-function limitsScript(policy: SimulationPolicy, shell: string): string {
+/**
+ * Current tasks (threads) owned by this uid. RLIMIT_NPROC is per uid and
+ * includes the server itself, so a fixed value can fail on busy machines.
+ */
+export function countUidTasks(): number {
+	const uid = process.getuid?.();
+	if (uid === undefined) return 0;
+	let total = 0;
+	let entries: string[] = [];
+	try {
+		entries = readdirSync("/proc");
+	} catch {
+		return 0;
+	}
+	for (const entry of entries) {
+		if (!/^\d+$/.test(entry)) continue;
+		try {
+			const status = readFileSync(`/proc/${entry}/status`, "utf-8");
+			const uidLine = status.match(/^Uid:\s+(\d+)/m);
+			if (!uidLine || Number(uidLine[1]) !== uid) continue;
+			const threads = status.match(/^Threads:\s+(\d+)/m);
+			total += threads ? Number(threads[1]) : 1;
+		} catch {
+			// process vanished
+		}
+	}
+	return total;
+}
+
+/** Per-uid process limit: current tasks + headroom, with a floor. */
+export function nprocLimit(): number {
+	return Math.max(countUidTasks() + 128, 256);
+}
+
+function limitsScript(
+	policy: SimulationPolicy,
+	shell: string,
+	processLimit: number | undefined,
+): string {
 	const limits = ["ulimit -t 10", "ulimit -f 4096", "ulimit -n 64"];
-	if (shell.endsWith("bash")) {
-		// Per-uid process limit (includes the server's own processes).
-		// bash-only: dash has no -u, hence the warning below.
-		limits.unshift("ulimit -u 900");
+	if (policy.memory === "cgroup") {
+		// The scope's TasksMax=64 is the fork-bomb bound; ulimit -u would count
+		// the server's own tasks too and can reject a valid child on busy hosts.
+	} else if (shell.endsWith("bash") && processLimit !== undefined) {
+		limits.unshift(`ulimit -u ${processLimit}`);
 	} else if (!warnedNoBash) {
 		warnedNoBash = true;
 		logger.warn(
-			"devicesdk_simulate: /bin/bash is unavailable; ulimit -u (per-uid process cap) is not applied. Relying on cgroup TasksMax when available.",
+			"devicesdk_simulate: /bin/bash is unavailable; ulimit -u (per-uid process cap) is not applied. Relying on the cgroup TasksMax when available.",
 		);
 	}
 	if (policy.memory === "rlimit" && process.platform === "linux") {
@@ -366,7 +405,12 @@ function limitsScript(policy: SimulationPolicy, shell: string): string {
 	return limits.join("; ");
 }
 
-function launchCommand(policy: SimulationPolicy, childPath: string): string[] {
+/** Full argv for one child. Exported for the argv parity test. */
+export function buildSimulationCommand(
+	policy: SimulationPolicy,
+	childPath: string,
+	processLimit: number | undefined,
+): string[] {
 	const inner = policy.sandbox
 		? [
 				policy.bwrapPath as string,
@@ -375,26 +419,14 @@ function launchCommand(policy: SimulationPolicy, childPath: string): string[] {
 		: [policy.bunPath, childPath];
 	const exec =
 		policy.memory === "cgroup"
-			? [
-					"systemd-run",
-					"--user",
-					"--scope",
-					"-q",
-					"--collect",
-					"-p",
-					`MemoryMax=${SIMULATION_MEMORY_BYTES}`,
-					"-p",
-					"MemorySwapMax=0",
-					"--",
-					...inner,
-				]
+			? [...simulationSystemdPrefix(policy.memory), ...inner]
 			: inner;
 	const shell = existsSync("/bin/bash") ? "/bin/bash" : "/bin/sh";
 	return [
 		"setsid",
 		shell,
 		"-c",
-		`${limitsScript(policy, shell)}; exec "$@"`,
+		`${limitsScript(policy, shell, processLimit)}; exec "$@"`,
 		"devicesdk-simulate",
 		...exec,
 	];
@@ -458,7 +490,11 @@ export async function runSimulation(
 	let proc: ReturnType<typeof Bun.spawn>;
 	try {
 		proc = Bun.spawn({
-			cmd: launchCommand(policy, childPath),
+			cmd: buildSimulationCommand(
+				policy,
+				childPath,
+				policy.memory === "cgroup" ? undefined : nprocLimit(),
+			),
 			stdin: "pipe",
 			stdout: "pipe",
 			stderr: "pipe",

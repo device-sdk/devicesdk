@@ -188,7 +188,11 @@ export function bwrapCommandArgs(options: {
 	return args;
 }
 
-function memoryPrefix(memory: "cgroup" | "rlimit"): string[] {
+/**
+ * systemd-run prefix for the memory/task cgroup. Shared by the startup
+ * self-test and the runtime launch command so both run under identical limits.
+ */
+export function simulationSystemdPrefix(memory: "cgroup" | "rlimit"): string[] {
 	if (memory !== "cgroup") return [];
 	return [
 		"systemd-run",
@@ -233,7 +237,7 @@ for (const key of Object.keys(process.env)) {
 const ifaces = Object.keys(os.networkInterfaces());
 if (ifaces.length > 1 || (ifaces[0] && ifaces[0] !== "lo")) fail("ifaces:" + ifaces.join(","));
 try {
-	const entries = fs.readFileSync("/proc/1/environ", "utf8").split("\\0").filter(Boolean);
+	const entries = fs.readFileSync("/proc/1/environ", "utf8").split(String.fromCharCode(0)).filter(Boolean);
 	for (const entry of entries) {
 		const key = entry.split("=")[0];
 		if (!allowed.has(key)) fail("proc1:" + key);
@@ -258,7 +262,7 @@ async function probeSandbox(
 	// Sanity: the child must start under the exact mount/namespace set and
 	// produce output. Inline stays disabled if this fails for any reason.
 	const cmd = [
-		...memoryPrefix(memory),
+		...simulationSystemdPrefix(memory),
 		bwrapPath,
 		...bwrapCommandArgs({ bunPath, evalCode: SELF_TEST_CODE }),
 	];

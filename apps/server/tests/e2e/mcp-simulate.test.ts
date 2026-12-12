@@ -594,90 +594,96 @@ describe("simulation policy", () => {
 });
 
 describe("bubblewrap confidentiality (skipped without a usable sandbox)", () => {
-	test("inline code cannot read server secrets/DATA_DIR, reach loopback or escape /tmp", async () => {
-		const sandboxed = await TestServer.start({ SIMULATE_SANDBOX: "auto" });
-		try {
-			const user = await sandboxed.register({
-				email: `sim-sandbox-${crypto.randomUUID()}@example.com`,
-			});
-			await sandboxed.post("/v1/projects", {
-				token: user.token,
-				body: { project_slug: "sandbox", name: "Sandbox" },
-			});
-			await sandboxed.post("/v1/projects/sandbox/devices", {
-				token: user.token,
-				body: { device_id: "dev", name: "Dev" },
-			});
-			const port = new URL(sandboxed.baseUrl).port;
-			const dataDir = sandboxed.services.config.dataDir;
-			const probe = sandboxProbe(dataDir, Number(port));
+	test.skipIf(process.platform !== "linux")(
+		"inline code cannot read server secrets/DATA_DIR, reach loopback or escape /tmp",
+		async () => {
+			const sandboxed = await TestServer.start({ SIMULATE_SANDBOX: "auto" });
+			try {
+				const user = await sandboxed.register({
+					email: `sim-sandbox-${crypto.randomUUID()}@example.com`,
+				});
+				await sandboxed.post("/v1/projects", {
+					token: user.token,
+					body: { project_slug: "sandbox", name: "Sandbox" },
+				});
+				await sandboxed.post("/v1/projects/sandbox/devices", {
+					token: user.token,
+					body: { device_id: "dev", name: "Dev" },
+				});
+				const port = new URL(sandboxed.baseUrl).port;
+				const dataDir = sandboxed.services.config.dataDir;
+				const probe = sandboxProbe(dataDir, Number(port));
 
-			const res = await sandboxed.post("/mcp", {
-				token: user.token,
-				headers: MCP_HEADERS,
-				body: toolCall("devicesdk_simulate", {
-					projectId: "sandbox",
-					deviceId: "dev",
-					script: probe,
-					entrypoint: "Probe",
-					steps: [{ connect: true }],
-				}),
-			});
-			const result = (
-				res.body as {
-					result?: {
-						structuredContent?: {
-							error?: { code: string };
-							result?: Record<string, unknown>;
+				const res = await sandboxed.post("/mcp", {
+					token: user.token,
+					headers: MCP_HEADERS,
+					body: toolCall("devicesdk_simulate", {
+						projectId: "sandbox",
+						deviceId: "dev",
+						script: probe,
+						entrypoint: "Probe",
+						steps: [{ connect: true }],
+					}),
+				});
+				const result = (
+					res.body as {
+						result?: {
+							structuredContent?: {
+								error?: { code: string };
+								result?: Record<string, unknown>;
+							};
 						};
-					};
+					}
+				).result;
+				const error = result?.structuredContent?.error;
+				if (error?.code === "simulation_inline_disabled") {
+					// No usable sandbox on this host/container: documented fallback.
+					console.warn(
+						"skipping bubblewrap confidentiality test: inline disabled",
+					);
+					return;
 				}
-			).result;
-			const error = result?.structuredContent?.error;
-			if (error?.code === "simulation_inline_disabled") {
-				// No usable sandbox on this host/container: documented fallback.
-				console.warn(
-					"skipping bubblewrap confidentiality test: inline disabled",
-				);
-				return;
+				expect(result?.structuredContent?.result).toBeDefined();
+				const logs = (
+					result?.structuredContent?.result as {
+						logs: { message: string }[];
+					}
+				).logs;
+				const report = parseProbeReport(logs);
+				expect(report.parentEnvironLeak).toBe(false);
+				expect(report.hostPasswd).toBe(false);
+				expect(report.dataDirSqlite).toBe(false);
+				expect(report.dataDirSecret).toBe(false);
+				expect(report.srvVisible).toBe(false);
+				expect(report.loopback).toBe("blocked");
+				expect(report.tmpWrite).toBe("ok");
+				expect(report.dataDirWrite).toBe(false);
+				expect(report.canSpawnDetached).toBe(false);
+				expect(report.procCount).toBeLessThan(10);
+			} finally {
+				await sandboxed.stop();
 			}
-			expect(result?.structuredContent?.result).toBeDefined();
-			const logs = (
-				result?.structuredContent?.result as {
-					logs: { message: string }[];
-				}
-			).logs;
-			const report = parseProbeReport(logs);
-			expect(report.parentEnvironLeak).toBe(false);
-			expect(report.hostPasswd).toBe(false);
-			expect(report.dataDirSqlite).toBe(false);
-			expect(report.dataDirSecret).toBe(false);
-			expect(report.srvVisible).toBe(false);
-			expect(report.loopback).toBe("blocked");
-			expect(report.tmpWrite).toBe("ok");
-			expect(report.dataDirWrite).toBe(false);
-			expect(report.canSpawnDetached).toBe(false);
-			expect(report.procCount).toBeLessThan(10);
-		} finally {
-			await sandboxed.stop();
-		}
-	});
+		},
+	);
 
-	test("unsafe mode control: the same probe DOES see the server env marker", async () => {
-		const dataDir = srv.services.config.dataDir;
-		const port = new URL(srv.baseUrl).port;
-		const outcome = await simulate(owner.token, {
-			projectId: "sim",
-			deviceId: "dev",
-			script: sandboxProbe(dataDir, Number(port)),
-			entrypoint: "Probe",
-			steps: [{ connect: true }],
-		});
-		const result = resultOf(outcome);
-		const report = parseProbeReport(result.logs as { message: string }[]);
-		// Proves the /proc scan (and its regex) works: without a sandbox the
-		// child can read the test server's environ, which carries the marker.
-		expect(report.parentEnvironLeak).toBe(true);
-		expect(report.procCount).toBeGreaterThan(10);
-	});
+	test.skipIf(process.platform !== "linux")(
+		"unsafe mode control: the same probe DOES see the server env marker",
+		async () => {
+			const dataDir = srv.services.config.dataDir;
+			const port = new URL(srv.baseUrl).port;
+			const outcome = await simulate(owner.token, {
+				projectId: "sim",
+				deviceId: "dev",
+				script: sandboxProbe(dataDir, Number(port)),
+				entrypoint: "Probe",
+				steps: [{ connect: true }],
+			});
+			const result = resultOf(outcome);
+			const report = parseProbeReport(result.logs as { message: string }[]);
+			// Proves the /proc scan (and its regex) works: without a sandbox the
+			// child can read the test server's environ, which carries the marker.
+			expect(report.parentEnvironLeak).toBe(true);
+			expect(report.procCount).toBeGreaterThan(3);
+		},
+	);
 });

@@ -860,6 +860,14 @@ bool devicesdk_hal_spi_configure(uint8_t bus, uint8_t clk_pin, uint8_t mosi_pin,
         ESP_LOGE(TAG, "Invalid SPI bus: %d (must be 0 or 1)", bus);
         return false;
     }
+#if SOC_SPI_PERIPH_NUM < 3
+    if (bus > 0) {
+        // This target exposes a single general-purpose SPI host. Advertising
+        // bus 1 would silently drive the same pins as bus 0.
+        ESP_LOGE(TAG, "SPI bus 1 is not available on this target");
+        return false;
+    }
+#endif
 
     // Clean up existing device and bus if configured
     if (spi_device_handles[bus]) {

@@ -453,6 +453,10 @@ bool handle_websocket_message_json(cJSON *json) {
         // Parse data as an array of hex-string bytes (e.g. ["0xAE", "0x01"]),
         // matching the SDK contract and the i2c_batch_write handler below.
         int data_count = cJSON_GetArraySize(data_obj);
+        if (data_count > MAX_I2C_DATA_LEN) {
+            send_command_error(msg_id, "Too many data bytes");
+            goto done;
+        }
         size_t data_len = 0;
         for (int i = 0; i < data_count && data_len < MAX_I2C_DATA_LEN; i++) {
             cJSON *byte_obj = cJSON_GetArrayItem(data_obj, i);
@@ -644,6 +648,12 @@ bool handle_websocket_message_json(cJSON *json) {
             }
 
             int data_count = cJSON_GetArraySize(write_op);
+            if (data_count > 128) {
+                char err_msg[64];
+                snprintf(err_msg, sizeof(err_msg), "Write %d has too much data", i);
+                send_command_error(msg_id, err_msg);
+                goto done;
+            }
             uint8_t data[128];
             size_t data_len = 0;
 
@@ -784,6 +794,10 @@ bool handle_websocket_message_json(cJSON *json) {
         cmd.payload.spi_data.bus = (uint8_t)bus_obj->valuedouble;
 
         int data_count = cJSON_GetArraySize(data_obj);
+        if (data_count > MAX_SPI_DATA_LEN) {
+            send_command_error(msg_id, "Too many data bytes");
+            goto done;
+        }
         size_t data_len = 0;
         for (int i = 0; i < data_count && data_len < MAX_SPI_DATA_LEN; i++) {
             cJSON *byte_obj = cJSON_GetArrayItem(data_obj, i);
@@ -818,6 +832,10 @@ bool handle_websocket_message_json(cJSON *json) {
         cmd.payload.spi_data.bus = (uint8_t)bus_obj->valuedouble;
 
         int data_count = cJSON_GetArraySize(data_obj);
+        if (data_count > MAX_SPI_DATA_LEN) {
+            send_command_error(msg_id, "Too many data bytes");
+            goto done;
+        }
         size_t data_len = 0;
         for (int i = 0; i < data_count && data_len < MAX_SPI_DATA_LEN; i++) {
             cJSON *byte_obj = cJSON_GetArrayItem(data_obj, i);
@@ -934,6 +952,10 @@ bool handle_websocket_message_json(cJSON *json) {
         cmd.payload.uart_write.port = (uint8_t)port_obj->valuedouble;
 
         int data_count = cJSON_GetArraySize(data_obj);
+        if (data_count > MAX_UART_DATA_LEN) {
+            send_command_error(msg_id, "Too many data bytes");
+            goto done;
+        }
         size_t data_len = 0;
         for (int i = 0; i < data_count && data_len < MAX_UART_DATA_LEN; i++) {
             cJSON *byte_obj = cJSON_GetArrayItem(data_obj, i);

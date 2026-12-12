@@ -14,8 +14,14 @@
 // OneWire ROM codes are 8 bytes; the search response caps at this many sensors.
 #define ONEWIRE_ROM_LEN 8
 #define MAX_ONEWIRE_ROMS 8
-#define MAX_SPI_DATA_LEN  4096
-#define MAX_UART_DATA_LEN 4096
+// Largest inline byte arrays a command may carry. The WebSocket frame limit
+// (4608 bytes) bounds a hex-encoded array (`"0x00",` is 7 bytes per entry) to
+// ~650 bytes, so these caps are already unreachable through the protocol;
+// keeping them at the old 4096 only bloated worker_command_t to ~4.2 KB
+// (command queue 33 KB of heap, plus a 4.2 KB stack copy per dispatch, or a
+// second copy in i2c_batch_write). At 1024 the struct is ~1.1 KB.
+#define MAX_SPI_DATA_LEN  1024
+#define MAX_UART_DATA_LEN 1024
 // A blocking UART read stalls the single worker task, so it must not outlive
 // the server's 5 s ack window by much. The parser rejects larger timeouts
 // instead of letting a `timeout_ms: 4294967295` frame park the worker for

@@ -1,12 +1,12 @@
 import { describe, expect, test } from "bun:test";
 import { nextCronTime as harnessNextCronTime } from "@devicesdk/core/harness";
-import { nextCronTime as serverNextCronTime } from "../../src/runtime/cronParser";
+import { nextCronTime as serverNextCronTime } from "@devicesdk/device-engine";
 
 /**
- * The harness carries a dependency-free copy of the server's cron parser
- * (core cannot import apps/server). This pins their behaviour together.
+ * The server and the published harness now consume the same engine parser;
+ * this pins the package subpath used by each to identical behaviour.
  */
-describe("cron parser parity (core harness vs server)", () => {
+describe("cron parser parity (core harness vs device-engine)", () => {
 	const expressions = [
 		"* * * * *",
 		"*/5 * * * *",

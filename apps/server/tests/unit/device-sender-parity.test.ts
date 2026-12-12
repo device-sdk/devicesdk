@@ -3,20 +3,41 @@ import {
 	DEVICE_COMMAND_TYPES,
 	validateDeviceCommandPayload,
 } from "@devicesdk/core";
+import { EngineDeviceSender, type SenderHost } from "@devicesdk/device-engine";
 import {
-	LocalDeviceSender,
-	type SenderTransport,
-} from "../../src/runtime/deviceSender";
+	commandNotSupportedError,
+	type FirmwareCapabilityMatrix,
+	matrixSupportsCommand,
+} from "../../src/foundation/firmwareCapabilities";
 
-/** The production sender wired to an in-memory transport (no device). */
-function makeSender(): { sender: LocalDeviceSender; sent: unknown[] } {
+/**
+ * The production sender is the shared engine sender; this test keeps its
+ * validation and wire payloads aligned with `validateDeviceCommandPayload`.
+ */
+function makeHost(): { sender: EngineDeviceSender; sent: unknown[] } {
 	const sent: unknown[] = [];
-	const transport: SenderTransport = {
-		sendCommandWithoutAck: (command) => sent.push(command),
-		sendCommandAndWaitForResponse: async (command) => {
-			sent.push(command);
+	const capabilities: FirmwareCapabilityMatrix = {
+		protocol: 1,
+		firmwareVersion: "test",
+		deviceType: "pico-w",
+		capabilities: [...DEVICE_COMMAND_TYPES],
+		limits: { max_frame_bytes: 4608, max_command_payload_bytes: 4096 },
+	};
+	const host: SenderHost = {
+		assertSupported(type) {
+			if (matrixSupportsCommand(capabilities, type)) return;
+			const details = commandNotSupportedError(capabilities, type);
+			throw Object.assign(new Error(details.message), details);
+		},
+		async send(command) {
+			validateDeviceCommandPayload(command);
+			sent.push({ ...command, id: command.id ?? "sent" });
+		},
+		async sendAndWait(command) {
+			validateDeviceCommandPayload(command);
+			sent.push({ ...command, id: "sent" });
 			return {
-				id: command.id,
+				id: "sent",
 				type: "command_ack",
 				payload: { command_type: command.type },
 			};
@@ -26,21 +47,13 @@ function makeSender(): { sender: LocalDeviceSender; sent: unknown[] } {
 		kvDelete: async () => false,
 		persistLog: () => {},
 		emitState: () => {},
-		getFirmwareInfo: () => ({ firmwareVersion: null, deviceType: null }),
-		getFirmwareCapabilities: () => ({
-			protocol: 1,
-			firmwareVersion: "test",
-			deviceType: "pico-w",
-			capabilities: [...DEVICE_COMMAND_TYPES],
-			limits: { max_frame_bytes: 4608, max_command_payload_bytes: 4096 },
-		}),
 	};
-	return { sender: new LocalDeviceSender(transport), sent };
+	return { sender: new EngineDeviceSender(host), sent };
 }
 
-describe("server sender and shared validator agree", () => {
+describe("engine sender and shared validator agree", () => {
 	const invalid: Array<
-		[(s: LocalDeviceSender) => Promise<unknown>, Record<string, unknown>]
+		[(s: EngineDeviceSender) => Promise<unknown>, Record<string, unknown>]
 	> = [
 		[
 			(s) => s.setGpioState(100, "high"),
@@ -80,7 +93,7 @@ describe("server sender and shared validator agree", () => {
 
 	test("every invalid call is rejected by both, before touching the transport", async () => {
 		for (const [call, command] of invalid) {
-			const { sender, sent } = makeSender();
+			const { sender, sent } = makeHost();
 			await expect(call(sender)).rejects.toMatchObject({
 				code: "invalid_argument",
 			});
@@ -92,7 +105,7 @@ describe("server sender and shared validator agree", () => {
 	});
 
 	test("valid calls pass both paths and reach the transport", async () => {
-		const { sender, sent } = makeSender();
+		const { sender, sent } = makeHost();
 		await sender.setGpioState(99, "high");
 		await sender.i2cRead(0, "0x76", 1, "0xD0");
 		await sender.dhtRead(15, "dht22");

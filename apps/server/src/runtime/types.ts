@@ -1,30 +1,5 @@
 import type { DeviceCommand, DeviceResponse } from "@devicesdk/core";
 
-/**
- * The wrapper surface the runtime drives on a loaded user script - same
- * contract the Worker Loader proxy entrypoint used to return, now produced
- * in-process by scriptHost.ts.
- */
-export interface IUserDeviceWorker {
-	onDeviceConnect(): Promise<void>;
-	onDeviceDisconnect(): Promise<void>;
-	onMessage(message: DeviceResponse): Promise<void>;
-	getCrons(): Promise<Record<string, string>>;
-	onCron(name: string): Promise<void>;
-	callMethod(
-		name: string,
-		args: unknown[],
-		callDepth?: number,
-	): Promise<unknown>;
-}
-
-/** KV storage interface exposed to user code as DEVICE.kv. */
-export interface KVInterface {
-	get<T = unknown>(key: string): Promise<T | undefined>;
-	put<T>(key: string, value: T): Promise<void>;
-	delete(key: string): Promise<boolean>;
-}
-
 /** Connection metadata captured when a device connects (server-derived). */
 export interface DeviceMeta {
 	userId: string;

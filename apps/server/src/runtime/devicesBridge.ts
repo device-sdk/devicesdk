@@ -1,6 +1,5 @@
 import type { Database } from "bun:sqlite";
-import { MAX_CALL_DEPTH } from "./rpcConstants";
-import type { BridgeFn } from "./scriptHost";
+import { type EngineBridge, MAX_CALL_DEPTH } from "@devicesdk/device-engine";
 import type { DeviceMeta } from "./types";
 
 export interface BridgeTarget {
@@ -21,13 +20,16 @@ export interface BridgeDeps {
  * Inter-device RPC dispatcher - the in-process port of the DevicesBridge
  * WorkerEntrypoint. User code calls `this.env.DEVICES["slug"].method()`;
  * this resolves the slug within the caller's project and invokes the target
- * session's script instance directly.
+ * session's engine directly.
  *
  * SECURITY NOTE - trust model unchanged from the cloud implementation: all
  * devices within a project can call any non-blocked method on any other
  * device in the same project. Projects are single-tenant by design.
  */
-export function makeBridge(deps: BridgeDeps, callerMeta: DeviceMeta): BridgeFn {
+export function makeBridge(
+	deps: BridgeDeps,
+	callerMeta: DeviceMeta,
+): EngineBridge {
 	return async (targetDeviceSlug, methodName, args, callDepth) => {
 		if (callDepth >= MAX_CALL_DEPTH) {
 			throw new Error(

@@ -1,11 +1,22 @@
 import type { Database } from "bun:sqlite";
+import { pathToFileURL } from "node:url";
 import type {
-	CommandResponseTypeMap,
 	DeviceCommand,
+	DeviceCommandType,
 	DeviceResponse,
 	DeviceType,
 	FirmwareLimits,
 } from "@devicesdk/core";
+import type { EngineBridge } from "@devicesdk/device-engine";
+import {
+	CRON_STORAGE_KEY,
+	DeviceEngine,
+	type EngineSink,
+	type EngineStorage,
+	type EngineTransport,
+	loadEntrypoint,
+	MAX_TIMER_DELAY_MS,
+} from "@devicesdk/device-engine";
 import { z } from "zod";
 import {
 	type LogLevel,
@@ -27,17 +38,8 @@ import {
 import type { ServerLogger } from "../foundation/logger";
 import { recordDeviceUsage } from "../foundation/usageMetrics";
 import type { FsBlobStore } from "../storage/fsBlobStore";
-import { runOutsideScriptContext, runWithLogCapture } from "./consoleCapture";
-import {
-	CRON_STORAGE_KEY,
-	type CronStorage,
-	earliestFireTime,
-	MAX_TIMER_DELAY_MS,
-	resolveDueCrons,
-} from "./cronDispatch";
-import { nextCronTime } from "./cronParser";
-import { DeviceKv } from "./deviceKv";
-import { LocalDeviceSender } from "./deviceSender";
+import { runOutsideScriptContext } from "./consoleCapture";
+import { engineLogger, SqliteEngineStorage } from "./engineAdapters";
 import {
 	broadcastStateFromMessage,
 	emitStatusEvent,
@@ -51,7 +53,6 @@ import {
 	type ScriptErrorSink,
 	type ScriptErrorWindow,
 } from "./scriptErrors";
-import { type BridgeFn, loadUserWorker } from "./scriptHost";
 import {
 	createStateStreamState,
 	disposeStateStream,
@@ -59,7 +60,7 @@ import {
 	persistAndBroadcastState,
 	type StateStreamState,
 } from "./stateStore";
-import type { DeviceMeta, IUserDeviceWorker, RuntimeSocket } from "./types";
+import type { DeviceMeta, RuntimeSocket } from "./types";
 
 const DeviceMessageSchema = z.object({
 	id: z.string().max(64).optional().default(""),
@@ -67,47 +68,24 @@ const DeviceMessageSchema = z.object({
 	payload: z.record(z.string(), z.unknown()).optional().default({}),
 });
 
-// Storage key for persisted cron schedule state (in device_kv). Uses the
-// __internal: prefix which is blocked in kvPut/kvGet/kvDelete so user code
-// cannot accidentally corrupt scheduler state.
-
-interface PendingCommand {
-	resolve: (value: DeviceResponse) => void;
-	reject: (reason?: unknown) => void;
-	timeoutId: ReturnType<typeof setTimeout>;
-	startedAt: number;
-	commandType: string;
-}
-
 export interface SessionDeps {
 	db: Database;
 	scripts: FsBlobStore;
 	logger: ServerLogger;
 	/** Inter-device RPC dispatcher bound to this session's project scope. */
-	makeBridge: (meta: DeviceMeta) => BridgeFn;
+	makeBridge: (meta: DeviceMeta) => EngineBridge;
 	/** connected_seconds accrual interval; overridable for tests. */
 	usageTickMs?: number;
 }
 
 /**
- * Live state and behavior for one device - the in-process replacement for the
- * per-device Durable Object (BaseDevice). One instance per `${projectId}:
- * ${deviceId}`, created lazily by DeviceHub and kept for the process lifetime.
- *
- * Carried over from the DO: single-live-socket enforcement (WS_CLOSE_REPLACED),
- * the pendingCommands ack map with 5 s timeouts, watcher sockets with log
- * backfill, connection-gated crons with skip-missed-slot semantics, and the
- * per-device KV with the __internal: prefix block.
- *
- * Deleted relative to the DO: hibernation recovery, the alarm-deferred user
- * event queue (existed only because the Worker Loader hangs inside
- * Hibernation-API handlers - in-process we dispatch directly), daily message
- * limits, and Worker Loader stub lifecycle management. Handler ordering is
- * preserved by a per-session FIFO promise chain.
+ * Live state and behavior for one device. The user-script semantics (FIFO,
+ * cron schedule, RPC depth, console capture, command ids/timeouts) live in the
+ * shared DeviceEngine; this class keeps the server-specific transport and
+ * lifecycle: WebSocket handshake, single live socket, watchers/backfill,
+ * SQLite persistence (logs, state, errors, usage), destroy/dispose.
  */
 export class DeviceSession {
-	private static readonly MAX_PENDING_COMMANDS = 100;
-	private static readonly COMMAND_TIMEOUT_MS = 5000;
 	/** How often connected_seconds accrues into the usage buckets. */
 	private static readonly USAGE_TICK_MS = 60_000;
 
@@ -160,7 +138,6 @@ export class DeviceSession {
 	private static readonly FIRMWARE_REJECTION_LOG_INTERVAL_MS = 60_000;
 
 	private watchers = new Set<RuntimeSocket>();
-	private pendingCommands = new Map<string, PendingCommand>();
 	private logStream: LogStreamState = { logWriteCount: 0, lastLogCleanupAt: 0 };
 	/** Entity-state write bookkeeping (coalescing, dedupe, budget). */
 	private stateStream: StateStreamState = createStateStreamState();
@@ -200,27 +177,46 @@ export class DeviceSession {
 	 */
 	private liveDuringReplay = new WeakMap<RuntimeSocket, Set<string>>();
 
-	// FIFO chain serializing user-handler dispatch - preserves the ordering
-	// guarantee the DO's alarm-drained event queue provided.
-	private dispatchChain: Promise<void> = Promise.resolve();
-
-	// Loaded user script, keyed by versionId (version-keyed bundle files make
-	// staleness impossible; a deploy bumps versionId → reload).
-	private worker: {
-		versionId: string;
-		instance: IUserDeviceWorker;
-	} | null = null;
+	/** Shared engine for the current script version (null before first load). */
+	private engine: DeviceEngine | null = null;
+	private engineVersionId: string | null = null;
+	private enginePromise: Promise<DeviceEngine> | null = null;
+	/** Resolves after the handshake's engine connect; orders early messages. */
+	private engineReady: Promise<void> = Promise.resolve();
 
 	private cronTimer: ReturnType<typeof setTimeout> | null = null;
 
-	/** Per-device KV storage with the reserved-key rules (deviceKv.ts). */
-	private kv: DeviceKv;
+	private readonly engineStorage: EngineStorage;
+	/**
+	 * Stable sink identity for this session. crashIsolation keys its rate-limit
+	 * window by the engine sink, so this object must never be recreated.
+	 */
+	private readonly engineSink: EngineSink;
+	private readonly engineTransport: EngineTransport;
 
 	constructor(projectId: string, deviceId: string, deps: SessionDeps) {
 		this.projectId = projectId;
 		this.deviceId = deviceId;
 		this.deps = deps;
-		this.kv = new DeviceKv(deps.db, deviceId, () => this.disposed);
+		this.engineStorage = new SqliteEngineStorage(deps.db, deviceId);
+		this.engineSink = {
+			log: (level, message) => this.persistLog(level, message),
+			state: (entityId, value) => this.emitState(entityId, value),
+			error: (info) => {
+				const error =
+					info.error instanceof Error ? info.error : new Error(info.message);
+				this.recordUserError(info.hook, error);
+			},
+		};
+		this.engineTransport = {
+			send: (command) => {
+				const ws = this.deviceWs;
+				if (!ws) throw new Error("Device not connected");
+				const serialized = JSON.stringify(command);
+				ws.send(serialized);
+				this.recordUsage({ bytesOut: serialized.length });
+			},
+		};
 		try {
 			const row = deps.db
 				.query(
@@ -272,8 +268,6 @@ export class DeviceSession {
 		// leave a half-open socket; close it before accepting the replacement
 		// so command dispatch never targets a dead connection.
 		if (this.deviceWs && this.deviceWs !== ws) {
-			// Finalize the outgoing socket before the onClose guard can ignore
-			// it: pending commands must fail fast and usage must be accounted.
 			this.finalizeOutgoingSocket("Replaced by a new device connection");
 			try {
 				this.deviceWs.close(
@@ -300,17 +294,11 @@ export class DeviceSession {
 
 		emitStatusEvent(this.watchers, this.buildStatusEvent());
 
-		// Resume any persisted cron schedule now that a device socket is live
-		// again (crons are connection-gated; missed slots are skipped, never
-		// caught up). Handshake-independent, mirroring the DO's re-arm-on-accept.
-		try {
-			this.rearmCronsFromStorage();
-		} catch (err) {
-			this.deps.logger.warn("Cron re-arm on connect failed (degraded)", {
-				deviceId: this.deviceId,
-				error: (err as Error).message,
-			});
-		}
+		// Resume the persisted cron schedule now that a socket is live. The
+		// schedule re-arms again after the handshake loads the engine; this
+		// keeps the connection-gated contract for a reconnect that has not
+		// re-sent device_connected yet.
+		void this.armCronTimerFromStorage();
 	}
 
 	/**
@@ -380,6 +368,9 @@ export class DeviceSession {
 		this.capabilities = matrix;
 		this.firmwareInfo.firmwareVersion = matrix.firmwareVersion;
 		this.firmwareInfo.deviceType = matrix.deviceType;
+		this.engine?.setCapabilities(
+			new Set(matrix.capabilities as DeviceCommandType[]),
+		);
 
 		const columns = matrixToDeviceColumns(matrix);
 		try {
@@ -405,10 +396,6 @@ export class DeviceSession {
 				error: (err as Error).message,
 			});
 		}
-
-		// A successful handshake means the bundle loaded and the script is
-		// live: the previous load/handler error is no longer the current state.
-		this.clearLastError();
 
 		emitStatusEvent(this.watchers, this.buildStatusEvent());
 		return true;
@@ -499,16 +486,27 @@ export class DeviceSession {
 		if (parsed.data.type === "ping") return;
 		const message = parsed.data as DeviceResponse;
 
-		this.recordUsage({ messagesIn: 1, bytesIn: data.length });
+		this.recordUsage({ bytesIn: data.length });
 
 		try {
 			if (message.type === "device_connected") {
 				if (!this.applyDeviceConnectedPayload(ws, message)) return;
-				this.dispatch(async () => {
-					const worker = await this.getWorker();
-					await worker.onDeviceConnect();
-					await this.initializeCrons(worker);
-				}, "onDeviceConnect");
+				this.clearLastError();
+				const meta = this.meta;
+				if (!meta) {
+					this.deps.logger.error(
+						new Error("device_connected without session metadata"),
+						"Device connected frame has no metadata",
+						{ deviceId: this.deviceId },
+					);
+					return;
+				}
+				this.engineReady = this.connectEngine(meta).catch((error) => {
+					this.recordUserError("load", error);
+					this.deps.logger.error(error, "Failed to start device engine", {
+						deviceId: this.deviceId,
+					});
+				});
 				return;
 			}
 
@@ -516,25 +514,13 @@ export class DeviceSession {
 			// messages, alongside pending-command resolution and user dispatch.
 			broadcastStateFromMessage(this.watchers, message);
 
-			const pendingCommand = this.pendingCommands.get(message.id);
-			if (pendingCommand) {
-				clearTimeout(pendingCommand.timeoutId);
-				this.pendingCommands.delete(message.id);
-				if (message.type === "command_error") {
-					pendingCommand.reject(
-						new Error(
-							`Device error: ${(message.payload as { error?: string }).error}`,
-						),
-					);
-				} else {
-					pendingCommand.resolve(message);
-				}
-			} else {
-				this.dispatch(async () => {
-					const worker = await this.getWorker();
-					await worker.onMessage(message);
-				}, "onMessage");
-			}
+			// Enqueue behind the handshake engine connect: a firmware can send
+			// its first event in the same tick as device_connected.
+			void this.engineReady
+				.then(() => {
+					this.engine?.receive(message);
+				})
+				.catch((error) => this.recordUserError("onMessage", error));
 		} catch (error) {
 			this.deps.logger.error(error, "Failed to dispatch device message", {
 				data,
@@ -556,6 +542,7 @@ export class DeviceSession {
 
 	private finalizeOutgoingSocket(reason: string): void {
 		this.clearUsageTick();
+		this.engine?.rejectPendingCommands(reason);
 
 		const connectedSince = this.connectedSince;
 		if (connectedSince !== null) {
@@ -566,12 +553,6 @@ export class DeviceSession {
 				this.recordUsage({ connectedSeconds: elapsed });
 			}
 		}
-
-		for (const [, command] of this.pendingCommands) {
-			clearTimeout(command.timeoutId);
-			command.reject(new Error(reason));
-		}
-		this.pendingCommands.clear();
 	}
 
 	/**
@@ -612,9 +593,6 @@ export class DeviceSession {
 		this.handshakeDone = false;
 		this.deviceWs = null;
 		this.connectedSince = null;
-
-		// Cost/contract guard: crons only fire while a device is connected.
-		// The schedule stays persisted; reconnect re-arms it.
 		this.clearCronTimer();
 
 		emitStatusEvent(this.watchers, this.buildStatusEvent());
@@ -630,10 +608,18 @@ export class DeviceSession {
 			});
 		}
 
-		this.dispatch(async () => {
-			const worker = await this.getWorker();
-			await worker.onDeviceDisconnect();
-		}, "onDeviceDisconnect");
+		const engine = this.engine;
+		if (engine?.isConnected) {
+			void engine.disconnect().catch((error) => {
+				this.deps.logger.error(
+					error,
+					"Error in user worker onDeviceDisconnect",
+					{
+						deviceId: this.deviceId,
+					},
+				);
+			});
+		}
 	}
 
 	private recordUsage(
@@ -648,27 +634,6 @@ export class DeviceSession {
 			projectId: this.projectId,
 			...delta,
 		});
-	}
-
-	// -------------------------------------------------------------- dispatching
-
-	/**
-	 * Serializes user-handler invocations per device (FIFO). Errors are logged
-	 * and never break the chain. Console output inside the handler is captured
-	 * into device logs.
-	 */
-	private dispatch(fn: () => Promise<void>, label: string): void {
-		this.dispatchChain = this.dispatchChain
-			.then(() => {
-				if (this.disposed) return;
-				return runWithLogCapture(this, fn);
-			})
-			.catch((error) => {
-				this.recordUserError(label, error);
-				this.deps.logger.error(error, `Error in user worker ${label}`, {
-					deviceId: this.deviceId,
-				});
-			});
 	}
 
 	/**
@@ -768,51 +733,76 @@ export class DeviceSession {
 		emitStatusEvent(this.watchers, this.buildStatusEvent());
 	}
 
-	/** Awaitable view of the dispatch chain (used by RPC + command endpoints). */
+	/** Awaitable view of the engine dispatch chain. */
 	flushDispatch(): Promise<void> {
-		return this.dispatchChain.then(
-			() => undefined,
-			() => undefined,
-		);
+		return this.engine?.flush() ?? Promise.resolve();
 	}
 
-	private async getWorker(): Promise<IUserDeviceWorker> {
-		const meta = this.meta;
-		if (!meta) {
-			throw new Error("Device has not connected yet - no script metadata");
-		}
-		return this.getWorkerForMeta(meta);
+	// ------------------------------------------------------- engine loading
+
+	private async connectEngine(meta: DeviceMeta): Promise<void> {
+		const engine = await this.getEngine(meta);
+		if (engine.isConnected) await engine.disconnect();
+		await engine.connect();
+		await this.armCronTimer(await engine.nextCronFireAt());
 	}
 
-	private async getWorkerForMeta(meta: DeviceMeta): Promise<IUserDeviceWorker> {
-		if (this.worker?.versionId === meta.versionId) {
-			return this.worker.instance;
+	private async getEngine(meta: DeviceMeta): Promise<DeviceEngine> {
+		if (this.disposed) throw new Error("Device deleted");
+		if (this.engine && this.engineVersionId === meta.versionId) {
+			return this.engine;
 		}
+		if (this.enginePromise) return this.enginePromise;
 
+		this.enginePromise = this.loadEngine(meta).finally(() => {
+			this.enginePromise = null;
+		});
+		return this.enginePromise;
+	}
+
+	private async loadEngine(meta: DeviceMeta): Promise<DeviceEngine> {
 		const scriptKey = `${meta.userId}/${meta.projectSlug}/${meta.deviceSlug}/${meta.versionId}.js`;
 		const scriptPath = this.deps.scripts.filePath(scriptKey);
-
-		const sender = new LocalDeviceSender(this);
-		let instance: IUserDeviceWorker;
+		let entrypoint: Awaited<ReturnType<typeof loadEntrypoint>>;
 		try {
-			instance = await loadUserWorker({
-				scriptPath,
-				entrypointName: meta.entrypointName,
-				sender,
-				bridge: this.deps.makeBridge(meta),
-				getEnvVars: () => this.readEnvVars(meta.projectId),
+			entrypoint = await loadEntrypoint({
+				bundle: pathToFileURL(scriptPath).href,
+				className: meta.entrypointName,
 			});
 		} catch (error) {
-			// Tag import/export failures so the error is recorded as `load`
-			// (F3.6) instead of the caller's handler label.
 			const wrapped = error instanceof Error ? error : new Error(String(error));
 			(wrapped as Error & { code?: string }).code = "script_load_failed";
 			throw wrapped;
 		}
 
-		this.worker = { versionId: meta.versionId, instance };
-		if (!this.meta) this.meta = meta;
-		return instance;
+		if (this.disposed) throw new Error("Device deleted");
+		const previous = this.engine;
+		const engine = new DeviceEngine({
+			name: meta.deviceSlug,
+			entrypoint,
+			transport: this.engineTransport,
+			storage: this.engineStorage,
+			logger: engineLogger(this.deps.logger),
+			sink: this.engineSink,
+			hooks: { onUsage: (delta) => this.recordUsage(delta) },
+			bridge: this.deps.makeBridge(meta),
+			getVars: () => this.readEnvVars(meta.projectId),
+			gateCommand: (type) => this.gateCommand(type),
+			isConnectionAlive: () =>
+				!this.disposed && this.deviceWs !== null && this.handshakeDone,
+			echoConsole: true,
+		});
+		if (this.capabilities) {
+			engine.setCapabilities(
+				new Set(this.capabilities.capabilities as DeviceCommandType[]),
+			);
+		}
+
+		previous?.dispose("Script version changed");
+		this.engine = engine;
+		this.engineVersionId = meta.versionId;
+		this.meta = meta;
+		return engine;
 	}
 
 	private readEnvVars(projectId: string): Record<string, string> {
@@ -822,63 +812,20 @@ export class DeviceSession {
 		return Object.fromEntries(rows.map((r) => [r.key, r.value]));
 	}
 
-	// ------------------------------------------------------------ command path
-
-	sendCommandWithoutAck(command: DeviceCommand): void {
-		if (!this.deviceWs) {
-			throw new Error("Device not connected");
-		}
-		const serialized = JSON.stringify(command);
-		this.deviceWs.send(serialized);
-		this.recordUsage({ messagesOut: 1, bytesOut: serialized.length });
-	}
-
-	sendCommandAndWaitForResponse<C extends DeviceCommand>(
-		command: C,
-	): Promise<CommandResponseTypeMap[C["type"]]> {
-		return new Promise((resolve, reject) => {
-			if (!this.deviceWs) {
-				return reject(new Error("No active session"));
-			}
-			try {
-				this.assertCommandSupported(command.type);
-			} catch (error) {
-				return reject(error);
-			}
-			if (this.pendingCommands.size >= DeviceSession.MAX_PENDING_COMMANDS) {
-				return reject(new Error("Too many pending commands"));
-			}
-
-			const startedAt = Date.now();
-			const timeoutId = runOutsideScriptContext(() =>
-				setTimeout(() => {
-					this.pendingCommands.delete(command.id);
-					reject(
-						new Error(
-							`Timeout: No response from device for command '${command.type}' with id '${command.id}' within 5 seconds.`,
-						),
-					);
-				}, DeviceSession.COMMAND_TIMEOUT_MS),
-			);
-
-			this.pendingCommands.set(command.id, {
-				resolve: resolve as (value: DeviceResponse) => void,
-				reject,
-				timeoutId,
-				startedAt,
-				commandType: command.type,
-			});
-
-			try {
-				const serialized = JSON.stringify(command);
-				this.deviceWs.send(serialized);
-				this.recordUsage({ messagesOut: 1, bytesOut: serialized.length });
-			} catch (error) {
-				clearTimeout(timeoutId);
-				this.pendingCommands.delete(command.id);
-				reject(error);
-			}
-		});
+	/** Matrix-only capability gate (same error shape the sender always used). */
+	private gateCommand(commandType: DeviceCommand["type"]): void {
+		const matrix = this.capabilities;
+		if (matrixSupportsCommand(matrix, commandType)) return;
+		const details = commandNotSupportedError(matrix, commandType);
+		const error = new Error(details.message) as Error & {
+			code?: string;
+			hint?: string;
+			docs?: string;
+		};
+		error.code = details.code;
+		error.hint = details.hint;
+		error.docs = details.docs;
+		throw error;
 	}
 
 	// --------------------------------------------------- REST endpoint surface
@@ -905,23 +852,10 @@ export class DeviceSession {
 		};
 	}
 
-	/** Last-known firmware handshake values (used by the command sender). */
-	getFirmwareInfo(): {
-		firmwareVersion: string | null;
-		deviceType: string | null;
-	} {
-		return this.firmwareInfo;
-	}
-
-	/** Capability matrix announced by the firmware, or null if never seen. */
-	getFirmwareCapabilities(): FirmwareCapabilityMatrix | null {
-		return this.capabilities;
-	}
-
 	/**
 	 * Throws an actionable `command_not_supported` error when the firmware did
 	 * not announce the command. Called before any frame is written, so callers
-	 * fail fast instead of waiting out the 5 second ack timeout.
+	 * fail fast instead of waiting out the ack timeout.
 	 */
 	assertCommandSupported(commandType: DeviceCommand["type"]): void {
 		if (!this.handshakeDone) {
@@ -953,10 +887,6 @@ export class DeviceSession {
 			return { status: 503, body: "Device not connected" };
 		}
 		if (!this.handshakeDone) {
-			// The socket is open but this connection never announced its
-			// capabilities (old firmware, a client speaking the wrong protocol,
-			// or a reconnect that skipped device_connected). The persisted
-			// matrix is for status display only and must not authorize frames.
 			return {
 				status: 503,
 				body: JSON.stringify({
@@ -987,12 +917,14 @@ export class DeviceSession {
 				}),
 			};
 		}
-		const fullCommand = {
-			...command,
-			id: crypto.randomUUID(),
-		} as DeviceCommand;
+		const meta = this.meta;
+		if (!meta) {
+			return { status: 503, body: "Device not connected" };
+		}
 		try {
-			const response = await this.sendCommandAndWaitForResponse(fullCommand);
+			await this.engineReady;
+			const engine = await this.getEngine(meta);
+			const response = await engine.sendCommandAndWaitRaw(command);
 			return { status: 200, body: JSON.stringify(response) };
 		} catch (error) {
 			const errorMessage =
@@ -1014,16 +946,17 @@ export class DeviceSession {
 		} catch (error) {
 			return { rebooted: false, reason: (error as Error).message };
 		}
+		const meta = this.meta;
+		if (!meta) {
+			return { rebooted: false, reason: "Device not connected" };
+		}
 		try {
-			const rebootCommand: DeviceCommand = {
-				id: crypto.randomUUID(),
-				type: "reboot",
-				payload: {},
-			};
+			await this.engineReady;
+			const engine = await this.getEngine(meta);
 			// Don't close the WebSocket - the device reboots and the connection
 			// drops naturally. A close frame in the same TCP segment as the
 			// reboot command hard-faults the Pico (tcp_close inside lwIP recv).
-			this.deviceWs.send(JSON.stringify(rebootCommand));
+			await engine.device.sendCommand({ type: "reboot", payload: {} });
 			return { rebooted: true, reason: "Reboot command sent" };
 		} catch (error) {
 			return {
@@ -1041,28 +974,22 @@ export class DeviceSession {
 		callDepth: number;
 		scriptMeta: DeviceMeta;
 	}): Promise<unknown> {
-		// Use the live connection's meta when present (same script identity);
-		// otherwise the bridge-provided meta lets a never-connected device
-		// still serve RPC, matching the deployed-script source of truth.
 		const meta = this.meta ?? request.scriptMeta;
-		// Load the worker inside the capture scope too: a top-level module
-		// error (or constructor throw) during an RPC is script code and must be
-		// attributed to this device instead of escaping as a server error.
-		return runWithLogCapture(this, async () => {
-			try {
-				const worker = await this.getWorkerForMeta(meta);
-				return await worker.callMethod(
-					request.methodName,
-					request.args,
-					request.callDepth,
-				);
-			} catch (error) {
-				// A remote method that throws (or fails to load) is this device's
-				// error: persist it here, then let the caller see the rejection.
-				this.recordUserError("rpc", error);
-				throw error;
-			}
-		});
+		try {
+			const engine = await this.getEngine(meta);
+			return await engine.invokeRemote(
+				request.methodName,
+				request.args,
+				request.callDepth,
+			);
+		} catch (error) {
+			const code = (error as { code?: string } | null)?.code;
+			this.recordUserError(
+				code === "script_load_failed" ? "load" : "rpc",
+				error,
+			);
+			throw error;
+		}
 	}
 
 	// ------------------------------------------------------------- watcher WS
@@ -1125,6 +1052,7 @@ export class DeviceSession {
 		if (this.disposed || !this.watchers.has(ws)) return;
 		const end = Math.min(start + STATE_REPLAY_BATCH_SIZE, rows.length);
 		for (let index = start; index < end; index++) {
+			const row = rows[index];
 			const buffered = (ws as { bufferedAmount?: number }).bufferedAmount;
 			if (
 				typeof buffered === "number" &&
@@ -1140,22 +1068,14 @@ export class DeviceSession {
 				done();
 				return;
 			}
-			const row = rows[index];
-			// A live emission for this entity already overtook the replay.
 			if (liveSkips.has(row.entity_id)) continue;
-			let value: unknown;
-			try {
-				value = JSON.parse(row.value);
-			} catch {
-				continue;
-			}
 			try {
 				ws.send(
 					JSON.stringify({
 						event: "state",
 						data: {
 							entity_id: row.entity_id,
-							value,
+							value: row.value,
 							source: row.source,
 							updated_at: row.updated_at,
 						},
@@ -1233,7 +1153,8 @@ export class DeviceSession {
 			clearTimeout(this.suppressionTimer);
 			this.suppressionTimer = null;
 		}
-		this.dispatchChain = Promise.resolve();
+		this.engine?.dispose("Device deleted");
+		this.engine = null;
 
 		const closeSocket = (ws: RuntimeSocket | null) => {
 			if (!ws) return;
@@ -1243,12 +1164,6 @@ export class DeviceSession {
 				/* already closed */
 			}
 		};
-
-		for (const [, command] of this.pendingCommands) {
-			clearTimeout(command.timeoutId);
-			command.reject(new Error("Device deleted"));
-		}
-		this.pendingCommands.clear();
 
 		closeSocket(this.deviceWs);
 		this.deviceWs = null;
@@ -1291,103 +1206,48 @@ export class DeviceSession {
 
 	async kvGet<T = unknown>(key: string): Promise<T | undefined> {
 		if (this.disposed) return undefined;
-		return this.kv.get<T>(key);
+		return this.engine?.device.kv.get<T>(key);
 	}
 
 	async kvPut<T>(key: string, value: T): Promise<void> {
 		if (this.disposed) return;
-		this.kv.put(key, value);
+		await this.engine?.device.kv.put(key, value);
 	}
 
 	async kvDelete(key: string): Promise<boolean> {
 		if (this.disposed) return false;
-		return this.kv.remove(key);
+		return (await this.engine?.device.kv.delete(key)) ?? false;
 	}
 
 	// ------------------------------------------------------------------- crons
 
-	/**
-	 * Reads the user script's cron definitions, persists the schedule, and arms
-	 * the timer. Called after onDeviceConnect. Preserves nextFireAt for
-	 * unchanged entries so a reconnect doesn't push a near-due cron out by a
-	 * full period; a fire time in the past (slot elapsed while offline) is
-	 * recomputed to the next occurrence - missed slots are skipped, never
-	 * caught up (documented contract).
-	 */
-	private async initializeCrons(worker: IUserDeviceWorker): Promise<void> {
-		const crons = await worker.getCrons();
-		if (this.disposed) return;
-
-		if (!crons || Object.keys(crons).length === 0) {
-			this.kv.internalRemove(CRON_STORAGE_KEY);
-			this.clearCronTimer();
+	/** Reads the persisted schedule and arms a timer without loading a script. */
+	private async armCronTimerFromStorage(): Promise<void> {
+		const row = this.deps.db
+			.query("SELECT value FROM device_kv WHERE device_id = ?1 AND key = ?2")
+			.get(this.deviceId, CRON_STORAGE_KEY) as {
+			value: string | null;
+		} | null;
+		if (!row?.value) return;
+		let next: number | null = null;
+		try {
+			const schedules = JSON.parse(row.value) as Record<
+				string,
+				{ nextFireAt: number }
+			>;
+			for (const entry of Object.values(schedules)) {
+				if (!Number.isFinite(entry.nextFireAt)) continue;
+				if (next === null || entry.nextFireAt < next) next = entry.nextFireAt;
+			}
+		} catch {
 			return;
 		}
-
-		const now = Date.now();
-		const existing = this.kv.internalGet<CronStorage>(CRON_STORAGE_KEY) ?? {};
-		const storage: CronStorage = {};
-
-		for (const [name, expr] of Object.entries(crons)) {
-			try {
-				const prev = existing[name];
-				const nextFireAt =
-					prev && prev.cron === expr && prev.nextFireAt > now
-						? prev.nextFireAt
-						: nextCronTime(expr, now);
-				storage[name] = { cron: expr, nextFireAt };
-			} catch (err) {
-				this.deps.logger.warn("Invalid cron expression", {
-					name: name.slice(0, 64),
-					error: (err as Error).message,
-				});
-			}
-		}
-
-		if (Object.keys(storage).length === 0) {
-			this.kv.internalRemove(CRON_STORAGE_KEY);
-			this.clearCronTimer();
-			return;
-		}
-
-		this.kv.internalPut(CRON_STORAGE_KEY, storage);
-		this.armCronTimer(earliestFireTime(storage));
+		if (next !== null) await this.armCronTimer(next);
 	}
 
-	/**
-	 * Re-arm the cron timer from the persisted schedule, independent of the
-	 * device_connected handshake (a transport-level reconnect may not re-send
-	 * it). Past fire times are recomputed so missed slots are skipped.
-	 */
-	private rearmCronsFromStorage(): void {
-		const schedules = this.kv.internalGet<CronStorage>(CRON_STORAGE_KEY);
-		if (!schedules || Object.keys(schedules).length === 0) return;
-
-		const now = Date.now();
-		let changed = false;
-		for (const [name, entry] of Object.entries(schedules)) {
-			if (entry.nextFireAt <= now) {
-				try {
-					schedules[name] = {
-						cron: entry.cron,
-						nextFireAt: nextCronTime(entry.cron, now),
-					};
-					changed = true;
-				} catch {
-					// Invalid expression - resolveDueCrons drops it on next fire.
-				}
-			}
-		}
-		if (changed) {
-			this.kv.internalPut(CRON_STORAGE_KEY, schedules);
-		}
-		this.armCronTimer(earliestFireTime(schedules));
-	}
-
-	private armCronTimer(target: number): void {
-		if (this.disposed) return;
+	private async armCronTimer(target: number | null): Promise<void> {
 		this.clearCronTimer();
-		if (!Number.isFinite(target)) return;
+		if (this.disposed || target === null || !this.deviceWs) return;
 		const delay = Math.min(
 			Math.max(target - Date.now(), 0),
 			MAX_TIMER_DELAY_MS,
@@ -1397,10 +1257,10 @@ export class DeviceSession {
 				this.cronTimer = null;
 				if (Date.now() < target) {
 					// Long-delay hop (target beyond the 32-bit timer ceiling).
-					this.armCronTimer(target);
+					void this.armCronTimer(target);
 					return;
 				}
-				this.onCronTimerFire();
+				void this.onCronTimerFire();
 			}, delay),
 		);
 	}
@@ -1412,91 +1272,23 @@ export class DeviceSession {
 		}
 	}
 
-	private onCronTimerFire(): void {
-		// Connection gate - disconnect cleared the timer, but guard anyway.
-		if (!this.deviceWs) return;
-
-		this.dispatch(async () => {
-			// The timer may have fired while connected but only now reach the
-			// front of the FIFO chain, after the device went offline. Re-check
-			// here - the fire is skipped and the persisted schedule is left
-			// stale so the reconnect path (rearmCronsFromStorage) recomputes
-			// and skips the missed slot, never catching up.
-			if (!this.deviceWs) return;
-
-			const schedules = this.kv.internalGet<CronStorage>(CRON_STORAGE_KEY);
-			if (!schedules || Object.keys(schedules).length === 0) return;
-
-			const worker = await this.getWorker();
-			const now = Date.now();
-
-			// Use the script's current cron definitions so added/removed/changed
-			// crons apply without a reconnect; fall back to stored expressions.
-			let currentCrons: Record<string, string>;
-			try {
-				currentCrons = await worker.getCrons();
-				if (!currentCrons || Object.keys(currentCrons).length === 0) {
-					currentCrons = Object.fromEntries(
-						Object.entries(schedules).map(([name, e]) => [name, e.cron]),
-					);
-				}
-			} catch {
-				currentCrons = Object.fromEntries(
-					Object.entries(schedules).map(([name, e]) => [name, e.cron]),
-				);
+	private async onCronTimerFire(): Promise<void> {
+		if (this.disposed || !this.deviceWs) return;
+		const engine = this.engine;
+		if (!engine?.isConnected) return;
+		try {
+			await engine.fireDueCrons(Date.now());
+			if (!this.disposed && this.deviceWs) {
+				await this.armCronTimer(await engine.nextCronFireAt());
 			}
-
-			let due: string[];
-			let updated: CronStorage;
-			try {
-				({ due, updated } = resolveDueCrons(
-					schedules,
-					currentCrons,
-					now,
-					nextCronTime,
-				));
-			} catch (err) {
-				// Invalid cron expression - reschedule without advancing so no
-				// firings are permanently lost; the script can be redeployed.
-				this.deps.logger.error(
-					err,
-					"Error resolving due crons - rescheduling",
-					{
-						deviceId: this.deviceId,
-					},
-				);
-				this.armCronTimer(Math.max(now + 60_000, earliestFireTime(schedules)));
-				return;
+		} catch (error) {
+			this.deps.logger.error(error, "Error in user worker onCron", {
+				deviceId: this.deviceId,
+			});
+			// Reschedule instead of leaving the schedule unarmed.
+			if (!this.disposed && this.deviceWs) {
+				await this.armCronTimer(Date.now() + 60_000);
 			}
-
-			if (due.length > 0) {
-				this.recordUsage({ cronFires: due.length });
-			}
-
-			for (const name of due) {
-				try {
-					await worker.onCron(name);
-				} catch (error) {
-					this.recordUserError("onCron", error);
-					this.deps.logger.error(error, "Error in user worker onCron", {
-						cronName: name.slice(0, 64),
-						deviceId: this.deviceId,
-					});
-				}
-			}
-
-			if (this.disposed) return;
-
-			if (Object.keys(updated).length > 0) {
-				this.kv.internalPut(CRON_STORAGE_KEY, updated);
-				// Only re-arm while connected: a disconnect mid-dispatch must
-				// not leave a live timer. The reconnect path re-arms from the
-				// persisted schedule.
-				if (!this.deviceWs) return;
-				this.armCronTimer(earliestFireTime(updated));
-			} else {
-				this.kv.internalRemove(CRON_STORAGE_KEY);
-			}
-		}, "onCron");
+		}
 	}
 }

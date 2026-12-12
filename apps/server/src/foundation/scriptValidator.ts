@@ -10,7 +10,7 @@ export interface ValidationResult {
  * Statically validates an uploaded device-script bundle without executing it.
  * Bun.Transpiler.scan parses the module (surfacing syntax errors) and lists
  * its exports, so we can confirm the declared entrypoint class is exported.
- * Actual execution is deferred to first device connect (scriptHost).
+ * Actual execution is deferred to first device connect (shared device engine).
  */
 export async function validateUserScript(
 	script: string,

@@ -1,9 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import {
 	type CronStorage,
+	nextCronTime,
 	resolveDueCrons,
-} from "../../src/runtime/cronDispatch";
-import { nextCronTime } from "../../src/runtime/cronParser";
+} from "@devicesdk/device-engine";
 
 /** UTC epoch ms for a Date.UTC tuple - keeps the cron assertions readable. */
 function utc(y: number, mo: number, d: number, h = 0, mi = 0, s = 0): number {

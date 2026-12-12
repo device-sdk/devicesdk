@@ -1,5 +1,24 @@
 # @devicesdk/firmware-pico
 
+## 0.4.0
+
+### Minor Changes
+
+- b750b10: Announce capabilities in the `device_connected` handshake: protocol version,
+  firmware/device identity, the command types the firmware implements and its
+  frame limits. Each firmware derives the list from its own dispatch table and
+  refuses commands outside it, so the server can gate unsupported commands
+  before the 5 second timeout. Requires a server that speaks protocol 1;
+  firmware older than this handshake is rejected.
+
+### Patch Changes
+
+- c07a5ca: Validate firmware command inputs at the boundary: display_update segment offsets
+  and lengths are checked before any cast (rejecting negative, NaN, infinite and
+  out-of-range doubles and preventing the `offset + length` overflow), and PWM/GPIO
+  calls reject pins outside the hardware range. PWM also rejects a zero frequency
+  and clamps the duty cycle.
+
 ## 0.3.2
 
 ### Patch Changes

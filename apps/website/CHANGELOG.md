@@ -1,5 +1,21 @@
 # @devicesdk/website
 
+## 0.1.10
+
+### Patch Changes
+
+- 147e6bc: Make the CLI agent-friendly end to end: `--json` on every command with a stable
+  `{ok, command, data}` / `{ok, command, error}` stdout envelope, NDJSON events for
+  long-running commands, actionable `hint` fields, non-interactive `login` and
+  `inspect`, and a strict `init --json --yes`. `init` also writes a richer
+  `AGENTS.md` plus an `opencode.json` MCP config, and the docs/website llms files
+  now point at `/mcp`, static tokens, and the CLI JSON contract.
+- 84a12d3: Align the generated project AGENTS.md and the agent-facing docs with the real
+  24-tool MCP catalog: per-tool scopes, `confirm`/`dry_run`, diagnostics, prompts
+  and `devicesdk://` resources, the structured error envelope, and the OpenCode V2
+  `mcp.servers` shape. A CLI test now fails if the generated AGENTS.md cites a tool
+  that does not exist in the server catalog.
+
 ## 0.1.9
 
 ### Patch Changes

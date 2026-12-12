@@ -1,5 +1,168 @@
 # @devicesdk/cli
 
+## 0.11.0
+
+### Minor Changes
+
+- 147e6bc: Make the CLI agent-friendly end to end: `--json` on every command with a stable
+  `{ok, command, data}` / `{ok, command, error}` stdout envelope, NDJSON events for
+  long-running commands, actionable `hint` fields, non-interactive `login` and
+  `inspect`, and a strict `init --json --yes`. `init` also writes a richer
+  `AGENTS.md` plus an `opencode.json` MCP config, and the docs/website llms files
+  now point at `/mcp`, static tokens, and the CLI JSON contract.
+- 3fd0f92: Add a headless device-script harness and `devicesdk test`, plus a typecheck
+  gate on `build`/`deploy`.
+  - `@devicesdk/core/harness` loads a `devicesdk build` bundle (or a class) with
+    fake `DEVICE`/`DEVICES`/`VARS`, in-memory KV with the `__internal:` rule,
+    programmable command responses and capability gating, emitted-state capture,
+    console capture with levels, a controllable UTC cron clock, and a shared RPC
+    registry with the server's depth limit. Works in both Bun and Node.
+  - `devicesdk test [device]` runs a smoke pass (connect + each cron once) or a
+    `tests/<device>.scenario.ts|json` scenario, with the standard `--json`
+    envelope and a new stable exit code `7` (`test_failed`).
+  - `build`, `deploy` and `test` typecheck the project with the project's own
+    `typescript` before bundling/uploading. Errors include
+    `file:line:column TSxxxx`, are exposed as `error.details.diagnostics` in JSON
+    mode, and fail before any upload. `--skip-typecheck` opts out when the
+    project has no TypeScript toolchain.
+  - `init` now generates a `typecheck`/`test` script, a DOM-enabled tsconfig, an
+    example scenario, and an updated `AGENTS.md`.
+
+- 5b308b8: Persist entity state (plans/014): `DEVICE.emitState(entityId, value)` now stores
+  a last-known value per entity plus a bounded history (7 days / 10k rows per
+  device, 1 s coalescing, repeated-value dedupe with a 5 minute heartbeat, 4 KB
+  value cap, 50 writes/s budget, 256 persisted entities per device - beyond the
+  cap live watchers still receive the value but it is not stored) in
+  `device_entity_states` and
+  `device_entity_state_latest`. Attached watchers receive the last-known values as
+  `state` frames with `replay: true`; new REST routes `GET .../state` and
+  `GET .../state/:entity` (since/until/limit/cursor/downsample, `read` scope) and a
+  `devicesdk_device_state` MCP tool expose them. Deleting a device/project/account
+  removes the rows; the janitor prunes history by retention. New
+  `devicesdk state [device] [entity]` CLI command (latest values, history, live
+  tail, `--json`).
+- 7402253: OAuth and MCP discovery now require HTTPS (or loopback). The authorization server spec requires TLS, so on plain HTTP to a non-loopback host `/.well-known/oauth-authorization-server`, `/.well-known/oauth-protected-resource` (and `/mcp` form), `/oauth/register`, `/oauth/authorize` and `/oauth/token` return an actionable `403 oauth_requires_https` instead of pretending to work; `https:`, a trusted proxy (`TRUST_PROXY=true` with the first `X-Forwarded-Proto` value `https`) and a real loopback socket peer (`localhost`/`127.0.0.0/8`/`::1`, also requiring a loopback first `X-Forwarded-For` when present) are accepted; the `Host` header is never trusted. With `TRUST_PROXY`, a proxy that reports `X-Forwarded-Proto: http` keeps OAuth disabled even if it connects over loopback. A `401` from `/mcp` over plain HTTP now advertises only `Bearer`, without the OAuth `resource_metadata` pointer, so MCP clients fall back to the documented static-token path. There is deliberately no override to force OAuth over insecure HTTP. `devicesdk init` now generates `.mcp.json` with an `Authorization: Bearer ${DEVICESDK_API_TOKEN}` header placeholder for HTTP non-loopback hosts (and keeps the plain OAuth-capable URL for HTTPS and loopback). Docs cover both options, including the reverse-proxy `TRUST_PROXY`/`SECURE_COOKIES` setup. Breaking: MCP clients that relied on OAuth discovery over plain HTTP must switch to a scoped API token or HTTPS.
+- f61a788: Make script errors observable: failures in the bundle import, onDeviceConnect,
+  onMessage, onCron and inter-device RPC are persisted to `device_logs` (message
+  plus up to five path-free stack frames, rate limited to 10 lines per second per
+  device with a suppression summary) and the last one is stored on the device as
+  `last_error` (`{message, kind, at}`). `GET /v1/.../devices/:deviceId/status`,
+  the watcher `status` event, MCP `devicesdk_device_status` / `devicesdk_diagnostics`
+  and `devicesdk status` (human and `--json`) now expose it.
+
+### Patch Changes
+
+- 8786123: Harden the CLI device-code token endpoints:
+  - Request bodies for `poll`, `refresh` and `revoke` are validated with Zod
+    (bounded string lengths) and rejected with a consistent `Invalid request body.`
+    instead of ad-hoc missing-field checks.
+  - The advertised `expires_in` stays at 24 hours, now documented as the refresh
+    interval (the CLI refreshes in the last 5 minutes of that window); the row's
+    real TTL remains 30 days (`CLI_TOKEN_TTL_SECONDS`, matching
+    `cli_tokens.expires_at`). Both values are now explicit and tested.
+  - The user code is generated with `randomInt` instead of modulo on random bytes,
+    removing the bias toward the start of the alphabet (format unchanged).
+  - `revoke` reports `revoked: false` when no matching token was deleted instead
+    of always claiming success.
+
+  `devicesdk logout` now sends the refresh token in the revoke body, so it works
+  against servers that require it.
+
+- 52e9157: CLI reliability fixes:
+  - `dev` no longer deletes the shared `.devicesdk` directory on shutdown - only
+    its own generated files are removed, so `build`/`deploy`/`flash` state
+    survives Ctrl-C. Config discovery matches the other commands (parent
+    directories), `--port` is validated, unprivileged bind failures are reported
+    separately from "port in use", workerd crashes restart with bounded backoff,
+    startup script errors keep the watcher alive, SIGTERM is handled, and
+    generated type files no longer trigger a rebuild loop.
+  - `flash`: the ESP32 flow only flashes a board that appears after the wait
+    starts (no more flashing an unrelated pre-connected serial device), prints
+    targeted permission/"already connected" guidance, and no longer passes the
+    removed `--verify` flag to esptool v5. Pico flashing works on Windows
+    (removable volumes via PowerShell) and verifies the copy by size.
+  - Simulator: `onCron` fires with server-style scheduling (once per matching
+    minute, no overlap, missed minutes skipped) and sends after the UI disconnects
+    fail with a clear error. `VARS` comes only from an explicit `.dev.vars` file
+    next to `devicesdk.ts` (never the shell environment, which carries tokens),
+    the generated `config.capnp` is written `0600` and removed on the give-up
+    restart path, loading more than 100 vars prints a truncation warning, and
+    `init` adds `.dev.vars` to the generated `.gitignore`.
+  - `logs`: WebSocket handshake timeout (fatal for a one-shot run, a normal
+    reconnect in `--tail`), reconnect budget only resets after a connection
+    survives 5s (and only once: later failed connects are counted, so `--tail`
+    cannot reconnect forever), and `--lines`/`--level` are validated.
+  - `init` validates the project id slug, `deploy` checks the script size locally
+    and reports per-device failures (non-zero exit on partial failure, while
+    still uploading entities for the published devices and reporting their
+    versions), `status`
+    and `whoami` report the right exit codes, mDNS discovery retransmits queries
+    instead of relying on one lossy packet, `inspect` no longer hangs on piped
+    EOF during a reboot prompt, and unexpected errors are reported without a raw
+    stack trace (unless verbose).
+  - `inspect`: prompting after stdin ends (piped input) no longer calls
+    `rl.prompt()` on a closed interface (`ERR_USE_AFTER_CLOSE`); a piped reboot
+    aborts cleanly, buffered lines after `exit`/`quit` are ignored, and the REPL
+    drains its queue before exiting.
+  - `flash`: the ESP32 port wait notices an unplug/replug of the same device node
+    while it waits; Pico treats a file already consumed by the bootloader
+    (`ENOENT` after `copyFile` resolved) as success.
+
+- 6b8926a: Fix the issue URL printed by `devicesdk dev` when it crashes: it pointed at
+  `device-sdk/devicekit` instead of `device-sdk/devicesdk`.
+- 6a756b5: Request robustness for the CLI:
+  - Every API request now has a timeout (60s by default, 300s for script
+    uploads) instead of hanging forever on a stalled server. A command's own
+    abort signal is composed with the timeout instead of replacing it, so both
+    are honored on every supported Node version.
+  - The credentials file is written atomically (temp file + rename) with `0600`
+    permissions, and a corrupt file produces a clear re-login message instead of
+    a silent "not logged in".
+  - `login` polls the device-code flow using the server's `expires_in` and
+    `interval` (bounded) and retries transient failures instead of aborting with
+    a stack trace; a denied request is reported as denied.
+  - Token refresh treats only `401` as session expiry, so rate limits and other
+    server errors are surfaced instead of silently logging the user out.
+  - `logout` removes a corrupt credentials file instead of exiting on it, the
+    temporary credentials file is pid-suffixed (no concurrent-clobber), and a
+    `429` from the login poll endpoint is treated as transient.
+
+- 84a12d3: Align the generated project AGENTS.md and the agent-facing docs with the real
+  24-tool MCP catalog: per-tool scopes, `confirm`/`dry_run`, diagnostics, prompts
+  and `devicesdk://` resources, the structured error envelope, and the OpenCode V2
+  `mcp.servers` shape. A CLI test now fails if the generated AGENTS.md cites a tool
+  that does not exist in the server catalog.
+- e7eb9c7: OAuth hardening: authorization codes are consumed atomically after every validation passes, so concurrent exchanges yield exactly one token and a failed attempt does not burn the code. Dynamic client registration now allowlists redirect URIs (https any host, http on loopback/private-LAN/.local, native-app schemes) and rejects scriptable and non-navigational schemes plus userinfo, with bounded list count and URI length; the same policy is re-checked at authorization time. The consent page shows the client id and the redirect destination. The CLI approval page only renders after the verification code is typed and submitted, and the login prompt now asks the user to enter that code in the browser.
+- baa4741: Post-review fixes for the harness, `devicesdk test` and the typecheck gate.
+  - Device command arguments are validated by one shared module
+    (`@devicesdk/core`) used by both the production sender and the fake harness
+    device: pins 0..99 (sensors 0..28), I2C bus/address/bytes, PWM duty/frequency,
+    WS2812 pixels, UART/SPI settings, ROM/model. A script that passes
+    `devicesdk test` can no longer fail only on real hardware; a parity test runs
+    the same valid/invalid cases through both.
+  - `devicesdk test` now runs every device (and its scenario module) in a separate
+    child process with a hard timeout (`--timeout`, default 20 s), process-group
+    kill and explicit `process.exit` after reporting. A synchronous infinite loop
+    no longer hangs the CLI/CI.
+  - `console.*` serialization is shared with the server (`JSON.stringify(args)`),
+    so harness logs match production.
+  - Harness handler errors are recorded in `h.errors` and do not abort other
+    crons or the connection; concurrent `message()` calls are serialized FIFO;
+    command timeouts use the server's message and default below the step timeout;
+    scenarios can set `commandTimeoutMs`.
+  - `build`/`deploy` generate `devicesdk-env.d.ts` before typechecking (and the
+    generated tsconfig includes it); tsconfig option errors are reported as
+    diagnostics.
+  - Added regression tests for typecheck failure before upload, init scaffolding
+    (scenario, scripts, TypeScript), `test --json` exit code 7, cron-parser
+    parity with the server, the shared log format and KV seed limits.
+
+- Updated dependencies [3fd0f92]
+- Updated dependencies [e95d153]
+- Updated dependencies [d4636bb]
+- Updated dependencies [baa4741]
+  - @devicesdk/core@1.7.0
+
 ## 0.10.0
 
 ### Minor Changes

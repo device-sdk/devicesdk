@@ -56,6 +56,10 @@
 			"types": "./dist/harness/index.d.ts",
 			"import": "./dist/harness/index.js"
 		},
+		"./engine": {
+			"types": "./dist/engine/index.d.ts",
+			"import": "./dist/engine/index.js"
+		},
 		"./devices/pico": {
 			"types": "./dist/devices/pico.d.ts",
 			"import": "./dist/devices/pico.js"

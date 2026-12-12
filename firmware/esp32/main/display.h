@@ -37,4 +37,8 @@ bool display_write_fb_sh1106(uint8_t bus, uint8_t addr, uint8_t width, uint8_t h
 bool display_boot_init(void);
 void display_boot_text(const char *text);
 
+// Marks that a device script now owns the panel: later boot/connection status
+// text is ignored so a reconnect never overwrites the script's drawing.
+void display_boot_owned_by_user(void);
+
 #endif // DISPLAY_H

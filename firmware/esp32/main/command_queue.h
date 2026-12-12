@@ -16,6 +16,11 @@
 #define MAX_ONEWIRE_ROMS 8
 #define MAX_SPI_DATA_LEN  4096
 #define MAX_UART_DATA_LEN 4096
+// A blocking UART read stalls the single worker task, so it must not outlive
+// the server's 5 s ack window by much. The parser rejects larger timeouts
+// instead of letting a `timeout_ms: 4294967295` frame park the worker for
+// weeks (the tick conversion made it worse).
+#define MAX_UART_READ_TIMEOUT_MS 10000
 // Addressable-LED updates carry num_leds * 3 bytes inline. The real ceiling is
 // the server's 4096-byte command-payload limit, not the queue buffer: the
 // worst-case JSON for one pixel is "[255,255,255]" (13 bytes) plus a comma,

@@ -83,3 +83,15 @@ bool shared_display_buffer_read(uint8_t *data, size_t *length,
 #endif
     return true;
 }
+
+void shared_display_buffer_discard(void) {
+#ifndef UNIT_TEST
+    if (s_mutex) xSemaphoreTake(s_mutex, portMAX_DELAY);
+#endif
+    s_ready = false;
+    s_segment_count = 0;
+    s_total_length = 0;
+#ifndef UNIT_TEST
+    if (s_mutex) xSemaphoreGive(s_mutex);
+#endif
+}

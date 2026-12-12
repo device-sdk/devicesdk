@@ -71,7 +71,7 @@ devicesdk test
 devicesdk deploy --message "first deploy"
 ```
 
-`devicesdk test` runs the script in a headless harness with typecheck and no hardware. `devicesdk deploy` typechecks again before uploading. For the full flow, see the `devicesdk-deploy` skill.
+`devicesdk test` runs the script in a headless harness with typecheck and no hardware. `devicesdk deploy` typechecks again before uploading. For a server-side run before deploying, use `devicesdk_simulate` (scope `write`): it returns logs, commands, emitted state, and errors, and uses the server sandbox when available. For the full flow, see the `devicesdk-deploy` skill.
 
 ## Verify
 

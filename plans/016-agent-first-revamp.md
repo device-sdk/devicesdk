@@ -36,7 +36,7 @@ scopes, tokens de device, handshake, migracoes e o MCP v2.
 2. **F1 (em curso):** scopes de token, token por device com rotacao e OAuth
    sobre HTTPS. A F1.1 (scopes) e a F1.3 (handshake de capacidades) ja estao
    concluidas.
-3. **F2 (2-3 semanas):** MCP v1 bem desenhado (25 tools, resources, prompts,
+3. **F2 (2-3 semanas):** MCP v1 bem desenhado (26 tools, resources, prompts,
    `outputSchema`, docs por seccao). Nao saltar para a spec v2 antes disto.
 4. **F3 (2-3 semanas):** ciclo do agente sem hardware (`devicesdk test`,
    simulacao, typecheck, erros observaveis, historico de estado, CLI `--json`).
@@ -87,8 +87,8 @@ scopes, tokens de device, handshake, migracoes e o MCP v2.
   estado, batch, tail e diagnostico; paridade onewire/dht incompleta.
 - **Ciclo do agente:** harness headless e `devicesdk test` na main; deploy faz
   typecheck; erros de load do script sao observaveis; o estado de entidades
-  persiste e o CLI tem `--json` nos comandos existentes. `devicesdk_simulate`
-  existe apenas numa branch, ainda fora da main.
+  persiste, `devicesdk_simulate` corre num filho isolado e o CLI tem `--json`
+  nos comandos existentes.
 - **Firmware:** faltam robustez e paridade (secao 6): validacao de entrada,
   frames e ligacoes, telemetria, OTA assinado e TLS com pin da CA. Nenhuma
   entrega de firmware fecha sem checklist do dono.
@@ -201,11 +201,10 @@ Depende de F1 (scopes). Nao migrar para v2 aqui.
 | F2.6 | Paridade sensores | `onewire_*`/`dht_*` no enum MCP e na validacao REST, com gate de firmware | `endpoints/devices/sendCommand.ts`, `mcp/tools.ts`, `foundation/firmwareCapabilities.ts` | Comando aceite nos dois canais; firmware antigo -> erro de reflash; teste de contrato | S | Baixo |
 | F2.7 | Resources e prompts | `devicesdk://docs/*`, resumo de projeto/device, prompts `debug-device`, `deploy-script`, `onboard-device` | `mcp/` | Cliente lista resources/prompts; conteudo nao inclui segredos | S | Baixo |
 
-### F3. Ciclo do agente sem hardware (concluida excepto F3.3/F3.9)
+### F3. Ciclo do agente sem hardware (concluida excepto F3.9)
 
-F3.1, F3.2 e F3.4-F3.8 estao na main. O `simulate` (F3.3) existe apenas numa
-branch. F3.9 (spike do device-engine) continua TODO. As fases 2-5 do plano 002
-estao concluidas.
+F3.1-F3.8 estao na main, incluindo `devicesdk_simulate` (F3.3). F3.9 (spike do
+device-engine) continua TODO. As fases 2-5 do plano 002 estao concluidas.
 
 | ID | Entrega | O que | Ficheiros principais | Criterios de aceitacao | Esf. | Risco |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -288,7 +287,7 @@ Adiados sem data: 005, 007, 009, 013, 001 (implementacao).
 
 ## 5. Seccao MCP
 
-### 5.1 Catalogo de 25 tools
+### 5.1 Catalogo de 26 tools
 
 Scopes: R=`read`, W=`write`, H=`hardware`, A=`admin`. Annotations abreviadas:
 RO, DEST, IDEM, OW (open world). Todas devolvem `structuredContent` + texto.
@@ -311,15 +310,16 @@ RO, DEST, IDEM, OW (open world). Todas devolvem `structuredContent` + texto.
 | 14 | `devicesdk_device_state` | R | RO, IDEM | device, entity?, since? -> ultimo/historico |
 | 15 | `devicesdk_docs_search` | R | RO, IDEM | query, limit -> seccoes com path/anchor/snippet |
 | 16 | `devicesdk_docs_read` | R | RO, IDEM | path, anchor? -> markdown da seccao |
-| 17 | `devicesdk_env_set` | W | IDEM | project, vars, `secret?` -> keys |
-| 18 | `devicesdk_env_delete` | W | DEST, IDEM | project, key validada -> removido |
-| 19 | `devicesdk_upload_script` | W | DEST (reboot), IDEM | device, script, entrypoint -> versao |
-| 20 | `devicesdk_deploy_version` | W | DEST (reboot), IDEM | device, versionId -> deploy + reboot |
-| 21 | `devicesdk_deploy_batch` | W | DEST, IDEM | project, versao, devices -> resultado parcial |
-| 22 | `devicesdk_send_command` | H | DEST para reboot, OW | device, type, payload, `confirm`/`dry_run` -> resposta |
-| 23 | `devicesdk_simulate` | H | IDEM, OW | device/script, evento -> logs + estado (sem device) |
-| 24 | `devicesdk_device_token_rotate` | A | DEST, IDEM | device -> token mostrado uma vez |
-| 25 | `devicesdk_diagnostics` | R | RO, IDEM | device -> heap, RSSI, uptime, reset reason, filas |
+| 17 | `devicesdk_env_list` | R | RO, IDEM | project -> chaves (sem valores) |
+| 18 | `devicesdk_env_set` | W | IDEM | project, vars, `secret?` -> keys |
+| 19 | `devicesdk_env_delete` | W | DEST, IDEM | project, key validada -> removido |
+| 20 | `devicesdk_upload_script` | W | DEST (reboot), IDEM | device, script, entrypoint -> versao |
+| 21 | `devicesdk_deploy_version` | W | DEST (reboot), IDEM | device, versionId -> deploy + reboot |
+| 22 | `devicesdk_deploy_batch` | W | DEST, IDEM | project, versao, devices -> resultado parcial |
+| 23 | `devicesdk_send_command` | H | DEST para reboot, OW | device, type, payload, `confirm`/`dry_run` -> resposta |
+| 24 | `devicesdk_simulate` | W | IDEM, OW | device/script, evento -> logs + estado (sem device) |
+| 25 | `devicesdk_device_token_rotate` | A | DEST, IDEM | device -> token mostrado uma vez |
+| 26 | `devicesdk_diagnostics` | R | RO, IDEM | device -> heap, RSSI, uptime, reset reason, filas |
 
 Regras: `send_command` sem `confirm` devolve plano; `upload_script`,
 `deploy_version` e `deploy_batch` declaram o reboot em `annotations`;

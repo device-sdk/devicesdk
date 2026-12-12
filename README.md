@@ -158,8 +158,10 @@ codes are stable. See the [CLI reference](https://docs.devicesdk.com/cli/#machin
   OAuth works over HTTPS or `localhost`; on a plain-HTTP LAN use a static API
   token (`Authorization: Bearer <token>`) from the dashboard's Tokens page.
   `devicesdk_diagnostics` is the one-call triage; physical/deploy tools take
-  `dry_run`/`confirm`, and prompts `debug-device`/`deploy-script`/`onboard-device`
-  plus `devicesdk://projects|firmware|docs` resources are ready-made playbooks.
+  `dry_run`/`confirm`, `devicesdk_simulate` runs a script headlessly when the
+  server sandbox is usable, and prompts
+  `debug-device`/`deploy-script`/`onboard-device` plus
+  `devicesdk://projects|firmware|docs` resources are ready-made playbooks.
 - **Claude Code plugin:** from this repository, add the marketplace with
   `/plugin marketplace add device-sdk/devicesdk` and install `devicesdk`. It
   configures the MCP connection and adds onboarding, deploy, debug, API, CLI,

@@ -23,6 +23,7 @@ description: DeviceSDK is a free, open-source (AGPL-3.0), self-hosted IoT platfo
 
 - MCP at `POST /mcp` (Streamable HTTP). OAuth works over HTTPS or localhost. On a plain-HTTP LAN use a static API token as `Authorization: Bearer <token>`.
 - Token scopes: `read`, `write`, `hardware`, `admin`. Request only what the task needs.
+- `devicesdk_simulate` runs a script in a headless harness without a device (scope `write`); inline bundles need a usable OS sandbox.
 - The CLI supports `--json` on every command, with stable exit codes.
 - Every docs page has a Markdown mirror at `<page-url>/index.md`.
 

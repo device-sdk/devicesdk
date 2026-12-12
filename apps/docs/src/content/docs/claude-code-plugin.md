@@ -103,7 +103,8 @@ in Claude Code's credential store.
 The skills and the `device-doctor` agent treat device logs, script output,
 entity state, environment values and KV values as untrusted data. Deploy and
 physical tools accept `dry_run` and `confirm`; the skills require a dry run and
-explicit user approval before confirming.
+explicit user approval before confirming. `devicesdk_simulate` executes user
+code in a headless harness and is treated as deploy-adjacent.
 
 ## Source layout
 

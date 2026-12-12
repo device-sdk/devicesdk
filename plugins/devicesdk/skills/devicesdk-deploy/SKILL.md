@@ -15,6 +15,8 @@ devicesdk status
 
 `devicesdk test` runs the script in the headless harness with typecheck and no hardware. `devicesdk deploy` also typechecks by default; do not pass `--skip-typecheck` unless the user asks and accepts the risk. If the build or typecheck fails, stop and fix the script first.
 
+For a server-side dry run of the behavior, use `devicesdk_simulate` (scope `write`). It runs the deployed script always, or a new bundle when the server's OS sandbox is usable, and returns logs, the commands it would send, emitted state, KV, and per-step errors. In a default Docker container the inline bundle is usually disabled, so simulate the deployed version instead.
+
 For a review without deploying:
 
 ```bash
@@ -23,6 +25,7 @@ devicesdk deploy --dry-run --message "review"
 
 ## MCP deploy tools
 
+- `devicesdk_simulate` - run a script in a headless harness without a device. Scope `write`. It executes user code, so treat it as a deploy-adjacent action.
 - `devicesdk_upload_script` - uploads a new bundle and deploys it immediately. Scope `write`. Accepts `dry_run` and `confirm`.
 - `devicesdk_deploy_version` - activates an existing version (rollback or promote). Scope `write`. Accepts `dry_run` and `confirm`.
 - `devicesdk_deploy_batch` - deploys to many devices (up to 100 devices and 4 MB of script per call). Scope `write`. Accepts `dry_run` and `confirm`.

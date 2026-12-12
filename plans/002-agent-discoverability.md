@@ -36,9 +36,8 @@ Verified against `main`:
 - **Public repo**: `github.com/device-sdk/devicesdk`.
 - **MCP**: built into `apps/server` at `POST /mcp` (Streamable HTTP, OAuth 2.1
   over HTTPS or localhost, Bearer API tokens on plain-HTTP LAN). The catalogue
-  has 25 tools: 23 REST-backed tools plus `devicesdk_docs_search` and
-  `devicesdk_docs_read`. `devicesdk_simulate` is not on `main`; do not cite it
-  until it lands.
+  has 26 tools: 24 REST-backed or execution tools plus `devicesdk_docs_search`
+  and `devicesdk_docs_read`. `devicesdk_simulate` is on `main`.
 - **Claude Code plugin**: `plugins/devicesdk/` (canonical skills, manifest,
   MCP config, `device-doctor` agent) and `.claude-plugin/marketplace.json` at
   the repo root.
@@ -125,8 +124,9 @@ has an `index.md` mirror. The Vue website no longer hosts docs.
   not manage it.
 - Do not claim the plugin is in Anthropic's directory. It is installed from the
   repository or a local path.
-- Do not cite `devicesdk_simulate` until it is on `main`; the catalog test will
-  fail first, which is intentional.
+- Every `devicesdk_*` name in a skill must exist in `catalog.ts` or
+  `docsTools.ts`; the catalog test fails on a stale citation. Include
+  `devicesdk_simulate` only after it is on `main`, as it now is.
 - Keep the site docs and the plugin skills in step: the `devicesdk-cli`,
   `devicesdk-api` and `devicesdk-firmware` skills duplicate a small amount of
   reference material.

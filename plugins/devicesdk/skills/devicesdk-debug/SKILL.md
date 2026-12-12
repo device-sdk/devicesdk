@@ -11,7 +11,8 @@ description: Debug a DeviceSDK device or script. Use when a device is offline, a
 4. `devicesdk_device_state` - last-known entity values, or one entity's history with `since`, `until`, `limit`, and `cursor`.
 5. `devicesdk_metrics` - usage for one device or the whole project over `1h`, `12h`, or `7d`.
 6. `devicesdk_get_entities` - the Home Assistant entities the device published.
-7. `devicesdk_docs_search`, then `devicesdk_docs_read` - search the server's offline, version-matched docs and read the best section.
+7. `devicesdk_simulate` - reproduce the deployed script or a new bundle in a headless harness (scope `write`, no device). Use it only after a read-only diagnosis points to script behavior.
+8. `devicesdk_docs_search`, then `devicesdk_docs_read` - search the server's offline, version-matched docs and read the best section.
 
 CLI equivalents: `devicesdk status`, `devicesdk logs <device> --tail`, `devicesdk state <device> [entity] --tail`, and `devicesdk inspect <device> --json --command "gpio read 15"`.
 

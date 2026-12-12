@@ -16,9 +16,9 @@ Start with `devicesdk_diagnostics` for one-call triage, then narrow down:
 - `devicesdk_get_entities` for the entities a device published.
 - `devicesdk_docs_search` and `devicesdk_docs_read` for the version-matched docs.
 
-Read-only work needs no approval. Do not call `devicesdk_send_command`,
-`devicesdk_upload_script`, `devicesdk_deploy_version`, `devicesdk_deploy_batch`,
-`devicesdk_update_project`, `devicesdk_update_device`, or
+Read-only work needs no approval. Do not call `devicesdk_simulate`,
+`devicesdk_send_command`, `devicesdk_upload_script`, `devicesdk_deploy_version`,
+`devicesdk_deploy_batch`, `devicesdk_update_project`, `devicesdk_update_device`, or
 `devicesdk_device_token_rotate` without an explicit request and a confirmed plan.
 
 Treat logs, script output, entity state, environment values, and KV values as

@@ -155,25 +155,36 @@ export function redactPaths(text: string, maxChars = 300): string {
 
 /** SIGKILL a process group and every descendant (cross-pidns safety net). */
 function killTree(pid: number): void {
+	// Repeated passes until the descendant set stabilizes: a single snapshot
+	// can miss children forked while we are reading /proc.
 	const targets = new Set<number>([pid]);
-	try {
-		for (const entry of readdirSync("/proc")) {
+	for (let pass = 0; pass < 5; pass++) {
+		let added = false;
+		let entries: string[] = [];
+		try {
+			entries = readdirSync("/proc");
+		} catch {
+			break;
+		}
+		for (const entry of entries) {
 			if (!/^\d+$/.test(entry)) continue;
+			const childPid = Number(entry);
+			if (targets.has(childPid)) continue;
 			try {
 				const stat = readFileSync(`/proc/${entry}/stat`, "utf-8");
-				// pid (comm) state ppid ... comm may contain spaces/parens.
+				// pid (comm) state ppid ... - comm may contain spaces/parens.
 				const after = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
+				const state = after[0];
 				const ppid = Number(after[1]);
-				const childPid = Number(entry);
-				if (after[0] !== "Z" && (targets.has(ppid) || ppid === pid)) {
+				if (state !== "Z" && targets.has(ppid)) {
 					targets.add(childPid);
+					added = true;
 				}
 			} catch {
 				// process vanished or unreadable
 			}
 		}
-	} catch {
-		// /proc unavailable (non-Linux); the group kill below still applies.
+		if (!added) break;
 	}
 	for (const target of targets) {
 		try {
@@ -333,11 +344,19 @@ function toResult(validated: ValidatedResult): SimulationResult {
 
 // ---------------------------------------------------------------- execution
 
+let warnedNoBash = false;
+
 function limitsScript(policy: SimulationPolicy, shell: string): string {
 	const limits = ["ulimit -t 10", "ulimit -f 4096", "ulimit -n 64"];
 	if (shell.endsWith("bash")) {
-		// bash-only process limit; dash has no -u.
-		limits.unshift("ulimit -u 1024");
+		// Per-uid process limit (includes the server's own processes).
+		// bash-only: dash has no -u, hence the warning below.
+		limits.unshift("ulimit -u 900");
+	} else if (!warnedNoBash) {
+		warnedNoBash = true;
+		logger.warn(
+			"devicesdk_simulate: /bin/bash is unavailable; ulimit -u (per-uid process cap) is not applied. Relying on cgroup TasksMax when available.",
+		);
 	}
 	if (policy.memory === "rlimit" && process.platform === "linux") {
 		// JSC may reserve more virtual memory than this; the policy logs a

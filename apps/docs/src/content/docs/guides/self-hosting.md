@@ -84,13 +84,15 @@ bubblewrap is missing or cannot create user namespaces (the common case in a
 default Docker container), inline execution is disabled and the tool simulates
 only the device's own deployed script, which already runs in-process.
 
-Install `bubblewrap` on the host and allow unprivileged user namespaces
-(`kernel.unprivileged_userns_clone=1` or an AppArmor profile) to enable
-sandboxed inline runs. `SIMULATE_SANDBOX=unsafe` runs inline code in a hardened
-child process without a sandbox and is only appropriate on a trusted
-single-tenant machine. Each simulation is capped at 5 s (max 15 s), one per
-credential and two per server, with CPU/file/socket limits and process-group
-cleanup.
+The auto self-test runs the child under the real namespace/mount set and checks
+pid count, absence of `/etc/passwd`, `/srv` and `/home`, a cleared environment,
+only the `lo` interface, no loopback connection and a clean `/proc/1/environ`;
+if it fails, inline execution stays disabled. Without an OS sandbox (including
+`unsafe`), the **deployed** script has the same full OS-user filesystem access
+it has in production. There is no seccomp filter in any mode. Each simulation is
+capped at 5 s (max 15 s), one per credential and two per server, with
+CPU/file/socket limits, `ulimit -u` (per uid) and cgroup `TasksMax` when
+available, plus process-group/descendant cleanup.
 
 ## Reverse proxy and HTTPS/TLS
 

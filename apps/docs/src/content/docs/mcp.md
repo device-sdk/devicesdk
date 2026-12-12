@@ -184,22 +184,32 @@ the server policy (`SIMULATE_SANDBOX`):
   unshared (`pid`, `net`, `ipc`, `uts`, `mount`), a cleared environment, a
   size-capped tmpfs for `/tmp` and read-only mounts only of the bun binary,
   system libraries and the generated harness bundle. There is no `/proc` of the
-  server, no `DATA_DIR`, home or `/srv` mount and no network. Inline `script`
-  is accepted.
+  server, no `DATA_DIR`, home or `/srv` mount and no network; the child runs as
+  PID 1 with a cleared environment. The startup self-test checks those
+  properties (pid count, visible paths, env keys, interfaces, loopback and
+  `/proc/1/environ`), not just that bun starts; if any check fails `auto` falls
+  back to deployed-only. Inline `script` is accepted.
 - **`auto`, bubblewrap missing or its self-test failed:** inline execution is
-  **disabled**. Omit `script` to simulate the device's own deployed version,
-  which already runs in-process in production. This is the normal result in a
-  default Docker container (user namespaces are blocked there).
+  **disabled**. Omit `script` to simulate the device's own deployed version.
+  This is the normal result in a default Docker container (user namespaces are
+  blocked there). The deployed script then runs as the server OS user with
+  **full filesystem access, exactly as it does in production**; the hard
+  timeout, process limits and output caps are the only protections.
 - **`off`:** the tool is disabled.
 - **`unsafe`:** explicit operator opt-in. The child still gets a hard timeout,
   resource limits, a minimal environment and blocked network globals, but it
   runs as the server OS user **without** an OS sandbox and can read the
-  server's filesystem. Use only on a trusted single-tenant machine.
+  server's filesystem. There is no seccomp filter (`--seccomp`) in any mode, so
+  this is a containment/availability control, not a full sandbox. Use only on a
+  trusted single-tenant machine.
 - `SIMULATE_INLINE=false` keeps the tool enabled for the deployed script only.
 
 Hard limits in every mode: 5 s default timeout (15 s max), one simulation per
 credential and two per server (further calls get `rate_limited`), CPU/file/
-socket/process limits, process-group kill on timeout and capped output. A
+socket limits, `ulimit -u 900` (per uid, therefore counting the server's own
+processes) plus a cgroup `TasksMax=64` when a user systemd scope is available,
+process-group/descendant kill (iterated until stable) and capped output. There
+is no seccomp filter. A
 script error is a normal result (`ok: false` with `errors`); a timeout or
 crashed child is `simulation_timeout` / `simulation_failed`. The error
 `simulation_inline_disabled` means inline code was refused because no OS

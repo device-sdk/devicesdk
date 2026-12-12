@@ -132,6 +132,9 @@ export function bwrapBaseArgs(bunPath: string): string[] {
 		"--unshare-all",
 		"--die-with-parent",
 		"--new-session",
+		// Bun becomes PID 1 so /proc/1/environ is its cleared environment, not
+		// bwrap's reaper (which retains a few host variables).
+		"--as-pid-1",
 		"--cap-drop",
 		"ALL",
 		"--clearenv",
@@ -197,9 +200,54 @@ function memoryPrefix(memory: "cgroup" | "rlimit"): string[] {
 		`MemoryMax=${SIMULATION_MEMORY_BYTES}`,
 		"-p",
 		"MemorySwapMax=0",
+		// Cgroup task cap (bwrap child + its threads); ulimit -u is per-uid and
+		// includes the server, so this is the scope-local fork-bomb bound.
+		"-p",
+		"TasksMax=64",
 		"--",
 	];
 }
+
+/**
+ * Self-test run inside the real namespace/mount set. It only prints
+ * `bwrap-ok` when isolation is demonstrably in effect - not merely when bun
+ * starts: few pids, no /etc/passwd, /srv or /home, a cleared environment, no
+ * network interfaces beyond lo, no loopback connection, and a clean PID 1
+ * environ. Any failure prints the reason and exits non-zero, so `auto` falls
+ * back to deployed-only.
+ */
+const SELF_TEST_CODE = String.raw`
+const fs = require("node:fs");
+const os = require("node:os");
+const net = require("node:net");
+const fail = (reason) => { process.stdout.write("bwrap-fail:" + reason); process.exit(1); };
+const pids = fs.readdirSync("/proc").filter((pid) => /^\d+$/.test(pid));
+if (pids.length > 8) fail("pids=" + pids.length);
+for (const path of ["/etc/passwd", "/srv", "/home"]) {
+	if (fs.existsSync(path)) fail("visible:" + path);
+}
+const allowed = new Set(["PATH", "HOME", "TMPDIR", "PWD", "SHLVL", "_"]);
+for (const key of Object.keys(process.env)) {
+	if (!allowed.has(key)) fail("env:" + key);
+}
+const ifaces = Object.keys(os.networkInterfaces());
+if (ifaces.length > 1 || (ifaces[0] && ifaces[0] !== "lo")) fail("ifaces:" + ifaces.join(","));
+try {
+	const entries = fs.readFileSync("/proc/1/environ", "utf8").split("\\0").filter(Boolean);
+	for (const entry of entries) {
+		const key = entry.split("=")[0];
+		if (!allowed.has(key)) fail("proc1:" + key);
+	}
+} catch {}
+const connected = await new Promise((resolve) => {
+	const socket = net.connect(1, "127.0.0.1");
+	socket.on("connect", () => { socket.destroy(); resolve(true); });
+	socket.on("error", () => resolve(false));
+	setTimeout(() => { socket.destroy(); resolve(false); }, 500);
+});
+if (connected) fail("loopback");
+process.stdout.write("bwrap-ok");
+`;
 
 async function probeSandbox(
 	bunPath: string,
@@ -212,10 +260,7 @@ async function probeSandbox(
 	const cmd = [
 		...memoryPrefix(memory),
 		bwrapPath,
-		...bwrapCommandArgs({
-			bunPath,
-			evalCode: 'process.stdout.write("bwrap-ok")',
-		}),
+		...bwrapCommandArgs({ bunPath, evalCode: SELF_TEST_CODE }),
 	];
 	const result = await runProbe(cmd, 4000);
 	return { ok: result.ok && result.stdout.includes("bwrap-ok"), bwrapPath };

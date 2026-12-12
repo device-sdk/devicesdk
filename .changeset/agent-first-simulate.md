@@ -20,9 +20,11 @@ database, and see what it would do.
   then runs them under `--unshare-all` (pid/net/ipc/uts/mount), `--die-with-parent`,
   a cleared environment, a size-capped `/tmp` tmpfs and read-only mounts of only
   the bun binary, system libraries and the generated harness bundle; there is no
-  `/proc` of the server, no `DATA_DIR`/home/`/srv` and no network. Without a
+  `/proc` of the server, no `DATA_DIR`/home/`/srv` and no network. The startup
+  self-test checks those isolation properties, not just startup. Without a
   usable sandbox (the normal case in Docker), inline is disabled and only the
-  deployed script runs. `off` disables the tool; `unsafe` is an explicit opt-in
+  deployed script runs with full OS-user access, as in production. There is no
+  seccomp filter. `off` disables the tool; `unsafe` is an explicit opt-in
   to run inline code without a sandbox. `SIMULATE_INLINE=false` keeps
   deployed-only mode.
 - Every mode uses a separate Bun child process as a session leader: hard

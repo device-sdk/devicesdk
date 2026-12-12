@@ -16,7 +16,9 @@ Anthropic's plugin directory, so add it from GitHub or from a local checkout.
 - An MCP connection to your server's `/mcp` endpoint.
 - Seven skills: onboarding, deployment, debugging, the REST API, the CLI,
   firmware, and a platform overview.
-- A `device-doctor` subagent for read-only incident triage.
+- A `device-doctor` subagent for read-only incident triage. Its `tools` field
+  allowlists only the MCP read tools, so write, hardware, admin and simulate
+  tools are not available to it.
 
 Each skill is also a slash command, for example
 `/devicesdk:devicesdk-deploy`.
@@ -55,17 +57,20 @@ claude plugin validate .
 
 When the plugin is enabled, Claude Code asks for:
 
-- **DeviceSDK MCP URL** - required. The default is
-  `http://devicesdk.local:8080/mcp`; replace it with the URL of your server.
+- **DeviceSDK MCP URL** - required. There is no default. Use an `https://` URL,
+  or `http://localhost` / `http://127.0.0.1`, so OAuth can connect.
 - **Plain-HTTP LAN MCP URL** - optional.
 - **Static API token** - optional and stored as a sensitive value.
 
 The plugin declares two MCP entries so both authentication paths are safe:
 
-- `devicesdk` uses only the MCP URL. On HTTPS or localhost it uses OAuth.
+- `devicesdk` uses only the MCP URL. It must be HTTPS or localhost, because
+  OAuth discovery is disabled over plain HTTP on other hosts.
 - `devicesdk-lan` uses the optional LAN URL plus an
   `Authorization: Bearer <token>` header. It stays unconfigured and idle when
-  the LAN URL is blank.
+  the LAN URL is blank; Claude Code treats an empty remote URL as not
+  configured and does not connect it. Set both the LAN URL and the token, or
+  neither: a filled URL with an empty token sends an empty Bearer value.
 
 Update the values later with `/plugin configure devicesdk@devicesdk`.
 

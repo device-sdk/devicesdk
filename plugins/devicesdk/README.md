@@ -8,7 +8,9 @@ adds skills for the common IoT workflows.
 - An MCP connection to the user's own server at `/mcp`.
 - Skills for onboarding, deployment, debugging, the REST API, the CLI, firmware,
   and the platform overview.
-- A `device-doctor` subagent for read-only incident triage.
+- A `device-doctor` subagent for read-only incident triage. Its `tools` field
+  allowlists only the MCP read tools, so write, hardware, admin and simulate
+  tools are not available to it.
 
 Every skill is also a slash command, for example `/devicesdk:devicesdk-deploy`.
 
@@ -34,8 +36,8 @@ so add it from the repository or from a local checkout.
 
 On install or enable, Claude Code asks for:
 
-- **DeviceSDK MCP URL** - required. Defaults to
-  `http://devicesdk.local:8080/mcp`; replace it with the URL of your server.
+- **DeviceSDK MCP URL** - required. There is no default. Use an `https://` URL,
+  or `http://localhost` / `http://127.0.0.1`, so the OAuth client can connect.
 - **Plain-HTTP LAN MCP URL** - optional. Only for a server that cannot use OAuth.
 - **Static API token** - optional and sensitive. Required only together with the
   plain-HTTP LAN URL.
@@ -45,9 +47,10 @@ On install or enable, Claude Code asks for:
 - **HTTPS or localhost**: leave the LAN URL and token blank. The first connection
   opens the browser OAuth flow. The token that OAuth mints appears in the
   dashboard's Tokens page and can be revoked there.
-- **Plain-HTTP LAN**: OAuth discovery is HTTPS-only. Set the LAN URL and a static
-  API token from the dashboard's Tokens page. The plugin sends it as
-  `Authorization: Bearer <token>`.
+- **Plain-HTTP LAN**: OAuth discovery is HTTPS-only. Set both the LAN URL and a
+  static API token from the dashboard's Tokens page. The plugin sends it as
+  `Authorization: Bearer <token>`. Set both or neither: a filled LAN URL with an
+  empty token sends an empty Bearer value.
 
 Request the minimum scopes:
 
@@ -56,9 +59,11 @@ Request the minimum scopes:
 - `hardware` for physical commands to a device.
 - `admin` only for deletes and device token rotation.
 
-The unused LAN server entry shows as not configured in `/mcp`; it does not
-connect. If you switch between OAuth and a token, update the plugin configuration
-with `/plugin configure devicesdk@devicesdk`.
+The LAN entry has an empty URL when unused. Claude Code treats an empty remote
+URL as not configured: it shows the server as not configured in `/mcp` and does
+not connect it. `claude plugin validate` accepts this entry. If you switch
+between OAuth and a token, update the plugin configuration with
+`/plugin configure devicesdk@devicesdk`.
 
 ## Safety
 

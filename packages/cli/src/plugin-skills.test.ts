@@ -42,13 +42,28 @@ function catalogTools(): Set<string> {
 	);
 }
 
+function catalogScopes(): Map<string, string> {
+	const sources = ["catalog.ts", "docsTools.ts"].map((file) =>
+		fs.readFileSync(path.join(catalogDir, file), "utf8"),
+	);
+	const scopes = new Map<string, string>();
+	for (const match of sources
+		.join("\n")
+		.matchAll(
+			/^\s*(devicesdk_[a-z0-9_]+):\s*"(read|write|hardware|admin)"/gm,
+		)) {
+		scopes.set(match[1], match[2]);
+	}
+	return scopes;
+}
+
 describe("Claude Code plugin skills", () => {
 	it("cite only tools that exist in the server MCP catalogue", () => {
 		const known = catalogTools();
 		expect(known.size).toBeGreaterThan(20);
 
 		const cited = new Set<string>();
-		for (const file of markdownFiles(pluginRoot)) {
+		for (const file of markdownFiles(skillsRoot)) {
 			const text = fs.readFileSync(file, "utf8");
 			for (const match of text.matchAll(/devicesdk_[a-z0-9_]+/g)) {
 				cited.add(match[0]);
@@ -82,6 +97,86 @@ describe("Claude Code plugin skills", () => {
 			const fm = frontmatter(fs.readFileSync(file, "utf8"));
 			expect(fm.name).toBe(dir);
 			expect(fm.description?.length ?? 0).toBeGreaterThan(20);
+		}
+	});
+
+	it("keeps the device-doctor agent to read-only MCP tools", () => {
+		const scopes = catalogScopes();
+		const agent = fs.readFileSync(
+			path.join(pluginRoot, "agents", "device-doctor.md"),
+			"utf8",
+		);
+		const fm = frontmatter(agent);
+		expect(fm.tools).toBeTruthy();
+
+		const allowed = fm.tools
+			.split(",")
+			.map((entry) => entry.trim())
+			.filter(Boolean);
+		expect(allowed.length).toBeGreaterThan(0);
+
+		for (const entry of allowed) {
+			expect(entry.startsWith("mcp__plugin_devicesdk_")).toBe(true);
+			const tool = entry.split("__").at(-1) ?? "";
+			expect(tool).toMatch(/^devicesdk_[a-z0-9_]+$/);
+			expect(scopes.get(tool), `${entry} is not in the catalog`).toBe("read");
+		}
+	});
+
+	it("keeps the LAN server as an unconfigured placeholder until both values are set", () => {
+		const manifest = JSON.parse(
+			fs.readFileSync(
+				path.join(pluginRoot, ".claude-plugin", "plugin.json"),
+				"utf8",
+			),
+		) as {
+			userConfig: Record<
+				string,
+				{ required?: boolean; sensitive?: boolean; default?: unknown }
+			>;
+		};
+		const mcp = JSON.parse(
+			fs.readFileSync(path.join(pluginRoot, ".mcp.json"), "utf8"),
+		) as {
+			mcpServers: Record<
+				string,
+				{ url: string; headers?: Record<string, string> }
+			>;
+		};
+
+		// OAuth-only entry: no default URL and no static credential.
+		expect(manifest.userConfig.server_url.required).toBe(true);
+		expect(manifest.userConfig.server_url.default).toBeUndefined();
+		expect(mcp.mcpServers.devicesdk.url).toMatch(
+			/^\$\{user_config\.server_url\}$/,
+		);
+		expect(mcp.mcpServers.devicesdk.headers).toBeUndefined();
+
+		// LAN entry: empty URL is the documented "not configured" placeholder;
+		// the token must never be baked in.
+		expect(manifest.userConfig.lan_server_url.default).toBe("");
+		expect(manifest.userConfig.api_token.sensitive).toBe(true);
+		expect(mcp.mcpServers["devicesdk-lan"].url).toMatch(
+			/^\$\{user_config\.lan_server_url\}$/,
+		);
+		expect(mcp.mcpServers["devicesdk-lan"].headers?.Authorization).toMatch(
+			/^Bearer \$\{user_config\.api_token\}$/,
+		);
+	});
+
+	it("mirrors only SKILL.md and references/ from each skill", () => {
+		for (const dir of fs.readdirSync(skillsRoot, { withFileTypes: true })) {
+			if (!dir.isDirectory()) continue;
+			for (const item of fs.readdirSync(path.join(skillsRoot, dir.name), {
+				withFileTypes: true,
+			})) {
+				const allowed = item.isFile()
+					? item.name === "SKILL.md"
+					: item.isDirectory() && item.name === "references";
+				expect(allowed, `${dir.name}/${item.name} would not be mirrored`).toBe(
+					true,
+				);
+			}
 		}
 	});
 

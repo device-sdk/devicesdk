@@ -24,6 +24,8 @@ const nimbusConfig = defineNimbusConfig({
       { label: "Recipes", autogenerate: { directory: "recipes" } },
       { label: "Hardware", autogenerate: { directory: "hardware" } },
       "mcp",
+      "claude-code-plugin",
+      "agent-setup",
       { label: "Errors", autogenerate: { directory: "errors" } },
       "changelog",
       { label: "Resources", autogenerate: { directory: "resources" } },

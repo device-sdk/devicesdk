@@ -160,6 +160,10 @@ codes are stable. See the [CLI reference](https://docs.devicesdk.com/cli/#machin
   `devicesdk_diagnostics` is the one-call triage; physical/deploy tools take
   `dry_run`/`confirm`, and prompts `debug-device`/`deploy-script`/`onboard-device`
   plus `devicesdk://projects|firmware|docs` resources are ready-made playbooks.
+- **Claude Code plugin:** from this repository, add the marketplace with
+  `/plugin marketplace add device-sdk/devicesdk` and install `devicesdk`. It
+  configures the MCP connection and adds onboarding, deploy, debug, API, CLI,
+  firmware and overview skills. See [the plugin docs](https://docs.devicesdk.com/claude-code-plugin/).
 - **Scopes:** `read`, `write`, `hardware`, `admin`. Request the minimum scope for
   the task; a `403 insufficient_scope` response names the missing scope and how
   to obtain it. Errors are `{code, message, hint, docs, retryable, details}`.

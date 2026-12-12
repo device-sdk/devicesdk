@@ -27,10 +27,12 @@
 - [`devicesdk init`](https://docs.devicesdk.com/cli/init/index.md): scaffold a new project (also generates AGENTS.md, .mcp.json, .cursor/rules)
 - [`devicesdk dev`](https://docs.devicesdk.com/cli/dev/index.md): start the local simulator
 - [`devicesdk build`](https://docs.devicesdk.com/cli/build/index.md): bundle device scripts and regenerate `devicesdk-env.d.ts`
-- [`devicesdk deploy`](https://docs.devicesdk.com/cli/deploy/index.md): push to production
+- [`devicesdk test`](https://docs.devicesdk.com/cli/test/index.md): run scripts in the headless harness with typecheck, no hardware
+- [`devicesdk deploy`](https://docs.devicesdk.com/cli/deploy/index.md): typecheck, upload, and activate a new version
 - [`devicesdk flash`](https://docs.devicesdk.com/cli/flash/index.md): flash firmware onto a connected board
 - [`devicesdk logs`](https://docs.devicesdk.com/cli/logs/index.md): tail device logs (use `--tail` for streaming, `--json` for ND-JSON)
 - [`devicesdk status`](https://docs.devicesdk.com/cli/status/index.md): show project + device state
+- [`devicesdk state`](https://docs.devicesdk.com/cli/state/index.md): last-known entity values or history (`--tail` to stream)
 - [`devicesdk inspect`](https://docs.devicesdk.com/cli/inspect/index.md): hardware inspection (`--json --command "gpio read 15"` for non-interactive runs)
 - [`devicesdk login`](https://docs.devicesdk.com/cli/login/index.md): authenticate (also `logout`, `whoami`)
 
@@ -95,6 +97,8 @@ running commands (`logs --tail`, `dev`, `flash`, `login`) stream NDJSON
 ## Agent integrations
 
 - [MCP server (built into DeviceSDK)](https://docs.devicesdk.com/mcp/index.md): connect any MCP-aware agent to your server's own `/mcp` endpoint over Streamable HTTP - no install, offline docs search. OAuth 2.1 works over HTTPS or localhost; on a plain-HTTP LAN use a static API token (`Authorization: Bearer <token>`, scopes `read`/`write`/`hardware`/`admin`). `devicesdk_diagnostics` gives one-call triage, physical/deploy tools accept `dry_run`/`confirm`, prompts `debug-device`/`deploy-script`/`onboard-device` and `devicesdk://projects|firmware|docs` resources are included, and errors are `{code, message, hint, docs, retryable, details}`.
+- [Claude Code plugin](https://docs.devicesdk.com/claude-code-plugin/index.md): from this repository, `/plugin marketplace add device-sdk/devicesdk` then install `devicesdk`. Seven skills cover onboarding, deploy, debug, the REST API, the CLI, firmware, and the overview; the plugin also configures the MCP connection.
+- [Agent setup](https://docs.devicesdk.com/agent-setup/index.md): Claude Code, OpenCode, Cursor, and VS Code connection shapes, OAuth versus a static token, and scopes.
 
 ## Optional
 

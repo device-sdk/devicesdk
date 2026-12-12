@@ -87,7 +87,24 @@ export function useSiteHead(
         description: SITE_DESCRIPTION,
         publisher: orgRef,
       };
-      scripts.push(jsonLdScript([org, website]));
+      const app: JsonLd = {
+        "@context": "https://schema.org",
+        "@type": "SoftwareApplication",
+        name: "DeviceSDK",
+        applicationCategory: "DeveloperApplication",
+        operatingSystem: "Linux, macOS, Windows (Docker)",
+        offers: {
+          "@type": "Offer",
+          price: "0",
+          priceCurrency: "USD",
+        },
+        license: "https://www.gnu.org/licenses/agpl-3.0.html",
+        url: `${SITE_URL}/`,
+        downloadUrl: GITHUB_URL,
+        softwareHelp: `${SITE_URL}/docs/`,
+        description: SITE_DESCRIPTION,
+      };
+      scripts.push(jsonLdScript([org, website, app]));
     }
 
     return {

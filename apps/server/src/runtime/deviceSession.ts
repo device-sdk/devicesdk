@@ -522,12 +522,17 @@ export class DeviceSession {
 					);
 					return;
 				}
-				this.engineReady = this.connectEngine(meta).catch((error) => {
-					this.recordUserError("load", error);
-					this.deps.logger.error(error, "Failed to start device engine", {
-						deviceId: this.deviceId,
+				// Chain connects: two device_connected frames must not race
+				// (the second used to hit "already connected" and be logged as
+				// a false load error).
+				this.engineReady = this.engineReady
+					.then(() => this.connectEngine(meta))
+					.catch((error) => {
+						this.recordUserError("load", error);
+						this.deps.logger.error(error, "Failed to start device engine", {
+							deviceId: this.deviceId,
+						});
 					});
-				});
 				return;
 			}
 
@@ -948,6 +953,7 @@ export class DeviceSession {
 				}),
 			};
 		}
+		await this.engineReady;
 		const engine = this.engine;
 		if (engine?.isConnected) {
 			try {
@@ -988,6 +994,10 @@ export class DeviceSession {
 				reject(new Error("No active session"));
 				return;
 			}
+			if (this.directCommands.size >= 100) {
+				reject(new Error("command queue full"));
+				return;
+			}
 			const full = { ...command, id: crypto.randomUUID() } as DeviceCommand;
 			const timer = runOutsideScriptContext(() =>
 				setTimeout(() => {
@@ -1003,7 +1013,7 @@ export class DeviceSession {
 			try {
 				const serialized = JSON.stringify(full);
 				ws.send(serialized);
-				this.recordUsage({ bytesOut: serialized.length });
+				this.recordUsage({ messagesOut: 1, bytesOut: serialized.length });
 			} catch (error) {
 				clearTimeout(timer);
 				this.directCommands.delete(full.id);
@@ -1049,6 +1059,7 @@ export class DeviceSession {
 			return { rebooted: false, reason: (error as Error).message };
 		}
 		try {
+			await this.engineReady;
 			const engine = this.engine;
 			if (engine?.isConnected) {
 				// Don't close the WebSocket - the device reboots and the
@@ -1066,7 +1077,7 @@ export class DeviceSession {
 				} as DeviceCommand;
 				const serialized = JSON.stringify(frame);
 				ws.send(serialized);
-				this.recordUsage({ bytesOut: serialized.length });
+				this.recordUsage({ messagesOut: 1, bytesOut: serialized.length });
 			}
 			return { rebooted: true, reason: "Reboot command sent" };
 		} catch (error) {

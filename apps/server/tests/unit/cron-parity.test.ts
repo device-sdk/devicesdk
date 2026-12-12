@@ -6,7 +6,7 @@ import { nextCronTime as harnessNextCronTime } from "@devicesdk/core/harness";
  * The server and the published harness now consume the same engine parser;
  * this pins the package subpath used by each to identical behaviour.
  */
-describe("cron parser parity (core harness vs device-engine)", () => {
+describe("cron parser parity (core harness vs core engine)", () => {
 	const expressions = [
 		"* * * * *",
 		"*/5 * * * *",

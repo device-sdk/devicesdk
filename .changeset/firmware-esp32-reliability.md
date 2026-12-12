@@ -1,5 +1,6 @@
 ---
 "@devicesdk/firmware-esp32": patch
+"@devicesdk/server": patch
 ---
 
 Harden the ESP32 client against server restarts, malformed frames and
@@ -8,3 +9,10 @@ jitter, suspend a rejected token instead of hammering it, reject deeply nested
 JSON before parsing, accept frames of exactly the announced 4608 bytes, handle
 fragmented WebSocket messages, answer malformed commands with `command_error`,
 never drive flash/console pins, and add an opt-in diagnostic heartbeat.
+
+Behaviour changes worth noting: SPI/UART payloads with more than 1024 entries
+are now rejected with `command_error` instead of being silently truncated, and
+`uart_read.timeout_ms` above 10 s is rejected by both the firmware and the
+server-side `uartRead()` helper (previously accepted up to 60 s). The
+reassembly state machine moved to `main/ws_rx_state.c` so the fragmentation
+and oversize paths are host-tested.

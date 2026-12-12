@@ -38,6 +38,7 @@ set(TESTABLE_SOURCES
     ../main/device_capabilities.c
     ../main/shared_buffers.c
     ../main/sensor_utils.c
+    ../main/ws_rx_state.c
 )
 
 # Mock sources
@@ -55,7 +56,9 @@ set(TEST_SOURCES
     unit/test_display_segment.cpp
     unit/test_ws_frame_tail.cpp
     unit/test_ws_rx_frame.cpp
+    unit/test_ws_rx_state.cpp
     unit/test_ws_json_guard.cpp
+    unit/test_ws_rate_limit.cpp
     unit/test_sensor_utils.cpp
 )
 

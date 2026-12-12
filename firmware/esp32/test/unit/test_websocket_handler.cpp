@@ -6,6 +6,7 @@ extern "C" {
 #include "websocket_handler.h"
 #include "command_queue.h"
 #include "hal_mock.h"
+#include "ws_json_guard.h"
 }
 
 // Since we compile with UNIT_TEST, queue_command is a no-op.
@@ -47,6 +48,30 @@ TEST_F(WebSocketHandlerTest, DeepButLegalCommandStillWorks) {
     msg.append(10, ']');
     msg += "}}";
     EXPECT_TRUE(handle_websocket_message(msg.c_str()));
+}
+
+TEST_F(WebSocketHandlerTest, CommandAtTheMaximumDepthIsDispatched) {
+    // Root object + payload object + 14 arrays = exactly WS_JSON_MAX_DEPTH.
+    // The guard must accept it AND the command must reach the worker queue.
+    std::string msg = "{\"type\":\"get_temperature\",\"payload\":{\"x\":";
+    msg.append(WS_JSON_MAX_DEPTH - 2, '[');
+    msg.append(WS_JSON_MAX_DEPTH - 2, ']');
+    msg += "}}";
+    test_reset_last_queued_command();
+    EXPECT_TRUE(handle_websocket_message(msg.c_str()));
+    const worker_command_t *queued = test_get_last_queued_command();
+    ASSERT_NE(queued, nullptr);
+    EXPECT_EQ(queued->type, CMD_GET_TEMPERATURE);
+}
+
+TEST_F(WebSocketHandlerTest, BracketsInsideStringsDoNotCountAsDepth) {
+    // A payload string containing 500 '[' must not trip the depth guard.
+    std::string msg = "{\"type\":\"get_temperature\",\"payload\":{\"x\":\"";
+    msg.append(500, '[');
+    msg += "\"}}";
+    test_reset_last_queued_command();
+    EXPECT_TRUE(handle_websocket_message(msg.c_str()));
+    EXPECT_NE(test_get_last_queued_command(), nullptr);
 }
 
 TEST_F(WebSocketHandlerTest, MissingType) {

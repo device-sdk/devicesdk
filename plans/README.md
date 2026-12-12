@@ -22,7 +22,7 @@ done.
 | Plan | Title | Priority | Effort | Depends on | Status |
 |------|-------|----------|--------|------------|--------|
 | 003  | Bundled stateless MCP server at /mcp (Streamable HTTP, OAuth 2.1, removes @devicesdk/mcp) | P1 | L | — | DONE |
-| 002  | Agent discoverability: Claude Code plugin, README/agent metadata (4 phases; Phase 1 MCP-registry publish REJECTED) | P1 | M | 003 | TODO |
+| 002  | Agent discoverability: Claude Code plugin, README/agent metadata (4 phases; Phase 1 MCP-registry publish REJECTED) | P1 | M | 003 | DONE (phases 2-5) |
 | 001  | Home Assistant HACS custom integration (full v1, phased) | P1 | L | — | TODO |
 | 004  | I2C sensor driver library in @devicesdk/core (BME280, SHT3x, BH1750, ADS1115, INA219) | P1 | M | — | TODO |
 | 005  | Modbus RTU master over existing UART commands | P2 | S-M | 004 (soft: bytes.ts helpers) | TODO |
@@ -36,7 +36,7 @@ done.
 | 013  | Design spike: multi-user project sharing (household roles, report-only) | P3 | M | — (coordinate with 003 tokens) | TODO |
 | 014  | Persist entity state: last-known + history + watch backfill + dashboard charts + CLI `state` command | P1 | M | — (best before 001 executes) | TODO |
 | 015  | Flash devices from the dashboard: WebSerial ESP32 + patched UF2 download | P2 | M | — (retest after 008) | TODO |
-| 016  | Agent-first revamp: modern MCP, robust firmware and capabilities | P1 | L | 003, 014 | F0 DONE, F1.1 DONE, F1.3 DONE, F1.2/F1.4 IN PROGRESS, F2 DONE (24 tools, docs search, CLI --json, WS2812), F3 next (F3.7/F3.8 partial) |
+| 016  | Agent-first revamp: modern MCP, robust firmware and capabilities | P1 | L | 003, 014 | F0 DONE, F1.1 DONE, F1.3 DONE, F1.2/F1.4 IN PROGRESS, F2 DONE (25 tools, docs search, CLI --json, WS2812), F3 DONE except F3.3 (simulate branch only) and F3.9 |
 
 Status values: TODO | IN PROGRESS | DONE | BLOCKED (with one-line reason) | REJECTED (with one-line rationale)
 

@@ -85,10 +85,10 @@ scopes, tokens de device, handshake, migracoes e o MCP v2.
   instructions; erros sao JSON em texto; `upload_script`/`deploy_version`
   rebootam o device sem o dizer; faltam tools de CRUD, script atual, entidades,
   estado, batch, tail e diagnostico; paridade onewire/dht incompleta.
-- **Ciclo do agente:** nao ha harness headless; `dev` usa workerd; deploy nao
-  faz typecheck; erros de load do script so aparecem no log do servidor; estado
-  de entidades nao persiste; CLI sem `--json` em login/logout/init/dev/build/
-  flash/inspect.
+- **Ciclo do agente:** harness headless e `devicesdk test` na main; deploy faz
+  typecheck; erros de load do script sao observaveis; o estado de entidades
+  persiste e o CLI tem `--json` nos comandos existentes. `devicesdk_simulate`
+  existe apenas numa branch, ainda fora da main.
 - **Firmware:** faltam robustez e paridade (secao 6): validacao de entrada,
   frames e ligacoes, telemetria, OTA assinado e TLS com pin da CA. Nenhuma
   entrega de firmware fecha sem checklist do dono.
@@ -102,7 +102,7 @@ scopes, tokens de device, handshake, migracoes e o MCP v2.
 | Plano | Tema | Estado real | Destino |
 | --- | --- | --- | --- |
 | 001 | Home Assistant HACS | TODO; doc apresenta como instalavel | **Adiado** (decidido 2026-12-11); doc corrigida na F0.10 |
-| 002 | Agent discoverability | Parcial; fase 1 rejeitada | **Absorvido** em F3.6/F3.7 (o que falta) |
+| 002 | Agent discoverability | DONE (phases 2-5); fase 1 rejeitada | **Absorvido** em F3.8 (concluido) |
 | 003 | MCP empacotado | DONE | **Base** de F2; nao repetir |
 | 004 | Drivers I2C | TODO | **Mantido** em F7.4 |
 | 005 | Modbus RTU | TODO | **Adiado** sem data |
@@ -201,12 +201,11 @@ Depende de F1 (scopes). Nao migrar para v2 aqui.
 | F2.6 | Paridade sensores | `onewire_*`/`dht_*` no enum MCP e na validacao REST, com gate de firmware | `endpoints/devices/sendCommand.ts`, `mcp/tools.ts`, `foundation/firmwareCapabilities.ts` | Comando aceite nos dois canais; firmware antigo -> erro de reflash; teste de contrato | S | Baixo |
 | F2.7 | Resources e prompts | `devicesdk://docs/*`, resumo de projeto/device, prompts `debug-device`, `deploy-script`, `onboard-device` | `mcp/` | Cliente lista resources/prompts; conteudo nao inclui segredos | S | Baixo |
 
-### F3. Ciclo do agente sem hardware (proxima)
+### F3. Ciclo do agente sem hardware (concluida excepto F3.3/F3.9)
 
-Depende de F2.4 (tool `simulate` partilha o harness). F3.7 e F3.8 ja tem a
-parte aplicavel na main (CLI `--json` nos comandos existentes; AGENTS.md/init,
-README e llms); falta o que depende de `state`/`test` (F3.2/F3.5) e as fases
-2-5 do plano 002.
+F3.1, F3.2 e F3.4-F3.8 estao na main. O `simulate` (F3.3) existe apenas numa
+branch. F3.9 (spike do device-engine) continua TODO. As fases 2-5 do plano 002
+estao concluidas.
 
 | ID | Entrega | O que | Ficheiros principais | Criterios de aceitacao | Esf. | Risco |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -217,7 +216,7 @@ README e llms); falta o que depende de `state`/`test` (F3.2/F3.5) e as fases
 | F3.5 | Estado persistido (014) | Ultimo valor + historico + replay ao watcher + CLI `state` | runtime, migracao, `useDeviceStream.ts`, CLI | Reconectar recebe ultimo estado; REST/historico; dashboard mostra; retencao | L | Medio |
 | F3.6 | Erros observaveis | Load/import/onMessage error vao para `device_logs` e estado do device | `deviceSession.ts`, `scriptHost.ts` | Erro aparece no dashboard/CLI e via MCP sem ler o journal | S | Baixo |
 | F3.7 | CLI `--json` total | PARCIAL: `--json` em todos os comandos existentes (login/logout/init/dev/build/flash/inspect/logs/status/env/deploy) e erros JSON; `state`/`test` chegam com F3.2/F3.5 | `packages/cli/src/`, `output.ts`, `exitCodes.ts` | Matriz comando x `--json`; stdout sempre parseavel; exit codes documentados | M | Baixo |
-| F3.8 | AGENTS/init e descoberta | PARCIAL: `init` gera AGENTS.md com catalogo/scopes/`confirm`/prompts/resources e `opencode.json`; README e llms atualizados; faltam as fases 2-5 do plano 002 | `init.ts`, README, website | AGENTS.md gerado aponta `/mcp`; README tem seccao agentes; fase 1 continua rejeitada | M | Baixo |
+| F3.8 | AGENTS/init e descoberta | DONE: `init` gera AGENTS.md com catalogo/scopes/`confirm`/prompts/resources e `opencode.json`; README, llms, plugin Claude Code, skills manifest e JSON-LD atualizados | `init.ts`, README, apps/docs, plugins/devicesdk | AGENTS.md gerado aponta `/mcp`; README tem seccao agentes; fase 1 continua rejeitada | M | Baixo |
 | F3.9 | Spike device-engine (011) | Relatorio de extracao, sem refactor de producao | `plans/011` | Inventario e STOP conditions respondidos | M | Baixo |
 
 ### F4. Robustez de firmware (3-4 semanas)

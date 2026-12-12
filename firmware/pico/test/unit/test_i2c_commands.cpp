@@ -418,6 +418,27 @@ TEST_F(I2CCommandsTest, WriteRejectsOversizeDataInsteadOfTruncating) {
     EXPECT_TRUE(g_hal_mock.i2c_write_calls.empty());
 }
 
+TEST_F(I2CCommandsTest, BatchWriteRejectsNonStringElements) {
+    // The SDK contract is string[][]; a numeric byte used to be ignored,
+    // producing a shorter write than requested.
+    picojson::object payload;
+    payload["bus"] = picojson::value(0.0);
+    payload["address"] = picojson::value("0x76");
+
+    picojson::array write;
+    write.push_back(picojson::value("0x01"));
+    write.push_back(picojson::value(2.0));
+    picojson::array writes;
+    writes.push_back(picojson::value(write));
+    payload["writes"] = picojson::value(writes);
+
+    handle_i2c_batch_write(payload);
+
+    ASSERT_EQ(errors.size(), 1);
+    EXPECT_TRUE(errors[0].find("hex strings") != std::string::npos);
+    EXPECT_TRUE(g_hal_mock.i2c_write_calls.empty());
+}
+
 TEST_F(I2CCommandsTest, BatchWriteRejectsOversizeDataInsteadOfTruncating) {
     picojson::object payload;
     payload["bus"] = picojson::value(0.0);

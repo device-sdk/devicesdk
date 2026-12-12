@@ -3,6 +3,7 @@
 
 #include "picojson.h"
 #include "device_capabilities.h"
+#include "ws_frame_ring.h"
 #include <cstdint>
 #include <string>
 
@@ -12,31 +13,25 @@
 // static_assert in websocket_handler.cpp keeps them equal.
 #define MAX_WS_MESSAGE_SIZE DEVICESDK_MAX_FRAME_BYTES
 
-// A raw data frame handed from the lwIP recv callback to the main loop. The
-// data points into the ring slot and is valid only until ws_frame_ring_pop().
-// No heap allocation happens on either side.
-typedef struct {
-    const char* data;
-    size_t len;
-    uint8_t opcode;  // WS_OPCODE_TEXT or WS_OPCODE_CONTINUATION
-    bool fin;
-} ws_frame_t;
-
-// Bounded single-producer/single-consumer ring between the CYW43 callback
-// (interrupt context) and the main loop. Two slots cover back-to-back frames;
-// a full ring drops the connection instead of silently losing fragments.
+// Bounded SPSC ring between the CYW43 recv callback (interrupt context) and
+// the main loop. Four slots (three usable) cover several back-to-back commands
+// in one TCP segment/TLS record. The producer never blocks or allocates: on
+// overflow it drops the frame and sets the overflow flag, which the main loop
+// turns into a command_error while the connection is still up.
 bool ws_frame_ring_push(uint8_t opcode, bool fin, const char* data, size_t len);
 
 // Main-loop consumer. Returns false when the ring is empty. The returned
 // pointer is valid until the matching ws_frame_ring_pop().
 bool ws_frame_ring_peek(ws_frame_t* out);
 void ws_frame_ring_pop();
-// Drops every buffered frame. Main loop only, called after the connection is
-// gone (no producer can run).
+
+// Drops every buffered frame. Main loop only, called on a
+// connected -> disconnected transition (never while a new connection can
+// already be delivering frames).
 void ws_frame_ring_clear();
 
 // True (and cleared) when the producer had to drop a frame because the ring
-// was full. The main loop answers with a generic command_error.
+// was full. Best-effort command_error while connected.
 bool ws_frame_ring_take_overflow();
 
 typedef void (*send_response_fn)(const char* json);

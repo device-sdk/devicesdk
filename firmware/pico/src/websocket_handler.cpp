@@ -13,7 +13,6 @@
 #include "utils/json_guard.h"
 #include "utils/pin_guard.h"
 #include "ws_frame.h"
-#include "pico/platform.h"
 #include "pico/stdlib.h"
 #include <stdio.h>
 #include <string.h>
@@ -103,73 +102,29 @@ void websocket_error_for_raw_payload(const char* data, size_t len, const char* m
 }
 
 // --- Frame ring: CYW43 recv callback (producer) -> main loop (consumer) -----
-// Fixed slots, no heap: the callback must never malloc while the main loop may
-// be inside malloc. Volatile indices + a compiler/CPU barrier on publish.
-#define WS_RING_SLOTS 2
-
-typedef struct {
-    volatile uint16_t len;
-    volatile uint8_t opcode;
-    volatile uint8_t fin;
-    char data[MAX_WS_MESSAGE_SIZE];
-} ws_ring_slot_t;
-
-static ws_ring_slot_t s_ring[WS_RING_SLOTS];
-static volatile uint32_t s_ring_head = 0;
-static volatile uint32_t s_ring_tail = 0;
-static volatile bool s_ring_overflow = false;
+// Four slots (three usable) so several commands can share one TCP segment or
+// TLS record without overflow. No heap: the callback must never malloc while
+// the main loop may be inside malloc.
+static WsFrameRing<4> s_frame_ring;
 
 bool ws_frame_ring_push(uint8_t opcode, bool fin, const char* data, size_t len) {
-    if (len > MAX_WS_MESSAGE_SIZE) {
-        s_ring_overflow = true;
-        return false;
-    }
-
-    uint32_t tail = s_ring_tail;
-    uint32_t next = (tail + 1) % WS_RING_SLOTS;
-    if (next == s_ring_head) {
-        s_ring_overflow = true;
-        return false;
-    }
-
-    if (len > 0 && data) {
-        memcpy(s_ring[tail].data, data, len);
-    }
-    s_ring[tail].len = (uint16_t)len;
-    s_ring[tail].opcode = opcode;
-    s_ring[tail].fin = fin ? 1 : 0;
-    __dmb();
-    s_ring_tail = next;
-    return true;
+    return s_frame_ring.push(opcode, fin, data, len);
 }
 
 bool ws_frame_ring_peek(ws_frame_t* out) {
-    if (!out) return false;
-    uint32_t head = s_ring_head;
-    if (head == s_ring_tail) return false;
-    __dmb();
-    out->data = s_ring[head].data;
-    out->len = s_ring[head].len;
-    out->opcode = s_ring[head].opcode;
-    out->fin = s_ring[head].fin != 0;
-    return true;
+    return s_frame_ring.peek(out);
 }
 
 void ws_frame_ring_pop() {
-    __dmb();
-    s_ring_head = (s_ring_head + 1) % WS_RING_SLOTS;
+    s_frame_ring.pop();
 }
 
 void ws_frame_ring_clear() {
-    s_ring_head = 0;
-    s_ring_tail = 0;
-    s_ring_overflow = false;
+    s_frame_ring.clear();
 }
 
 bool ws_frame_ring_take_overflow() {
-    bool overflow = s_ring_overflow;
-    s_ring_overflow = false;
-    return overflow;
+    return s_frame_ring.take_overflow();
 }
 
 // Strict pin parsing: JSON numbers are doubles, so 4.5 must not be truncated

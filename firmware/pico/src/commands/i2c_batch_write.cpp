@@ -76,15 +76,20 @@ void handle_i2c_batch_write(const picojson::object& payload) {
         // Parse data bytes
         uint8_t data[128];
         size_t len = 0;
+        // The SDK contract (string[][]) and the server validator only emit
+        // hex strings. Reject any other element instead of silently dropping
+        // it and writing a shorter transfer than requested.
         for (const auto& item : data_arr) {
-            if (item.is<std::string>()) {
-                uint8_t byte;
-                if (!parse_hex_byte(item.get<std::string>(), &byte)) {
-                    i2c_cmd_send_error("Invalid hex byte in write data");
-                    return;
-                }
-                data[len++] = byte;
+            if (!item.is<std::string>()) {
+                i2c_cmd_send_error("Write data elements must be hex strings");
+                return;
             }
+            uint8_t byte;
+            if (!parse_hex_byte(item.get<std::string>(), &byte)) {
+                i2c_cmd_send_error("Invalid hex byte in write data");
+                return;
+            }
+            data[len++] = byte;
         }
 
         if (len == 0) {

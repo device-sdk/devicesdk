@@ -49,6 +49,7 @@ set(TEST_SOURCES
     unit/test_json_guard.cpp
     unit/test_pin_guard.cpp
     unit/test_ws_frame.cpp
+    unit/test_ws_frame_ring.cpp
     unit/test_device_capabilities.cpp
     unit/test_i2c_configure.cpp
     unit/test_i2c_commands.cpp

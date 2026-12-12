@@ -20,7 +20,9 @@ static constexpr size_t WS_CLIENT_MAX_RX_FRAME_BYTES = WS_MAX_MESSAGE_BYTES;
  * WebsocketClient threading model
  * -------------------------------
  * lwIP callbacks (connected/recv/err/dns) run on the CYW43 background task,
- * i.e. interrupt context. They must not allocate, throw, or tear down the PCB.
+ * i.e. interrupt context. They must not allocate, throw, print (printf can
+ * allocate on first use) or tear down the PCB; log events are recorded and
+ * printed by poll() on the main loop.
  * The recv callback only:
  *   - copies pbuf bytes into the fixed rx buffer,
  *   - parses frame headers, unmasks in place, and pushes raw frames into the
@@ -82,6 +84,28 @@ private:
     volatile uint32_t last_rx_ms;
     volatile uint32_t connect_started_ms;
     volatile uint32_t last_ping_ms;
+
+    // Interrupt-context logging: callbacks only record the last event; poll()
+    // (main loop) prints it. printf may allocate on first use, which must not
+    // happen on the CYW43 background task.
+    enum LogCode : uint8_t {
+        LOG_NONE = 0,
+        LOG_TCP_CONNECT_FAIL,
+        LOG_UPGRADE_SEND_FAIL,
+        LOG_HANDSHAKE_ACCEPT_FAIL,
+        LOG_HANDSHAKE_REJECT,
+        LOG_HTTP_HEADERS_TOO_LARGE,
+        LOG_FRAME_HEADER_ERROR,
+        LOG_CLOSE_FRAME,
+        LOG_MALFORMED_CLOSE,
+        LOG_RX_OVERFLOW,
+        LOG_TCP_ERROR,
+    };
+    volatile uint8_t pending_log;
+    volatile int32_t pending_log_detail;
+
+    void log_event(uint8_t code, int32_t detail);
+    void drain_log();
 
     char rx_buffer[WS_MAX_MESSAGE_BYTES + 32];
     size_t rx_size;  // only touched from the recv callback

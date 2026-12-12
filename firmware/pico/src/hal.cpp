@@ -332,9 +332,10 @@ bool hal_watchdog_configure(uint32_t timeout_ms, bool enable) {
     if (enable) {
         // The main loop enables an 8 s watchdog by default and feeds it every
         // iteration. A user-configured value only tunes that same timer, so
-        // clamp it to the hardware-safe range: >8 s would make a stalled main
-        // loop look alive, and 0 would reset immediately.
-        if (timeout_ms < 1000) timeout_ms = 1000;
+        // clamp it to [5000, 8000] ms: >8 s would make a stalled main loop
+        // look alive, and <5 s would reboot during legitimate blocking paths
+        // (Wi-Fi reconnect 3 s, TLS handshake work) and loop forever.
+        if (timeout_ms < 5000) timeout_ms = 5000;
         if (timeout_ms > 8000) timeout_ms = 8000;
         watchdog_enable(timeout_ms, true);  // true = pause on debug
         wdt_enabled = true;

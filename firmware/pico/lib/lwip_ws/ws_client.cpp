@@ -126,7 +126,8 @@ WebsocketClient::WebsocketClient()
     : tls_pcb(nullptr), tls_config(nullptr), use_tls(true), port(443),
       connected_state(0), http_response_complete(false), dns_in_progress(false),
       dns_complete(false), dns_failed(false), close_requested(false), last_rx_ms(0),
-      connect_started_ms(0), last_ping_ms(0), rx_size(0) {
+      connect_started_ms(0), last_ping_ms(0), pending_log(LOG_NONE),
+      pending_log_detail(0), rx_size(0) {
     ws_key[0] = '\0';
 }
 
@@ -251,6 +252,7 @@ bool WebsocketClient::connect(const char* host, const char* path, const char* to
 }
 
 void WebsocketClient::poll() {
+    drain_log();
     uint32_t now = now_ms();
 
     // Deferred teardown: callbacks only set the flag, the main loop closes.
@@ -360,6 +362,55 @@ void WebsocketClient::request_close() {
     close_requested = true;
 }
 
+void WebsocketClient::log_event(uint8_t code, int32_t detail) {
+    // Callback context: record only (last event wins). The main loop prints
+    // it in drain_log(); no stdio/allocation happens here.
+    pending_log_detail = detail;
+    pending_log = code;
+}
+
+void WebsocketClient::drain_log() {
+    uint8_t code = pending_log;
+    if (code == LOG_NONE) return;
+    int32_t detail = pending_log_detail;
+    pending_log = LOG_NONE;
+
+    switch (code) {
+        case LOG_TCP_CONNECT_FAIL:
+            printf("[WS] TCP connect failed: %s (err=%d)\n", lwip_strerr((err_t)detail), (int)detail);
+            break;
+        case LOG_UPGRADE_SEND_FAIL:
+            printf("[WS] Failed to send the upgrade request (err=%d)\n", (int)detail);
+            break;
+        case LOG_HANDSHAKE_ACCEPT_FAIL:
+            printf("[WS] Handshake failed: invalid Sec-WebSocket-Accept\n");
+            break;
+        case LOG_HANDSHAKE_REJECT:
+            printf("[WS] Handshake rejected with HTTP %d\n", (int)detail);
+            break;
+        case LOG_HTTP_HEADERS_TOO_LARGE:
+            printf("[WS] HTTP upgrade response headers too large\n");
+            break;
+        case LOG_FRAME_HEADER_ERROR:
+            printf("[WS] Protocol error in frame header, closing connection\n");
+            break;
+        case LOG_CLOSE_FRAME:
+            printf("[WS] Close frame received with code: %d\n", (int)detail);
+            break;
+        case LOG_MALFORMED_CLOSE:
+            printf("[WS] Malformed CLOSE frame (1-byte payload)\n");
+            break;
+        case LOG_RX_OVERFLOW:
+            printf("[WS] RX buffer overflow, closing connection\n");
+            break;
+        case LOG_TCP_ERROR:
+            printf("[WS] connection error: %s (err=%d)\n", lwip_strerr((err_t)detail), (int)detail);
+            break;
+        default:
+            break;
+    }
+}
+
 void WebsocketClient::start_connection() {
     // Main loop only: TLS/mbedTLS setup allocates.
     if (!dns_complete || connected_state != 1 || tls_pcb) return;
@@ -372,65 +423,75 @@ void WebsocketClient::start_connection() {
             close_connection();
             return;
         }
+    }
 
+    // PCB creation and every altcp registration happen under the lwIP lock:
+    // the CYW43 background task can dispatch callbacks for this client as soon
+    // as the pcb exists.
+    const char* fail = nullptr;
+    int32_t detail = 0;
+    cyw43_arch_lwip_begin();
+
+    if (use_tls) {
         tls_pcb = altcp_tls_new(tls_config, IPADDR_TYPE_ANY);
         if (!tls_pcb) {
-            printf("[WS] Failed to create the TLS PCB\n");
-            close_connection();
-            return;
-        }
-
-        // Pin the certificate chain to the configured hostname; without this,
-        // any certificate chaining to the embedded CA would be accepted for
-        // any name. The RPi lwIP fork has no altcp_tls_set_hostname, so reach
-        // the mbedTLS ssl context through the public altcp_tls_context()
-        // accessor and set the hostname there - before altcp_connect starts
-        // the handshake.
-        mbedtls_ssl_context *ssl_ctx =
-            (mbedtls_ssl_context *)altcp_tls_context(tls_pcb);
-        if (!ssl_ctx || this->host.empty()) {
-            printf("[WS] TLS hostname verification unavailable, aborting connection\n");
-            close_connection();
-            return;
-        }
-        int hn_err = mbedtls_ssl_set_hostname(ssl_ctx, this->host.c_str());
-        if (hn_err != 0) {
-            printf("[WS] Failed to set TLS hostname (mbedtls rc=%d), aborting connection\n", hn_err);
-            close_connection();
-            return;
+            fail = "TLS PCB";
+        } else {
+            // Pin the certificate chain to the configured hostname; without
+            // this, any certificate chaining to the embedded CA would be
+            // accepted for any name. The RPi lwIP fork has no
+            // altcp_tls_set_hostname, so reach the mbedTLS ssl context through
+            // the public altcp_tls_context() accessor and set the hostname
+            // there - before altcp_connect starts the handshake.
+            mbedtls_ssl_context *ssl_ctx =
+                (mbedtls_ssl_context *)altcp_tls_context(tls_pcb);
+            if (!ssl_ctx || this->host.empty()) {
+                fail = "TLS hostname unavailable";
+            } else {
+                int hn_err = mbedtls_ssl_set_hostname(ssl_ctx, this->host.c_str());
+                if (hn_err != 0) {
+                    fail = "TLS hostname";
+                    detail = hn_err;
+                }
+            }
         }
     } else {
         // Plain TCP for self-hosted servers without TLS (host had a port).
         tls_pcb = altcp_tcp_new_ip_type(IPADDR_TYPE_ANY);
         if (!tls_pcb) {
-            printf("[WS] Failed to create the TCP PCB\n");
-            close_connection();
-            return;
+            fail = "TCP PCB";
         }
     }
 
-    altcp_arg(tls_pcb, this);
-    altcp_poll(tls_pcb, tcp_poll_callback, 1);
-    altcp_sent(tls_pcb, tcp_sent_callback);
-    altcp_recv(tls_pcb, tcp_recv_callback);
-    altcp_err(tls_pcb, tcp_err_callback);
-
-    cyw43_arch_lwip_begin();
-    err_t err = altcp_connect(tls_pcb, &remote_addr, this->port, tcp_connected_callback);
+    err_t err = ERR_CLSD;
+    if (!fail && tls_pcb) {
+        altcp_arg(tls_pcb, this);
+        altcp_poll(tls_pcb, tcp_poll_callback, 1);
+        altcp_sent(tls_pcb, tcp_sent_callback);
+        altcp_recv(tls_pcb, tcp_recv_callback);
+        altcp_err(tls_pcb, tcp_err_callback);
+        err = altcp_connect(tls_pcb, &remote_addr, this->port, tcp_connected_callback);
+        if (err != ERR_OK) {
+            fail = "connect";
+            detail = err;
+        }
+    }
     cyw43_arch_lwip_end();
-    if (err != ERR_OK) {
-        printf("[WS] altcp_connect failed: %s (err=%d)\n", lwip_strerr(err), (int)err);
+
+    if (fail) {
+        printf("[WS] Failed to create the connection (%s, detail=%d)\n", fail, (int)detail);
         close_connection();
     }
 }
 
 void WebsocketClient::on_tcp_connected(struct altcp_pcb *tpcb, err_t err) {
     if (err != ERR_OK) {
-        printf("[WS] TCP connect failed: %s (err=%d)\n", lwip_strerr(err), (int)err);
+        log_event(LOG_TCP_CONNECT_FAIL, err);
         request_close();
         return;
     }
     if (http_request.empty()) {
+        log_event(LOG_UPGRADE_SEND_FAIL, 0);
         request_close();
         return;
     }
@@ -447,7 +508,7 @@ void WebsocketClient::on_tcp_connected(struct altcp_pcb *tpcb, err_t err) {
     cyw43_arch_lwip_end();
 
     if (write_err != ERR_OK) {
-        printf("[WS] Failed to send the upgrade request (err=%d)\n", (int)write_err);
+        log_event(LOG_UPGRADE_SEND_FAIL, write_err);
         request_close();
     }
 }
@@ -469,9 +530,7 @@ void WebsocketClient::on_tcp_recv(struct altcp_pcb *tpcb, struct pbuf *p, err_t 
                 // A single frame larger than the announced bound (or a
                 // desynced stream). Pipelined frames are drained after every
                 // pbuf below, so accumulated bursts cannot trigger this.
-                printf("[WS] RX buffer overflow (%u + %u > %u), closing connection\n",
-                       (unsigned int)rx_size, (unsigned int)q->len,
-                       (unsigned int)sizeof(rx_buffer));
+                log_event(LOG_RX_OVERFLOW, 0);
                 overflow = true;
                 break;
             }
@@ -522,7 +581,7 @@ void WebsocketClient::close_connection() {
 }
 
 void WebsocketClient::on_tcp_err(err_t err) {
-    printf("[WS] connection error: %s (err=%d)\n", lwip_strerr(err), (int)err);
+    log_event(LOG_TCP_ERROR, err);
     // lwIP has already freed the pcb before invoking this callback: forget it
     // WITHOUT closing (use-after-free). Freeing the TLS config allocates/frees
     // memory, so defer it to the main loop via close_requested/poll().
@@ -586,7 +645,7 @@ bool WebsocketClient::handle_upgrade_response() {
         // Headers still incomplete. Bound them so a garbage peer cannot keep
         // the rx buffer pinned forever.
         if (rx_size > MAX_HTTP_HEADER_BYTES) {
-            printf("[WS] HTTP upgrade response headers too large\n");
+            log_event(LOG_HTTP_HEADERS_TOO_LARGE, 0);
             request_close();
         }
         return false;
@@ -602,7 +661,7 @@ bool WebsocketClient::handle_upgrade_response() {
                                       accept, sizeof(accept)) ||
             !expected_ws_accept(ws_key, expected, sizeof(expected)) ||
             strcmp(accept, expected) != 0) {
-            printf("[WS] Handshake failed: invalid Sec-WebSocket-Accept\n");
+            log_event(LOG_HANDSHAKE_ACCEPT_FAIL, 0);
             request_close();
             return false;
         }
@@ -633,7 +692,7 @@ bool WebsocketClient::handle_upgrade_response() {
             if (status >= 100 && status <= 599) last_http_status = (uint16_t)status;
         }
     }
-    printf("[WS] Handshake rejected with HTTP %u\n", (unsigned)last_http_status);
+    log_event(LOG_HANDSHAKE_REJECT, last_http_status);
     request_close();
     return false;
 }
@@ -657,7 +716,7 @@ void WebsocketClient::process_rx_buffer() {
             return;
         }
         if (result == WsFrameParseResult::ProtocolError) {
-            printf("[WS] Protocol error in frame header, closing connection\n");
+            log_event(LOG_FRAME_HEADER_ERROR, 0);
             request_close();
             return;
         }
@@ -677,20 +736,21 @@ void WebsocketClient::process_rx_buffer() {
             header.opcode == WS_OPCODE_CONTINUATION) {
             if (!ws_frame_ring_push(header.opcode, header.fin, payload, payload_len)) {
                 // Ring full (main loop stalled) or a frame larger than a slot.
-                // The consumer reports a command_error from the overflow flag.
-                request_close();
-                return;
+                // Drop the frame and keep the connection: the main loop turns
+                // the overflow flag into a best-effort command_error. (A
+                // dropped fragment may later fail reassembly, which the main
+                // loop reports as a protocol error.)
             }
         } else if (header.opcode == WS_OPCODE_CLOSE) {
             if (payload_len == 1) {
                 // RFC 6455 5.5.1: a 1-byte close payload is a protocol error.
-                printf("[WS] Malformed CLOSE frame (1-byte payload)\n");
+                log_event(LOG_MALFORMED_CLOSE, 0);
                 request_close();
                 return;
             }
             if (payload_len >= 2) {
                 last_close_code = ((uint8_t)payload[0] << 8) | (uint8_t)payload[1];
-                printf("[WS] Close frame received with code: %u\n", last_close_code);
+                log_event(LOG_CLOSE_FRAME, last_close_code);
             }
             request_close();
             return;

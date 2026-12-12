@@ -114,12 +114,20 @@ static void dispatch_ws_message(WebsocketClient& client, const char* data, size_
 // Consume frames handed over by the recv callback. Fragment assembly happens
 // here (fixed buffer, no IRQ context) and the JSON is parsed once.
 static void process_ws_messages(WebsocketClient& client) {
+    // Clear stale frames only on a connected -> disconnected transition. Doing
+    // it on every disconnected iteration could race the handshake: the CYW43
+    // callback can flip connected_state to 2 and push the first frame right
+    // after this check, and a blind clear would discard it.
+    static bool s_was_connected = false;
     if (!client.is_connected()) {
-        // Drop half-assembled or stale frames from a previous connection.
-        g_ws_assembler.reset();
-        ws_frame_ring_clear();
+        if (s_was_connected) {
+            s_was_connected = false;
+            g_ws_assembler.reset();
+            ws_frame_ring_clear();
+        }
         return;
     }
+    s_was_connected = true;
 
     ws_frame_t frame;
     while (ws_frame_ring_peek(&frame)) {
@@ -619,7 +627,7 @@ int main() {
                 // the call itself overruns slightly.
                 cyw43_arch_wifi_connect_timeout_ms(wifi_ssid, wifi_password, CYW43_AUTH_WPA2_AES_PSK, 3000);
                 wifi_retry_count++;
-                // The blocking connect can take up to 5 s; feed before the
+                // The blocking connect can take up to 3 s; feed before the
                 // next loop iteration instead of waiting for the reboot.
                 watchdog_update();
             }

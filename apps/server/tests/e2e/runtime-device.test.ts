@@ -424,6 +424,69 @@ describe("device session runtime", () => {
 		await device.close();
 	});
 
+	test("two device_connected frames chain without an already-connected error", async () => {
+		const token = await setupRig("duphs");
+		const device = await srv.connectDevice(token, "duphs", "dev");
+		device.sendConnected();
+		await Bun.sleep(200);
+		const stopAck = device.startAutoAck();
+		device.sendConnected();
+		// An endpoint command issued during the reconnect/connect transition
+		// must be serialized behind the chained handshake.
+		const res = await srv.post("/v1/projects/duphs/devices/dev/command", {
+			token,
+			body: { type: "get_pin_state", payload: { pin: 1 } },
+		});
+		expect(res.status).toBe(200);
+		stopAck();
+
+		const deviceId = (
+			srv.db
+				.query(
+					`SELECT d.id AS id FROM devices d JOIN projects p ON p.id = d.project_id
+					 WHERE p.project_slug = 'duphs' AND d.device_slug = 'dev'`,
+				)
+				.get() as { id: string }
+		).id;
+		const deadline = Date.now() + 5_000;
+		let connectCount = 0;
+		let disconnectCount = 0;
+		while (Date.now() < deadline) {
+			const rows = srv.db
+				.query(
+					"SELECT message FROM device_logs WHERE device_id = ?1 AND level = 'log'",
+				)
+				.all(deviceId) as { message: string }[];
+			connectCount = rows.filter((r) => r.message === '["connected"]').length;
+			disconnectCount = rows.filter(
+				(r) => r.message === '["disconnected"]',
+			).length;
+			if (connectCount >= 2 && disconnectCount >= 1) break;
+			await Bun.sleep(50);
+		}
+		expect(connectCount).toBeGreaterThanOrEqual(2);
+		expect(disconnectCount).toBeGreaterThanOrEqual(1);
+
+		const errors = srv.db
+			.query(
+				"SELECT message FROM device_logs WHERE device_id = ?1 AND level = 'error'",
+			)
+			.all(deviceId) as { message: string }[];
+		expect(errors.some((e) => e.message.includes("already connected"))).toBe(
+			false,
+		);
+		expect(
+			errors.some((e) => e.message.includes("Failed to start device engine")),
+		).toBe(false);
+		const status = await srv.get("/v1/projects/duphs/devices/dev/status", {
+			token,
+		});
+		expect(
+			(status.body as { result: { last_error: unknown } }).result.last_error,
+		).toBeNull();
+		await device.close();
+	});
+
 	test("rejects a second live socket with WS_CLOSE_REPLACED (4001)", async () => {
 		const token = await setupRig("replace");
 		const first = await srv.connectDevice(token, "replace", "dev");

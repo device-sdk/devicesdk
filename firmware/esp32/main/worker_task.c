@@ -209,7 +209,13 @@ void worker_task_entry(void *pvParameters) {
         // Process queued commands (non-blocking)
         if (xQueueReceive(cmd_queue, &cmd, 0) == pdTRUE) {
             worker_response_t response = worker_execute_command(&cmd);
-            xQueueSend(response_queue, &response, portMAX_DELAY);
+            // Never block the worker forever: the response queue is only
+            // drained while the WebSocket is connected, so a long outage would
+            // otherwise park the worker (and every later command) here.
+            if (xQueueSend(response_queue, &response, pdMS_TO_TICKS(1000)) != pdTRUE) {
+                ESP_LOGW(TAG, "Response queue full, dropping %s response",
+                         response.message_id[0] ? response.message_id : "(no id)");
+            }
         }
 
         // Poll GPIO pins every 50ms
@@ -235,6 +241,10 @@ static void set_error(worker_response_t *resp, const char *msg) {
 
 static void handle_gpio_set(const worker_command_t *cmd, worker_response_t *resp) {
     uint8_t pin = cmd->payload.gpio.pin;
+    if (devicesdk_hal_gpio_is_reserved(pin)) {
+        set_error(resp, "GPIO pin is reserved (flash/console)");
+        return;
+    }
     gpio_state_t state = (cmd->payload.gpio.state == WORKER_GPIO_HIGH)
                           ? GPIO_STATE_HIGH : GPIO_STATE_LOW;
     devicesdk_hal_set_gpio(pin, state);
@@ -244,6 +254,10 @@ static void handle_gpio_set(const worker_command_t *cmd, worker_response_t *resp
 
 static void handle_gpio_get_digital(const worker_command_t *cmd, worker_response_t *resp) {
     uint8_t pin = cmd->payload.gpio.pin;
+    if (devicesdk_hal_gpio_is_reserved(pin)) {
+        set_error(resp, "GPIO pin is reserved (flash/console)");
+        return;
+    }
     bool value = devicesdk_hal_get_gpio_digital(pin);
     resp->status = RESPONSE_SUCCESS;
     resp->data.gpio.pin = pin;
@@ -253,6 +267,10 @@ static void handle_gpio_get_digital(const worker_command_t *cmd, worker_response
 
 static void handle_gpio_get_analog(const worker_command_t *cmd, worker_response_t *resp) {
     uint8_t pin = cmd->payload.gpio.pin;
+    if (devicesdk_hal_gpio_is_reserved(pin)) {
+        set_error(resp, "GPIO pin is reserved (flash/console)");
+        return;
+    }
     uint16_t value = devicesdk_hal_get_gpio_analog(pin);
     resp->status = RESPONSE_SUCCESS;
     resp->data.gpio.pin = pin;
@@ -262,6 +280,10 @@ static void handle_gpio_get_analog(const worker_command_t *cmd, worker_response_
 
 static void handle_gpio_configure_input(const worker_command_t *cmd, worker_response_t *resp) {
     uint8_t pin = cmd->payload.gpio.pin;
+    if (devicesdk_hal_gpio_is_reserved(pin)) {
+        set_error(resp, "GPIO pin is reserved (flash/console)");
+        return;
+    }
     gpio_pull_t pull;
     switch (cmd->payload.gpio.pull) {
         case WORKER_PULL_UP: pull = GPIO_PULL_UP; break;
@@ -310,7 +332,10 @@ static void handle_pwm_set(const worker_command_t *cmd, worker_response_t *resp)
     uint8_t pin = cmd->payload.pwm.pin;
     uint32_t freq = cmd->payload.pwm.frequency;
     float duty = cmd->payload.pwm.duty_cycle;
-    devicesdk_hal_set_pwm(pin, freq, duty);
+    if (!devicesdk_hal_set_pwm(pin, freq, duty)) {
+        set_error(resp, "Failed to set PWM (invalid pin or frequency)");
+        return;
+    }
     resp->status = RESPONSE_SUCCESS;
 }
 

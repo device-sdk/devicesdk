@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 #include <cstring>
+#include <string>
 
 extern "C" {
 #include "hal.h"
@@ -112,6 +113,41 @@ TEST_F(WorkerCommandTest, PwmSet) {
     EXPECT_EQ(g_hal_mock.pwm_set_calls[0].pin, 18);
     EXPECT_EQ(g_hal_mock.pwm_set_calls[0].frequency, 1000u);
     EXPECT_FLOAT_EQ(g_hal_mock.pwm_set_calls[0].duty_cycle, 0.5f);
+}
+
+TEST_F(WorkerCommandTest, PwmSetFailureIsReported) {
+    g_hal_mock.pwm_set_return = false;
+    worker_command_t cmd = make_cmd(CMD_PWM_SET);
+    cmd.payload.pwm.pin = 18;
+    cmd.payload.pwm.frequency = 0;  // rejected by the real HAL
+    cmd.payload.pwm.duty_cycle = 0.5f;
+
+    worker_response_t resp = worker_execute_command(&cmd);
+
+    EXPECT_EQ(resp.status, RESPONSE_ERROR);
+    EXPECT_NE(std::string(resp.error_msg).find("PWM"), std::string::npos);
+}
+
+TEST_F(WorkerCommandTest, GpioSetOnReservedPinIsReported) {
+    g_hal_mock.gpio_reserved_pin = 16;
+    worker_command_t cmd = make_cmd(CMD_GPIO_SET);
+    cmd.payload.gpio.pin = 16;
+    cmd.payload.gpio.state = WORKER_GPIO_HIGH;
+
+    worker_response_t resp = worker_execute_command(&cmd);
+
+    EXPECT_EQ(resp.status, RESPONSE_ERROR);
+    EXPECT_EQ(g_hal_mock.gpio_set_call_count, 0);
+}
+
+TEST_F(WorkerCommandTest, GpioReadOnReservedPinIsReported) {
+    g_hal_mock.gpio_reserved_pin = 17;
+    worker_command_t cmd = make_cmd(CMD_GPIO_GET_DIGITAL);
+    cmd.payload.gpio.pin = 17;
+
+    worker_response_t resp = worker_execute_command(&cmd);
+
+    EXPECT_EQ(resp.status, RESPONSE_ERROR);
 }
 
 TEST_F(WorkerCommandTest, I2cConfigure) {

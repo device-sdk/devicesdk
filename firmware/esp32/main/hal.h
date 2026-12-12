@@ -38,6 +38,11 @@ void devicesdk_hal_init(void);
 void devicesdk_hal_reboot(void);
 void devicesdk_hal_blink_led(int count);
 
+// Whether a pin is owned by the flash/PSRAM controller (MSPI) or by the UART0
+// console. Driving one of those from a remote command crashes or bricks the
+// board, so every GPIO/PWM/I2C/SPI entry point rejects them.
+bool devicesdk_hal_gpio_is_reserved(uint8_t pin);
+
 // Addressable RGB LED strip (WS2812). Returns false on targets built without
 // CONFIG_DEVICESDK_LED_IS_ADDRESSABLE, or when the strip could not be created.
 bool devicesdk_hal_led_strip_configure(uint8_t pin, uint16_t num_leds);
@@ -50,7 +55,7 @@ uint16_t devicesdk_hal_get_gpio_analog(uint8_t pin);
 void devicesdk_hal_configure_gpio_input(uint8_t pin, gpio_pull_t pull);
 
 // PWM
-void devicesdk_hal_set_pwm(uint8_t pin, uint32_t frequency, float duty_cycle);
+bool devicesdk_hal_set_pwm(uint8_t pin, uint32_t frequency, float duty_cycle);
 
 // I2C
 bool devicesdk_hal_i2c_configure(uint8_t bus, uint8_t sda_pin, uint8_t scl_pin, uint32_t frequency);

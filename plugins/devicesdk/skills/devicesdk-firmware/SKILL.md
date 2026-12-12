@@ -5,7 +5,7 @@ description: DeviceSDK firmware runs on Raspberry Pi Pico W and the ESP32 family
 
 ## Connecting to the server
 
-Firmware connects to the server the user runs. It selects **plain `ws://`** when the configured host contains an explicit port (for example `192.168.1.10:8080`, the typical self-hosted LAN case) and **`wss://` on 443** for a bare hostname. There is no managed cloud endpoint.
+Firmware connects to the server the user runs. It selects **plain `ws://`** when the configured host contains an explicit port (for example `<server>:8080`, the typical self-hosted LAN case) and **`wss://` on 443** for a bare hostname. There is no managed cloud endpoint.
 
 ## Supported hardware
 

@@ -12,6 +12,22 @@ export interface FaqItem {
 
 const MAX_ANSWER_CHARS = 500;
 
+function truncateAnswer(text: string): string {
+	if (text.length <= MAX_ANSWER_CHARS) return text;
+	const slice = text.slice(0, MAX_ANSWER_CHARS);
+	// Prefer a sentence boundary so an answer does not end mid-sentence.
+	const sentence = Math.max(
+		slice.lastIndexOf(". "),
+		slice.lastIndexOf("! "),
+		slice.lastIndexOf("? "),
+	);
+	if (sentence >= MAX_ANSWER_CHARS * 0.5) {
+		return slice.slice(0, sentence + 1).trim();
+	}
+	const word = slice.lastIndexOf(" ");
+	return `${(word > 0 ? slice.slice(0, word) : slice).trim()}...`;
+}
+
 function plainText(markdown: string): string {
 	return markdown
 		.replace(/```[\s\S]*?```/g, " ")
@@ -32,7 +48,7 @@ export function parseFaq(markdown: string): FaqItem[] {
 
 	const flush = () => {
 		if (!question) return;
-		const answer = plainText(answerLines.join("\n")).slice(0, MAX_ANSWER_CHARS);
+		const answer = truncateAnswer(plainText(answerLines.join("\n")));
 		if (answer) items.push({ question: plainText(question), answer });
 	};
 
@@ -70,4 +86,9 @@ export function faqPageJsonLd(items: FaqItem[]): Record<string, unknown> {
 			},
 		})),
 	};
+}
+
+/** Serialize JSON-LD without allowing a literal `</script>` to close the tag. */
+export function serializeJsonLd(data: unknown): string {
+	return JSON.stringify(data).replace(/</g, "\\u003c");
 }

@@ -25,7 +25,8 @@ function absoluteUrl(relative: string): string {
 function jsonLdScript(data: JsonLd | JsonLd[]): { type: string; innerHTML: string } {
   return {
     type: "application/ld+json",
-    innerHTML: JSON.stringify(data, null, 2),
+    // Escape `<` so a literal `</script>` cannot close the tag.
+    innerHTML: JSON.stringify(data, null, 2).replace(/</g, "\\u003c"),
   };
 }
 

@@ -12,7 +12,7 @@ import {
   getTOC,
 } from "@cloudflare/nimbus-docs";
 import { components } from "../components";
-import { faqPageJsonLd, parseFaq } from "../lib/faq-jsonld";
+import { faqPageJsonLd, parseFaq, serializeJsonLd } from "../lib/faq-jsonld";
 
 export const prerender = true;
 export const getStaticPaths = async () => {
@@ -55,7 +55,7 @@ const pageHead = faqItems.length
       {
         tag: "script" as const,
         attrs: { type: "application/ld+json" },
-        content: JSON.stringify(faqPageJsonLd(faqItems)),
+        content: serializeJsonLd(faqPageJsonLd(faqItems)),
       },
     ]
   : entry.data.head;

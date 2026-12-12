@@ -1,12 +1,13 @@
+import { createHash } from "node:crypto";
 import {
 	cpSync,
+	existsSync,
 	mkdirSync,
 	readdirSync,
 	readFileSync,
 	rmSync,
 	writeFileSync,
 } from "node:fs";
-import { createHash } from "node:crypto";
 import { join } from "node:path";
 
 // Canonical skills live in the Claude Code plugin. The website publishes a
@@ -14,6 +15,12 @@ import { join } from "node:path";
 const SOURCE = "../../plugins/devicesdk/skills";
 const BASE = "static/.well-known/agent-skills";
 const SITE = process.env.SITE_URL || "https://devicesdk.com";
+
+// Only these entries are mirrored into the public website. Keep the allowlist
+// small: a skill must not accidentally publish notes, fixtures or secrets by
+// dropping a file into its directory.
+const ALLOWED_FILES = new Set(["SKILL.md"]);
+const ALLOWED_DIRS = new Set(["references"]);
 
 // Single-line YAML only: each frontmatter line must be `key: value`.
 // Multi-line, quoted-with-newlines, and list values are not supported -
@@ -35,7 +42,25 @@ rmSync(BASE, { recursive: true, force: true });
 mkdirSync(BASE, { recursive: true });
 for (const entry of readdirSync(SOURCE, { withFileTypes: true })) {
 	if (!entry.isDirectory()) continue;
-	cpSync(join(SOURCE, entry.name), join(BASE, entry.name), { recursive: true });
+	const srcDir = join(SOURCE, entry.name);
+	if (!existsSync(join(srcDir, "SKILL.md"))) {
+		throw new Error(`Skill ${entry.name} has no SKILL.md`);
+	}
+	const destDir = join(BASE, entry.name);
+	mkdirSync(destDir, { recursive: true });
+	for (const item of readdirSync(srcDir, { withFileTypes: true })) {
+		if (item.isFile() && ALLOWED_FILES.has(item.name)) {
+			cpSync(join(srcDir, item.name), join(destDir, item.name));
+		} else if (item.isDirectory() && ALLOWED_DIRS.has(item.name)) {
+			cpSync(join(srcDir, item.name), join(destDir, item.name), {
+				recursive: true,
+			});
+		} else {
+			console.warn(
+				`Skipping unpublished skill file: ${entry.name}/${item.name}`,
+			);
+		}
+	}
 }
 
 const skills = readdirSync(BASE, { withFileTypes: true })
@@ -50,7 +75,7 @@ const skills = readdirSync(BASE, { withFileTypes: true })
 			type: "skill-md",
 			description: fm.description || "",
 			url: `${SITE}/.well-known/agent-skills/${d.name}/SKILL.md`,
-			digest: "sha256:" + createHash("sha256").update(content).digest("hex"),
+			digest: `sha256:${createHash("sha256").update(content).digest("hex")}`,
 		};
 	});
 
@@ -59,8 +84,5 @@ const index = {
 	skills,
 };
 
-writeFileSync(
-	join(BASE, "index.json"),
-	JSON.stringify(index, null, 2) + "\n",
-);
+writeFileSync(join(BASE, "index.json"), `${JSON.stringify(index, null, 2)}\n`);
 console.log(`Wrote ${skills.length} skill entries to ${BASE}/index.json`);

@@ -5,7 +5,7 @@ description: Use the DeviceSDK REST API to manage projects, devices, scripts, en
 
 ## Base URL
 
-The API is served by the server the user runs, under `/v1/*` (for example `http://192.168.1.10:8080/v1/...`). There is no hosted API host. Replace `<server>:8080` with wherever their server listens. The interactive OpenAPI reference is served by that same server at `/api-docs` and is published at <https://devicesdk.com/docs/api>.
+The API is served by the server the user runs, under `/v1/*` (for example `http://<server>:8080/v1/...`). There is no hosted API host. Replace `<server>:8080` with wherever their server listens. The interactive OpenAPI reference is served by that same server at `/api-docs` and is published at <https://devicesdk.com/docs/api>.
 
 ## Authentication
 

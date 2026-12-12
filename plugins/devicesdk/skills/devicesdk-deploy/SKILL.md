@@ -1,6 +1,6 @@
 ---
 name: devicesdk-deploy
-description: Deploy a DeviceSDK device script safely. Use when the user asks to ship, deploy, roll back, or batch-deploy scripts. The flow is build, typecheck, test, dry run, explicit user approval, confirm, then verify status and logs. Never confirm a deploy without approval.
+description: Deploy a DeviceSDK device script safely. Use when the user asks to ship, deploy, roll back, or batch-deploy scripts. The flow is build, typecheck, test, simulate when useful, dry run, explicit user approval, confirm, then verify status and logs. Never confirm a deploy without approval.
 ---
 
 ## Preflight

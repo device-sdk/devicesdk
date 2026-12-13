@@ -36,6 +36,23 @@ export interface ProcessIdentity {
 	version?: string;
 }
 
+/**
+ * True when /proc shows a process that cannot be this server/restore (pid
+ * recycled after a reboot, or the pid now belongs to something else). It is
+ * deliberately conservative: an unreadable cmdline, or anything mentioning
+ * bun/node, counts as "ours", so the worst case is a refusal with instructions
+ * rather than two servers on one DATA_DIR.
+ */
+export function processLooksRecycled(pid: number): boolean {
+	try {
+		const raw = readFileSync(`/proc/${pid}/cmdline`);
+		if (raw.length === 0) return false;
+		return !/bun|node/i.test(raw.toString("utf-8"));
+	} catch {
+		return false;
+	}
+}
+
 export function isProcessAlive(pid: number): boolean {
 	if (!Number.isInteger(pid) || pid <= 0) return false;
 	try {
@@ -150,8 +167,10 @@ export async function checkServerStopped(
 ): Promise<StoppedServerCheck> {
 	const identity = readIdentity(pidPath);
 	if (!identity) return { removedStalePidFile: false };
-	if (isProcessAlive(identity.pid))
+	const alive = isProcessAlive(identity.pid);
+	if (alive && !processLooksRecycled(identity.pid)) {
 		return { removedStalePidFile: false, running: identity };
+	}
 	if (options.removeStale === false) return { removedStalePidFile: false };
 	await removeIdentity(pidPath);
 	return { removedStalePidFile: true };
@@ -165,7 +184,9 @@ export async function assertServerStopped(
 	if (result.running) {
 		throw new Error(
 			`The server is still running (pid ${result.running.pid}). Stop it first: ` +
-				`systemctl stop devicesdk (or Ctrl-C), then retry.`,
+				`systemctl stop devicesdk (or Ctrl-C), then retry. If you are certain ` +
+				`pid ${result.running.pid} is not the server (check \`ps -fp ${result.running.pid}\`), ` +
+				`delete ${pidPath} and retry.`,
 		);
 	}
 	return { removedStalePidFile: result.removedStalePidFile };
@@ -196,10 +217,12 @@ export async function acquireRestoreLock(
 		if (
 			existing &&
 			isProcessAlive(existing.pid) &&
-			existing.pid !== process.pid
+			existing.pid !== process.pid &&
+			!processLooksRecycled(existing.pid)
 		) {
 			throw new Error(
-				`Another restore is already running (pid ${existing.pid}).`,
+				`Another restore is already running (pid ${existing.pid}). Wait for it, ` +
+					`or - if \`ps -fp ${existing.pid}\` shows it is not a restore - delete ${path} and retry.`,
 			);
 		}
 		// Stale lock (crash) or our own leftover: remove and retry the exclusive

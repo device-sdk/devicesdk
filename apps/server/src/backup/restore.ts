@@ -229,6 +229,16 @@ export async function recoverInterruptedRestore(
 			}
 			// hadOld with no undo copy: the move never happened, nothing to undo.
 		}
+		// WAL/SHM move aside with the database and are not journal targets of
+		// their own; put them back next to the recovered database.
+		for (const suffix of ["-wal", "-shm"]) {
+			const sidecarUndo = join(restore.undoDir, `devicesdk.sqlite${suffix}`);
+			if (!existsSync(sidecarUndo)) continue;
+			const targetAbs = join(dataDir, `devicesdk.sqlite${suffix}`);
+			await rm(targetAbs, { force: true });
+			await rename(sidecarUndo, targetAbs);
+			log(`Recovered devicesdk.sqlite${suffix}.`);
+		}
 	} else {
 		// Journal missing (crash before it was written): best effort, move every
 		// saved path back. Anything installed without a predecessor stays; that
@@ -264,6 +274,49 @@ async function moveTreeBack(
 		}
 	};
 	await walk(undoDir, "");
+}
+
+/**
+ * `bun run restore --recover`: rolls back nothing but an interrupted restore.
+ * Same handshake as a real restore (pid check, exclusive lock, re-check) but
+ * no archive is opened or written.
+ */
+export async function recoverPendingRestores(options: {
+	dataDir: string;
+	log?: (line: string) => void;
+	now?: number;
+}): Promise<{ recovered: string[] }> {
+	const log = options.log ?? (() => {});
+	const now = options.now ?? Date.now();
+	const pidPath = join(options.dataDir, "server.pid");
+	const lockPath = join(options.dataDir, ".restore.lock");
+
+	await assertServerStopped(pidPath);
+	await acquireRestoreLock(lockPath, {
+		pid: process.pid,
+		started_at: now,
+		version: "recover",
+	});
+	try {
+		const running = await checkServerStopped(pidPath);
+		if (running.running) {
+			throw new BackupError(
+				"server_running",
+				`The server is running (pid ${running.running.pid}); stop it before recovering a restore.`,
+			);
+		}
+		const pending = findInterruptedRestores(options.dataDir);
+		if (pending.length === 0) {
+			log("No interrupted restore to recover.");
+			return { recovered: [] };
+		}
+		for (const item of pending) {
+			await recoverInterruptedRestore(options.dataDir, item, log);
+		}
+		return { recovered: pending.map((item) => item.id) };
+	} finally {
+		await releaseRestoreLock(lockPath).catch(() => {});
+	}
 }
 
 /**
@@ -467,6 +520,7 @@ export async function restoreBackup(
 						scriptsDir: join(options.dataDir, "scripts"),
 						backupsDir: join(options.dataDir, "backups"),
 						keep: 0,
+						keepPreRestore: 0,
 					};
 					const metadata = await createBackup(service, {
 						note: "automatic pre-restore snapshot",

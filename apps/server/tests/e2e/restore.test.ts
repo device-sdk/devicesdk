@@ -22,6 +22,7 @@ import {
 } from "@devicesdk/core/backup";
 import {
 	recoverInterruptedRestore,
+	recoverPendingRestores,
 	restoreBackup,
 } from "../../src/backup/restore";
 import { deviceScriptSource, TestServer, type TestUser } from "../harness";
@@ -702,6 +703,67 @@ describe("restore resilience (plans/016 F6.1 review)", () => {
 			});
 			expect(existsSync(join(target, "devicesdk.sqlite-wal"))).toBe(false);
 			expect(existsSync(join(target, "devicesdk.sqlite-shm"))).toBe(false);
+		} finally {
+			await rm(target, { recursive: true, force: true });
+		}
+	});
+});
+
+describe("--recover", () => {
+	test("rolls back the database, its WAL and the undo directory", async () => {
+		const target = await freshDir();
+		const undo = join(target, ".restore-undo-crash");
+		try {
+			await writeFile(join(target, "devicesdk.sqlite"), "INSTALLED-NEW");
+			await writeFile(join(target, "devicesdk.sqlite-wal"), "NEW-WAL");
+			await mkdir(undo, { recursive: true });
+			await writeFile(join(undo, "devicesdk.sqlite"), "OLD-DATABASE");
+			await writeFile(join(undo, "devicesdk.sqlite-wal"), "OLD-WAL");
+			await writeFile(
+				join(undo, "journal.json"),
+				JSON.stringify({
+					version: 1,
+					archive: "fixture",
+					started_at: 0,
+					targets: [{ rel: "devicesdk.sqlite", hadOld: true, hasNew: true }],
+				}),
+			);
+
+			const result = await recoverPendingRestores({ dataDir: target });
+			expect(result.recovered).toEqual(["crash"]);
+			expect(await readFile(join(target, "devicesdk.sqlite"), "utf-8")).toBe(
+				"OLD-DATABASE",
+			);
+			expect(
+				await readFile(join(target, "devicesdk.sqlite-wal"), "utf-8"),
+			).toBe("OLD-WAL");
+			expect(existsSync(undo)).toBe(false);
+			expect(existsSync(join(target, ".restore.lock"))).toBe(false);
+		} finally {
+			await rm(target, { recursive: true, force: true });
+		}
+	});
+
+	test("reports nothing to recover on a clean DATA_DIR", async () => {
+		const target = await freshDir();
+		try {
+			const result = await recoverPendingRestores({ dataDir: target });
+			expect(result.recovered).toEqual([]);
+		} finally {
+			await rm(target, { recursive: true, force: true });
+		}
+	});
+
+	test("refuses while the server is running", async () => {
+		const target = await freshDir();
+		try {
+			await writeFile(
+				join(target, "server.pid"),
+				JSON.stringify({ pid: process.pid, started_at: 0 }),
+			);
+			await expect(recoverPendingRestores({ dataDir: target })).rejects.toThrow(
+				/server is still running/i,
+			);
 		} finally {
 			await rm(target, { recursive: true, force: true });
 		}

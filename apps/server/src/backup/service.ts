@@ -91,8 +91,10 @@ export interface BackupService {
 	db: Database;
 	scriptsDir: string;
 	backupsDir: string;
-	/** Archives kept after a successful backup; 0 disables pruning. */
+	/** Normal archives kept after a successful backup; 0 disables pruning. */
 	keep: number;
+	/** Pre-restore snapshots kept; 0 disables pruning (they are rollback points). */
+	keepPreRestore: number;
 }
 
 export interface CreateBackupOptions {
@@ -582,18 +584,31 @@ export async function resolveBackupDownload(
 	}
 }
 
-/** Deletes the oldest archives beyond `keep` (0 keeps everything). */
+/**
+ * Deletes the oldest archives beyond their limits. Normal and pre-restore
+ * snapshots have separate budgets, so a pre-restore snapshot never occupies a
+ * `BACKUP_KEEP` slot (and vice versa); 0 disables pruning for that kind.
+ */
 export async function pruneBackups(service: BackupService): Promise<string[]> {
-	if (service.keep <= 0) return [];
+	if (service.keep <= 0 && service.keepPreRestore <= 0) return [];
 	const items = await listBackups(service);
+	const isPreRestore = (id: string) =>
+		id.startsWith(`${PRE_RESTORE_ID_PREFIX}-`);
+	const normal = items.filter((item) => !isPreRestore(item.id));
+	const preRestore = items.filter((item) => isPreRestore(item.id));
 	const removed: string[] = [];
-	for (const item of items.slice(service.keep)) {
-		// Pre-restore snapshots are the undo path for a restore; BACKUP_KEEP
-		// must never turn a failed restore into an unrecoverable one.
-		if (item.id.startsWith(`${PRE_RESTORE_ID_PREFIX}-`)) continue;
-		await rm(backupPath(service, item.id), { force: true });
-		await rm(metadataPath(service, item.id), { force: true });
-		removed.push(item.id);
+	const drop = async (id: string): Promise<void> => {
+		await rm(backupPath(service, id), { force: true });
+		await rm(metadataPath(service, id), { force: true });
+		removed.push(id);
+	};
+	if (service.keep > 0) {
+		for (const item of normal.slice(service.keep)) await drop(item.id);
+	}
+	if (service.keepPreRestore > 0) {
+		for (const item of preRestore.slice(service.keepPreRestore)) {
+			await drop(item.id);
+		}
 	}
 	return removed;
 }

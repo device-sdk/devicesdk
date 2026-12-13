@@ -5,6 +5,7 @@ import {
 	createIdentityExclusiveSync,
 	findInterruptedRestores,
 	isProcessAlive,
+	processLooksRecycled,
 	readIdentity,
 	removeIdentityIfOwnedSync,
 } from "./backup/lock";
@@ -59,7 +60,8 @@ if (interrupted.length > 0) {
 			.map((restore) => restore.undoDir)
 			.join(
 				", ",
-			)}). Run \`bun run restore\` again to roll it back before starting the server.`,
+			)}). Run \`DATA_DIR=${config.dataDir} bun run restore --recover\` to roll it back, ` +
+			`then start the server again.`,
 	);
 	process.exit(1);
 }

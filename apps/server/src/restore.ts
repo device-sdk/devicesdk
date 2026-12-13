@@ -2,13 +2,14 @@
 import { existsSync } from "node:fs";
 import { isBackupError } from "@devicesdk/core/backup";
 import { readPassphraseFile } from "./backup/lock";
-import { restoreBackup } from "./backup/restore";
+import { recoverPendingRestores, restoreBackup } from "./backup/restore";
 import { loadConfig } from "./config";
 
 /**
  * Offline restore command (plans/016 F6.1).
  *
  *   bun run restore -- <archive.tar.gz> [--passphrase-file <path>] [--force] [--dry-run]
+ *   bun run restore -- --recover     (only roll back an interrupted restore)
  *
  * The server must be stopped: restore reads `DATA_DIR/server.pid` and refuses
  * to touch a DATA_DIR that a live process owns. `DATA_DIR`, `MIGRATIONS_DIR`
@@ -27,6 +28,7 @@ interface Args {
 	passphraseFile: string | null;
 	force: boolean;
 	dryRun: boolean;
+	recover: boolean;
 	help: boolean;
 }
 
@@ -36,6 +38,7 @@ export function parseArgs(argv: string[]): Args {
 		passphraseFile: null,
 		force: false,
 		dryRun: false,
+		recover: false,
 		help: false,
 	};
 	for (let i = 0; i < argv.length; i++) {
@@ -46,6 +49,8 @@ export function parseArgs(argv: string[]): Args {
 			args.force = true;
 		} else if (arg === "--dry-run") {
 			args.dryRun = true;
+		} else if (arg === "--recover") {
+			args.recover = true;
 		} else if (arg === "--passphrase-file") {
 			const next = argv[++i];
 			if (!next) throw new Error("--passphrase-file needs a path");
@@ -72,6 +77,7 @@ Options:
   --force                   Replace existing DATA_DIR state (a pre-restore
                             backup of the current state is always written)
   --dry-run                 Verify the archive and print the plan, change nothing
+  --recover                 Only roll back an interrupted restore (no archive)
   -h, --help                Show this help
 
 Environment: DATA_DIR, MIGRATIONS_DIR, BACKUP_KEEP (same as the server).`;
@@ -85,13 +91,42 @@ export async function main(argv: string[]): Promise<number> {
 		console.error(USAGE);
 		return 2;
 	}
-	if (args.help || !args.archive) {
+	if (args.help) {
 		console.log(USAGE);
-		return args.help ? 0 : 2;
+		return 0;
 	}
-	if (!existsSync(args.archive)) {
+	if (args.recover && (args.archive || args.dryRun || args.force)) {
+		console.error("Error: --recover takes no archive, --dry-run or --force.");
+		console.error(USAGE);
+		return 2;
+	}
+	if (!args.recover && !args.archive) {
+		console.log(USAGE);
+		return 2;
+	}
+	if (args.archive && !existsSync(args.archive)) {
 		console.error(`Error: archive not found: ${args.archive}`);
 		return 2;
+	}
+	const config = loadConfig();
+	if (args.recover) {
+		try {
+			const result = await recoverPendingRestores({
+				dataDir: config.dataDir,
+				log: (line) => console.log(line),
+			});
+			if (result.recovered.length === 0) {
+				console.log("Nothing to recover.");
+			} else {
+				console.log(
+					`Rolled back interrupted restore(s): ${result.recovered.join(", ")}. The server can start again.`,
+				);
+			}
+			return 0;
+		} catch (error) {
+			console.error(`Error: ${error instanceof Error ? error.message : error}`);
+			return 3;
+		}
 	}
 
 	let passphrase: string | null = null;
@@ -108,7 +143,6 @@ export async function main(argv: string[]): Promise<number> {
 		}
 	}
 
-	const config = loadConfig();
 	try {
 		const result = await restoreBackup({
 			dataDir: config.dataDir,

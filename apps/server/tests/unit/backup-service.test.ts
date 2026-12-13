@@ -6,9 +6,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
 	acquireRestoreLock,
+	checkServerStopped,
 	createIdentityExclusiveSync,
 	findInterruptedRestores,
 	isProcessAlive,
+	processLooksRecycled,
 	readIdentity,
 	releaseRestoreLock,
 	removeIdentityIfOwnedSync,
@@ -35,18 +37,31 @@ afterEach(() => {
 });
 
 describe("restore lock", () => {
-	test("is exclusive while another process lives", async () => {
+	test("is exclusive while another bun/node process lives", async () => {
 		const path = join(dir, ".restore.lock");
-		// pid 1 is alive; it is not our own pid, so the lock must not be stolen.
-		await writeFile(path, JSON.stringify({ pid: 1, started_at: 0 }));
-		await expect(
-			acquireRestoreLock(path, { pid: process.pid, started_at: 2 }),
-		).rejects.toThrow(/Another restore/);
-		await releaseRestoreLock(path);
-		// After release another restore can take it.
-		await acquireRestoreLock(path, { pid: process.pid, started_at: 3 });
-		expect(readIdentity(path)?.pid).toBe(process.pid);
-		await releaseRestoreLock(path);
+		// A live bun process that is not this one: looks like a real restore.
+		const child = Bun.spawn(["bun", "-e", "setTimeout(() => {}, 30000)"], {
+			stdout: "ignore",
+			stderr: "ignore",
+		});
+		try {
+			await writeFile(path, JSON.stringify({ pid: child.pid, started_at: 0 }));
+			await expect(
+				acquireRestoreLock(path, { pid: process.pid, started_at: 2 }),
+			).rejects.toThrow(/Another restore/);
+			await releaseRestoreLock(path);
+			// A stale lock (dead pid) is replaced.
+			await writeFile(
+				path,
+				JSON.stringify({ pid: 999_999_999, started_at: 0 }),
+			);
+			await acquireRestoreLock(path, { pid: process.pid, started_at: 3 });
+			expect(readIdentity(path)?.pid).toBe(process.pid);
+			await releaseRestoreLock(path);
+		} finally {
+			child.kill();
+			await child.exited;
+		}
 	});
 
 	test("replaces a stale lock left by a dead process", async () => {
@@ -91,6 +106,22 @@ describe("server pid file", () => {
 		expect(isProcessAlive(999_999_999)).toBe(false);
 		expect(isProcessAlive(0)).toBe(false);
 	});
+
+	test("a pid recycled by an unrelated process is treated as stale", async () => {
+		const child = Bun.spawn(["sleep", "30"], { stdout: "ignore" });
+		try {
+			const path = join(dir, "server.pid");
+			await writeFile(path, JSON.stringify({ pid: child.pid, started_at: 0 }));
+			expect(processLooksRecycled(child.pid)).toBe(true);
+			expect(processLooksRecycled(process.pid)).toBe(false);
+			const check = await checkServerStopped(path);
+			expect(check.running).toBeUndefined();
+			expect(readIdentity(path)).toBeNull();
+		} finally {
+			child.kill();
+			await child.exited;
+		}
+	});
 });
 
 describe("interrupted restores", () => {
@@ -104,7 +135,7 @@ describe("interrupted restores", () => {
 });
 
 describe("retention", () => {
-	function service(keep: number): BackupService {
+	function service(keep: number, keepPreRestore = 3): BackupService {
 		const db = new Database(join(dir, "live.sqlite"));
 		db.exec(
 			"CREATE TABLE IF NOT EXISTS migrations (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT UNIQUE NOT NULL, applied_at INTEGER NOT NULL)",
@@ -116,6 +147,7 @@ describe("retention", () => {
 			scriptsDir: join(dir, "scripts"),
 			backupsDir: join(dir, "backups"),
 			keep,
+			keepPreRestore,
 		};
 	}
 
@@ -179,6 +211,96 @@ describe("schemaInfo", () => {
 			});
 		} finally {
 			db.close();
+		}
+	});
+});
+
+describe("retention budgets", () => {
+	function service(keep: number, keepPreRestore: number): BackupService {
+		const db = new Database(join(dir, "live.sqlite"));
+		return {
+			dataDir: dir,
+			dbPath: join(dir, "live.sqlite"),
+			db,
+			scriptsDir: join(dir, "scripts"),
+			backupsDir: join(dir, "backups"),
+			keep,
+			keepPreRestore,
+		};
+	}
+
+	async function make(svc: BackupService, id: string, at: number) {
+		await mkdir(svc.backupsDir, { recursive: true });
+		await writeFile(join(svc.backupsDir, `${id}.tar.gz`), "x");
+		await writeFile(
+			join(svc.backupsDir, `${id}.json`),
+			JSON.stringify({
+				version: 1,
+				backup: {
+					id,
+					file: `backups/${id}.tar.gz`,
+					size: 1,
+					sha256: "a".repeat(64),
+					created_at: new Date(at).toISOString(),
+					created_at_ms: at,
+					encrypted: false,
+					format_version: 1,
+					note: null,
+					schema: { latest_migration: null, applied_count: 0 },
+					counts: {},
+					totals: { files: 1, bytes: 1 },
+					missing_files: [],
+				},
+			}),
+		);
+	}
+
+	test("pre-restore snapshots have their own budget and do not take normal slots", async () => {
+		const svc = service(1, 2);
+		try {
+			// 4 pre-restore + 2 normal; both budgets are exceeded.
+			for (let i = 0; i < 4; i++) {
+				await make(
+					svc,
+					`pre-restore-20261213T10000${i}Z-aaaaaaaaaaaa`,
+					1000 + i,
+				);
+			}
+			await make(svc, "backup-20261213T110000Z-bbbbbbbbbbbb", 2000);
+			await make(svc, "backup-20261213T120000Z-cccccccccccc", 3000);
+
+			const removed = await pruneBackups(svc);
+			expect(removed.sort()).toEqual([
+				"backup-20261213T110000Z-bbbbbbbbbbbb",
+				"pre-restore-20261213T100000Z-aaaaaaaaaaaa",
+				"pre-restore-20261213T100001Z-aaaaaaaaaaaa",
+			]);
+			const left = (await listBackups(svc)).map((item) => item.id).sort();
+			expect(left).toEqual([
+				"backup-20261213T120000Z-cccccccccccc",
+				"pre-restore-20261213T100002Z-aaaaaaaaaaaa",
+				"pre-restore-20261213T100003Z-aaaaaaaaaaaa",
+			]);
+		} finally {
+			svc.db.close();
+		}
+	});
+
+	test("a zero pre-restore budget keeps every rollback point", async () => {
+		const svc = service(1, 0);
+		try {
+			await make(svc, "pre-restore-20261213T100000Z-aaaaaaaaaaaa", 1000);
+			await make(svc, "backup-20261213T110000Z-bbbbbbbbbbbb", 2000);
+			await make(svc, "backup-20261213T120000Z-cccccccccccc", 3000);
+			const removed = await pruneBackups(svc);
+			expect(removed).toEqual(["backup-20261213T110000Z-bbbbbbbbbbbb"]);
+			expect(
+				(await listBackups(svc)).some((item) =>
+					item.id.startsWith("pre-restore-"),
+				),
+			).toBe(true);
+		} finally {
+			svc.db.close();
 		}
 	});
 });

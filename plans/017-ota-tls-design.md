@@ -375,3 +375,19 @@ delas e o ultimo. A partir dai, tudo por OTA (incluindo rotacoes de chave/CA).
 4. Definir a fase do rollout de frota (P7) e a janela de observacao do canario.
 5. Confirmar se `devicesdk dev` precisa de suportar device real por `wss` ou se
    fica so simulacao local.
+6. Orcamento da NVS de 4 MB com o trust store A/B: dois blobs (2 chaves SPKI +
+   3 CAs) podem chegar a ~10 KB; com `nvs 0x6000` e apertado. Decidir entre CA
+   P-256 real (~400 B, mantendo o layout) ou aumentar a NVS da variante de
+   4 MB (o “layout inalterado” da D4 deixa de ser verdade).
+7. Esclarecer que o trust store de uma placa de 4 MB (sem OTA) precisa na mesma
+   dos slots de chave OTA para verificar a assinatura do `trust_update` (a
+   assinatura e feita por uma chave OTA, nao pela CA).
+8. `target` do manifesto passa a `<chip>-<tamanho>` (ex.: `esp32c61-8mb`) e a
+   comparacao da D3b usa esse valor exacto.
+9. Corrigir a regex da `version` em §7 para `^\d+\.\d+\.\d+\+\d{10}$`
+   (uma so barra invertida no documento; o `\\d` era duplicacao de escape).
+10. Confirmar no IDF 5.5.1 que `esp_ota_get_next_update_partition()` devolve
+    `NULL` no layout so-factory (4 MB), que e o que faz a capability `ota`
+    desaparecer.
+11. Garantir que a ressemeadura por `cfg_hash` (D1) **nunca baixa** o
+    `trust_seq` guardado: semear chaves/CA sim, mas o seq so avanca.

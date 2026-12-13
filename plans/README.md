@@ -11,7 +11,8 @@ device websockets` on 2026-07-06 (commit `bbd724d`); plans 009-011 from
 `/improve next` (direction audit) on 2026-07-06 (commit `bbd724d`); plans
 012-013 from a second `/improve next` (direction audit) on 2026-07-06
 (commit `bbd724d`); plans 014-015 from a third `/improve next` (direction
-audit) on 2026-07-06 (commit `e6d6454`).
+audit) on 2026-07-06 (commit `e6d6454`); plan 017 is the design for F6.2/F6.3
+of plan 016 (2026-12-13, commit `560a513`).
 Execute in the
 order below unless dependencies say otherwise. Each executor: read the plan
 fully before starting, honor its STOP conditions, and update your row when
@@ -37,6 +38,7 @@ done.
 | 014  | Persist entity state: last-known + history + watch backfill + dashboard charts + CLI `state` command | P1 | M | — (best before 001 executes) | TODO |
 | 015  | Flash devices from the dashboard: WebSerial ESP32 + patched UF2 download | P2 | M | — (retest after 008) | TODO |
 | 016  | Agent-first revamp: modern MCP, robust firmware and capabilities | P1 | L | 003, 014 | F0 DONE, F1.1 DONE, F1.3 DONE, F1.2/F1.4 IN PROGRESS, F2 DONE (26 tools, docs search, simulate, CLI --json, WS2812), F3 DONE except F3.9 |
+| 017  | OTA assinado e TLS com CA fixada: desenho de F6.2/F6.3 | P1 | L | 016 F6.1 | DESENHO (so documento, implementacao por aprovar) |
 
 Status values: TODO | IN PROGRESS | DONE | BLOCKED (with one-line reason) | REJECTED (with one-line rationale)
 

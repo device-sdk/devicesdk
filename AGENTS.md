@@ -130,6 +130,9 @@ image never 404s on first boot.
   - `deviceSession.ts` - WS lifecycle and handshake, single live socket,
     watchers/backfill, SQLite persistence (device_kv/logs/state/errors/usage),
     destroy/dispose and the engine adapters (transport/storage/logger/sink).
+    Engine-ready waits are bounded at 5 s: a script that never finishes
+    `onDeviceConnect` cannot hang commands or later handshakes; its lifecycle
+    hooks stay queued in the engine FIFO.
   - `engineAdapters.ts` - SQLite `EngineStorage` over `device_kv` and the logger
     port.
   - `consoleCapture.ts` - adapter for the engine's single AsyncLocalStorage

@@ -58,7 +58,10 @@ const KDF_ID_SCRYPT = 1;
 const SCRYPT_N = 1 << 15; // 32768 (about 32 MiB, ~100 ms)
 const SCRYPT_R = 8;
 const SCRYPT_P = 1;
-const SCRYPT_MAXMEM = 512 * 1024 * 1024;
+// 128 MiB: enough for the 32 MiB default with headroom, small enough that a
+// hostile archive cannot make the server allocate gigabytes. Combined with the
+// 128*N*r check below, logN/r pairs above this budget are rejected.
+const SCRYPT_MAXMEM = 128 * 1024 * 1024;
 
 export interface ArchiveFile {
 	path: string;
@@ -560,8 +563,9 @@ export async function openBackupArchive(
 			closed = true;
 			destroyPlain();
 			body.destroy();
-			// A destroy can reject the pump; close() must not leak that.
-			await plainDone.catch(() => {});
+			// A destroy can reject the pump; close() must not leak that - and it
+			// must not wait forever on a stream that refuses to settle.
+			await Promise.race([plainDone.catch(() => {}), closeTimeout()]);
 		},
 	};
 }
@@ -593,10 +597,28 @@ function gunzipSource(source: AsyncIterable<Uint8Array>): {
 	const out = new PassThrough({ highWaterMark: 256 * 1024 });
 	gunzip.on("error", (error) => out.destroy(error));
 	gunzip.pipe(out);
+	// A `destroy()` without an error emits only 'close', never 'drain' or
+	// 'error': a pump parked on `once(gunzip, "drain")` would wait forever and
+	// `done` would never settle (close()/readBackupManifest hang). Destroying
+	// with an error makes events.once reject, and this promise also races the
+	// drain explicitly.
+	const closed = new Promise<never>((_, reject) => {
+		gunzip.once("close", () =>
+			reject(
+				new BackupError(
+					"corrupt_archive",
+					"Backup archive stream was closed before it finished",
+				),
+			),
+		);
+	});
+	void closed.catch(() => {});
 	const done = (async () => {
 		try {
 			for await (const chunk of source) {
-				if (!gunzip.write(chunk)) await once(gunzip, "drain");
+				if (!gunzip.write(chunk)) {
+					await Promise.race([once(gunzip, "drain"), closed]);
+				}
 			}
 			gunzip.end();
 			await finished(gunzip);
@@ -612,7 +634,11 @@ function gunzipSource(source: AsyncIterable<Uint8Array>): {
 			} catch {
 				gunzip.destroy();
 			}
-			out.end();
+			try {
+				out.end();
+			} catch {
+				// out was already destroyed; nothing to flush.
+			}
 			throw error;
 		}
 	})();
@@ -622,7 +648,8 @@ function gunzipSource(source: AsyncIterable<Uint8Array>): {
 		stream: asAsyncIterable(out),
 		done,
 		destroy: () => {
-			gunzip.destroy();
+			// With an error so a pump waiting for 'drain' wakes up.
+			gunzip.destroy(new Error("backup archive closed"));
 			out.destroy();
 		},
 	};
@@ -646,6 +673,15 @@ async function* decryptChunks(
 			"Could not decrypt the backup: wrong passphrase or the archive was modified.",
 		);
 	}
+}
+
+/** Upper bound for close(): a wedged stream must not wedge the caller. */
+function closeTimeout(): Promise<void> {
+	return new Promise<void>((resolve) => {
+		const timer = setTimeout(resolve, 2000);
+		// Never keep a process alive just for this timer.
+		(timer as { unref?: () => void }).unref?.();
+	});
 }
 
 function asAsyncIterable(stream: Readable): AsyncIterable<Uint8Array> {

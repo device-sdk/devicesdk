@@ -9,7 +9,9 @@ import {
 	type BackupManifest,
 	entriesChecksum,
 	MAX_BACKUP_BYTES,
+	openBackupArchive,
 	parseBackupManifest,
+	readBackupManifest,
 	readTar,
 	sha256Hex,
 	verifyBackupArchive,
@@ -556,5 +558,130 @@ describe("manifest limits and metadata", () => {
 		await expect(verifyBackupArchive({ path })).rejects.toMatchObject({
 			code: "corrupt_archive",
 		});
+	});
+});
+
+describe("large archives never hang on early close (F6.1 verification)", () => {
+	/** > 2 MiB of incompressible data so the pump sits behind backpressure. */
+	async function hugeArchive(
+		name: string,
+		passphrase?: string,
+	): Promise<string> {
+		const data = new Uint8Array(randomBytes(3 * 1024 * 1024));
+		const entries = [
+			{
+				path: "data/devicesdk.sqlite",
+				kind: "sqlite" as const,
+				size: data.byteLength,
+				sha256: sha256Hex(data),
+				mode: 0o600,
+			},
+		];
+		const base = makeManifest([]);
+		const path = join(dir, name);
+		await writeBackupArchive({
+			path,
+			manifest: {
+				...base.manifest,
+				encryption: { enabled: Boolean(passphrase) },
+				entries,
+				totals: { files: 1, bytes: data.byteLength },
+				entries_sha256: entriesChecksum(entries),
+			},
+			files: [
+				{
+					path: "data/devicesdk.sqlite",
+					size: data.byteLength,
+					mode: 0o600,
+					mtime: Math.floor(NOW / 1000),
+					open: async function* () {
+						yield data;
+					},
+				},
+			],
+			passphrase,
+		});
+		return path;
+	}
+
+	async function within<T>(
+		promise: Promise<T>,
+		label: string,
+		ms = 4000,
+	): Promise<T> {
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		const timeout = new Promise<never>((_, reject) => {
+			timer = setTimeout(() => reject(new Error(`timeout: ${label}`)), ms);
+		});
+		try {
+			return await Promise.race([promise, timeout]);
+		} finally {
+			if (timer) clearTimeout(timer);
+		}
+	}
+
+	test("readBackupManifest returns instead of hanging behind backpressure", async () => {
+		const plain = await hugeArchive("huge-plain.tar.gz");
+		const encrypted = await hugeArchive("huge-enc.tar.gz", "passphrase-1234");
+
+		const manifest = await within(
+			readBackupManifest({ path: plain }),
+			"plain manifest",
+		);
+		expect(manifest.manifest.totals.bytes).toBe(3 * 1024 * 1024);
+
+		const sealed = await within(
+			readBackupManifest({ path: encrypted, passphrase: "passphrase-1234" }),
+			"encrypted manifest",
+		);
+		expect(sealed.encrypted).toBe(true);
+	});
+
+	test("a consumer that stops mid-stream does not hang verify or close", async () => {
+		for (const [path, passphrase] of [
+			[await hugeArchive("huge-abort.tar.gz"), undefined],
+			[
+				await hugeArchive("huge-abort-enc.tar.gz", "passphrase-1234"),
+				"passphrase-1234",
+			],
+		] as const) {
+			await expect(
+				within(
+					verifyBackupArchive({
+						path,
+						passphrase,
+						onEntry: async () => {
+							throw new Error("consumer gave up");
+						},
+					}),
+					"aborted verify",
+				),
+			).rejects.toThrow(/consumer gave up/);
+		}
+	});
+
+	test("closing an opened archive twice is safe and fast", async () => {
+		const path = await hugeArchive("huge-close.tar.gz", "passphrase-1234");
+		const opened = await openBackupArchive({
+			path,
+			passphrase: "passphrase-1234",
+		});
+		await within(opened.close(), "first close", 2000);
+		await within(opened.close(), "second close", 2000);
+	});
+});
+
+describe("hostile KDF parameters (F6.1 verification)", () => {
+	test("an archive asking for more scrypt memory is rejected, not attempted", async () => {
+		const path = await writeArchive("kdf.tar.gz", "passphrase-1234");
+		const bytes = await readFile(path);
+		// Raise log2(N) from 15 to 20: 128 * 2^20 * 8 = 1 GiB, above the 128 MiB
+		// ceiling. The header is authenticated as AAD, so decryption would fail
+		// anyway; the point is that key derivation refuses before allocating.
+		bytes[7] = 20;
+		await writeFile(path, bytes);
+		await expect(
+			readBackupManifest({ path, passphrase: "passphrase-1234" }),
+		).rejects.toMatchObject({ code: "invalid_format" });
 	});
 });

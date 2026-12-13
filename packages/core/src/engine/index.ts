@@ -1,5 +1,4 @@
 export {
-	asLogSink,
 	type CaptureContext,
 	getActiveCaptureContext,
 	getActiveLogSink,
@@ -18,7 +17,6 @@ export {
 	resolveDueCrons,
 } from "./cron.js";
 export {
-	createEngine,
 	DeviceEngine,
 	type EngineHooks,
 	type EngineOptions,
@@ -29,11 +27,9 @@ export {
 	INTERNAL_KEY_PREFIX,
 	MAX_KV_KEY_LENGTH,
 	MAX_KV_VALUE_BYTES,
-	MemoryKv,
 	parseKvValue,
 	serializeKvValue,
 } from "./kv.js";
-export { FakeClock, MemorySink, MemoryStorage } from "./memory.js";
 export {
 	type EngineBridge,
 	type EngineCapabilities,
@@ -45,16 +41,12 @@ export {
 	realClock,
 } from "./ports.js";
 export {
-	BLOCKED_METHODS,
-	createWorker,
-	currentRpcDepth,
+	assertRpcCallDepth,
 	type EngineEntrypoint,
 	type EngineWorker,
 	JS_IDENTIFIER_REGEX,
 	loadEntrypoint,
 	MAX_CALL_DEPTH,
-	makeDevicesProxy,
-	runWithRpcDepth,
 	type ScriptLoader,
 } from "./script.js";
 export { EngineDeviceSender, type SenderHost } from "./sender.js";

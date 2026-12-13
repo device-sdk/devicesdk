@@ -6,6 +6,7 @@
 |-------|-------------|
 | [I2C](./i2c.md) | Configuring I2C buses, reading/writing devices, building drivers |
 | [Displays](./displays.md) | Using OLED displays (SSD1306/SH1106) with drawing examples |
+| [Device engine](./engine.md) | Shared runtime, ports, test adapters and internal seams |
 
 ## Examples
 

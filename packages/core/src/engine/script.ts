@@ -23,6 +23,20 @@ export const BLOCKED_METHODS = [
 
 export const MAX_CALL_DEPTH = 3;
 
+/**
+ * Throws the canonical inter-device RPC depth error. Shared by the server
+ * bridge, the harness registry and the CLI dev worker so the message and limit
+ * cannot drift.
+ * @internal Adapter seam; not part of the user script API.
+ */
+export function assertRpcCallDepth(depth: number): void {
+	if (depth < MAX_CALL_DEPTH) return;
+	throw new Error(
+		`Inter-device RPC call depth limit (${MAX_CALL_DEPTH}) exceeded. ` +
+			"This usually means devices are calling each other in a cycle.",
+	);
+}
+
 /** JS identifier used for entrypoint/class names (mirrors server consts). */
 export const JS_IDENTIFIER_REGEX = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
 

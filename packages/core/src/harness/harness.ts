@@ -1,15 +1,8 @@
 import type { DeviceCommand } from "../commands.js";
 import { nextCronTime } from "../engine/cron.js";
-import {
-	DeviceEngine,
-	type EngineEntrypoint,
-	type EngineTransport,
-	FakeClock,
-	loadEntrypoint,
-	MAX_CALL_DEPTH,
-	MemorySink,
-	MemoryStorage,
-} from "../engine/index.js";
+import { DeviceEngine, type EngineEntrypoint, type EngineTransport, loadEntrypoint } from "../engine/index.js";
+import { FakeClock, MemorySink, MemoryStorage } from "../engine/memory.js";
+import { assertRpcCallDepth, MAX_CALL_DEPTH } from "../engine/script.js";
 import type { DeviceResponse } from "../responses.js";
 import { ALL_HARNESS_COMMANDS, defaultResponse } from "./fakeDevice.js";
 import type {
@@ -171,13 +164,10 @@ export class DeviceHarness {
 						),
 					);
 				}
-				if (depth >= MAX_CALL_DEPTH) {
-					return Promise.reject(
-						new Error(
-							`Inter-device RPC call depth limit (${MAX_CALL_DEPTH}) exceeded. ` +
-								"This usually means devices are calling each other in a cycle.",
-						),
-					);
+				try {
+					assertRpcCallDepth(depth);
+				} catch (error) {
+					return Promise.reject(error);
 				}
 				return target.invokeRemote(method, args, depth + 1);
 			},

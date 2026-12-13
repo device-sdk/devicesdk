@@ -64,6 +64,10 @@
 			"types": "./dist/backup/index.d.ts",
 			"import": "./dist/backup/index.js"
 		},
+		"./engine/testing": {
+			"types": "./dist/engine/testing.d.ts",
+			"import": "./dist/engine/testing.js"
+		},
 		"./devices/pico": {
 			"types": "./dist/devices/pico.d.ts",
 			"import": "./dist/devices/pico.js"

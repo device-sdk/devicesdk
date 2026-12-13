@@ -1,5 +1,5 @@
 import type { Database } from "bun:sqlite";
-import { type EngineBridge, MAX_CALL_DEPTH } from "@devicesdk/core/engine";
+import { assertRpcCallDepth, type EngineBridge } from "@devicesdk/core/engine";
 import type { DeviceMeta } from "./types";
 
 export interface BridgeTarget {
@@ -31,12 +31,7 @@ export function makeBridge(
 	callerMeta: DeviceMeta,
 ): EngineBridge {
 	return async (targetDeviceSlug, methodName, args, callDepth) => {
-		if (callDepth >= MAX_CALL_DEPTH) {
-			throw new Error(
-				`Inter-device RPC call depth limit (${MAX_CALL_DEPTH}) exceeded. ` +
-					"This usually means devices are calling each other in a cycle.",
-			);
-		}
+		assertRpcCallDepth(callDepth);
 
 		const device = deps.db
 			.query(

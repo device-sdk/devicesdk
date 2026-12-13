@@ -1,13 +1,13 @@
 import { parentPort } from "node:worker_threads";
 import {
+	assertRpcCallDepth,
 	DeviceEngine,
 	type EngineEntrypoint,
 	type EngineSink,
 	getActiveCaptureContext,
 	getActiveLogSink,
-	MAX_CALL_DEPTH,
-	MemoryStorage,
 } from "@devicesdk/core/engine";
+import { MemoryStorage } from "@devicesdk/core/engine/testing";
 
 /**
  * Runtime for `devicesdk dev`, bundled and run in a worker thread.
@@ -118,12 +118,7 @@ export function startDevWorker(options: DevWorkerOptions): void {
 		args: unknown[],
 		depth: number,
 	): Promise<unknown> => {
-		if (depth >= MAX_CALL_DEPTH) {
-			throw new Error(
-				`Inter-device RPC call depth limit (${MAX_CALL_DEPTH}) exceeded. ` +
-					"This usually means devices are calling each other in a cycle.",
-			);
-		}
+		assertRpcCallDepth(depth);
 		const target = engines.get(slug);
 		if (!target) throw new Error(`Device "${slug}" is not loaded in dev`);
 		return target.invokeRemote(method, args, depth + 1);

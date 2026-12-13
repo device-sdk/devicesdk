@@ -62,6 +62,15 @@ Import Raspberry Pi Pico-specific pin and peripheral types:
 import { type PicoDeviceApi } from "@devicesdk/core/devices/pico";
 ```
 
+## Headless harness and device engine
+
+`@devicesdk/core/harness` runs a built device script without hardware (used by
+`devicesdk test`, MCP `devicesdk_simulate` and unit tests).
+`@devicesdk/core/engine` is the shared runtime behind the harness and the
+server; host adapters supply transport/storage/clock/logger ports. See
+[docs/engine.md](./docs/engine.md). Neither subpath is required in a device
+script, which only imports the types and `DeviceEntrypoint` from the root.
+
 ## License
 
 Licensed under [AGPL-3.0-only](./LICENSE).

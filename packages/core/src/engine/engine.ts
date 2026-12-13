@@ -715,7 +715,3 @@ export class DeviceEngine implements SenderHost {
 		this.pending.clear();
 	}
 }
-
-export function createEngine(options: EngineOptions): DeviceEngine {
-	return new DeviceEngine(options);
-}

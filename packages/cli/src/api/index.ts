@@ -4,6 +4,7 @@
 // "../api/index.js" or "../api/{resource}.js" if they want narrower deps.
 
 export * from "./auth.js";
+export * from "./backup.js";
 export * from "./commands.js";
 export * from "./devices.js";
 export * from "./entities.js";

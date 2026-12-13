@@ -1,0 +1,233 @@
+import { readFileSync, statSync } from "node:fs";
+import { isBackupError, verifyBackupArchive } from "@devicesdk/core/backup";
+import {
+	type BackupMetadata,
+	createBackup,
+	DeviceSDKApiError,
+	downloadBackup,
+	listBackups,
+} from "../api.js";
+import { requireAuth } from "../credentials.js";
+import { EXIT } from "../exitCodes.js";
+import { emitJsonError, emitJsonSuccess, isJsonMode } from "../output.js";
+
+/**
+ * `devicesdk backup` (plans/016 F6.1): create, list, download and verify
+ * server backups with the standard JSON envelope.
+ *
+ * Restore is deliberately absent: it replaces the server's state, so it is an
+ * offline command on the server host (`bun run restore`), never a CLI remote
+ * call.
+ */
+
+const DOCS =
+	"https://docs.devicesdk.com/guides/self-hosting/#backup-and-restore";
+
+interface BackupOptions {
+	json?: boolean;
+	passphraseFile?: string;
+	note?: string;
+	out?: string;
+}
+
+function fail(
+	message: string,
+	options: BackupOptions,
+	extra: { code?: string; hint?: string; docs?: string } = {},
+): never {
+	if (isJsonMode(options)) {
+		emitJsonError(message, {
+			code: extra.code,
+			hint: extra.hint,
+			docs: extra.docs ?? DOCS,
+		});
+	} else {
+		console.error(`✗ ${message}`);
+		if (extra.hint) console.error(`  ${extra.hint}`);
+		if (extra.docs ?? DOCS) console.error(`  More: ${extra.docs ?? DOCS}`);
+	}
+	process.exit(EXIT.GENERIC);
+}
+
+/** Reads a passphrase file, refusing one that is group/world readable. */
+function readPassphrase(path: string, options: BackupOptions): string {
+	let info: ReturnType<typeof statSync>;
+	try {
+		info = statSync(path);
+	} catch {
+		fail(`Passphrase file not found: ${path}`, options, {
+			code: "passphrase_file_missing",
+		});
+	}
+	if ((info.mode & 0o077) !== 0) {
+		console.error(
+			`Warning: ${path} is readable by other users (mode ${(info.mode & 0o777).toString(8)}); chmod 600 it.`,
+		);
+	}
+	const passphrase = readFileSync(path, "utf-8").replace(/\r?\n$/, "");
+	if (passphrase.length < 12) {
+		fail("The passphrase must be at least 12 characters.", options, {
+			code: "passphrase_too_short",
+		});
+	}
+	return passphrase;
+}
+
+function formatBytes(bytes: number): string {
+	if (bytes < 1024) return `${bytes} B`;
+	if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KiB`;
+	return `${(bytes / (1024 * 1024)).toFixed(1)} MiB`;
+}
+
+function printBackup(backup: BackupMetadata): void {
+	console.log(`✓ Backup ${backup.id}`);
+	console.log(`  file      : ${backup.file}`);
+	console.log(
+		`  size      : ${formatBytes(backup.size)}${backup.encrypted ? " (encrypted)" : " (not encrypted)"}`,
+	);
+	console.log(`  sha256    : ${backup.sha256}`);
+	console.log(
+		`  schema    : ${backup.schema.latest_migration ?? "none"} (${backup.schema.applied_count} migrations)`,
+	);
+	console.log(
+		`  contents  : ${backup.totals.files} files, ${formatBytes(backup.totals.bytes)}`,
+	);
+	const counts = Object.entries(backup.counts)
+		.map(([table, count]) => `${table}=${count}`)
+		.join(" ");
+	if (counts) console.log(`  counts    : ${counts}`);
+	console.log("  next      : devicesdk backup download " + backup.id);
+}
+
+export async function backupCreate(options: BackupOptions = {}): Promise<void> {
+	const token = await requireAuth();
+	const passphrase = options.passphraseFile
+		? readPassphrase(options.passphraseFile, options)
+		: undefined;
+	try {
+		const backup = await createBackup(token, {
+			passphrase,
+			note: options.note,
+		});
+		if (isJsonMode(options)) {
+			emitJsonSuccess({ backup });
+		} else {
+			printBackup(backup);
+			if (!backup.encrypted) {
+				console.log(
+					"  note      : this archive is not encrypted. Copy it off-site only with a passphrase (--passphrase-file).",
+				);
+			}
+		}
+	} catch (error) {
+		if (
+			error instanceof DeviceSDKApiError &&
+			error.code === "backup_in_progress"
+		) {
+			fail(error.message, options, {
+				code: "backup_in_progress",
+				hint: "A backup is already running on the server; wait for it to finish.",
+			});
+		}
+		throw error;
+	}
+}
+
+export async function backupList(options: BackupOptions = {}): Promise<void> {
+	const token = await requireAuth();
+	const result = await listBackups(token);
+	if (isJsonMode(options)) {
+		emitJsonSuccess(result);
+		return;
+	}
+	if (result.items.length === 0) {
+		console.log("No backups on this server yet. Run: devicesdk backup create");
+		return;
+	}
+	console.log(
+		`Backups on this server (keeping ${result.keep === 0 ? "all" : result.keep}):\n`,
+	);
+	for (const backup of result.items) {
+		const flags = [
+			backup.encrypted ? "encrypted" : "NOT ENCRYPTED",
+			formatBytes(backup.size),
+		].join(", ");
+		console.log(`  ${backup.id}`);
+		console.log(
+			`    ${new Date(backup.created_at_ms).toISOString()}  ${flags}  ${backup.totals.files} files`,
+		);
+		if (backup.note) console.log(`    ${backup.note}`);
+	}
+}
+
+export async function backupDownload(
+	id: string,
+	options: BackupOptions = {},
+): Promise<void> {
+	const token = await requireAuth();
+	const out = options.out ?? `${id}.tar.gz`;
+	try {
+		const result = await downloadBackup(token, id, out);
+		if (isJsonMode(options)) {
+			emitJsonSuccess(result);
+			return;
+		}
+		if (out === "-") {
+			// The archive was written to stdout; nothing else may be printed.
+			return;
+		}
+		console.log(
+			`✓ Downloaded ${id} to ${result.path} (${formatBytes(result.size)})`,
+		);
+		console.log(`  sha256: ${result.sha256}`);
+		console.log(`  verify: devicesdk backup verify ${result.path}`);
+	} catch (error) {
+		if (error instanceof DeviceSDKApiError && error.statusCode === 404) {
+			fail(`Backup ${id} not found on this server.`, options, {
+				code: "not_found",
+				hint: "Run `devicesdk backup list` to see the available ids.",
+			});
+		}
+		throw error;
+	}
+}
+
+export async function backupVerify(
+	file: string,
+	options: BackupOptions = {},
+): Promise<void> {
+	const passphrase = options.passphraseFile
+		? readPassphrase(options.passphraseFile, options)
+		: undefined;
+	try {
+		const result = await verifyBackupArchive({ path: file, passphrase });
+		if (isJsonMode(options)) {
+			emitJsonSuccess({
+				file,
+				ok: true,
+				encrypted: result.encrypted,
+				manifest: result.manifest,
+				verified: result.verified,
+			});
+			return;
+		}
+		console.log(`✓ ${file} is a valid DeviceSDK backup`);
+		console.log(
+			`  format    : v${result.manifest.format_version}${result.encrypted ? " (encrypted)" : ""}`,
+		);
+		console.log(
+			`  created   : ${result.manifest.created_at} by ${result.manifest.tool.name} ${result.manifest.tool.version}`,
+		);
+		console.log(
+			`  schema    : ${result.manifest.schema.latest_migration ?? "none"}`,
+		);
+		console.log(
+			`  contents  : ${result.verified.files} files, ${formatBytes(result.verified.bytes)} (every SHA-256 matches)`,
+		);
+	} catch (error) {
+		if (isBackupError(error)) {
+			fail(error.message, options, { code: error.code });
+		}
+		throw error;
+	}
+}

@@ -52,6 +52,13 @@ export const ROUTE_SCOPES: readonly RouteScopeRule[] = [
 	{ method: "GET", path: "/v1/tokens/cli", policy: "admin" },
 	{ method: "DELETE", path: "/v1/tokens/cli/:tokenId", policy: "admin" },
 
+	// --- Server administration ----------------------------------------------
+	// A backup contains every account's data, password/token hashes and the
+	// HMAC secret: admin only. Restore is offline-only and has no route.
+	{ method: "POST", path: "/v1/admin/backup", policy: "admin" },
+	{ method: "GET", path: "/v1/admin/backups", policy: "admin" },
+	{ method: "GET", path: "/v1/admin/backups/:id", policy: "admin" },
+
 	// --- Projects -----------------------------------------------------------
 	{ method: "GET", path: "/v1/projects", policy: "read" },
 	{ method: "POST", path: "/v1/projects", policy: "write" },

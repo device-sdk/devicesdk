@@ -15,7 +15,8 @@
 		"test:coverage": "bun run scripts/coverage-gate.ts",
 		"lint": "biome check src tests",
 		"lint:fix": "biome check --write src tests",
-		"clean": "rm -rf dist openapi.json"
+		"clean": "rm -rf dist openapi.json",
+		"restore": "bun run src/restore.ts"
 	},
 	"dependencies": {
 		"@devicesdk/core": "workspace:*",

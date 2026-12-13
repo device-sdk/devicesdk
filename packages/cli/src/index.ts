@@ -350,7 +350,7 @@ program
 	)
 	.option(
 		"--flash-size <mb>",
-		"Board flash size in MB (4 = factory layout, 8 = A/B OTA layout; default 4)",
+		"Board flash size in MB (4 = factory layout, 8 = A/B OTA layout; default: 8 for esp32c61, 4 otherwise)",
 		(value) => parseInt(value, 10),
 	)
 	.option("--json", "Emit progress events and a final JSON document")

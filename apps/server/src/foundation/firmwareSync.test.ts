@@ -137,3 +137,55 @@ describe("syncFirmware", () => {
 		expect(logs.some((m) => m.includes("sync failed"))).toBe(true);
 	});
 });
+
+describe("required assets and checksums", () => {
+	function freshStore() {
+		const dir = mkdtempSync(join(tmpdir(), "firmware-sync-req-"));
+		return { dir, store: new FsBlobStore(dir), logs: [] as string[] };
+	}
+
+	afterEach(() => {
+		globalThis.fetch = originalFetch;
+	});
+
+	test("a release missing a required client binary is not marked synced", async () => {
+		const { dir, store, logs } = freshStore();
+		try {
+			globalThis.fetch = mock((url: string | URL | Request) =>
+				String(url).endsWith("esp32c61-8mb-client.bin")
+					? new Response("missing", { status: 404 })
+					: new Response(OK_BODY),
+			) as unknown as typeof fetch;
+
+			await expect(
+				syncFirmware(store, (m) => logs.push(m)),
+			).resolves.toBeUndefined();
+			expect(await store.get(".version-esp32")).toBeNull();
+			expect(logs.some((m) => m.includes("missing required asset"))).toBe(true);
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	test("verifies downloaded assets against SHA256SUMS when present", async () => {
+		const { dir, store, logs } = freshStore();
+		try {
+			const hash =
+				"8f15e2b1c0b1b9f9c8b6e3f0d4a2c1b0f9e8d7c6b5a4938271605f4e3d2c1b0a";
+			const sums = `${hash}  ./esp32-4mb-client.bin\n`;
+			globalThis.fetch = mock((url: string | URL | Request) =>
+				String(url).endsWith("SHA256SUMS")
+					? new Response(sums)
+					: new Response(OK_BODY),
+			) as unknown as typeof fetch;
+
+			await expect(
+				syncFirmware(store, (m) => logs.push(m)),
+			).resolves.toBeUndefined();
+			expect(await store.get(".version-esp32")).toBeNull();
+			expect(logs.some((m) => m.includes("SHA256 mismatch"))).toBe(true);
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+});

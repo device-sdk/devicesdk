@@ -129,29 +129,68 @@ export class DownloadFirmware extends BaseRoute {
 		const material = await prepareDeviceToken(c, project.id, device.id);
 
 		const deviceType = data.body.device_type;
-		const flashSize = data.body.flash_size ?? 4_194_304;
-		const sizeLabel = flashSize >= 8_388_608 ? "8mb" : "4mb";
-		const appOffset =
-			flashSize >= 8_388_608 ? ESP32_APP_OFFSET_OTA : ESP32_APP_OFFSET_FACTORY;
-
-		// Determine firmware key and filename based on device type and flash
-		// size. The sized names are what current releases publish; the legacy
-		// names are still served so an older server-side cache keeps working.
+		// Published ESP32 variants (plans/017): 4 MB boards keep the factory
+		// layout; only the C61 has the 8 MB A/B OTA layout. Other combinations
+		// are not published and must not silently serve a mismatched image.
+		const ESP32_VARIANTS: Record<
+			string,
+			{ size: "4mb" | "8mb"; bytes: number }[]
+		> = {
+			esp32: [{ size: "4mb", bytes: 4_194_304 }],
+			esp32c3: [{ size: "4mb", bytes: 4_194_304 }],
+			esp32c61: [{ size: "8mb", bytes: 8_388_608 }],
+		};
+		const requestedBytes = data.body.flash_size;
+		const variants = ESP32_VARIANTS[deviceType] ?? [];
+		let variant = variants[0];
+		let sizeLabel = variant?.size ?? "4mb";
+		let appOffset = ESP32_APP_OFFSET_FACTORY;
 		let firmwareKey: string;
 		let legacyKey: string | null = null;
 		let filename: string;
 		if (deviceType.startsWith("esp32")) {
+			const wanted = requestedBytes
+				? variants.find((entry) => entry.bytes === requestedBytes)
+				: variant;
+			if (!wanted) {
+				return c.json(
+					{
+						success: false,
+						error: `No ESP32 firmware is published for ${deviceType} with ${Math.round(
+							(requestedBytes ?? 0) / (1024 * 1024),
+						)} MB of flash.`,
+						code: "FLASH_SIZE_NOT_SUPPORTED",
+						device_type: deviceType,
+						hint:
+							deviceType === "esp32c61"
+								? "The C61 release uses the 8 MB A/B OTA layout; flash with --flash-size 8."
+								: "This target is published for 4 MB boards only; flash with --flash-size 4.",
+					},
+					400,
+				);
+			}
+			variant = wanted;
+			sizeLabel = variant.size;
+			appOffset =
+				sizeLabel === "8mb" ? ESP32_APP_OFFSET_OTA : ESP32_APP_OFFSET_FACTORY;
 			firmwareKey = `${deviceType}-${sizeLabel}-client.bin`;
-			legacyKey = `${deviceType}-client.bin`;
+			// The legacy name (no size) only ever carried the 4 MB factory image,
+			// so it may back the 4 MB variant — with its 0x10000 app offset.
+			legacyKey = sizeLabel === "4mb" ? `${deviceType}-client.bin` : null;
 			filename = `${deviceType}-${sizeLabel}-client.bin`;
 		} else {
 			firmwareKey = `devicesdk-${deviceType}-client.uf2`;
 			filename = "devicesdk-client.uf2";
 		}
 
-		const object =
-			(await c.env.FIRMWARES.get(firmwareKey)) ??
-			(legacyKey ? await c.env.FIRMWARES.get(legacyKey) : null);
+		let object = await c.env.FIRMWARES.get(firmwareKey);
+		if (!object && legacyKey) {
+			object = await c.env.FIRMWARES.get(legacyKey);
+			if (object) {
+				filename = `${deviceType}-client.bin`;
+				appOffset = ESP32_APP_OFFSET_FACTORY;
+			}
+		}
 		if (!object) {
 			// The Zod enum accepts a device_type but the firmware artifact may not
 			// have been published yet (e.g. esp32c3 is gated behind a build pipeline).
@@ -160,9 +199,10 @@ export class DownloadFirmware extends BaseRoute {
 			return c.json(
 				{
 					success: false,
-					error: `Firmware for device_type "${deviceType}" is not currently published.`,
+					error: `Firmware for device_type "${deviceType}" (${sizeLabel}) is not currently published.`,
 					code: "FIRMWARE_NOT_PUBLISHED",
 					device_type: deviceType,
+					flash_size: sizeLabel,
 				},
 				404,
 			);

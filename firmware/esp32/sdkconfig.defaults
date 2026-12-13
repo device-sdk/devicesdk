@@ -11,9 +11,9 @@ CONFIG_WS_BUFFER_SIZE=2048
 # (used by esp_websocket_client); IGMP is enabled by default in ESP-IDF lwIP.
 CONFIG_LWIP_DNS_SUPPORT_MDNS_QUERIES=y
 
-# OTA/rollback hardening (common). The size-specific fragment selects the
-# partition table and the flash size; rollback is only meaningful on the 8 MB
-# layout with ota_0/ota_1.
-CONFIG_ESP_TASK_WDT_PANIC=y
+# Build defaults: 4 MB factory layout (no OTA), so a bare `idf.py set-target`
+# works for the common board. The .8mb fragment overrides this.
+CONFIG_ESPTOOLPY_FLASHSIZE_4MB=y
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions-4mb-factory.csv"
 # Secure boot and flash encryption are deliberately out of scope; the CI
-# guard (check_sdkconfig.py) fails the build if either gets enabled.
+# guard (scripts/check-sdkconfig.py) fails the build if either gets enabled.

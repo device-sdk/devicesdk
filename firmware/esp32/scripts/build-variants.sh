@@ -52,6 +52,7 @@ build_variant() {
   cp "dist/$label.json" "dist/$label-client.bin.json"
   [ "$size" = "8mb" ] && cp "dist/$label.json" "dist/$label-app.bin.json"
 
+  python3 scripts/check-sdkconfig.py sdkconfig "$size"
   echo "$label: app $app_bytes B of $slot_bytes B ($(( app_bytes * 100 / slot_bytes ))%)"
 }
 

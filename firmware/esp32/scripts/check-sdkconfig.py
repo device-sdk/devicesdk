@@ -1,0 +1,61 @@
+#!/usr/bin/env python3
+"""Validate the generated sdkconfig for a firmware size variant.
+
+Usage: check-sdkconfig.py <sdkconfig> <4mb|8mb>
+
+Enforces the plans/017 security posture: no secure boot, no flash encryption and
+no eFuse anti-rollback in any variant; bootloader rollback and the task-WDT
+panic only where they exist (8 MB OTA layout).
+"""
+import sys
+
+path, size = sys.argv[1], sys.argv[2]
+values = {}
+with open(path, "r", encoding="utf-8") as fh:
+    for line in fh:
+        line = line.strip()
+        if line.startswith("CONFIG_") and "=" in line:
+            key, value = line.split("=", 1)
+            values[key] = value
+
+errors = []
+
+
+def require(key, expected):
+    actual = values.get(key, "<unset>")
+    if actual != expected:
+        errors.append(f"{key}={actual}, expected {expected}")
+
+
+def forbid_enabled(key):
+    if values.get(key) == "y":
+        errors.append(f"{key}=y must stay disabled (plans/017)")
+
+
+# Never enabled, on any variant.
+for key in (
+    "CONFIG_SECURE_BOOT",
+    "CONFIG_SECURE_FLASH_ENC_ENABLED",
+    "CONFIG_SECURE_SIGNED_APPS_NO_SECURE_BOOT",
+    "CONFIG_BOOTLOADER_APP_ANTI_ROLLBACK",
+):
+    forbid_enabled(key)
+
+if size == "8mb":
+    require("CONFIG_ESPTOOLPY_FLASHSIZE", '"8MB"')
+    require("CONFIG_PARTITION_TABLE_CUSTOM_FILENAME", '"partitions-8mb-ota.csv"')
+    require("CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE", "y")
+    require("CONFIG_ESP_TASK_WDT_PANIC", "y")
+    require("CONFIG_ESP_COREDUMP_ENABLE_TO_FLASH", "y")
+else:
+    require("CONFIG_ESPTOOLPY_FLASHSIZE", '"4MB"')
+    require("CONFIG_PARTITION_TABLE_CUSTOM_FILENAME", '"partitions-4mb-factory.csv"')
+    if values.get("CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE") == "y":
+        errors.append("4 MB factory layout must not enable bootloader rollback")
+
+if errors:
+    print(f"check-sdkconfig: {size} variant is not acceptable:", file=sys.stderr)
+    for error in errors:
+        print(f"  - {error}", file=sys.stderr)
+    sys.exit(1)
+print(f"check-sdkconfig: {size} variant ok")

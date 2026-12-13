@@ -49,13 +49,13 @@ describe("parseDeviceHandshake", () => {
 		expect(withoutSize.matrix.flashSize).toBeUndefined();
 	});
 
-	test("rejects a nonsensical flash size but not an absent one", () => {
-		const bad = parseDeviceHandshake(payload({ flash_size: 0 }));
-		expect(bad.ok).toBe(false);
-		const huge = parseDeviceHandshake(
-			payload({ flash_size: 128 * 1024 * 1024 }),
-		);
-		expect(huge.ok).toBe(false);
+	test("drops a nonsensical flash size without rejecting the handshake", () => {
+		for (const value of [0, -1, 128 * 1024 * 1024, "8MB", 1.5]) {
+			const result = parseDeviceHandshake(payload({ flash_size: value }));
+			expect(result.ok).toBe(true);
+			if (!result.ok) continue;
+			expect(result.matrix.flashSize).toBeUndefined();
+		}
 	});
 
 	test("keeps optional telemetry and accepts handshakes without it", () => {

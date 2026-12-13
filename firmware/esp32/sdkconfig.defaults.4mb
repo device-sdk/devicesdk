@@ -1,3 +1,4 @@
 # 4 MB variant: factory-only layout, no OTA slot, no otadata, no coredump.
+# (Same values as sdkconfig.defaults; kept explicit for the matrix.)
 CONFIG_ESPTOOLPY_FLASHSIZE_4MB=y
 CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions-4mb-factory.csv"

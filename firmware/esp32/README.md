@@ -51,23 +51,29 @@ The rest of this document is for **firmware contributors** building from source.
 
 ```bash
 # 4 MB factory layout (no OTA) or 8 MB A/B OTA layout:
-export SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.defaults.8mb"
+export SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.defaults.esp32c61;sdkconfig.defaults.8mb"
 idf.py set-target esp32c61     # or esp32 / esp32c3
 idf.py build
 ```
 
 `scripts/build-variants.sh` builds the whole release matrix (esp32-4mb, esp32c3-4mb,
 esp32c61-8mb) into `dist/` with the merged image, the OTA app image and a sidecar
-(`<target>-<size>.json`). Flashing is guarded: use `scripts/flash.sh merged|app|
-reset-otadata|ota-state` (or `esp32dev` directly); `idf.py app-flash` is refused
-because it ignores the device partition table and can pair a stale `otadata` with a
-new app.
+(`<target>-<size>.json`). Flashing is guarded: use `scripts/flash.sh flash-merged|flash-app|reset-otadata|
+ota-state`. `idf.py app-flash`/`idf.py flash` are not refused by the tool itself
+(they are IDF commands) but are unsupported: they ignore the device partition
+table and can pair a stale `otadata` with a new app, so the repo scripts never
+invoke them. The local `esp32dev` helper delegates to this script.
 
 > The Wi-Fi/token/host/project/device values in [`main/config.h`](main/config.h) are
 > **placeholders**. They are patched per device at `devicesdk flash` time - do not commit
 > real credentials here. The onboard LED pin/type is configured via
 > `idf.py menuconfig` → *DeviceSDK Configuration* (defaults are set per target in
 > `sdkconfig.defaults.<target>`).
+
+Changing the layout (4 MB factory ↔ 8 MB OTA) requires a merged flash with
+`--change-layout`: it erases the whole flash, **including NVS and the OTA floor**,
+so the patched USB image re-seeds credentials on first boot. An app-only flash
+(`flash-app`) preserves NVS and the floor and writes `otadata` separately.
 
 The build produces `build/devicesdk-client.bin`. CI repackages bootloader + partition table +
 app into the per-target/per-size `<target>-<size>-client.bin` artifacts the CLI flashes

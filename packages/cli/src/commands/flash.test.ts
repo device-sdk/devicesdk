@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DeviceSDKApiError } from "../api.js";
 import type { DeviceSDKConfig } from "../config.js";
 import { EXIT } from "../exitCodes.js";
-import flash from "./flash.js";
+import flash, { flashSizeFor } from "./flash.js";
 
 vi.mock("../credentials.js", () => ({
 	requireAuth: vi.fn().mockResolvedValue("test-token"),
@@ -317,7 +317,7 @@ describe("flash command", () => {
 				"esp-1",
 				expect.objectContaining({ ssid: "ssid", password: "pass" }),
 				"esp32",
-				{ host: undefined },
+				{ host: undefined, flashSize: 4 },
 			);
 			expect(flashEsp32Mocks.flashESP32).toHaveBeenCalledWith(
 				expect.objectContaining({
@@ -408,7 +408,7 @@ describe("flash command", () => {
 				"esp-c61-1",
 				expect.objectContaining({ ssid: "ssid", password: "pass" }),
 				"esp32c61",
-				{ host: undefined },
+				{ host: undefined, flashSize: 8 },
 			);
 			expect(flashEsp32Mocks.flashESP32).toHaveBeenCalledWith(
 				expect.objectContaining({
@@ -482,7 +482,7 @@ describe("flash command", () => {
 				"esp-c3-1",
 				expect.objectContaining({ ssid: "ssid", password: "pass" }),
 				"esp32c3",
-				{ host: undefined },
+				{ host: undefined, flashSize: 4 },
 			);
 			expect(flashEsp32Mocks.flashESP32).toHaveBeenCalledWith(
 				expect.objectContaining({
@@ -492,5 +492,18 @@ describe("flash command", () => {
 			);
 			expect(flashPicoMock).not.toHaveBeenCalled();
 		});
+	});
+});
+
+describe("flash --flash-size", () => {
+	it("defaults per target and rejects anything other than 4 or 8", () => {
+		expect(flashSizeFor("esp32")).toBe(4);
+		expect(flashSizeFor("esp32c3")).toBe(4);
+		expect(flashSizeFor("esp32c61")).toBe(8);
+		expect(flashSizeFor("esp32c61", 4)).toBe(4);
+		expect(flashSizeFor("esp32", 8)).toBe(8);
+		for (const size of [0, 2, 16, Number.NaN]) {
+			expect(flashSizeFor("esp32", size)).toBeNull();
+		}
 	});
 });

@@ -91,15 +91,18 @@ const HandshakePayloadSchema = z
 		// fully understand. Unknown names are kept (logged once per handshake)
 		// and simply never match a command this server knows.
 		capabilities: z.array(z.string().min(1).max(64)).min(1).max(128),
-		// Physical flash size in bytes (plans/017): lets the server pick the
-		// 4 MB factory or 8 MB OTA artifact. Advisory only; the bootloader
-		// validates the image it boots.
+		// Physical flash size in bytes (plans/017). Advisory only, parsed in
+		// isolation like telemetry: a bogus value must not knock an otherwise
+		// valid device offline.
 		flash_size: z
-			.number()
-			.int()
-			.positive()
-			.max(64 * 1024 * 1024)
-			.optional(),
+			.unknown()
+			.optional()
+			.transform((value) => {
+				if (typeof value !== "number" || !Number.isInteger(value)) {
+					return undefined;
+				}
+				return value > 0 && value <= 64 * 1024 * 1024 ? value : undefined;
+			}),
 		limits: HandshakeLimitsSchema,
 		// Telemetry is advisory: a malformed object must not reject an
 		// otherwise valid handshake (a bad RSSI should not knock a device

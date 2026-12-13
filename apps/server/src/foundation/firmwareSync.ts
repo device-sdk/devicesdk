@@ -52,6 +52,50 @@ function markerKey(family: string): string {
 }
 
 /**
+ * Assets a release must carry for a family to count as synced. Sidecars, the
+ * optional app image and legacy names may be absent (older or partial
+ * releases); a required client binary may not.
+ */
+const REQUIRED_ASSETS: Record<string, readonly string[]> = {
+	esp32: [
+		"esp32-4mb-client.bin",
+		"esp32c3-4mb-client.bin",
+		"esp32c61-8mb-client.bin",
+	],
+	pico: ["devicesdk-pico-w-client.uf2", "devicesdk-pico2-w-client.uf2"],
+};
+
+async function sha256Hex(buffer: ArrayBuffer): Promise<string> {
+	const digest = await crypto.subtle.digest("SHA-256", buffer);
+	return [...new Uint8Array(digest)]
+		.map((byte) => byte.toString(16).padStart(2, "0"))
+		.join("");
+}
+
+/** Verifies downloaded assets against SHA256SUMS when the release ships one. */
+async function verifyChecksums(
+	sums: ArrayBuffer,
+	downloaded: ReadonlyArray<readonly [string, ArrayBuffer]>,
+): Promise<void> {
+	const expected = new Map<string, string>();
+	for (const line of new TextDecoder().decode(sums).split("\n")) {
+		const match = line.trim().match(/^([a-f0-9]{64})\s+\*?(.+)$/i);
+		if (!match) continue;
+		const name = (match[2] ?? "").replace(/^\.\//, "");
+		expected.set(name, (match[1] ?? "").toLowerCase());
+	}
+	if (expected.size === 0) return; // not a checksum file (older releases)
+	for (const [asset, buffer] of downloaded) {
+		const want = expected.get(asset);
+		if (!want) continue; // sidecars may predate the sums file
+		const got = await sha256Hex(buffer);
+		if (got !== want) {
+			throw new Error(`SHA256 mismatch for ${asset}`);
+		}
+	}
+}
+
+/**
  * Fetch the exact firmware release version this server was built against (the
  * version pinned by the @devicesdk/firmware-* workspace dependencies) into the
  * firmware store. A freshly built image therefore serves the firmware release
@@ -90,9 +134,15 @@ export async function syncFirmware(
 				const present = downloaded.filter(
 					(entry): entry is readonly [string, ArrayBuffer] => entry !== null,
 				);
-				if (present.length === 0) {
-					throw new Error("no firmware assets found in the release");
+				const required = REQUIRED_ASSETS[family] ?? [];
+				const missing = required.filter(
+					(name) => !present.some(([asset]) => asset === name),
+				);
+				if (missing.length > 0) {
+					throw new Error(`missing required asset(s): ${missing.join(", ")}`);
 				}
+				const sums = present.find(([asset]) => asset === "SHA256SUMS");
+				if (sums) await verifyChecksums(sums[1], present);
 				for (const [asset, buffer] of present) {
 					await store.put(asset, buffer);
 				}

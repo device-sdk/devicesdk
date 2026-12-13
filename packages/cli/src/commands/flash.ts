@@ -35,6 +35,19 @@ interface FlashOptions {
 }
 
 const FLASH_DOCS = "https://docs.devicesdk.com/cli/flash/";
+
+/**
+ * Published ESP32 flash-size variants (plans/017): 4 MB factory layout for
+ * esp32/esp32c3, 8 MB A/B OTA for esp32c61. Returns null for anything else so
+ * the caller can fail with a clear message before downloading.
+ */
+export function flashSizeFor(
+	deviceType: string,
+	override?: number,
+): 4 | 8 | null {
+	const size = override ?? (deviceType === "esp32c61" ? 8 : 4);
+	return size === 4 || size === 8 ? size : null;
+}
 const LED_SEQUENCE =
 	"LED status sequence after reboot: 1 blink = booted, then 2 blinks = Wi-Fi connected, then 3 blinks = cloud connected.";
 
@@ -189,8 +202,20 @@ export default async function flash(
 				);
 			}
 
+			const flashSize = flashSizeFor(deviceType, options.flashSize);
+			if (flashSize === null) {
+				fail(
+					json,
+					`Invalid --flash-size ${options.flashSize}: expected 4 or 8 (MB).`,
+					"invalid_flash_size",
+					{
+						hint: "Use --flash-size 4 for factory-layout boards or 8 for the C61 A/B OTA layout.",
+						docs: FLASH_DOCS,
+					},
+				);
+			}
 			if (json) {
-				emitEvent("firmware_download", { deviceId, deviceType });
+				emitEvent("firmware_download", { deviceId, deviceType, flashSize });
 			} else {
 				console.log(`\n⬇ Downloading firmware for ${deviceId}...`);
 			}
@@ -200,7 +225,7 @@ export default async function flash(
 				deviceId,
 				deviceConfig.wifi,
 				deviceType,
-				{ host: options.host, flashSize: options.flashSize },
+				{ host: options.host, flashSize },
 			);
 
 			const firmwareDir = path.join(
@@ -241,7 +266,7 @@ export default async function flash(
 			console.log(`\n✓ Flashed ${deviceId} via ${result.port}`);
 			console.log(`\n${LED_SEQUENCE}`);
 		} else {
-			// Pico device type
+			// Pico device type: no OTA layouts, so --flash-size does not apply.
 			if (json) {
 				emitEvent("firmware_download", { deviceId, deviceType });
 			} else {
@@ -253,7 +278,7 @@ export default async function flash(
 				deviceId,
 				deviceConfig.wifi,
 				deviceType,
-				{ host: options.host, flashSize: options.flashSize },
+				{ host: options.host },
 			);
 
 			const firmwareDir = path.join(configDir, ".devicesdk", "firmware");

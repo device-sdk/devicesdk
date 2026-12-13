@@ -167,9 +167,10 @@ describe("firmware download endpoint", () => {
 		});
 		expect(res.status).toBe(200);
 		expect(res.headers.get("content-type")).toBe("application/octet-stream");
-		// Legacy cache name is still served, with the sized download name.
+		// Only a legacy cache entry exists, so the legacy (4 MB factory) name is
+		// served; the sized name is used when the sized asset exists.
 		expect(res.headers.get("content-disposition")).toBe(
-			'attachment; filename="esp32-4mb-client.bin"',
+			'attachment; filename="esp32-client.bin"',
 		);
 
 		const out = new Uint8Array(await res.arrayBuffer());
@@ -399,5 +400,50 @@ describe("firmware download: flash-size variants", () => {
 			flash_size: 16_777_216,
 		});
 		expect(res.status).toBe(400);
+	});
+});
+
+describe("firmware download: published variants only", () => {
+	test("a sized 4 MB asset wins over the legacy name", async () => {
+		const s = await srv.scaffold({ projectSlug: "fw-4s", deviceSlug: "ds" });
+		await srv.services.FIRMWARES.put("esp32-4mb-client.bin", buildEsp32Blob());
+		const res = await downloadRaw("fw-4s", "ds", s.auth.token, {
+			device_type: "esp32",
+			flash_size: 4_194_304,
+		});
+		expect(res.status).toBe(200);
+		expect(res.headers.get("content-disposition")).toBe(
+			'attachment; filename="esp32-4mb-client.bin"',
+		);
+	});
+
+	test("an unpublished flash size is a clear 400", async () => {
+		const s = await srv.scaffold({ projectSlug: "fw-ns", deviceSlug: "dn" });
+		for (const [deviceType, flash] of [
+			["esp32", 8_388_608],
+			["esp32c3", 8_388_608],
+			["esp32c61", 4_194_304],
+		] as const) {
+			const res = await downloadRaw("fw-ns", "dn", s.auth.token, {
+				device_type: deviceType,
+				flash_size: flash,
+			});
+			expect(res.status).toBe(400);
+			const body = (await res.json()) as { code?: string };
+			expect(body.code).toBe("FLASH_SIZE_NOT_SUPPORTED");
+		}
+	});
+
+	test("a missing variant is a 404 that names the size", async () => {
+		const s = await srv.scaffold({ projectSlug: "fw-mv", deviceSlug: "dm" });
+		await srv.services.FIRMWARES.delete("esp32c61-8mb-client.bin");
+		const res = await downloadRaw("fw-mv", "dm", s.auth.token, {
+			device_type: "esp32c61",
+			flash_size: 8_388_608,
+		});
+		expect(res.status).toBe(404);
+		const body = (await res.json()) as { code?: string; flash_size?: string };
+		expect(body.code).toBe("FIRMWARE_NOT_PUBLISHED");
+		expect(body.flash_size).toBe("8mb");
 	});
 });

@@ -3,11 +3,12 @@ import { existsSync, mkdirSync, rmSync } from "node:fs";
 import pkg from "../package.json" with { type: "json" };
 import {
 	createIdentityExclusiveSync,
+	existingServerShouldBlockBoot,
 	findInterruptedRestores,
-	isProcessAlive,
-	processLooksRecycled,
+	ownProcessIdentity,
 	readIdentity,
 	removeIdentityIfOwnedSync,
+	restoreLockShouldBlockBoot,
 } from "./backup/lock";
 import { loadConfig } from "./config";
 import { BunSqliteQB } from "./db/bunSqliteQB";
@@ -41,14 +42,15 @@ mkdirSync(config.dataDir, { recursive: true });
 //      this process backs off (it removes only its own pid file).
 if (existsSync(config.restoreLockPath)) {
 	const identity = readIdentity(config.restoreLockPath);
-	if (identity && isProcessAlive(identity.pid)) {
+	if (identity && restoreLockShouldBlockBoot(identity)) {
 		logger.error(
 			null,
-			`Refusing to start: a restore is in progress (pid ${identity.pid}). Wait for it to finish.`,
+			`Refusing to start: a restore is in progress (pid ${identity.pid}). Wait for it to finish. ` +
+				`If \`ps -fp ${identity.pid}\` shows it is not a restore, delete ${config.restoreLockPath} and start again.`,
 		);
 		process.exit(1);
 	}
-	logger.warn("Removing a stale restore lock (no restore process is running).");
+	logger.warn("Removing a stale restore lock (no live restore owns it).");
 	rmSync(config.restoreLockPath, { force: true });
 }
 
@@ -67,24 +69,21 @@ if (interrupted.length > 0) {
 }
 
 const existingPid = readIdentity(config.serverPidPath);
-if (
-	existingPid &&
-	isProcessAlive(existingPid.pid) &&
-	existingPid.pid !== process.pid
-) {
+if (existingPid && existingServerShouldBlockBoot(existingPid)) {
 	logger.error(
 		null,
-		`Refusing to start: another server (pid ${existingPid.pid}) is already using ${config.dataDir}.`,
+		`Refusing to start: another server (pid ${existingPid.pid}) is already using ${config.dataDir}. ` +
+			`Stop it (systemctl stop devicesdk / Ctrl-C). If \`ps -fp ${existingPid.pid}\` shows it is ` +
+			`not the server, delete ${config.serverPidPath} and start again.`,
 	);
 	process.exit(1);
 }
 if (existingPid) rmSync(config.serverPidPath, { force: true });
 
-const createdPid = createIdentityExclusiveSync(config.serverPidPath, {
-	pid: process.pid,
-	started_at: Date.now(),
-	version: pkg.version,
-});
+const createdPid = createIdentityExclusiveSync(
+	config.serverPidPath,
+	ownProcessIdentity(pkg.version),
+);
 const lockAppeared = existsSync(config.restoreLockPath);
 if (!createdPid || lockAppeared) {
 	// Lost a race with a restore or another boot: leave no pid behind.

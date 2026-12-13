@@ -34,23 +34,87 @@ export interface ProcessIdentity {
 	pid: number;
 	started_at: number;
 	version?: string;
+	/**
+	 * `/proc/<pid>/stat` field 22 (starttime, clock ticks since boot) of the
+	 * process that wrote the file. It is the only reliable way to tell "same
+	 * pid" from "pid reused": a compiled server or a wrapper can have any
+	 * cmdline, so name matching is not an option. Missing (older files) means
+	 * "assume alive", never "recycled".
+	 */
+	starttime?: number;
 }
 
 /**
- * True when /proc shows a process that cannot be this server/restore (pid
- * recycled after a reboot, or the pid now belongs to something else). It is
- * deliberately conservative: an unreadable cmdline, or anything mentioning
- * bun/node, counts as "ours", so the worst case is a refusal with instructions
- * rather than two servers on one DATA_DIR.
+ * Reads field 22 (starttime) of `/proc/<pid>/stat`. The `comm` field is
+ * wrapped in parentheses and may itself contain spaces and parentheses, so the
+ * parse starts after the *last* `)`; fields then begin at field 3 (state) and
+ * starttime is index 19 of that remainder.
  */
-export function processLooksRecycled(pid: number): boolean {
+export function readProcessStartTime(pid: number): number | null {
 	try {
-		const raw = readFileSync(`/proc/${pid}/cmdline`);
-		if (raw.length === 0) return false;
-		return !/bun|node/i.test(raw.toString("utf-8"));
+		const stat = readFileSync(`/proc/${pid}/stat`, "utf-8");
+		const close = stat.lastIndexOf(")");
+		if (close < 0) return null;
+		const fields = stat.slice(close + 2).split(" ");
+		const raw = fields[19];
+		if (raw === undefined) return null;
+		const value = Number(raw);
+		return Number.isInteger(value) ? value : null;
 	} catch {
-		return false;
+		return null;
 	}
+}
+
+/** Identity of the current process, with its starttime for later checks. */
+export function ownProcessIdentity(version?: string): ProcessIdentity {
+	const starttime = readProcessStartTime(process.pid);
+	return {
+		pid: process.pid,
+		started_at: Date.now(),
+		...(version ? { version } : {}),
+		...(starttime !== null ? { starttime } : {}),
+	};
+}
+
+/**
+ * True when the pid in `identity` now belongs to a *different* process than
+ * the one that wrote the record: the recorded starttime no longer matches.
+ *
+ * No `/proc`, an unreadable stat, or a record without a starttime is treated as
+ * "still alive" - the failure mode stays a refusal with recovery instructions,
+ * never two servers on one DATA_DIR.
+ */
+export function processLooksRecycled(identity: ProcessIdentity): boolean {
+	if (identity.starttime === undefined) return false;
+	const current = readProcessStartTime(identity.pid);
+	if (current === null) return false;
+	return current !== identity.starttime;
+}
+
+/** The record still identifies a live, non-recycled process. */
+export function identityIsLive(identity: ProcessIdentity): boolean {
+	return isProcessAlive(identity.pid) && !processLooksRecycled(identity);
+}
+
+/**
+ * Boot decision for an existing `server.pid`: refuse only when it belongs to a
+ * live, non-recycled process other than this one. A recycled pid (starttime
+ * mismatch) must not keep the server down after a reboot.
+ */
+export function existingServerShouldBlockBoot(
+	identity: ProcessIdentity | null,
+	selfPid: number = process.pid,
+): boolean {
+	return Boolean(
+		identity && identity.pid !== selfPid && identityIsLive(identity),
+	);
+}
+
+/** Boot decision for a `.restore.lock` left behind by a restore. */
+export function restoreLockShouldBlockBoot(
+	identity: ProcessIdentity | null,
+): boolean {
+	return Boolean(identity && identityIsLive(identity));
 }
 
 export function isProcessAlive(pid: number): boolean {
@@ -73,6 +137,9 @@ function parseIdentity(raw: string): ProcessIdentity | null {
 			pid: parsed.pid,
 			started_at: typeof parsed.started_at === "number" ? parsed.started_at : 0,
 			version: typeof parsed.version === "string" ? parsed.version : undefined,
+			...(typeof parsed.starttime === "number"
+				? { starttime: parsed.starttime }
+				: {}),
 		};
 	} catch {
 		return null;
@@ -167,8 +234,7 @@ export async function checkServerStopped(
 ): Promise<StoppedServerCheck> {
 	const identity = readIdentity(pidPath);
 	if (!identity) return { removedStalePidFile: false };
-	const alive = isProcessAlive(identity.pid);
-	if (alive && !processLooksRecycled(identity.pid)) {
+	if (identityIsLive(identity)) {
 		return { removedStalePidFile: false, running: identity };
 	}
 	if (options.removeStale === false) return { removedStalePidFile: false };
@@ -214,12 +280,7 @@ export async function acquireRestoreLock(
 			if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
 		}
 		const existing = await readIdentityAsync(path);
-		if (
-			existing &&
-			isProcessAlive(existing.pid) &&
-			existing.pid !== process.pid &&
-			!processLooksRecycled(existing.pid)
-		) {
+		if (existing && existing.pid !== process.pid && identityIsLive(existing)) {
 			throw new Error(
 				`Another restore is already running (pid ${existing.pid}). Wait for it, ` +
 					`or - if \`ps -fp ${existing.pid}\` shows it is not a restore - delete ${path} and retry.`,

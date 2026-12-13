@@ -143,11 +143,16 @@ export async function main(argv: string[]): Promise<number> {
 		}
 	}
 
+	const archivePath = args.archive;
+	if (!archivePath) {
+		console.log(USAGE);
+		return 2;
+	}
 	try {
 		const result = await restoreBackup({
 			dataDir: config.dataDir,
 			migrationsDir: config.migrationsDir,
-			archivePath: args.archive,
+			archivePath,
 			passphrase,
 			force: args.force,
 			dryRun: args.dryRun,

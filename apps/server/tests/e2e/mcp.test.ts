@@ -591,7 +591,7 @@ describe("POST /mcp: tools/call", () => {
 				projectId: "mcp-cmd",
 				deviceId: "dev1",
 				type: "get_pin_state",
-				payload: { pin: 5 },
+				payload: { pin: 5, mode: "digital" },
 			}),
 			headers: MCP_HEADERS,
 		});
@@ -896,12 +896,19 @@ describe("POST /mcp: sensor command parity (F2.6)", () => {
 	}
 
 	test("REST accepts onewire_search/onewire_read_temp/dht_read (validated, not 400)", async () => {
-		for (const type of ["onewire_search", "onewire_read_temp", "dht_read"]) {
+		// Valid payloads: the HTTP contract now rejects missing fields up front
+		// (400 invalid_argument), so an empty payload would never reach dispatch.
+		const payloads: Record<string, Record<string, unknown>> = {
+			onewire_search: { pin: 4 },
+			onewire_read_temp: { pin: 4 },
+			dht_read: { pin: 4, model: "dht22" },
+		};
+		for (const type of Object.keys(payloads)) {
 			const res = await srv.post(
 				`/v1/projects/${PROJECT}/devices/offline/command`,
 				{
 					token: owner.token,
-					body: { type, payload: {} },
+					body: { type, payload: payloads[type] },
 				},
 			);
 			// The device is offline: the point is that the command type passed
@@ -960,14 +967,19 @@ describe("POST /mcp: sensor command parity (F2.6)", () => {
 		});
 		await waitConnected("dev");
 
-		for (const type of ["onewire_search", "onewire_read_temp", "dht_read"]) {
+		const payloads: Record<string, Record<string, unknown>> = {
+			onewire_search: { pin: 4 },
+			onewire_read_temp: { pin: 4 },
+			dht_read: { pin: 4, model: "dht22" },
+		};
+		for (const type of Object.keys(payloads)) {
 			const res = await srv.post("/mcp", {
 				token: owner.token,
 				body: toolCall("devicesdk_send_command", {
 					projectId: PROJECT,
 					deviceId: "dev",
 					type,
-					payload: { pin: 4 },
+					payload: payloads[type],
 				}),
 				headers: MCP_HEADERS,
 			});

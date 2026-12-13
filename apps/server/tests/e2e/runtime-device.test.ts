@@ -365,6 +365,32 @@ describe("device session runtime", () => {
 		await device.close();
 	});
 
+	test("invalid payloads are rejected at the HTTP contract, before the device", async () => {
+		const token = await setupRig("fwpayload");
+		const device = await srv.connectDevice(token, "fwpayload", "dev");
+		device.sendConnected();
+		await Bun.sleep(100);
+
+		const started = Date.now();
+		const res = await srv.post("/v1/projects/fwpayload/devices/dev/command", {
+			token,
+			body: {
+				type: "uart_read",
+				payload: { port: 1, bytes_to_read: 8, timeout_ms: 60_000 },
+			},
+		});
+		expect(res.status).toBe(400);
+		expect((res.body as { code?: string }).code).toBe("invalid_argument");
+		expect((res.body as { error: string }).error).toContain(
+			"invalid timeoutMs",
+		);
+		expect((res.body as { hint?: string }).hint).toBeTruthy();
+		// Fails fast and nothing was forwarded to the firmware.
+		expect(Date.now() - started).toBeLessThan(1000);
+		await expectNoCommand(device);
+		await device.close();
+	});
+
 	test("reconnect without a fresh handshake does not reuse the persisted matrix", async () => {
 		const token = await setupRig("fwreconnect");
 		const first = await srv.connectDevice(token, "fwreconnect", "dev");
@@ -435,7 +461,9 @@ describe("device session runtime", () => {
 		// must be serialized behind the chained handshake.
 		const res = await srv.post("/v1/projects/duphs/devices/dev/command", {
 			token,
-			body: { type: "get_pin_state", payload: { pin: 1 } },
+			// `mode` is required by the command contract (and by the firmware);
+			// the HTTP contract now rejects incomplete payloads up front.
+			body: { type: "get_pin_state", payload: { pin: 1, mode: "digital" } },
 		});
 		expect(res.status).toBe(200);
 		stopAck();

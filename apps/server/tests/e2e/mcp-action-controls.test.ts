@@ -238,7 +238,7 @@ describe("send_command confirmation and dry_run", () => {
 			projectId: "actions",
 			deviceId: "ghost",
 			type: "get_pin_state",
-			payload: { pin: 1 },
+			payload: { pin: 1, mode: "digital" },
 			dry_run: true,
 		});
 		expect(res.isError).toBe(true);
@@ -500,7 +500,7 @@ describe("rate limits", () => {
 				projectId: "limited",
 				deviceId: "nope",
 				type: "get_pin_state",
-				payload: { pin: 1 },
+				payload: { pin: 1, mode: "digital" },
 			},
 		);
 		expect(first.error?.code).toBe("not_found");
@@ -512,7 +512,7 @@ describe("rate limits", () => {
 				projectId: "limited",
 				deviceId: "nope",
 				type: "get_pin_state",
-				payload: { pin: 1 },
+				payload: { pin: 1, mode: "digital" },
 			},
 		);
 		expect(second.error?.code).toBe("rate_limited");

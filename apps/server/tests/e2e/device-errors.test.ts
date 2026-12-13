@@ -163,7 +163,7 @@ describe("observable script errors", () => {
 
 		const res = await srv.post("/v1/projects/errfallback/devices/dev/command", {
 			token,
-			body: { type: "get_pin_state", payload: { pin: 1 } },
+			body: { type: "get_pin_state", payload: { pin: 1, mode: "digital" } },
 		});
 		expect(res.status).toBe(200);
 		expect(commands[0].type).toBe("get_pin_state");
@@ -224,7 +224,7 @@ export class Fixed {
 		const startedAt = Date.now();
 		const res = await srv.post("/v1/projects/errhang/devices/dev/command", {
 			token,
-			body: { type: "get_pin_state", payload: { pin: 1 } },
+			body: { type: "get_pin_state", payload: { pin: 1, mode: "digital" } },
 		});
 		expect(res.status).toBe(200);
 		expect(Date.now() - startedAt).toBeLessThan(7_000);

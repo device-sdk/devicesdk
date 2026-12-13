@@ -1,4 +1,8 @@
-import { DEVICE_COMMAND_TYPES, type DeviceCommand } from "@devicesdk/core";
+import {
+	DEVICE_COMMAND_TYPES,
+	type DeviceCommand,
+	validateDeviceCommandPayload,
+} from "@devicesdk/core";
 import { contentJson } from "chanfana";
 import { z } from "zod";
 import { BaseRoute } from "../../foundation/baseRoute";
@@ -80,6 +84,37 @@ export class SendDeviceCommand extends BaseRoute {
 		const data = await this.getValidatedData<typeof this.schema>();
 		const { projectId, deviceId } = data.params;
 		const { type, payload } = data.body;
+
+		// The HTTP contract used to forward the payload verbatim, so bad fields
+		// only failed after a device round-trip (a 5 s timeout or a
+		// command_error). Run the same shared validator the script path uses
+		// (engine sendAndWait) and answer with the documented envelope before
+		// anything reaches the device. The raw engine seam stays raw: script
+		// commands are validated by sendAndWait, REST here, MCP by its schema.
+		try {
+			validateDeviceCommandPayload({
+				type,
+				payload,
+			} as Omit<DeviceCommand, "id">);
+		} catch (error) {
+			const err = error as Error & {
+				code?: string;
+				docs?: string;
+				hint?: string;
+			};
+			return c.json(
+				{
+					success: false,
+					error: err.message,
+					code: err.code ?? "invalid_argument",
+					hint:
+						err.hint ??
+						"Fix the payload field or omit it; nothing was sent to the device.",
+					docs: err.docs,
+				},
+				400,
+			);
+		}
 
 		const resolved = await resolveProjectAndDevice(c, projectId, deviceId);
 		if (resolved instanceof Response) return resolved;

@@ -202,7 +202,7 @@ describe("outputSchema against real tool responses", () => {
 			projectId: "contracts",
 			deviceId: "dev",
 			type: "get_pin_state",
-			payload: { pin: 1 },
+			payload: { pin: 1, mode: "digital" },
 		});
 		await callAndValidate("devicesdk_send_command", {
 			projectId: "contracts",

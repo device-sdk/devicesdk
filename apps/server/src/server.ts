@@ -5,6 +5,7 @@ import {
 	createIdentityExclusiveSync,
 	existingServerShouldBlockBoot,
 	findInterruptedRestores,
+	identityFileState,
 	ownProcessIdentity,
 	readIdentity,
 	removeIdentityIfOwnedSync,
@@ -40,6 +41,15 @@ mkdirSync(config.dataDir, { recursive: true });
 //   4. this process creates server.pid exclusively;
 //   5. the lock is re-checked: a restore that started between 1 and 4 wins, and
 //      this process backs off (it removes only its own pid file).
+if (identityFileState(config.restoreLockPath) === "corrupt") {
+	logger.error(
+		null,
+		`Refusing to start: ${config.restoreLockPath} is empty or unreadable, so it cannot ` +
+			`prove that no restore is running. Confirm with \`ps -fp <pid>\`, delete ` +
+			`${config.restoreLockPath}, and start again.`,
+	);
+	process.exit(1);
+}
 if (existsSync(config.restoreLockPath)) {
 	const identity = readIdentity(config.restoreLockPath);
 	if (identity && restoreLockShouldBlockBoot(identity)) {
@@ -68,6 +78,15 @@ if (interrupted.length > 0) {
 	process.exit(1);
 }
 
+if (identityFileState(config.serverPidPath) === "corrupt") {
+	logger.error(
+		null,
+		`Refusing to start: ${config.serverPidPath} is empty or unreadable (a crash while ` +
+			`writing it?). Confirm with \`ps -fp <pid>\`/\`systemctl status devicesdk\` that no ` +
+			`server is running, delete ${config.serverPidPath}, and start again.`,
+	);
+	process.exit(1);
+}
 const existingPid = readIdentity(config.serverPidPath);
 if (existingPid && existingServerShouldBlockBoot(existingPid)) {
 	logger.error(

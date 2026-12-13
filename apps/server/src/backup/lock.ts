@@ -222,6 +222,20 @@ export async function removeIdentity(path: string): Promise<void> {
 export interface StoppedServerCheck {
 	removedStalePidFile: boolean;
 	running?: ProcessIdentity;
+	/** The file exists but holds no usable identity (empty/truncated/wrong JSON). */
+	corruptPidFile?: boolean;
+}
+
+export type IdentityFileState = "missing" | "ok" | "corrupt";
+
+/** Distinguishes "no pid file" from "a pid file we cannot trust". */
+export function identityFileState(path: string): IdentityFileState {
+	if (!existsSync(path)) return "missing";
+	try {
+		return parseIdentity(readFileSync(path, "utf-8")) ? "ok" : "corrupt";
+	} catch {
+		return "corrupt";
+	}
 }
 
 /**
@@ -232,6 +246,11 @@ export async function checkServerStopped(
 	pidPath: string,
 	options: { removeStale?: boolean } = {},
 ): Promise<StoppedServerCheck> {
+	const state = identityFileState(pidPath);
+	if (state === "missing") return { removedStalePidFile: false };
+	if (state === "corrupt") {
+		return { removedStalePidFile: false, corruptPidFile: true };
+	}
 	const identity = readIdentity(pidPath);
 	if (!identity) return { removedStalePidFile: false };
 	if (identityIsLive(identity)) {
@@ -247,6 +266,13 @@ export async function assertServerStopped(
 	options: { removeStale?: boolean } = {},
 ): Promise<{ removedStalePidFile: boolean }> {
 	const result = await checkServerStopped(pidPath, options);
+	if (result.corruptPidFile) {
+		throw new Error(
+			`${pidPath} is empty or unreadable, so it cannot prove that no server is ` +
+				`running. Confirm with \`ps -fp <pid>\` / \`systemctl status devicesdk\`, then ` +
+				`delete ${pidPath} and retry.`,
+		);
+	}
 	if (result.running) {
 		throw new Error(
 			`The server is still running (pid ${result.running.pid}). Stop it first: ` +
@@ -278,6 +304,12 @@ export async function acquireRestoreLock(
 			return;
 		} catch (error) {
 			if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+		}
+		if (identityFileState(path) === "corrupt") {
+			throw new Error(
+				`${path} exists but is empty or unreadable, so it cannot prove that no ` +
+					`restore is running. Confirm with \`ps -fp <pid>\`, delete ${path} and retry.`,
+			);
 		}
 		const existing = await readIdentityAsync(path);
 		if (existing && existing.pid !== process.pid && identityIsLive(existing)) {

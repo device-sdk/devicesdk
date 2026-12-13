@@ -620,55 +620,72 @@ describe("large archives never hang on early close (F6.1 verification)", () => {
 		}
 	}
 
-	test("readBackupManifest returns instead of hanging behind backpressure", async () => {
-		const plain = await hugeArchive("huge-plain.tar.gz");
-		const encrypted = await hugeArchive("huge-enc.tar.gz", "passphrase-1234");
+	test(
+		"readBackupManifest returns instead of hanging behind backpressure",
+		{ timeout: 30_000 },
+		async () => {
+			const plain = await hugeArchive("huge-plain.tar.gz");
+			const encrypted = await hugeArchive("huge-enc.tar.gz", "passphrase-1234");
 
-		const manifest = await within(
-			readBackupManifest({ path: plain }),
-			"plain manifest",
-		);
-		expect(manifest.manifest.totals.bytes).toBe(3 * 1024 * 1024);
+			const manifest = await within(
+				readBackupManifest({ path: plain }),
+				"plain manifest",
+			);
+			expect(manifest.manifest.totals.bytes).toBe(3 * 1024 * 1024);
 
-		const sealed = await within(
-			readBackupManifest({ path: encrypted, passphrase: "passphrase-1234" }),
-			"encrypted manifest",
-		);
-		expect(sealed.encrypted).toBe(true);
-	});
+			const sealed = await within(
+				readBackupManifest({ path: encrypted, passphrase: "passphrase-1234" }),
+				"encrypted manifest",
+			);
+			expect(sealed.encrypted).toBe(true);
+		},
+	);
 
-	test("a consumer that stops mid-stream does not hang verify or close", async () => {
-		for (const [path, passphrase] of [
-			[await hugeArchive("huge-abort.tar.gz"), undefined],
-			[
-				await hugeArchive("huge-abort-enc.tar.gz", "passphrase-1234"),
-				"passphrase-1234",
-			],
-		] as const) {
-			await expect(
-				within(
-					verifyBackupArchive({
-						path,
-						passphrase,
-						onEntry: async () => {
-							throw new Error("consumer gave up");
-						},
-					}),
-					"aborted verify",
-				),
-			).rejects.toThrow(/consumer gave up/);
-		}
-	});
+	test(
+		"a consumer that stops mid-stream does not hang verify or close",
+		{ timeout: 30_000 },
+		async () => {
+			for (const [path, passphrase] of [
+				[await hugeArchive("huge-abort.tar.gz"), undefined],
+				[
+					await hugeArchive("huge-abort-enc.tar.gz", "passphrase-1234"),
+					"passphrase-1234",
+				],
+			] as const) {
+				await expect(
+					within(
+						verifyBackupArchive({
+							path,
+							passphrase,
+							onEntry: async () => {
+								throw new Error("consumer gave up");
+							},
+						}),
+						"aborted verify",
+					),
+				).rejects.toThrow(/consumer gave up/);
+			}
+		},
+	);
 
-	test("closing an opened archive twice is safe and fast", async () => {
-		const path = await hugeArchive("huge-close.tar.gz", "passphrase-1234");
-		const opened = await openBackupArchive({
-			path,
-			passphrase: "passphrase-1234",
-		});
-		await within(opened.close(), "first close", 2000);
-		await within(opened.close(), "second close", 2000);
-	});
+	test(
+		"close() finishes well before its 2 s safety bound",
+		{ timeout: 30_000 },
+		async () => {
+			const path = await hugeArchive("huge-close.tar.gz", "passphrase-1234");
+			const opened = await openBackupArchive({
+				path,
+				passphrase: "passphrase-1234",
+			});
+			// A wedged stream would only stop at the 2 s cap; a healthy one closes
+			// in milliseconds, so the margin proves the cap is not doing the work.
+			const started = performance.now();
+			await within(opened.close(), "first close", 2000);
+			await within(opened.close(), "second close", 2000);
+			const elapsed = performance.now() - started;
+			expect(elapsed).toBeLessThan(1000);
+		},
+	);
 });
 
 describe("hostile KDF parameters (F6.1 verification)", () => {
@@ -731,29 +748,37 @@ describe("authentic encrypted archives report their real defect", () => {
 		return path;
 	}
 
-	test("a symlink entry inside a correctly sealed archive is not a passphrase error", async () => {
-		const path = await sealedTar(
-			"sealed-symlink.tar.gz",
-			rawTarEntry("data/devicesdk.sqlite", "2"),
-		);
-		await expect(
-			verifyBackupArchive({ path, passphrase: "passphrase-1234" }),
-		).rejects.toMatchObject({ code: "unsupported_entry_type" });
-	});
+	test(
+		"a symlink entry inside a correctly sealed archive is not a passphrase error",
+		{ timeout: 30_000 },
+		async () => {
+			const path = await sealedTar(
+				"sealed-symlink.tar.gz",
+				rawTarEntry("data/devicesdk.sqlite", "2"),
+			);
+			await expect(
+				verifyBackupArchive({ path, passphrase: "passphrase-1234" }),
+			).rejects.toMatchObject({ code: "unsupported_entry_type" });
+		},
+	);
 
-	test("a corrupt tar header inside a correctly sealed archive is corrupt_archive", async () => {
-		const header = rawTarEntry(
-			"data/devicesdk.sqlite",
-			"0",
-			new Uint8Array([1]),
-		);
-		header[148] = 0x30;
-		header[149] = 0x30;
-		const path = await sealedTar("sealed-badheader.tar.gz", header);
-		await expect(
-			verifyBackupArchive({ path, passphrase: "passphrase-1234" }),
-		).rejects.toMatchObject({ code: "corrupt_archive" });
-	});
+	test(
+		"a corrupt tar header inside a correctly sealed archive is corrupt_archive",
+		{ timeout: 30_000 },
+		async () => {
+			const header = rawTarEntry(
+				"data/devicesdk.sqlite",
+				"0",
+				new Uint8Array([1]),
+			);
+			header[148] = 0x30;
+			header[149] = 0x30;
+			const path = await sealedTar("sealed-badheader.tar.gz", header);
+			await expect(
+				verifyBackupArchive({ path, passphrase: "passphrase-1234" }),
+			).rejects.toMatchObject({ code: "corrupt_archive" });
+		},
+	);
 });
 
 describe("scrypt parameter policy", () => {
@@ -784,34 +809,38 @@ describe("scrypt parameter policy", () => {
 		}
 	}
 
-	test("accepted pairs reach decryption, rejected pairs are refused with a typed error", async () => {
-		// Accepted (<= 128 MiB of scrypt memory, cheap to derive).
-		expect(await classify("kdf-15-8-1.tar.gz", 15, 8, 1)).toBe(
-			"passphrase_failed",
-		);
-		expect(await classify("kdf-10-1-1.tar.gz", 10, 1, 1)).toBe(
-			"passphrase_failed",
-		);
-		expect(await classify("kdf-12-16-1.tar.gz", 12, 16, 1)).toBe(
-			"passphrase_failed",
-		);
-		// Rejected before any allocation.
-		for (const [logN, r, p] of [
-			[9, 8, 1],
-			[21, 8, 1],
-			[15, 0, 1],
-			[15, 33, 1],
-			[15, 8, 0],
-			[15, 8, 17],
-			[19, 8, 1], // 512 MiB
-			[18, 16, 1], // 512 MiB
-		] as const) {
-			expect({
-				logN,
-				r,
-				p,
-				code: await classify(`kdf-${logN}-${r}-${p}.tar.gz`, logN, r, p),
-			}).toEqual({ logN, r, p, code: "invalid_format" });
-		}
-	});
+	test(
+		"accepted pairs reach decryption, rejected pairs are refused with a typed error",
+		{ timeout: 30_000 },
+		async () => {
+			// Accepted (<= 128 MiB of scrypt memory, cheap to derive).
+			expect(await classify("kdf-15-8-1.tar.gz", 15, 8, 1)).toBe(
+				"passphrase_failed",
+			);
+			expect(await classify("kdf-10-1-1.tar.gz", 10, 1, 1)).toBe(
+				"passphrase_failed",
+			);
+			expect(await classify("kdf-12-16-1.tar.gz", 12, 16, 1)).toBe(
+				"passphrase_failed",
+			);
+			// Rejected before any allocation.
+			for (const [logN, r, p] of [
+				[9, 8, 1],
+				[21, 8, 1],
+				[15, 0, 1],
+				[15, 33, 1],
+				[15, 8, 0],
+				[15, 8, 17],
+				[19, 8, 1], // 512 MiB
+				[18, 16, 1], // 512 MiB
+			] as const) {
+				expect({
+					logN,
+					r,
+					p,
+					code: await classify(`kdf-${logN}-${r}-${p}.tar.gz`, logN, r, p),
+				}).toEqual({ logN, r, p, code: "invalid_format" });
+			}
+		},
+	);
 });

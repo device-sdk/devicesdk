@@ -316,7 +316,10 @@ permissions tight.
 If the server runs in a container and you restore from the host (or another container), stop
 that container first: from a different PID namespace the `server.pid` check cannot see the
 container's process, so only `docker compose stop devicesdk` guarantees the database is not
-open. The same applies to `--recover`.
+open. Inside the container the server is PID 1, so a `server.pid` seen from the host points at
+an unrelated process: run the restore from a host checkout with the bind-mounted `DATA_DIR`
+and never delete `server.pid` until `docker compose ps` shows the container stopped. The same
+applies to `--recover`.
 
 ### Scheduling and off-site copies
 

@@ -1,15 +1,17 @@
 import { Database } from "bun:sqlite";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
-import { mkdir, readdir, writeFile } from "node:fs/promises";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdir, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
 	acquireRestoreLock,
+	assertServerStopped,
 	checkServerStopped,
 	createIdentityExclusiveSync,
 	existingServerShouldBlockBoot,
 	findInterruptedRestores,
+	identityFileState,
 	identityIsLive,
 	isProcessAlive,
 	ownProcessIdentity,
@@ -31,6 +33,25 @@ import {
  * plans/016 F6.1 review: the server/restore handshake, retention exceptions and
  * a snapshot-safe schema probe, without booting a server.
  */
+/**
+ * /proc-based identity checks are Linux-only; elsewhere the code falls back to
+ * "assume alive" and these scenarios cannot be exercised.
+ */
+const linuxTest = process.platform === "linux" ? test : test.skip;
+
+/** A pid that cannot be assigned: just above /proc/sys/kernel/pid_max. */
+function deadPid(): number {
+	try {
+		const max = Number(
+			readFileSync("/proc/sys/kernel/pid_max", "utf-8").trim(),
+		);
+		if (Number.isInteger(max) && max > 0) return max + 1;
+	} catch {
+		// no /proc: fall through to a value above every practical pid limit
+	}
+	return 2_147_483_647;
+}
+
 let dir: string;
 
 beforeEach(() => {
@@ -42,7 +63,7 @@ afterEach(() => {
 });
 
 describe("restore lock", () => {
-	test("is exclusive while another bun/node process lives", async () => {
+	linuxTest("is exclusive while another bun/node process lives", async () => {
 		const path = join(dir, ".restore.lock");
 		// A live bun process that is not this one: looks like a real restore.
 		const child = Bun.spawn(["bun", "-e", "setTimeout(() => {}, 30000)"], {
@@ -71,36 +92,39 @@ describe("restore lock", () => {
 
 	test("replaces a stale lock left by a dead process", async () => {
 		const path = join(dir, ".restore.lock");
-		await writeFile(path, JSON.stringify({ pid: 999_999_999, started_at: 0 }));
+		await writeFile(path, JSON.stringify({ pid: deadPid(), started_at: 0 }));
 		await acquireRestoreLock(path, { pid: process.pid, started_at: 1 });
 		const identity = readIdentity(path);
 		expect(identity?.pid).toBe(process.pid);
 		await releaseRestoreLock(path);
 	});
 
-	test("a lock with a live pid but a different starttime is stale", async () => {
-		const child = Bun.spawn(["sleep", "30"], { stdout: "ignore" });
-		try {
-			const path = join(dir, ".restore.lock");
-			const starttime = readProcessStartTime(child.pid) as number;
-			await writeFile(
-				path,
-				JSON.stringify({
-					pid: child.pid,
-					started_at: 0,
-					starttime: starttime + 1,
-				}),
-			);
-			await acquireRestoreLock(path, { pid: process.pid, started_at: 2 });
-			expect(readIdentity(path)?.pid).toBe(process.pid);
-			await releaseRestoreLock(path);
-		} finally {
-			child.kill();
-			await child.exited;
-		}
-	});
+	linuxTest(
+		"a lock with a live pid but a different starttime is stale",
+		async () => {
+			const child = Bun.spawn(["sleep", "30"], { stdout: "ignore" });
+			try {
+				const path = join(dir, ".restore.lock");
+				const starttime = readProcessStartTime(child.pid) as number;
+				await writeFile(
+					path,
+					JSON.stringify({
+						pid: child.pid,
+						started_at: 0,
+						starttime: starttime + 1,
+					}),
+				);
+				await acquireRestoreLock(path, { pid: process.pid, started_at: 2 });
+				expect(readIdentity(path)?.pid).toBe(process.pid);
+				await releaseRestoreLock(path);
+			} finally {
+				child.kill();
+				await child.exited;
+			}
+		},
+	);
 
-	test("a lock with a matching starttime still blocks", async () => {
+	linuxTest("a lock with a matching starttime still blocks", async () => {
 		const child = Bun.spawn(["sleep", "30"], { stdout: "ignore" });
 		try {
 			const path = join(dir, ".restore.lock");
@@ -118,11 +142,17 @@ describe("restore lock", () => {
 		}
 	});
 
-	test("an unreadable lock file is treated as stale", async () => {
+	test("an unreadable lock file is refused with a recovery hint", async () => {
 		const path = join(dir, ".restore.lock");
 		await writeFile(path, "not json");
+		await expect(
+			acquireRestoreLock(path, { pid: process.pid, started_at: 1 }),
+		).rejects.toThrow(/empty or unreadable/);
+		// After the operator confirms and deletes it, acquisition works.
+		await rm(path);
 		await acquireRestoreLock(path, { pid: process.pid, started_at: 1 });
 		expect(readIdentity(path)?.pid).toBe(process.pid);
+		await releaseRestoreLock(path);
 	});
 });
 
@@ -146,82 +176,94 @@ describe("server pid file", () => {
 		expect(readIdentity(path)).toBeNull();
 	});
 
-	test("liveness probes survive a recycled or foreign pid", () => {
+	linuxTest("liveness probes survive a recycled or foreign pid", () => {
 		expect(isProcessAlive(process.pid)).toBe(true);
-		expect(isProcessAlive(999_999_999)).toBe(false);
+		expect(isProcessAlive(deadPid())).toBe(false);
 		expect(isProcessAlive(0)).toBe(false);
 	});
 
-	test("a live process whose cmdline is not bun/node still counts as the server", async () => {
-		// A compiled server (or a wrapper) has an arbitrary cmdline: only the
-		// recorded /proc starttime may decide whether the pid was recycled.
-		const child = Bun.spawn(["sleep", "30"], { stdout: "ignore" });
-		try {
-			const path = join(dir, "server.pid");
-			const starttime = readProcessStartTime(child.pid);
-			expect(starttime).not.toBeNull();
-			await writeFile(
-				path,
-				JSON.stringify({ pid: child.pid, started_at: 0, starttime }),
+	linuxTest(
+		"a live process whose cmdline is not bun/node still counts as the server",
+		async () => {
+			// A compiled server (or a wrapper) has an arbitrary cmdline: only the
+			// recorded /proc starttime may decide whether the pid was recycled.
+			const child = Bun.spawn(["sleep", "30"], { stdout: "ignore" });
+			try {
+				const path = join(dir, "server.pid");
+				const starttime = readProcessStartTime(child.pid);
+				expect(starttime).not.toBeNull();
+				await writeFile(
+					path,
+					JSON.stringify({ pid: child.pid, started_at: 0, starttime }),
+				);
+				const identity = readIdentity(path);
+				expect(identity).not.toBeNull();
+				expect(processLooksRecycled(identity as never)).toBe(false);
+				expect(identityIsLive(identity as never)).toBe(true);
+				const check = await checkServerStopped(path);
+				expect(check.running?.pid).toBe(child.pid);
+				expect(readIdentity(path)).not.toBeNull();
+			} finally {
+				child.kill();
+				await child.exited;
+			}
+		},
+	);
+
+	linuxTest(
+		"a recycled pid (starttime mismatch) is stale and cleaned up",
+		async () => {
+			const child = Bun.spawn(["sleep", "30"], { stdout: "ignore" });
+			try {
+				const path = join(dir, "server.pid");
+				const starttime = readProcessStartTime(child.pid) as number;
+				await writeFile(
+					path,
+					JSON.stringify({
+						pid: child.pid,
+						started_at: 0,
+						starttime: starttime + 1,
+					}),
+				);
+				const identity = readIdentity(path);
+				expect(processLooksRecycled(identity as never)).toBe(true);
+				const check = await checkServerStopped(path);
+				expect(check.running).toBeUndefined();
+				expect(readIdentity(path)).toBeNull();
+			} finally {
+				child.kill();
+				await child.exited;
+			}
+		},
+	);
+
+	linuxTest(
+		"a record without starttime (or without /proc) assumes the process is alive",
+		() => {
+			// Legacy pid files carry no starttime; a missing /proc entry must never
+			// be read as "recycled" (the failure mode stays a refusal, not two
+			// servers on one DATA_DIR).
+			expect(processLooksRecycled({ pid: process.pid, started_at: 0 })).toBe(
+				false,
 			);
-			const identity = readIdentity(path);
-			expect(identity).not.toBeNull();
-			expect(processLooksRecycled(identity as never)).toBe(false);
-			expect(identityIsLive(identity as never)).toBe(true);
-			const check = await checkServerStopped(path);
-			expect(check.running?.pid).toBe(child.pid);
-			expect(readIdentity(path)).not.toBeNull();
-		} finally {
-			child.kill();
-			await child.exited;
-		}
-	});
-
-	test("a recycled pid (starttime mismatch) is stale and cleaned up", async () => {
-		const child = Bun.spawn(["sleep", "30"], { stdout: "ignore" });
-		try {
-			const path = join(dir, "server.pid");
-			const starttime = readProcessStartTime(child.pid) as number;
-			await writeFile(
-				path,
-				JSON.stringify({
-					pid: child.pid,
-					started_at: 0,
-					starttime: starttime + 1,
-				}),
+			expect(identityIsLive({ pid: process.pid, started_at: 0 })).toBe(true);
+			expect(processLooksRecycled({ pid: 999_999_999, started_at: 0 })).toBe(
+				false,
 			);
-			const identity = readIdentity(path);
-			expect(processLooksRecycled(identity as never)).toBe(true);
-			const check = await checkServerStopped(path);
-			expect(check.running).toBeUndefined();
-			expect(readIdentity(path)).toBeNull();
-		} finally {
-			child.kill();
-			await child.exited;
-		}
-	});
+		},
+	);
 
-	test("a record without starttime (or without /proc) assumes the process is alive", () => {
-		// Legacy pid files carry no starttime; a missing /proc entry must never
-		// be read as "recycled" (the failure mode stays a refusal, not two
-		// servers on one DATA_DIR).
-		expect(processLooksRecycled({ pid: process.pid, started_at: 0 })).toBe(
-			false,
-		);
-		expect(identityIsLive({ pid: process.pid, started_at: 0 })).toBe(true);
-		expect(processLooksRecycled({ pid: 999_999_999, started_at: 0 })).toBe(
-			false,
-		);
-	});
-
-	test("the identity written by this process carries its own starttime", () => {
-		const identity = ownProcessIdentity("test");
-		expect(identity.pid).toBe(process.pid);
-		expect(identity.starttime).toBe(
-			readProcessStartTime(process.pid) ?? undefined,
-		);
-		expect(processLooksRecycled(identity)).toBe(false);
-	});
+	linuxTest(
+		"the identity written by this process carries its own starttime",
+		() => {
+			const identity = ownProcessIdentity("test");
+			expect(identity.pid).toBe(process.pid);
+			expect(identity.starttime).toBe(
+				readProcessStartTime(process.pid) ?? undefined,
+			);
+			expect(processLooksRecycled(identity)).toBe(false);
+		},
+	);
 });
 
 describe("interrupted restores", () => {
@@ -406,7 +448,7 @@ describe("retention budgets", () => {
 });
 
 describe("boot decisions", () => {
-	test("a recycled server pid does not block the next boot", async () => {
+	linuxTest("a recycled server pid does not block the next boot", async () => {
 		const child = Bun.spawn(["sleep", "30"], { stdout: "ignore" });
 		try {
 			const starttime = readProcessStartTime(child.pid) as number;
@@ -428,5 +470,27 @@ describe("boot decisions", () => {
 			child.kill();
 			await child.exited;
 		}
+	});
+});
+
+describe("unusable pid/lock files", () => {
+	test("an empty or corrupt record is reported with recovery instructions", async () => {
+		const pidPath = join(dir, "server.pid");
+		const lockPath = join(dir, ".restore.lock");
+		for (const content of ["", "{", "null", "[]"]) {
+			await writeFile(pidPath, content);
+			expect(identityFileState(pidPath)).toBe("corrupt");
+			const check = await checkServerStopped(pidPath);
+			expect(check.corruptPidFile).toBe(true);
+			await expect(assertServerStopped(pidPath)).rejects.toThrow(
+				/empty or unreadable/,
+			);
+			await writeFile(lockPath, content);
+			await expect(
+				acquireRestoreLock(lockPath, { pid: process.pid, started_at: 0 }),
+			).rejects.toThrow(/empty or unreadable/);
+		}
+		// A missing file is not corrupt.
+		expect(identityFileState(join(dir, "absent.pid"))).toBe("missing");
 	});
 });

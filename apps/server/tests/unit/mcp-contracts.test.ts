@@ -58,6 +58,7 @@ describe("MCP tool contracts", () => {
 	test("read-only tools are never destructive or open-world", () => {
 		const readOnly = names.filter((n) => TOOL_ANNOTATIONS[n].readOnlyHint);
 		expect(readOnly).toEqual([
+			"devicesdk_backup_list",
 			"devicesdk_device_logs",
 			"devicesdk_device_state",
 			"devicesdk_device_status",

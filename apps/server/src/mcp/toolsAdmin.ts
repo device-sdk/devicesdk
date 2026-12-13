@@ -24,6 +24,112 @@ export function registerAdminTools(
 	const { call, guarded, fetchDeviceSnapshot } = helpers;
 
 	server.registerTool(
+		"devicesdk_backup_create",
+		{
+			title: TOOL_ANNOTATIONS.devicesdk_backup_create.title,
+			description: scopedDescription(
+				"devicesdk_backup_create",
+				"Create a full server backup: a single archive under the server's DATA_DIR/backups " +
+					"containing a consistent SQLite snapshot, every deployed script and the server's " +
+					"token HMAC secret. The archive stays ON THE SERVER (mode 0600) and is downloaded " +
+					"by the operator with `devicesdk backup download`; this tool never returns its " +
+					"contents and takes no passphrase (secrets must not transit an agent). Encrypted " +
+					"archives are created with `devicesdk backup create --passphrase-file` or the REST " +
+					"route. Restoring is offline-only (`bun run restore`) and deliberately has no " +
+					"tool. Needs `admin` and `confirm: true`; `dry_run` or a missing confirm returns " +
+					"a plan. One backup runs at a time (409 `backup_in_progress`).",
+			),
+			inputSchema: {
+				note: z
+					.string()
+					.max(500)
+					.optional()
+					.describe("Free-form label stored in the manifest (no secrets)."),
+				dry_run: z
+					.boolean()
+					.optional()
+					.describe("Return the plan instead of running."),
+				confirm: z
+					.boolean()
+					.optional()
+					.describe(
+						"Required: a backup writes a secret-bearing archive on the server. A UX guard; admin is the control.",
+					),
+			},
+			outputSchema: TOOL_OUTPUT_SCHEMAS.devicesdk_backup_create,
+			annotations: TOOL_ANNOTATIONS.devicesdk_backup_create,
+		},
+		guarded(
+			"devicesdk_backup_create",
+			async ({
+				note,
+				dry_run,
+				confirm,
+			}: {
+				note?: string;
+				dry_run?: boolean;
+				confirm?: boolean;
+			}) => {
+				if (dry_run === true || confirm !== true) {
+					return confirmationPlan({
+						tool: "devicesdk_backup_create",
+						plan: {
+							note: note ?? null,
+							encrypted: false,
+							effects: [
+								"Writes one archive under DATA_DIR/backups with a VACUUM INTO database snapshot, every deployed script and the token HMAC secret.",
+								"The archive stays on the server; download it with `devicesdk backup download <id>` and keep it at mode 0600.",
+								"Old archives beyond BACKUP_KEEP are pruned after a successful backup.",
+							],
+						},
+						validation: {
+							running: null,
+						},
+						dryRun: dry_run === true,
+						howToConfirm:
+							"Show this plan to the user, then call devicesdk_backup_create again with confirm: true (and dry_run omitted or false).",
+					});
+				}
+
+				return call(
+					"devicesdk_backup_create",
+					"POST",
+					["v1", "admin", "backup"],
+					{ body: note ? { note } : {} },
+					(body) => ({
+						...body,
+						result: {
+							...(body.result as Record<string, unknown>),
+							next_step:
+								"The archive is on the server. Download it with `devicesdk backup download <id>` (REST GET /v1/admin/backups/<id>) and copy it off-site; it contains secrets.",
+						},
+					}),
+				);
+			},
+		),
+	);
+
+	server.registerTool(
+		"devicesdk_backup_list",
+		{
+			title: TOOL_ANNOTATIONS.devicesdk_backup_list.title,
+			description: scopedDescription(
+				"devicesdk_backup_list",
+				"List the backup archives stored on this server (newest first) with their id, size, " +
+					"SHA-256, age, schema version and row counts. Reads only sidecar metadata, so it " +
+					"works for encrypted archives too. Needs `admin`; the archive contents are never " +
+					"returned.",
+			),
+			inputSchema: {},
+			outputSchema: TOOL_OUTPUT_SCHEMAS.devicesdk_backup_list,
+			annotations: TOOL_ANNOTATIONS.devicesdk_backup_list,
+		},
+		guarded("devicesdk_backup_list", async () =>
+			call("devicesdk_backup_list", "GET", ["v1", "admin", "backups"]),
+		),
+	);
+
+	server.registerTool(
 		"devicesdk_device_token_rotate",
 		{
 			title: TOOL_ANNOTATIONS.devicesdk_device_token_rotate.title,

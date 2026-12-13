@@ -165,6 +165,8 @@ environment variable to force OAuth over insecure HTTP.
 | `devicesdk_deploy_batch` | Deploy scripts to many devices at once (creates unknown devices; max 100 devices and 4 MB of script per call; per-device result; `confirm`/`dry_run`). |
 | `devicesdk_send_command` | Send a hardware command (GPIO, PWM, I2C, SPI, UART, display, watchdog, reboot, OneWire/DHT sensor reads) to a connected device and wait for its response. Disruptive commands need `confirm: true`. |
 | `devicesdk_device_token_rotate` | Rotate a device's firmware credential (admin + `confirm`); the new token is shown once (text + structured content) and the old one stops connecting. |
+| `devicesdk_backup_create` | Create a full server backup archive (admin + `confirm`): consistent database snapshot, scripts and server secrets, written under `DATA_DIR/backups` and **never** returned to the agent. Restore is offline-only. |
+| `devicesdk_backup_list` | List the backup archives on the server (admin) with size, SHA-256, age, schema version and row counts. |
 | `devicesdk_docs_search` | Full-text search over an **offline** copy of these docs matching your server's version - no internet call, so results can lag the live site until your server image is updated. Returns doc **sections** with path, anchor, heading, snippet and score. |
 | `devicesdk_docs_read` | Read one docs page or section from the same offline index, by `path` and optional `anchor`. |
 

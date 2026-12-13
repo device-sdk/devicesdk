@@ -433,6 +433,8 @@ Tokens page, or restart the OAuth flow and grant it on the consent screen
 | \`devicesdk_deploy_version\` | write | Activate an existing version (rollback/promote) |
 | \`devicesdk_deploy_batch\` | write | Upload several scripts in one call |
 | \`devicesdk_device_token_rotate\` | admin | Rotate a device credential (reflash required) |
+| \`devicesdk_backup_create\` | admin | Create a server backup archive (stays on the server; restore is offline-only) |
+| \`devicesdk_backup_list\` | admin | List server backup archives |
 | \`devicesdk_docs_search\` | read | Search the server's offline docs index |
 | \`devicesdk_docs_read\` | read | Read a docs page or section (path + optional anchor) |
 
@@ -440,8 +442,9 @@ Tokens page, or restart the OAuth flow and grant it on the consent screen
 \`devicesdk_deploy_version\` and \`devicesdk_deploy_batch\` accept
 \`dry_run:true\` to return a plan instead of acting, and require
 \`confirm:true\` when they would restart or block the device (and for every
-script deploy). Deletes and \`devicesdk_device_token_rotate\` need the admin
-scope **and** \`confirm:true\`; without it they return the cascade plan.
+script deploy). Deletes, \`devicesdk_device_token_rotate\` and
+\`devicesdk_backup_create\` need the admin scope **and** \`confirm:true\`;
+without it they return the plan.
 \`confirm\`/\`dry_run\` are a UX guard, not a security control: the real control
 is the token scope, enforced per route. Before uploading a script, call
 \`devicesdk_simulate\` with the same project/device and the new bundle in

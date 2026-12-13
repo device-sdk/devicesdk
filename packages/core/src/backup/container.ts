@@ -2,12 +2,13 @@ import {
 	createCipheriv,
 	createDecipheriv,
 	randomBytes,
-	scryptSync,
+	scrypt,
 } from "node:crypto";
+import { once } from "node:events";
 import { createReadStream, createWriteStream } from "node:fs";
 import { open, rename, rm, stat } from "node:fs/promises";
-import { Readable } from "node:stream";
-import { pipeline } from "node:stream/promises";
+import { PassThrough, Readable } from "node:stream";
+import { finished, pipeline } from "node:stream/promises";
 import { createGunzip, createGzip } from "node:zlib";
 import { BackupError } from "./errors.js";
 import {
@@ -143,13 +144,63 @@ class ChunkQueue implements AsyncIterable<Uint8Array> {
 	}
 }
 
-function scryptKey(passphrase: string, salt: Uint8Array): Buffer {
-	return scryptSync(passphrase.normalize("NFC"), salt, 32, {
-		N: SCRYPT_N,
-		r: SCRYPT_R,
-		p: SCRYPT_P,
-		maxmem: SCRYPT_MAXMEM,
-	}) as Buffer;
+interface KdfParams {
+	logN: number;
+	r: number;
+	p: number;
+}
+
+/**
+ * scrypt is deliberately asynchronous: it is CPU- and memory-hard (~32 MiB,
+ * ~100 ms), and the server must keep serving devices while an archive is
+ * created or opened.
+ */
+function deriveKey(
+	passphrase: string,
+	salt: Uint8Array,
+	params: KdfParams,
+): Promise<Buffer> {
+	const N = 1 << params.logN;
+	// Reject absurd headers before scrypt allocates: a hostile archive must not
+	// be able to make the server request 2^20 * r * 128 bytes.
+	if (
+		!Number.isInteger(params.logN) ||
+		params.logN < 10 ||
+		params.logN > 20 ||
+		params.r < 1 ||
+		params.r > 32 ||
+		params.p < 1 ||
+		params.p > 16 ||
+		128 * N * params.r > SCRYPT_MAXMEM
+	) {
+		return Promise.reject(
+			new BackupError(
+				"invalid_format",
+				"Refusing an archive with invalid scrypt parameters",
+				{ logN: params.logN, r: params.r, p: params.p },
+			),
+		);
+	}
+	return new Promise<Buffer>((resolve, reject) => {
+		scrypt(
+			passphrase.normalize("NFC"),
+			salt,
+			32,
+			{ N, r: params.r, p: params.p, maxmem: SCRYPT_MAXMEM },
+			(error, key) => {
+				if (error) {
+					reject(
+						new BackupError(
+							"invalid_format",
+							`Could not derive the backup key: ${error.message}`,
+						),
+					);
+					return;
+				}
+				resolve(key as Buffer);
+			},
+		);
+	});
 }
 
 function buildContainerHeader(salt: Uint8Array, iv: Uint8Array): Uint8Array {
@@ -308,9 +359,17 @@ async function* encryptChunks(
 ): AsyncGenerator<Uint8Array> {
 	const salt = randomBytes(16);
 	const iv = randomBytes(12);
-	const key = scryptKey(passphrase, salt);
+	const key = await deriveKey(passphrase, salt, {
+		logN: Math.log2(SCRYPT_N),
+		r: SCRYPT_R,
+		p: SCRYPT_P,
+	});
 	const cipher = createCipheriv("aes-256-gcm", key, iv);
-	yield buildContainerHeader(salt, iv);
+	const header = buildContainerHeader(salt, iv);
+	// The header carries the salt and IV: authenticating it as AAD means a
+	// flipped KDF parameter or IV fails the tag instead of deriving garbage.
+	cipher.setAAD(header);
+	yield header;
 	for await (const chunk of source) {
 		const out = cipher.update(chunk);
 		if (out.byteLength > 0) yield out;
@@ -392,13 +451,9 @@ export async function openBackupArchive(
 			info.size - GCM_TAG_BYTES,
 			GCM_TAG_BYTES,
 		);
-		const key = scryptSync(passphrase.normalize("NFC"), header.salt, 32, {
-			N: 1 << header.logN,
-			r: header.r,
-			p: header.p,
-			maxmem: SCRYPT_MAXMEM,
-		}) as Buffer;
+		const key = await deriveKey(passphrase, header.salt, header);
 		const decipher = createDecipheriv("aes-256-gcm", key, header.iv);
+		decipher.setAAD(headerBytes);
 		decipher.setAuthTag(tag);
 		const cipherStream = createReadStream(options.path, {
 			start: CONTAINER_HEADER_BYTES,
@@ -409,13 +464,16 @@ export async function openBackupArchive(
 		body = createReadStream(options.path);
 	}
 
-	const gunzip = createGunzip();
-	// A generator that throws (bad GCM tag, unreadable file) emits 'error' on
-	// the Readable; forward it to the gunzip side instead of leaving an
-	// unhandled stream error behind. The tar reader then observes the reject.
-	body.on("error", (error) => gunzip.destroy(error));
-	body.pipe(gunzip);
-	const tarEntries = readTar(asAsyncIterable(gunzip));
+	// Decompress with an explicit pump (not pipe+pipe) so the *source* stream
+	// is always driven to EOF: for an encrypted archive that is the only way
+	// decipher.final() runs and the GCM tag is verified. `plainDone` resolves
+	// after the source was fully consumed (tag ok) or rejects (tag wrong).
+	const {
+		stream: plain,
+		done: plainDone,
+		destroy: destroyPlain,
+	} = gunzipSource(asAsyncIterable(body));
+	const tarEntries = readTar(plain);
 
 	let first: IteratorResult<TarEntry>;
 	try {
@@ -448,36 +506,62 @@ export async function openBackupArchive(
 		throw error;
 	}
 
+	// For an encrypted archive the definitive verdict is the container's: a
+	// tampered ciphertext can look like a truncated tar before GCM (or the gzip
+	// CRC) has spoken. On any stream error, tear the pump down and prefer the
+	// container error when it produced one.
+	const resolveStreamError = async (error: unknown): Promise<unknown> => {
+		if (encrypted) {
+			destroyPlain();
+			const containerError = await plainDone.catch((reason) => reason);
+			if (containerError) return mapStreamError(containerError, true);
+		}
+		return mapStreamError(error, encrypted);
+	};
+
 	const entries = (async function* forward(): AsyncGenerator<TarEntry> {
-		for (;;) {
-			let next: IteratorResult<TarEntry>;
-			try {
-				next = await tarEntries.next();
-			} catch (error) {
-				throw mapStreamError(error, encrypted);
+		try {
+			for (;;) {
+				let next: IteratorResult<TarEntry>;
+				try {
+					next = await tarEntries.next();
+				} catch (error) {
+					throw await resolveStreamError(error);
+				}
+				if (next.done) break;
+				const entry = next.value;
+				yield {
+					header: entry.header,
+					chunks: async function* mapped(): AsyncGenerator<Uint8Array> {
+						try {
+							yield* entry.chunks();
+						} catch (error) {
+							throw await resolveStreamError(error);
+						}
+					},
+				};
 			}
-			if (next.done) return;
-			const entry = next.value;
-			yield {
-				header: entry.header,
-				chunks: async function* mapped(): AsyncGenerator<Uint8Array> {
-					try {
-						yield* entry.chunks();
-					} catch (error) {
-						throw mapStreamError(error, encrypted);
-					}
-				},
-			};
+			// The tar ended: readTar already drained the decompressed stream and
+			// rejected trailing non-zero bytes. Now prove the container is intact
+			// (GCM tag / gzip CRC) before the caller treats the archive as valid.
+			await plainDone;
+		} catch (error) {
+			throw mapStreamError(error, encrypted);
 		}
 	})();
 
+	let closed = false;
 	return {
 		manifest,
 		encrypted,
 		entries,
 		close: async () => {
-			gunzip.destroy();
+			if (closed) return;
+			closed = true;
+			destroyPlain();
 			body.destroy();
+			// A destroy can reject the pump; close() must not leak that.
+			await plainDone.catch(() => {});
 		},
 	};
 }
@@ -492,6 +576,56 @@ export async function readBackupManifest(
 	const opened = await openBackupArchive(options);
 	await opened.close();
 	return { manifest: opened.manifest, encrypted: opened.encrypted };
+}
+
+/**
+ * Pumps `source` into a gunzip stream and exposes the decompressed bytes as an
+ * async iterable, with a `done` promise for the source itself. Splitting them
+ * matters for encryption: gzip reaches its end before the ciphertext does, so
+ * only `done` reports a bad GCM tag.
+ */
+function gunzipSource(source: AsyncIterable<Uint8Array>): {
+	stream: AsyncIterable<Uint8Array>;
+	done: Promise<void>;
+	destroy: () => void;
+} {
+	const gunzip = createGunzip();
+	const out = new PassThrough({ highWaterMark: 256 * 1024 });
+	gunzip.on("error", (error) => out.destroy(error));
+	gunzip.pipe(out);
+	const done = (async () => {
+		try {
+			for await (const chunk of source) {
+				if (!gunzip.write(chunk)) await once(gunzip, "drain");
+			}
+			gunzip.end();
+			await finished(gunzip);
+		} catch (error) {
+			// Never destroy `out` here: it can still hold decompressed bytes the
+			// consumer has not read yet, and discarding them would turn "the GCM
+			// tag is wrong" into a confusing truncated-tar error. Flush what the
+			// gunzip already decoded, signal EOF, and let `done` carry the real
+			// error to whoever awaits it.
+			try {
+				gunzip.end();
+				await finished(gunzip);
+			} catch {
+				gunzip.destroy();
+			}
+			out.end();
+			throw error;
+		}
+	})();
+	// Avoid an unhandled rejection when a consumer only iterates `stream`.
+	void done.catch(() => {});
+	return {
+		stream: asAsyncIterable(out),
+		done,
+		destroy: () => {
+			gunzip.destroy();
+			out.destroy();
+		},
+	};
 }
 
 async function* decryptChunks(
@@ -591,100 +725,105 @@ export async function verifyBackupArchive(
 	options: VerifyArchiveOptions,
 ): Promise<VerifyArchiveResult> {
 	const opened = await openBackupArchive(options);
-	const expected = new Map(
-		opened.manifest.entries.map((entry) => [entry.path, entry]),
-	);
-	let files = 0;
-	let bytes = 0;
+	try {
+		const expected = new Map(
+			opened.manifest.entries.map((entry) => [entry.path, entry]),
+		);
+		let files = 0;
+		let bytes = 0;
 
-	for await (const entry of opened.entries) {
-		const manifestEntry = expected.get(entry.header.path);
-		if (!manifestEntry) {
-			throw new BackupError(
-				"manifest_mismatch",
-				`Backup archive contains ${entry.header.path}, which the manifest does not list`,
-				{ path: entry.header.path },
-			);
-		}
-		if (entry.header.type !== "file") {
-			throw new BackupError(
-				"unsupported_entry_type",
-				`Backup archive contains a ${entry.header.type} entry: ${entry.header.path}`,
-			);
-		}
-		if (entry.header.size !== manifestEntry.size) {
-			throw new BackupError(
-				"checksum_mismatch",
-				`Backup entry ${entry.header.path} has size ${entry.header.size}, manifest says ${manifestEntry.size}`,
-			);
-		}
-		const hash = createSha256();
-		let total = 0;
-		const upstream = entry.chunks();
-		if (options.onEntry) {
-			// Tee: hash while the consumer writes, then assert the digest before
-			// moving on. The consumer must not consume the entry itself.
-			const staged = (async function* tee(): AsyncGenerator<Uint8Array> {
+		for await (const entry of opened.entries) {
+			const manifestEntry = expected.get(entry.header.path);
+			if (!manifestEntry) {
+				throw new BackupError(
+					"manifest_mismatch",
+					`Backup archive contains ${entry.header.path}, which the manifest does not list`,
+					{ path: entry.header.path },
+				);
+			}
+			if (entry.header.type !== "file") {
+				throw new BackupError(
+					"unsupported_entry_type",
+					`Backup archive contains a ${entry.header.type} entry: ${entry.header.path}`,
+				);
+			}
+			if (entry.header.size !== manifestEntry.size) {
+				throw new BackupError(
+					"checksum_mismatch",
+					`Backup entry ${entry.header.path} has size ${entry.header.size}, manifest says ${manifestEntry.size}`,
+				);
+			}
+			const hash = createSha256();
+			let total = 0;
+			const upstream = entry.chunks();
+			if (options.onEntry) {
+				// Tee: hash while the consumer writes, then assert the digest before
+				// moving on. The consumer must not consume the entry itself.
+				const staged = (async function* tee(): AsyncGenerator<Uint8Array> {
+					for await (const chunk of upstream) {
+						hash.update(chunk);
+						total += chunk.byteLength;
+						yield chunk;
+					}
+				})();
+				const facade: TarEntry = {
+					header: entry.header,
+					chunks: () => staged,
+				};
+				await options.onEntry(manifestEntry, facade);
+				// The consumer may have abandoned the stream early (e.g. --dry-run
+				// extracts only the database): drain the rest so the digest covers
+				// the whole file. The tee above already hashed each chunk once.
+				for await (const _chunk of staged) {
+					// discard
+				}
+			} else {
 				for await (const chunk of upstream) {
 					hash.update(chunk);
 					total += chunk.byteLength;
-					yield chunk;
 				}
-			})();
-			const facade: TarEntry = {
-				header: entry.header,
-				chunks: () => staged,
-			};
-			await options.onEntry(manifestEntry, facade);
-			// The consumer may have abandoned the stream early: drain the rest so
-			// the digest covers the whole file.
-			for await (const chunk of staged) {
-				hash.update(chunk);
-				total += chunk.byteLength;
 			}
-		} else {
-			for await (const chunk of upstream) {
-				hash.update(chunk);
-				total += chunk.byteLength;
+			if (total !== manifestEntry.size) {
+				throw new BackupError(
+					"checksum_mismatch",
+					`Backup entry ${entry.header.path} is truncated (${total} != ${manifestEntry.size} bytes)`,
+				);
 			}
+			const digest = hash.digest();
+			if (digest !== manifestEntry.sha256) {
+				throw new BackupError(
+					"checksum_mismatch",
+					`Backup entry ${entry.header.path} does not match its SHA-256 (archive was modified or corrupted)`,
+					{
+						path: entry.header.path,
+						expected: manifestEntry.sha256,
+						actual: digest,
+					},
+				);
+			}
+			files++;
+			bytes += total;
+			expected.delete(entry.header.path);
 		}
-		if (total !== manifestEntry.size) {
-			throw new BackupError(
-				"checksum_mismatch",
-				`Backup entry ${entry.header.path} is truncated (${total} != ${manifestEntry.size} bytes)`,
-			);
-		}
-		const digest = hash.digest();
-		if (digest !== manifestEntry.sha256) {
-			throw new BackupError(
-				"checksum_mismatch",
-				`Backup entry ${entry.header.path} does not match its SHA-256 (archive was modified or corrupted)`,
-				{
-					path: entry.header.path,
-					expected: manifestEntry.sha256,
-					actual: digest,
-				},
-			);
-		}
-		files++;
-		bytes += total;
-		expected.delete(entry.header.path);
-	}
 
-	if (expected.size > 0) {
-		throw new BackupError(
-			"manifest_mismatch",
-			`Backup archive is missing ${expected.size} file(s) listed in its manifest: ${[
-				...expected.keys(),
-			].join(", ")}`,
-			{ missing: [...expected.keys()] },
-		);
+		if (expected.size > 0) {
+			throw new BackupError(
+				"manifest_mismatch",
+				`Backup archive is missing ${expected.size} file(s) listed in its manifest: ${[
+					...expected.keys(),
+				].join(", ")}`,
+				{ missing: [...expected.keys()] },
+			);
+		}
+		return {
+			manifest: opened.manifest,
+			encrypted: opened.encrypted,
+			verified: { files, bytes },
+		};
+	} finally {
+		// Destroy the file streams even when verification failed half-way.
+		await opened.close();
 	}
-	return {
-		manifest: opened.manifest,
-		encrypted: opened.encrypted,
-		verified: { files, bytes },
-	};
 }
 
 /** Moves a finished archive into place (same directory ⇒ atomic on POSIX). */

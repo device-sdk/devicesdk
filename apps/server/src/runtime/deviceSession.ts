@@ -966,7 +966,7 @@ export class DeviceSession {
 		protocol: number | null;
 		capabilities: string[];
 		limits: FirmwareLimits | null;
-		telemetry?: FirmwareTelemetry | null;
+		telemetry: FirmwareTelemetry | null;
 		lastError: { message: string; kind: string; at: number } | null;
 	}> {
 		return {

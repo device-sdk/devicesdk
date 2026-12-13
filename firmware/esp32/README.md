@@ -115,7 +115,7 @@ and fragmented frames at/over 4608 bytes, malformed JSON and fuzzed payloads,
 token rotation/revocation while connected, server outages from seconds to
 half an hour, half-open connections (no PONG → teardown), server flapping and
 a slow server (delayed upgrade). Expected recovery behaviour: exponential
-backoff 1, 2, 4, 8, 16, then ~30 s (+/- 20 % jitter), reset on every successful
+backoff 1, 2, 4, 8, 16, then ~30 s (plus 0-20 % positive jitter), reset on every successful
 handshake; a revoked token is retried 5 times and then suspended for 30 min,
 so a device cannot hammer a server or need a reflash after a transient 401.
 

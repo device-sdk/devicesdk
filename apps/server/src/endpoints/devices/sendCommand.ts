@@ -102,6 +102,9 @@ export class SendDeviceCommand extends BaseRoute {
 				docs?: string;
 				hint?: string;
 			};
+			// Only the validator's structured errors are a client mistake;
+			// anything else (a bug, an OOM) must keep its normal 500 path.
+			if (!err.code) throw error;
 			return c.json(
 				{
 					success: false,

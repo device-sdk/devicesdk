@@ -116,7 +116,7 @@ static uint32_t ws_restart_at_ms = 0;
 static ws_reconnect_t s_reconnect;
 // Whether we believe the client task is running. ESP_FAIL from start() means
 // "already started" only in that case; otherwise it is a real failure.
-static bool ws_client_running = false;
+static volatile bool ws_client_running = false;
 // Written by the WebSocket client task, read by the websocket task. A bool is
 // a single-byte store on this core; volatile documents the cross-task access.
 static volatile bool ws_user_commands_seen = false;
@@ -1030,8 +1030,11 @@ static void websocket_task(void *pvParameters) {
     // WEBSOCKET_EVENT_CONNECTED handler swaps it to "Connected" on success, so
     // a panel stuck on "Server" means the server connection never completed.
     display_boot_text("Server");
-    ws_client_running = true;
-    esp_websocket_client_start(ws_client);
+    if (!ws_client_start()) {
+        // Start from the loop's retry block instead of blocking here.
+        ws_restart_at_ms = xTaskGetTickCount() * portTICK_PERIOD_MS + 5000;
+        ESP_LOGE(TAG, "Initial WebSocket start failed; retrying in 5 s");
+    }
 
     while (1) {
         uint32_t now = xTaskGetTickCount() * portTICK_PERIOD_MS;

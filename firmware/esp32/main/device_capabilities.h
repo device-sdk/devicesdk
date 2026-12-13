@@ -2,6 +2,7 @@
 
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdint.h>
 
 /**
  * Firmware capability table (F1.3).
@@ -33,6 +34,20 @@
 extern const char *const DEVICESDK_COMMAND_CAPABILITIES[];
 extern const size_t DEVICESDK_COMMAND_CAPABILITY_COUNT;
 
+/**
+ * Optional boot diagnostics sent in the `device_connected` handshake
+ * (`payload.telemetry`). Additive: the server schema is passthrough and drops
+ * a malformed object without rejecting the handshake. `reset_reason` uses the
+ * vocabulary shared with the Pico firmware (see boot_reason.h).
+ */
+typedef struct {
+    uint32_t uptime_ms;
+    uint32_t free_heap_bytes;
+    uint32_t largest_free_block_bytes;
+    int16_t rssi_dbm;
+    const char *reset_reason;
+} devicesdk_telemetry_t;
+
 /** Whether this firmware implements a command type. */
 bool devicesdk_command_is_supported(const char *type);
 
@@ -44,5 +59,6 @@ bool devicesdk_command_is_supported(const char *type);
 bool devicesdk_build_connected_message(
     const char *firmware_version,
     const char *device_type,
+    const devicesdk_telemetry_t *telemetry,
     char *buf,
     size_t buf_len);

@@ -30,6 +30,7 @@
 #include "ws_reconnect.h"
 #include "websocket_handler.h"
 #include "device_capabilities.h"
+#include "boot_reason.h"
 #include "command_queue.h"
 #include "response_queue.h"
 #include "shared_buffers.h"
@@ -168,21 +169,8 @@ void devicesdk_on_user_command(void) {
 static uint32_t s_ws_oversize_drops = 0;
 static uint32_t s_ws_out_of_order_drops = 0;
 
-static const char *reset_reason_name(esp_reset_reason_t reason) {
-    switch (reason) {
-        case ESP_RST_POWERON: return "poweron";
-        case ESP_RST_EXT: return "external";
-        case ESP_RST_SW: return "software";
-        case ESP_RST_PANIC: return "panic";
-        case ESP_RST_INT_WDT: return "interrupt_wdt";
-        case ESP_RST_TASK_WDT: return "task_wdt";
-        case ESP_RST_WDT: return "other_wdt";
-        case ESP_RST_DEEPSLEEP: return "deepsleep";
-        case ESP_RST_BROWNOUT: return "brownout";
-        case ESP_RST_SDIO: return "sdio";
-        default: return "unknown";
-    }
-}
+// Boot diagnostics for the handshake telemetry (see boot_reason.h).
+static char s_reset_reason[24] = "unknown";
 
 #if CONFIG_DEVICESDK_HEARTBEAT_INTERVAL_S > 0
 // Periodic heap/stack/connection snapshot for long reliability soaks. Off by
@@ -763,9 +751,19 @@ static void websocket_event_handler(void *handler_args, esp_event_base_t base, i
                 // command table this firmware implements (single source of
                 // truth in device_capabilities.c) and its frame limits.
                 char conn_msg[DEVICESDK_CONNECTED_MESSAGE_MAX_LEN];
+                devicesdk_telemetry_t telemetry = {0};
+                telemetry.uptime_ms = (uint32_t)(esp_timer_get_time() / 1000);
+                telemetry.free_heap_bytes = (uint32_t)esp_get_free_heap_size();
+                telemetry.largest_free_block_bytes =
+                    (uint32_t)heap_caps_get_largest_free_block(MALLOC_CAP_DEFAULT);
+                wifi_ap_record_t ap_info;
+                telemetry.rssi_dbm =
+                    (esp_wifi_sta_get_ap_info(&ap_info) == ESP_OK)
+                        ? (int16_t)ap_info.rssi : 0;
+                telemetry.reset_reason = s_reset_reason;
                 if (devicesdk_build_connected_message(
                         DEVICESDK_FIRMWARE_VERSION, DEVICESDK_DEVICE_TYPE,
-                        conn_msg, sizeof(conn_msg))) {
+                        &telemetry, conn_msg, sizeof(conn_msg))) {
                     // Bounded timeout: portMAX_DELAY on a wedged TX path would
                     // block the client task forever (and the server would keep
                     // a half-dead connection). On failure, force a reconnect.
@@ -1128,8 +1126,6 @@ static void websocket_task(void *pvParameters) {
 
 void app_main(void) {
     ESP_LOGI(TAG, "Starting DeviceSDK Client");
-    ESP_LOGI(TAG, "reset reason: %s (code %d)",
-             reset_reason_name(esp_reset_reason()), (int)esp_reset_reason());
 
     // Sanitize binary-patched credentials (strip null padding)
     sanitize_credential(RAW_SSID, sizeof(RAW_SSID), wifi_ssid, sizeof(wifi_ssid));
@@ -1145,6 +1141,20 @@ void app_main(void) {
         ret = nvs_flash_init();
     }
     ESP_ERROR_CHECK(ret);
+
+    // The mapping in boot_reason.c duplicates the esp_reset_reason_t values so
+    // it can be host-tested; prove the numbers still match this IDF version.
+    _Static_assert(ESP_RST_POWERON == DEVICESDK_RST_POWERON, "reset enum drift");
+    _Static_assert(ESP_RST_SW == DEVICESDK_RST_SW, "reset enum drift");
+    _Static_assert(ESP_RST_PANIC == DEVICESDK_RST_PANIC, "reset enum drift");
+    _Static_assert(ESP_RST_TASK_WDT == DEVICESDK_RST_TASK_WDT, "reset enum drift");
+    _Static_assert(ESP_RST_WDT == DEVICESDK_RST_WDT, "reset enum drift");
+    _Static_assert(ESP_RST_BROWNOUT == DEVICESDK_RST_BROWNOUT, "reset enum drift");
+    esp_reset_reason_t boot_reason = esp_reset_reason();
+    bool command_reboot = devicesdk_hal_consume_command_reboot();
+    snprintf(s_reset_reason, sizeof(s_reset_reason), "%s",
+             devicesdk_reset_reason_name((int)boot_reason, command_reboot));
+    ESP_LOGI(TAG, "reset reason: %s (code %d)", s_reset_reason, (int)boot_reason);
 
     devicesdk_hal_init();
     // Probe + init the on-board OLED (FN4 / 0.42" boards). NACK on boards

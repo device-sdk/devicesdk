@@ -56,6 +56,7 @@ bool devicesdk_command_is_supported(const char *type) {
 bool devicesdk_build_connected_message(
     const char *firmware_version,
     const char *device_type,
+    const devicesdk_telemetry_t *telemetry,
     char *buf,
     size_t buf_len) {
     if (!firmware_version || !device_type || !buf || buf_len == 0) return false;
@@ -86,6 +87,22 @@ bool devicesdk_build_connected_message(
     cJSON_AddNumberToObject(limits, "max_frame_bytes", DEVICESDK_MAX_FRAME_BYTES);
     cJSON_AddNumberToObject(
         limits, "max_command_payload_bytes", DEVICESDK_MAX_COMMAND_PAYLOAD_BYTES);
+
+    if (telemetry) {
+        cJSON *t = cJSON_AddObjectToObject(payload, "telemetry");
+        if (!t) {
+            cJSON_Delete(root);
+            return false;
+        }
+        cJSON_AddNumberToObject(t, "uptime_ms", (double)telemetry->uptime_ms);
+        cJSON_AddNumberToObject(t, "free_heap_bytes", (double)telemetry->free_heap_bytes);
+        cJSON_AddNumberToObject(t, "largest_free_block_bytes",
+                                (double)telemetry->largest_free_block_bytes);
+        cJSON_AddNumberToObject(t, "rssi_dbm", (double)telemetry->rssi_dbm);
+        cJSON_AddStringToObject(t, "reset_reason",
+                                telemetry->reset_reason ? telemetry->reset_reason
+                                                        : "unknown");
+    }
 
     cJSON_AddItemToObject(root, "payload", payload);
 

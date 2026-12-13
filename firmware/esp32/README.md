@@ -119,6 +119,25 @@ backoff 1, 2, 4, 8, 16, then ~30 s (plus 0-20 % positive jitter), reset on every
 handshake; a revoked token is retried 5 times and then suspended for 30 min,
 so a device cannot hammer a server or need a reflash after a transient 401.
 
+## Handshake telemetry
+
+The `device_connected` frame carries an optional `payload.telemetry` object
+(additive; older servers ignore it and the server drops a malformed one
+without rejecting the handshake):
+
+| Field | Meaning |
+| --- | --- |
+| `uptime_ms` | milliseconds since boot |
+| `free_heap_bytes` | free heap |
+| `largest_free_block_bytes` | largest contiguous free block |
+| `rssi_dbm` | Wi-Fi RSSI (0 when not associated) |
+| `reset_reason` | `power_on`, `software`, `panic`, `task_wdt`, `watchdog`, `brownout`, `deepsleep`, `external`, `sdio`, `command_reboot`, `unknown` |
+
+`command_reboot` is written to NVS immediately before an operator-requested
+`reboot` command resets the chip, so the next handshake does not report a
+software reset as a crash. The object adds ~150 bytes; the 1024-byte handshake
+buffer has room for it with all 26 capabilities (host-tested).
+
 ## Remote control protocol
 
 Once connected, the device handles `{ "type": ..., "payload": ... }` command frames over

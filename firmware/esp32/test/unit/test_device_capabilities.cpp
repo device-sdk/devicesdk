@@ -63,7 +63,7 @@ TEST(DeviceCapabilities, UnknownCommandIsRejectedByTheGate) {
 
 TEST(DeviceCapabilities, ConnectedMessageCarriesProtocolCapabilitiesAndLimits) {
     char buf[DEVICESDK_CONNECTED_MESSAGE_MAX_LEN];
-    ASSERT_TRUE(devicesdk_build_connected_message("9.9.9", "esp32c61", buf,
+    ASSERT_TRUE(devicesdk_build_connected_message("9.9.9", "esp32c61", nullptr, buf,
                                                   sizeof(buf)));
 
     cJSON *root = cJSON_Parse(buf);
@@ -97,7 +97,7 @@ TEST(DeviceCapabilities, ConnectedMessageCarriesProtocolCapabilitiesAndLimits) {
 
 TEST(DeviceCapabilities, HandshakeWithAllCapabilitiesFitsTheFirmwareBuffer) {
     char buf[DEVICESDK_CONNECTED_MESSAGE_MAX_LEN];
-    ASSERT_TRUE(devicesdk_build_connected_message("9.9.9", "esp32c61", buf,
+    ASSERT_TRUE(devicesdk_build_connected_message("9.9.9", "esp32c61", nullptr, buf,
                                                   sizeof(buf)));
     EXPECT_LT(strlen(buf), sizeof(buf));
     EXPECT_LT(strlen(buf), DEVICESDK_CONNECTED_MESSAGE_MAX_LEN);
@@ -117,8 +117,68 @@ TEST(DeviceCapabilities, HandshakeWithAllCapabilitiesFitsTheFirmwareBuffer) {
     cJSON_Delete(root);
 }
 
+TEST(DeviceCapabilities, ConnectedMessageCarriesOptionalTelemetry) {
+    char buf[DEVICESDK_CONNECTED_MESSAGE_MAX_LEN];
+    devicesdk_telemetry_t telemetry = {
+        .uptime_ms = 123456,
+        .free_heap_bytes = 98765,
+        .largest_free_block_bytes = 54321,
+        .rssi_dbm = -61,
+        .reset_reason = "command_reboot",
+    };
+    ASSERT_TRUE(devicesdk_build_connected_message("9.9.9", "esp32c61",
+                                                  &telemetry, buf, sizeof(buf)));
+    cJSON *root = cJSON_Parse(buf);
+    ASSERT_NE(root, nullptr);
+    cJSON *payload = cJSON_GetObjectItem(root, "payload");
+    ASSERT_TRUE(cJSON_IsObject(payload));
+    cJSON *t = cJSON_GetObjectItem(payload, "telemetry");
+    ASSERT_TRUE(cJSON_IsObject(t));
+    EXPECT_EQ(cJSON_GetObjectItem(t, "uptime_ms")->valuedouble, 123456.0);
+    EXPECT_EQ(cJSON_GetObjectItem(t, "free_heap_bytes")->valuedouble, 98765.0);
+    EXPECT_EQ(cJSON_GetObjectItem(t, "largest_free_block_bytes")->valuedouble,
+              54321.0);
+    EXPECT_EQ(cJSON_GetObjectItem(t, "rssi_dbm")->valueint, -61);
+    EXPECT_STREQ(cJSON_GetObjectItem(t, "reset_reason")->valuestring,
+                 "command_reboot");
+    cJSON_Delete(root);
+}
+
+TEST(DeviceCapabilities, HandshakeWithTelemetryFitsTheBuffer) {
+    char buf[DEVICESDK_CONNECTED_MESSAGE_MAX_LEN];
+    devicesdk_telemetry_t telemetry = {
+        .uptime_ms = 0xFFFFFFFFu,
+        .free_heap_bytes = 0xFFFFFFFFu,
+        .largest_free_block_bytes = 0xFFFFFFFFu,
+        .rssi_dbm = -127,
+        .reset_reason = "command_reboot",
+    };
+    ASSERT_TRUE(devicesdk_build_connected_message("99.99.99", "esp32c61",
+                                                  &telemetry, buf, sizeof(buf)));
+    EXPECT_LT(strlen(buf), sizeof(buf));
+    cJSON *root = cJSON_Parse(buf);
+    ASSERT_NE(root, nullptr);
+    cJSON *caps = cJSON_GetObjectItem(cJSON_GetObjectItem(root, "payload"),
+                                      "capabilities");
+    ASSERT_TRUE(cJSON_IsArray(caps));
+    EXPECT_EQ((size_t)cJSON_GetArraySize(caps), DEVICESDK_COMMAND_CAPABILITY_COUNT);
+    cJSON_Delete(root);
+}
+
+TEST(DeviceCapabilities, ConnectedMessageOmitsTelemetryWhenNotSupplied) {
+    char buf[DEVICESDK_CONNECTED_MESSAGE_MAX_LEN];
+    ASSERT_TRUE(devicesdk_build_connected_message("9.9.9", "esp32c61", nullptr,
+                                                  buf, sizeof(buf)));
+    cJSON *root = cJSON_Parse(buf);
+    ASSERT_NE(root, nullptr);
+    cJSON *payload = cJSON_GetObjectItem(root, "payload");
+    ASSERT_TRUE(cJSON_IsObject(payload));
+    EXPECT_EQ(cJSON_GetObjectItem(payload, "telemetry"), nullptr);
+    cJSON_Delete(root);
+}
+
 TEST(DeviceCapabilities, ConnectedMessageRefusesASmallBuffer) {
     char small[64];
-    EXPECT_FALSE(devicesdk_build_connected_message("9.9.9", "esp32c61", small,
+    EXPECT_FALSE(devicesdk_build_connected_message("9.9.9", "esp32c61", nullptr, small,
                                                    sizeof(small)));
 }

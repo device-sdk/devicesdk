@@ -38,6 +38,11 @@ void devicesdk_hal_init(void);
 void devicesdk_hal_reboot(void);
 void devicesdk_hal_blink_led(int count);
 
+// Operator-requested reboot marker (NVS, survives the reset): the next boot
+// reports reset_reason "command_reboot" instead of "software".
+void devicesdk_hal_mark_command_reboot(void);
+bool devicesdk_hal_consume_command_reboot(void);
+
 // Whether a pin is owned by the flash/PSRAM controller (MSPI) or by the UART0
 // console. Driving one of those from a remote command crashes or bricks the
 // board, so every GPIO/PWM/I2C/SPI entry point rejects them.

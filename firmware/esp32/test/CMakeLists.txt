@@ -40,6 +40,7 @@ set(TESTABLE_SOURCES
     ../main/sensor_utils.c
     ../main/ws_rx_state.c
     ../main/ws_reconnect.c
+    ../main/boot_reason.c
 )
 
 # Mock sources
@@ -61,6 +62,7 @@ set(TEST_SOURCES
     unit/test_ws_json_guard.cpp
     unit/test_ws_rate_limit.cpp
     unit/test_ws_reconnect.cpp
+    unit/test_boot_reason.cpp
     unit/test_sensor_utils.cpp
 )
 

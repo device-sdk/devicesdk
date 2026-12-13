@@ -10,6 +10,8 @@ void devicesdk_hal_blink_led(int count) { (void)count; }
 bool devicesdk_hal_led_strip_configure(uint8_t pin, uint16_t num_leds) { (void)pin; (void)num_leds; return false; }
 bool devicesdk_hal_led_strip_update(const uint8_t *rgb, size_t num_pixels) { (void)rgb; (void)num_pixels; return false; }
 bool devicesdk_hal_gpio_is_reserved(uint8_t pin) { (void)pin; return false; }
+void devicesdk_hal_mark_command_reboot(void) {}
+bool devicesdk_hal_consume_command_reboot(void) { return false; }
 void devicesdk_hal_set_gpio(uint8_t pin, gpio_state_t state) { (void)pin; (void)state; }
 bool devicesdk_hal_get_gpio_digital(uint8_t pin) { (void)pin; return false; }
 uint16_t devicesdk_hal_get_gpio_analog(uint8_t pin) { (void)pin; return 0; }
@@ -43,6 +45,8 @@ uart_read_result_t devicesdk_hal_uart_read(uint8_t port, size_t bytes_to_read, u
 #endif
 #include "driver/spi_master.h"
 #include "driver/uart.h"
+#include "nvs.h"
+#include "nvs_flash.h"
 #include "esp_task_wdt.h"
 #include "esp_system.h"
 #include "esp_log.h"
@@ -300,8 +304,42 @@ void devicesdk_hal_init(void) {
     ESP_LOGI(TAG, "HAL initialized");
 }
 
+#define DEVICESDK_NVS_NS "devicesdk"
+#define DEVICESDK_NVS_REBOOT_KEY "cmd_reboot"
+
+void devicesdk_hal_mark_command_reboot(void) {
+    nvs_handle_t handle;
+    if (nvs_open(DEVICESDK_NVS_NS, NVS_READWRITE, &handle) != ESP_OK) {
+        ESP_LOGW(TAG, "Could not open NVS to mark a command reboot");
+        return;
+    }
+    if (nvs_set_u8(handle, DEVICESDK_NVS_REBOOT_KEY, 1) == ESP_OK) {
+        nvs_commit(handle);
+    }
+    nvs_close(handle);
+}
+
+bool devicesdk_hal_consume_command_reboot(void) {
+    nvs_handle_t handle;
+    if (nvs_open(DEVICESDK_NVS_NS, NVS_READWRITE, &handle) != ESP_OK) {
+        return false;
+    }
+    uint8_t value = 0;
+    bool marked = nvs_get_u8(handle, DEVICESDK_NVS_REBOOT_KEY, &value) == ESP_OK &&
+                  value == 1;
+    if (marked) {
+        nvs_erase_key(handle, DEVICESDK_NVS_REBOOT_KEY);
+        nvs_commit(handle);
+    }
+    nvs_close(handle);
+    return marked;
+}
+
 void devicesdk_hal_reboot(void) {
     ESP_LOGI(TAG, "Rebooting device...");
+    // Written right before the reset so the next handshake can tell an
+    // operator-requested reboot from a crash/watchdog.
+    devicesdk_hal_mark_command_reboot();
     esp_restart();
 }
 

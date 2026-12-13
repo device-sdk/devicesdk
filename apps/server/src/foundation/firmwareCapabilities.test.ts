@@ -60,6 +60,43 @@ describe("parseDeviceHandshake", () => {
 		expect(withoutTelemetry.matrix.telemetry).toBeUndefined();
 	});
 
+	test("sanitises the device-supplied reset reason", () => {
+		const parsed = parseDeviceHandshake(
+			payload({
+				telemetry: {
+					uptime_ms: 1,
+					largest_free_block_bytes: 4096,
+					reset_reason: "<B>Power On</B>!",
+				},
+			}),
+		);
+		expect(parsed.ok).toBe(true);
+		if (!parsed.ok) return;
+		expect(parsed.matrix.telemetry).toEqual({
+			uptime_ms: 1,
+			largest_free_block_bytes: 4096,
+			reset_reason: "bpoweronb",
+		});
+
+		const onlyGarbage = parseDeviceHandshake(
+			payload({ telemetry: { reset_reason: "<img src=x>" } }),
+		);
+		expect(onlyGarbage.ok).toBe(true);
+		if (!onlyGarbage.ok) return;
+		// Cleaning leaves "imgsrcx" (letters kept); punctuation/space dropped.
+		expect(onlyGarbage.matrix.telemetry?.reset_reason).toBe("imgsrcx");
+
+		// Over-long reasons are truncated to the 32-char contract, not rejected:
+		// the rest of the telemetry is still useful.
+		const long = parseDeviceHandshake(
+			payload({ telemetry: { uptime_ms: 5, reset_reason: "x".repeat(64) } }),
+		);
+		expect(long.ok).toBe(true);
+		if (!long.ok) return;
+		expect(long.matrix.telemetry?.uptime_ms).toBe(5);
+		expect(long.matrix.telemetry?.reset_reason).toBe("x".repeat(32));
+	});
+
 	test("ignores unknown telemetry fields from newer firmware", () => {
 		const result = parseDeviceHandshake(
 			payload({ telemetry: { uptime_ms: 1, future_field: "x" } }),
@@ -68,13 +105,10 @@ describe("parseDeviceHandshake", () => {
 	});
 
 	test("ignores malformed telemetry instead of rejecting the handshake", () => {
-		// A negative uptime or an oversized reset_reason is advisory data: the
-		// device stays connected and the bad object is dropped.
-		for (const telemetry of [
-			{ uptime_ms: -1 },
-			{ reset_reason: "x".repeat(64) },
-			{ rssi_dbm: "loud" },
-		]) {
+		// A negative uptime or a wrong type is advisory data: the device stays
+		// connected and the bad object is dropped. (An over-long reset_reason
+		// is truncated instead; see the sanitisation test.)
+		for (const telemetry of [{ uptime_ms: -1 }, { rssi_dbm: "loud" }]) {
 			const result = parseDeviceHandshake(payload({ telemetry }));
 			expect(result.ok).toBe(true);
 			if (!result.ok) return;

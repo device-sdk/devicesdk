@@ -977,9 +977,11 @@ export class DeviceSession {
 			protocol: this.capabilities?.protocol ?? null,
 			capabilities: this.capabilities?.capabilities ?? [],
 			limits: this.capabilities?.limits ?? null,
-			// Live-only: telemetry is not persisted, so it is null after a
-			// server restart until the device reconnects.
-			telemetry: this.capabilities?.telemetry ?? null,
+			// Live-only: telemetry is null when disconnected (the last handshake
+			// values would be stale) and after a server restart until the
+			// device reconnects. `uptime_ms` is a snapshot taken at handshake
+			// time; it does not advance while the connection is up.
+			telemetry: this.deviceWs ? (this.capabilities?.telemetry ?? null) : null,
 			lastError: this.lastError,
 		};
 	}

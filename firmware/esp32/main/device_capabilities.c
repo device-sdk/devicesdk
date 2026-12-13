@@ -98,7 +98,9 @@ bool devicesdk_build_connected_message(
         cJSON_AddNumberToObject(t, "free_heap_bytes", (double)telemetry->free_heap_bytes);
         cJSON_AddNumberToObject(t, "largest_free_block_bytes",
                                 (double)telemetry->largest_free_block_bytes);
-        cJSON_AddNumberToObject(t, "rssi_dbm", (double)telemetry->rssi_dbm);
+        if (telemetry->has_rssi) {
+            cJSON_AddNumberToObject(t, "rssi_dbm", (double)telemetry->rssi_dbm);
+        }
         cJSON_AddStringToObject(t, "reset_reason",
                                 telemetry->reset_reason ? telemetry->reset_reason
                                                         : "unknown");

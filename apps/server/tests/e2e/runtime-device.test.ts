@@ -394,6 +394,66 @@ describe("device session runtime", () => {
 		await device.close();
 	});
 
+	test("malformed telemetry is dropped without rejecting the handshake", async () => {
+		const token = await setupRig("fwbadtel");
+		const device = await srv.connectDevice(token, "fwbadtel", "dev");
+		// A negative uptime is advisory: the server keeps the device online and
+		// drops the whole telemetry object.
+		device.sendConnected({ telemetry: { uptime_ms: -1 } as never });
+		await Bun.sleep(100);
+
+		const res = await srv.get("/v1/projects/fwbadtel/devices/dev/status", {
+			token,
+		});
+		expect(res.status).toBe(200);
+		const result = (
+			res.body as { result: { connected: boolean; telemetry: unknown } }
+		).result;
+		expect(result.connected).toBe(true);
+		expect(result.telemetry).toBeNull();
+		await device.close();
+	});
+
+	test("telemetry is live-only: a disconnect or a handshake without it clears it", async () => {
+		const token = await setupRig("fwlive");
+		const first = await srv.connectDevice(token, "fwlive", "dev");
+		first.sendConnected({ telemetry: { reset_reason: "power_on" } });
+		await Bun.sleep(100);
+
+		const withTel = await srv.get("/v1/projects/fwlive/devices/dev/status", {
+			token,
+		});
+		expect(
+			(
+				withTel.body as {
+					result: { telemetry: { reset_reason?: string } | null };
+				}
+			).result.telemetry?.reset_reason,
+		).toBe("power_on");
+
+		await first.close();
+		await Bun.sleep(100);
+		const offline = await srv.get("/v1/projects/fwlive/devices/dev/status", {
+			token,
+		});
+		expect(
+			(offline.body as { result: { connected: boolean; telemetry: unknown } })
+				.result,
+		).toMatchObject({ connected: false, telemetry: null });
+
+		const second = await srv.connectDevice(token, "fwlive", "dev");
+		second.sendConnected();
+		await Bun.sleep(100);
+		const noTel = await srv.get("/v1/projects/fwlive/devices/dev/status", {
+			token,
+		});
+		expect(
+			(noTel.body as { result: { connected: boolean; telemetry: unknown } })
+				.result,
+		).toMatchObject({ connected: true, telemetry: null });
+		await second.close();
+	});
+
 	test("invalid payloads are rejected at the HTTP contract, before the device", async () => {
 		const token = await setupRig("fwpayload");
 		const device = await srv.connectDevice(token, "fwpayload", "dev");

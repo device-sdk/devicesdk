@@ -63,7 +63,21 @@ const HandshakeTelemetrySchema = z
 		free_heap_bytes: z.number().int().nonnegative().optional(),
 		largest_free_block_bytes: z.number().int().nonnegative().optional(),
 		rssi_dbm: z.number().int().optional(),
-		reset_reason: z.string().max(32).optional(),
+		// Device-controlled text that is echoed in diagnostics: keep it short
+		// and to the vocabulary alphabet so a hostile firmware cannot inject
+		// formatting/HTML through it. Empty after cleaning -> field dropped.
+		reset_reason: z
+			.string()
+			.max(64)
+			.optional()
+			.transform((value) => {
+				if (value === undefined) return undefined;
+				const cleaned = value
+					.toLowerCase()
+					.replace(/[^a-z0-9_-]/g, "")
+					.slice(0, 32);
+				return cleaned.length > 0 ? cleaned : undefined;
+			}),
 	})
 	.passthrough();
 

@@ -525,7 +525,7 @@ describe("script reads and untrusted-data markers", () => {
 });
 
 describe("diagnostics", () => {
-	test("aggregates status/errors/metrics and marks telemetry as F4", async () => {
+	test("aggregates status/errors/metrics and reports handshake telemetry", async () => {
 		const diag = await expectOk("devicesdk_diagnostics", {
 			projectId: "catalog",
 			deviceId: "dev",
@@ -536,12 +536,14 @@ describe("diagnostics", () => {
 		expect(Array.isArray(diag.recent_errors)).toBe(true);
 		expect(diag.telemetry).toEqual({
 			heap_free_bytes: null,
+			largest_free_block_bytes: null,
 			rssi_dbm: null,
 			uptime_seconds: null,
 			reset_reason: null,
 			queue_depth: null,
 		});
-		expect(String(diag.telemetry_note)).toContain("F4");
+		expect(String(diag.telemetry_note)).not.toContain("F4");
+		expect(diag.untrusted_fields).toContain("telemetry");
 		expect(Array.isArray(diag.warnings)).toBe(true);
 		expect(diag.content_trust).toBe("untrusted");
 		expect(diag.untrusted_fields).toContain("recent_errors[].message");
@@ -552,6 +554,31 @@ describe("diagnostics", () => {
 		const text = JSON.stringify(diag);
 		expect(text).not.toMatch(/"token"\s*:/);
 		expect(text).not.toMatch(/[a-f0-9]{32}/);
+
+		// A handshake with telemetry fills the diagnostics object (the values
+		// are device-supplied and mapped one-to-one, uptime in seconds).
+		device?.sendConnected({
+			telemetry: {
+				uptime_ms: 6500,
+				free_heap_bytes: 40000,
+				largest_free_block_bytes: 30000,
+				rssi_dbm: -60,
+				reset_reason: "power_on",
+			},
+		});
+		await Bun.sleep(100);
+		const withTel = await expectOk("devicesdk_diagnostics", {
+			projectId: "catalog",
+			deviceId: "dev",
+		});
+		expect(withTel.telemetry).toEqual({
+			heap_free_bytes: 40000,
+			largest_free_block_bytes: 30000,
+			rssi_dbm: -60,
+			uptime_seconds: 6,
+			reset_reason: "power_on",
+			queue_depth: null,
+		});
 	});
 
 	test("a brand-new device has current_script null and an empty script read", async () => {

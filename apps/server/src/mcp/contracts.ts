@@ -169,6 +169,21 @@ export const TOOL_OUTPUT_SCHEMAS = {
 					})
 					.nullable()
 					.optional(),
+				// Device-supplied at handshake time; declare the known fields
+				// leniently and pass unknown ones through.
+				telemetry: z
+					.object({
+						uptime_ms: z.number().optional(),
+						free_heap_bytes: z.number().optional(),
+						largest_free_block_bytes: z.number().optional(),
+						rssi_dbm: z.number().optional(),
+						reset_reason: z.string().optional(),
+					})
+					.passthrough()
+					.nullable()
+					.optional(),
+				content_trust: str.optional(),
+				untrusted_fields: z.array(z.string()).optional(),
 				last_error: z
 					.object({
 						message: z.string().optional(),
@@ -335,9 +350,8 @@ export const TOOL_OUTPUT_SCHEMAS = {
 				read_units: num,
 				content_trust: str,
 				untrusted_fields: z.array(z.string()).optional(),
-				// F4: heap/RSSI/uptime/reset reason/queue depth are not
-				// collected yet; always null with a note so agents do not treat
-				// the absence as "device healthy".
+				// Device-supplied handshake telemetry; every field is null when
+				// the firmware did not report it (queue_depth is not collected).
 				telemetry: z.record(z.string(), z.unknown()).nullable().optional(),
 				telemetry_note: str,
 			})

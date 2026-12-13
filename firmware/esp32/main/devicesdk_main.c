@@ -757,9 +757,10 @@ static void websocket_event_handler(void *handler_args, esp_event_base_t base, i
                 telemetry.largest_free_block_bytes =
                     (uint32_t)heap_caps_get_largest_free_block(MALLOC_CAP_DEFAULT);
                 wifi_ap_record_t ap_info;
-                telemetry.rssi_dbm =
-                    (esp_wifi_sta_get_ap_info(&ap_info) == ESP_OK)
-                        ? (int16_t)ap_info.rssi : 0;
+                if (esp_wifi_sta_get_ap_info(&ap_info) == ESP_OK) {
+                    telemetry.has_rssi = true;
+                    telemetry.rssi_dbm = (int16_t)ap_info.rssi;
+                }
                 telemetry.reset_reason = s_reset_reason;
                 if (devicesdk_build_connected_message(
                         DEVICESDK_FIRMWARE_VERSION, DEVICESDK_DEVICE_TYPE,
@@ -1144,12 +1145,16 @@ void app_main(void) {
 
     // The mapping in boot_reason.c duplicates the esp_reset_reason_t values so
     // it can be host-tested; prove the numbers still match this IDF version.
+    _Static_assert(ESP_RST_EXT == DEVICESDK_RST_EXT, "reset enum drift");
     _Static_assert(ESP_RST_POWERON == DEVICESDK_RST_POWERON, "reset enum drift");
     _Static_assert(ESP_RST_SW == DEVICESDK_RST_SW, "reset enum drift");
     _Static_assert(ESP_RST_PANIC == DEVICESDK_RST_PANIC, "reset enum drift");
+    _Static_assert(ESP_RST_INT_WDT == DEVICESDK_RST_INT_WDT, "reset enum drift");
     _Static_assert(ESP_RST_TASK_WDT == DEVICESDK_RST_TASK_WDT, "reset enum drift");
     _Static_assert(ESP_RST_WDT == DEVICESDK_RST_WDT, "reset enum drift");
+    _Static_assert(ESP_RST_DEEPSLEEP == DEVICESDK_RST_DEEPSLEEP, "reset enum drift");
     _Static_assert(ESP_RST_BROWNOUT == DEVICESDK_RST_BROWNOUT, "reset enum drift");
+    _Static_assert(ESP_RST_SDIO == DEVICESDK_RST_SDIO, "reset enum drift");
     esp_reset_reason_t boot_reason = esp_reset_reason();
     bool command_reboot = devicesdk_hal_consume_command_reboot();
     snprintf(s_reset_reason, sizeof(s_reset_reason), "%s",

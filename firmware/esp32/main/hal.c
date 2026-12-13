@@ -313,8 +313,10 @@ void devicesdk_hal_mark_command_reboot(void) {
         ESP_LOGW(TAG, "Could not open NVS to mark a command reboot");
         return;
     }
-    if (nvs_set_u8(handle, DEVICESDK_NVS_REBOOT_KEY, 1) == ESP_OK) {
-        nvs_commit(handle);
+    if (nvs_set_u8(handle, DEVICESDK_NVS_REBOOT_KEY, 1) != ESP_OK ||
+        nvs_commit(handle) != ESP_OK) {
+        // The reboot still happens; only the reset-reason label is lost.
+        ESP_LOGW(TAG, "Could not persist the command-reboot marker");
     }
     nvs_close(handle);
 }
@@ -328,8 +330,10 @@ bool devicesdk_hal_consume_command_reboot(void) {
     bool marked = nvs_get_u8(handle, DEVICESDK_NVS_REBOOT_KEY, &value) == ESP_OK &&
                   value == 1;
     if (marked) {
-        nvs_erase_key(handle, DEVICESDK_NVS_REBOOT_KEY);
-        nvs_commit(handle);
+        if (nvs_erase_key(handle, DEVICESDK_NVS_REBOOT_KEY) != ESP_OK ||
+            nvs_commit(handle) != ESP_OK) {
+            ESP_LOGW(TAG, "Could not clear the command-reboot marker");
+        }
     }
     nvs_close(handle);
     return marked;

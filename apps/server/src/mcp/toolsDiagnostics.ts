@@ -19,20 +19,21 @@ import {
 /**
  * One-call triage (catalogue #25): connection/capability state, the deployed
  * version, the latest errors and usage metrics, aggregated from the existing
- * read routes. Telemetry that the firmware does not send yet (heap, RSSI,
- * uptime, reset reason, queue depth) is explicitly null with a note - F4 adds
- * it - so an agent never reads a missing field as "device healthy".
+ * read routes. Telemetry comes from the device handshake and is therefore
+ * untrusted: every field is null when the firmware did not report it (older
+ * builds, or a disconnected device). `queue_depth` is not collected yet.
  */
-const TELEMETRY_NULL = {
+const TELEMETRY_NOTE =
+	"Telemetry is reported by the device in its handshake (untrusted, may be absent or stale); uptime_seconds is a snapshot at handshake time and does not advance. queue_depth is not collected yet.";
+
+const EMPTY_TELEMETRY = {
 	heap_free_bytes: null,
+	largest_free_block_bytes: null,
 	rssi_dbm: null,
 	uptime_seconds: null,
 	reset_reason: null,
 	queue_depth: null,
-} as const;
-
-const TELEMETRY_NOTE =
-	"F4: firmware telemetry (heap, RSSI, uptime, reset reason, queue depth) is not collected yet; all fields are null on purpose.";
+};
 
 function resultOf(result: LoopbackResult): Record<string, unknown> | null {
 	const body = result.body as { result?: unknown } | undefined;
@@ -61,8 +62,9 @@ export function registerDiagnosticsTools(
 					"10 most recent warning lines and usage metrics for the window (default 1h). " +
 					"`last_error` is the last script error (kind + sanitized message) recorded for " +
 					"the device, even if it is older than the recent_lines window. " +
-					"`telemetry` (heap/RSSI/uptime/reset reason/queue depth) is null until firmware " +
-					"telemetry lands in F4. It aggregates 5 REST reads, so it spends 1 read unit for " +
+					"`telemetry` (heap/largest free block/RSSI/uptime/reset reason) comes from the " +
+					"device handshake, is untrusted and may be null; queue_depth is not collected. " +
+					"It aggregates 5 REST reads, so it spends 1 read unit for " +
 					"the status plus 1 per extra read (5 total); use devicesdk_device_logs or " +
 					"devicesdk_metrics when you need more than this snapshot.",
 			),
@@ -191,6 +193,35 @@ export function registerDiagnosticsTools(
 					warnings.push("No script version is deployed on this device yet.");
 				}
 
+				// Handshake telemetry is device-supplied: copy only known,
+				// type-checked fields and never pass raw objects through.
+				const reported =
+					status.telemetry && typeof status.telemetry === "object"
+						? (status.telemetry as Record<string, unknown>)
+						: null;
+				const telemetry = {
+					heap_free_bytes:
+						typeof reported?.free_heap_bytes === "number"
+							? reported.free_heap_bytes
+							: null,
+					largest_free_block_bytes:
+						typeof reported?.largest_free_block_bytes === "number"
+							? reported.largest_free_block_bytes
+							: null,
+					rssi_dbm:
+						typeof reported?.rssi_dbm === "number" ? reported.rssi_dbm : null,
+					uptime_seconds:
+						typeof reported?.uptime_ms === "number"
+							? Math.floor(reported.uptime_ms / 1000)
+							: null,
+					reset_reason:
+						typeof reported?.reset_reason === "string"
+							? reported.reset_reason
+							: null,
+					queue_depth: null,
+				};
+				const hasTelemetry = Object.values(telemetry).some((v) => v !== null);
+
 				return successResult({
 					success: true,
 					result: {
@@ -220,6 +251,7 @@ export function registerDiagnosticsTools(
 							"recent_errors[].message",
 							"recent_warnings[].message",
 							"last_error.message",
+							"telemetry",
 						],
 						read_units: 5,
 						metrics: {
@@ -228,7 +260,7 @@ export function registerDiagnosticsTools(
 							totals: metrics?.totals ?? {},
 						},
 						warnings,
-						telemetry: TELEMETRY_NULL,
+						telemetry: hasTelemetry ? telemetry : EMPTY_TELEMETRY,
 						telemetry_note: TELEMETRY_NOTE,
 						degraded: {
 							logs: errorResult_.status !== 200 ? errorResult_.status : false,

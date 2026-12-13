@@ -123,6 +123,7 @@ TEST(DeviceCapabilities, ConnectedMessageCarriesOptionalTelemetry) {
         .uptime_ms = 123456,
         .free_heap_bytes = 98765,
         .largest_free_block_bytes = 54321,
+        .has_rssi = true,
         .rssi_dbm = -61,
         .reset_reason = "command_reboot",
     };
@@ -150,6 +151,7 @@ TEST(DeviceCapabilities, HandshakeWithTelemetryFitsTheBuffer) {
         .uptime_ms = 0xFFFFFFFFu,
         .free_heap_bytes = 0xFFFFFFFFu,
         .largest_free_block_bytes = 0xFFFFFFFFu,
+        .has_rssi = true,
         .rssi_dbm = -127,
         .reset_reason = "command_reboot",
     };
@@ -162,6 +164,27 @@ TEST(DeviceCapabilities, HandshakeWithTelemetryFitsTheBuffer) {
                                       "capabilities");
     ASSERT_TRUE(cJSON_IsArray(caps));
     EXPECT_EQ((size_t)cJSON_GetArraySize(caps), DEVICESDK_COMMAND_CAPABILITY_COUNT);
+    cJSON_Delete(root);
+}
+
+TEST(DeviceCapabilities, TelemetryOmitsRssiWhenNotAssociated) {
+    char buf[DEVICESDK_CONNECTED_MESSAGE_MAX_LEN];
+    devicesdk_telemetry_t telemetry = {
+        .uptime_ms = 10,
+        .free_heap_bytes = 20,
+        .largest_free_block_bytes = 30,
+        .has_rssi = false,
+        .rssi_dbm = 0,
+        .reset_reason = "power_on",
+    };
+    ASSERT_TRUE(devicesdk_build_connected_message("9.9.9", "esp32c61",
+                                                  &telemetry, buf, sizeof(buf)));
+    cJSON *root = cJSON_Parse(buf);
+    ASSERT_NE(root, nullptr);
+    cJSON *t = cJSON_GetObjectItem(cJSON_GetObjectItem(root, "payload"), "telemetry");
+    ASSERT_TRUE(cJSON_IsObject(t));
+    EXPECT_EQ(cJSON_GetObjectItem(t, "rssi_dbm"), nullptr);
+    EXPECT_EQ(cJSON_GetObjectItem(t, "uptime_ms")->valuedouble, 10.0);
     cJSON_Delete(root);
 }
 

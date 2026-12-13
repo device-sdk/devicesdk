@@ -44,6 +44,9 @@ typedef struct {
     uint32_t uptime_ms;
     uint32_t free_heap_bytes;
     uint32_t largest_free_block_bytes;
+    // RSSI is only meaningful while associated; false omits the field instead
+    // of reporting a fake 0 dBm.
+    bool has_rssi;
     int16_t rssi_dbm;
     const char *reset_reason;
 } devicesdk_telemetry_t;

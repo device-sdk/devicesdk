@@ -69,7 +69,8 @@ mkdir -p data && sudo chown -R 1000:1000 data
 | `MDNS_ENABLED` | `true` | Advertise server over mDNS for device auto-discovery |
 | `MDNS_HOSTNAME` | `devicesdk` | mDNS short hostname (devices reach `devicesdk.local`) |
 | `LOG_FILE` | `DATA_DIR/server.log` | Server log path |
-| `BACKUP_KEEP` | `10` | How many backup archives to keep under `DATA_DIR/backups` (`0` keeps all). Oldest are pruned after a successful backup |
+| `BACKUP_KEEP` | `10` | How many normal backup archives to keep under `DATA_DIR/backups` (`0` keeps all). Oldest are pruned after a successful backup |
+| `BACKUP_KEEP_PRE_RESTORE` | `3` | How many automatic `pre-restore-…` snapshots to keep (`0` keeps all). They have their own budget and never occupy a `BACKUP_KEEP` slot |
 | `SIMULATE_SANDBOX` | `auto` | `devicesdk_simulate` policy: `auto` (inline scripts only when bubblewrap passes its startup self-test), `off` (tool disabled) or `unsafe` (inline scripts run **without** an OS sandbox - explicit opt-in) |
 | `SIMULATE_INLINE` | `true` | Set to `false` to allow only the deployed script, even when a sandbox is available |
 
@@ -269,6 +270,8 @@ half-way through.
 docker compose stop devicesdk
 cd apps/server
 DATA_DIR=/path/to/data bun run restore -- /backups/devicesdk-backup.tar.gz --force
+# or, only to roll back a restore that was killed mid-swap:
+DATA_DIR=/path/to/data bun run restore -- --recover
 cd ../..
 docker compose start devicesdk
 ```
@@ -295,11 +298,25 @@ state. `--dry-run` verifies the archive (including `PRAGMA integrity_check`) and
 plan while writing nothing to `DATA_DIR` at all - no lock, no staging, not even a stale
 `server.pid` cleanup. An encrypted archive needs `--passphrase-file`.
 
-If a restore is killed mid-swap, the next run first rolls the interrupted one back from its
-`.restore-undo-<id>/` journal, and the server refuses to boot while that directory exists
-instead of serving a mix of old and new data. The automatic pre-restore archive is named
-`pre-restore-…` and is exempt from `BACKUP_KEEP`, so retention never deletes the rollback
-point of the last restore.
+If a restore is killed mid-swap, the server refuses to boot while the `.restore-undo-<id>/`
+directory exists (it would serve a mix of old and new data). Run the rollback alone, without
+an archive:
+
+```bash
+DATA_DIR=/path/to/data bun run restore -- --recover
+```
+
+The next normal restore also performs that rollback automatically before restoring. The
+automatic pre-restore archive is named `pre-restore-…`, has its own retention budget
+(`BACKUP_KEEP_PRE_RESTORE`, default 3) and never occupies a `BACKUP_KEEP` slot. Those
+snapshots are written **unencrypted** (they exist to be restored immediately, and an
+unknown passphrase would make them useless), so they contain secrets: keep the volume's
+permissions tight.
+
+If the server runs in a container and you restore from the host (or another container), stop
+that container first: from a different PID namespace the `server.pid` check cannot see the
+container's process, so only `docker compose stop devicesdk` guarantees the database is not
+open. The same applies to `--recover`.
 
 ### Scheduling and off-site copies
 

@@ -44,6 +44,16 @@ Add backup and offline restore for the self-hosted server (plans/016 F6.1).
   pre-restore snapshots from `BACKUP_KEEP`, moves the old `-wal`/`-shm` into the undo copy,
   reads counts/schema from the snapshot itself, copies+hashes scripts in one pass (recording
   `missing_files`), and `--dry-run` no longer writes to `DATA_DIR`.
+- Verification round: closing a large archive mid-stream can no longer hang (the
+  decompression pump wakes on destroy and `close()` has a hard time bound; regression tests
+  cover `readBackupManifest`, aborted verification and double close on 3 MiB archives);
+  a recycled pid or orphan lock is detected via `/proc/<pid>/cmdline` and the boot/restore
+  errors spell out how to recover; `bun run restore -- --recover` rolls back an interrupted
+  restore (metadata and WAL/SHM included) and the boot message names it; pre-restore
+  snapshots get their own `BACKUP_KEEP_PRE_RESTORE` budget; scrypt is capped at 128 MiB and
+  hostile parameters are rejected before allocating. Note: the container header is now
+  authenticated as AAD, so encrypted archives written by earlier builds of this branch do
+  not open - there is no migration; take a new backup.
 - Docs: a rewritten self-hosting backup/restore section (schema guard,
   staging, pre-restore snapshot, scheduling with a systemd user timer, off-site
   copies and file security) and a `devicesdk backup` CLI reference.

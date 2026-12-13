@@ -50,7 +50,7 @@ interface WorkerCommand {
 }
 
 interface WorkerText {
-	type: "log" | "state" | "script_error" | "ready" | "heartbeat";
+	type: "log" | "state" | "script_error" | "ready" | "heartbeat" | "tick";
 	deviceId?: string | null;
 	level?: string;
 	message?: string;
@@ -60,6 +60,7 @@ interface WorkerText {
 	hook?: string;
 	name?: string;
 	devices?: string[];
+	now?: number;
 }
 
 const DEFAULT_BLOCK_TIMEOUT_MS = 10_000;
@@ -195,6 +196,15 @@ export class DevEngineServer {
 		this.startWatchdog();
 		this.spawnWorker();
 		return this.port;
+	}
+
+	/**
+	 * Test/internal hook: advances the worker engines to `now` and fires due
+	 * crons. The dev UI never sends this; it keeps cron tests fast and
+	 * deterministic without faking wall-clock timers in the parent.
+	 */
+	tick(now: number, deviceId?: string): void {
+		this.worker?.postMessage({ type: "tick", now, deviceId });
 	}
 
 	/** Replaces the worker after a rebuild (same bundle path). */

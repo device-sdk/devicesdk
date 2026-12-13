@@ -466,4 +466,153 @@ ${withGlobal ? 'setInterval(() => { if ((globalThis as any).__devGlobalError) th
 		const health = await fetch(`http://127.0.0.1:${port}/health`);
 		expect(health.status).toBe(200);
 	}, 20_000);
+	it("fires UTC crons through the dev worker", async () => {
+		const dir = await tempDir("dev-cron-");
+		const assets = path.join(dir, "assets");
+		await fs.mkdir(assets, { recursive: true });
+		await fs.writeFile(path.join(assets, "index.html"), "<h1>sim</h1>");
+		const entry = path.join(dir, "device.ts");
+		await fs.writeFile(
+			entry,
+			`export class CronDemo {
+	env: any;
+	crons = { tick: "*/5 * * * *" };
+	constructor(_ctx: unknown, env: unknown) { this.env = env; }
+	async onDeviceConnect() { console.log("cron-ready"); }
+	async onCron(name: string) { console.log("cron-fired", name); }
+}`,
+		);
+		await fs.mkdir(path.join(dir, ".devicesdk"), { recursive: true });
+		const bundle = await buildDevWorkerBundle(
+			deviceOptions(dir, "CronDemo", entry),
+		);
+		const { server, port } = await startServer(assets, bundle);
+		await openDevice(port);
+		await waitFor(
+			() =>
+				events.find(
+					(event) =>
+						event.event === "dev_log" &&
+						String(event.data.message).includes("cron-ready"),
+				),
+			8_000,
+		);
+		const target = Math.floor(Date.now() / 300_000) * 300_000 + 300_000;
+		server.tick(target);
+		await waitFor(
+			() =>
+				events.find(
+					(event) =>
+						event.event === "dev_log" &&
+						String(event.data.message).includes("cron-fired") &&
+						String(event.data.message).includes("tick"),
+				),
+			5_000,
+		);
+	}, 20_000);
+
+	it("keeps KV across UI reconnects but resets it on worker reload", async () => {
+		const dir = await tempDir("dev-kv-");
+		const assets = path.join(dir, "assets");
+		await fs.mkdir(assets, { recursive: true });
+		await fs.writeFile(path.join(assets, "index.html"), "<h1>sim</h1>");
+		const entry = path.join(dir, "device.ts");
+		await fs.writeFile(
+			entry,
+			`export class KvDemo {
+	env: any;
+	constructor(_ctx: unknown, env: unknown) { this.env = env; }
+	async onDeviceConnect() {
+		const n = (await this.env.DEVICE.kv.get("boots")) ?? 0;
+		await this.env.DEVICE.kv.put("boots", n + 1);
+		console.log("boots", n + 1);
+	}
+}`,
+		);
+		await fs.mkdir(path.join(dir, ".devicesdk"), { recursive: true });
+		const bundle = await buildDevWorkerBundle(
+			deviceOptions(dir, "KvDemo", entry),
+		);
+		const { server, port } = await startServer(assets, bundle);
+		const ws = await openDevice(port);
+		const boots = () =>
+			events
+				.filter((event) => event.event === "dev_log")
+				.map((event) => String(event.data.message));
+		await waitFor(
+			() => boots().find((line) => line.includes('"boots",1')),
+			8_000,
+		);
+		ws.close();
+		await openDevice(port);
+		await waitFor(
+			() => boots().filter((line) => line.includes('"boots",2')).length >= 1,
+			8_000,
+		);
+
+		await server.reloadWorker();
+		await waitFor(
+			() =>
+				events.filter((event) => event.event === "dev_reloaded").length >= 1,
+			8_000,
+		);
+		await waitFor(
+			() =>
+				boots().filter(
+					(line) => line.includes('"boots",1') && line.includes("boots"),
+				).length >= 2,
+			8_000,
+		);
+	}, 20_000);
+
+	it("supports DEVICES RPC between two project devices", async () => {
+		const dir = await tempDir("dev-rpc-");
+		const assets = path.join(dir, "assets");
+		await fs.mkdir(assets, { recursive: true });
+		await fs.writeFile(path.join(assets, "index.html"), "<h1>sim</h1>");
+		const entryA = path.join(dir, "device-a.ts");
+		const entryB = path.join(dir, "device-b.ts");
+		await fs.writeFile(
+			entryA,
+			`export class RpcA {
+	env: any;
+	constructor(_ctx: unknown, env: unknown) { this.env = env; }
+	async onMessage(message: any) {
+		if (message.type !== "rpc") return;
+		const value = await this.env.DEVICES.b.ping();
+		console.log("rpc-result", value);
+	}
+}`,
+		);
+		await fs.writeFile(
+			entryB,
+			`export class RpcB {
+	env: any;
+	constructor(_ctx: unknown, env: unknown) { this.env = env; }
+	async ping() { return 42; }
+}`,
+		);
+		await fs.mkdir(path.join(dir, ".devicesdk"), { recursive: true });
+		const bundle = await buildDevWorkerBundle(
+			devicesOptions(dir, {
+				a: { className: "RpcA", entrypoint: entryA },
+				b: { className: "RpcB", entrypoint: entryB },
+			}),
+		);
+		const { port } = await startServer(assets, bundle, ["a", "b"]);
+		const wsA = await openDevice(port, "a");
+		await openDevice(port, "b");
+		await new Promise((resolve) => setTimeout(resolve, 300));
+		wsA.send(JSON.stringify({ type: "rpc", payload: {} }));
+		await waitFor(
+			() =>
+				events.find(
+					(event) =>
+						event.event === "dev_log" &&
+						String(event.data.message).includes("rpc-result") &&
+						String(event.data.message).includes("42"),
+				),
+			8_000,
+		);
+	}, 20_000);
 });

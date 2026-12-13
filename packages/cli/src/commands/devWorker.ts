@@ -31,8 +31,9 @@ export interface DevWorkerOptions {
 }
 
 interface WorkerMessage {
-	type: "connect" | "disconnect" | "response";
+	type: "connect" | "disconnect" | "response" | "tick";
 	deviceId?: string;
+	now?: number;
 	capabilities?: string[];
 	vars?: Record<string, string>;
 	message?: unknown;
@@ -136,6 +137,19 @@ export function startDevWorker(options: DevWorkerOptions): void {
 			if (timer) clearTimeout(timer);
 			cronTimers.delete(deviceId);
 			void engines.get(deviceId)?.disconnect();
+			return;
+		}
+
+		if (raw.type === "tick") {
+			if (!Number.isFinite(raw.now)) return;
+			const targets = raw.deviceId
+				? [engines.get(raw.deviceId)]
+				: [...engines.values()];
+			for (const engine of targets) {
+				void engine
+					?.tick(raw.now as number)
+					.catch((error) => reportError(error));
+			}
 			return;
 		}
 

@@ -1,5 +1,10 @@
 # Plan 011: Design spike - extract the device runtime into `packages/device-engine` (kill workerd)
 
+> **Status update (2026-12-13):** completed. The shared engine lives in
+> `@devicesdk/core/engine`; the server, `devicesdk test`, MCP `devicesdk_simulate`
+> and `devicesdk dev` run on it. `workerd` and the legacy simulator bridge were
+> removed from the CLI. The text below is the historical spike plan.
+
 > **Executor instructions**: This is a DESIGN/SPIKE plan, not a build plan.
 > The deliverable is a written report plus disposable spike code - NOT a
 > merged refactor. Follow the steps in order, honor the STOP conditions, and

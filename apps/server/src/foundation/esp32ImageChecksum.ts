@@ -10,7 +10,9 @@
  *   [32-byte SHA256 hash if hash_appended=1]
  */
 
-const APP_OFFSET = 0x10000;
+/** Factory layout app offset; 8 MB OTA layouts flash the app at 0x20000. */
+export const ESP32_APP_OFFSET_FACTORY = 0x10000;
+export const ESP32_APP_OFFSET_OTA = 0x20000;
 const HEADER_SIZE = 24;
 const SEGMENT_HEADER_SIZE = 8; // 4-byte load_addr + 4-byte data_len
 const ESP_IMAGE_MAGIC = 0xe9;
@@ -18,25 +20,26 @@ const CHECKSUM_INIT = 0xef;
 
 export async function recalculateEsp32Checksum(
 	bytes: Uint8Array,
+	appOffset: number = ESP32_APP_OFFSET_FACTORY,
 ): Promise<void> {
-	if (bytes.length < APP_OFFSET + HEADER_SIZE) {
+	if (bytes.length < appOffset + HEADER_SIZE) {
 		throw new Error(
-			`Binary too small: ${bytes.length} bytes, need at least ${APP_OFFSET + HEADER_SIZE}`,
+			`Binary too small: ${bytes.length} bytes, need at least ${appOffset + HEADER_SIZE}`,
 		);
 	}
 
-	if (bytes[APP_OFFSET] !== ESP_IMAGE_MAGIC) {
+	if (bytes[appOffset] !== ESP_IMAGE_MAGIC) {
 		throw new Error(
-			`Invalid ESP-IDF image magic at offset 0x${APP_OFFSET.toString(16)}: expected 0xE9, got 0x${bytes[APP_OFFSET].toString(16).padStart(2, "0")}`,
+			`Invalid ESP-IDF image magic at offset 0x${appOffset.toString(16)}: expected 0xE9, got 0x${bytes[appOffset].toString(16).padStart(2, "0")}`,
 		);
 	}
 
-	const segmentCount = bytes[APP_OFFSET + 1];
-	const hashAppended = bytes[APP_OFFSET + 23];
+	const segmentCount = bytes[appOffset + 1];
+	const hashAppended = bytes[appOffset + 23];
 
 	// Walk segments to compute XOR checksum and find end position
 	let checksum = CHECKSUM_INIT;
-	let offset = APP_OFFSET + HEADER_SIZE;
+	let offset = appOffset + HEADER_SIZE;
 
 	// XOR the header bytes (all 24 bytes of the header) into the checksum
 	// Actually, ESP-IDF only XORs segment data bytes, not the header itself.
@@ -75,9 +78,9 @@ export async function recalculateEsp32Checksum(
 
 	// Checksum byte position: pad to 16-byte alignment relative to APP_OFFSET,
 	// then the checksum is the last byte of that aligned block
-	const imageSize = offset - APP_OFFSET;
+	const imageSize = offset - appOffset;
 	const alignedSize = Math.ceil((imageSize + 1) / 16) * 16;
-	const checksumOffset = APP_OFFSET + alignedSize - 1;
+	const checksumOffset = appOffset + alignedSize - 1;
 
 	if (checksumOffset >= bytes.length) {
 		throw new Error(
@@ -98,7 +101,7 @@ export async function recalculateEsp32Checksum(
 		}
 
 		// SHA256 covers everything from magic byte through checksum byte
-		const hashInput = bytes.slice(APP_OFFSET, checksumOffset + 1);
+		const hashInput = bytes.slice(appOffset, checksumOffset + 1);
 		const hashBuffer = await crypto.subtle.digest("SHA-256", hashInput);
 		const hashBytes = new Uint8Array(hashBuffer);
 		bytes.set(hashBytes, hashOffset);

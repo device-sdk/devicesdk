@@ -1,0 +1,9 @@
+# Name,   Type, SubType, Offset,  Size,   Flags
+# 8 MB boards (ESP32-C61-DevKitC-1 N8R2 and larger): A/B OTA with rollback.
+# ota_0 holds the factory-flashed image, ota_1 receives OTA updates.
+nvs,      data, nvs,      0x9000,   0x8000,
+otadata,  data, ota,      0x11000,  0x2000,
+phy_init, data, phy,      0x13000,  0x1000,
+ota_0,    app,  ota_0,    0x20000,  0x300000,
+ota_1,    app,  ota_1,    0x320000, 0x300000,
+coredump, data, coredump, 0x620000, 0x40000,

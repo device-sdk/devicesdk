@@ -8,6 +8,18 @@ import { FsBlobStore } from "../storage/fsBlobStore";
 import { syncFirmware } from "./firmwareSync";
 
 const ESP32_ASSETS = [
+	"esp32-4mb-client.bin",
+	"esp32-4mb.json",
+	"esp32-4mb-client.bin.json",
+	"esp32c3-4mb-client.bin",
+	"esp32c3-4mb.json",
+	"esp32c3-4mb-client.bin.json",
+	"esp32c61-8mb-client.bin",
+	"esp32c61-8mb.json",
+	"esp32c61-8mb-client.bin.json",
+	"esp32c61-8mb-app.bin",
+	"esp32c61-8mb-app.bin.json",
+	"SHA256SUMS",
 	"esp32-client.bin",
 	"esp32c61-client.bin",
 	"esp32c3-client.bin",
@@ -94,19 +106,34 @@ describe("syncFirmware", () => {
 		);
 	});
 
-	test("keeps existing binaries and does not throw when a download fails", async () => {
+	test("skips assets a release does not publish (404) but fails on real errors", async () => {
+		// 404 for the legacy names: the matrix release has no such assets, and a
+		// sync must still succeed with the sized ones.
 		globalThis.fetch = mock((url: string | URL | Request) =>
-			String(url).endsWith("esp32-client.bin")
+			/(esp32-client|esp32c3-client|esp32c61-client)\.bin$/.test(String(url))
 				? new Response("missing", { status: 404 })
 				: new Response(OK_BODY),
 		) as unknown as typeof fetch;
 
+		await syncFirmware(store, (m) => logs.push(m));
+		expect(await store.get("esp32-4mb-client.bin")).not.toBeNull();
+		expect(await store.get("esp32-client.bin")).toBeNull();
+		expect(await (await store.get(".version-esp32"))?.text()).toBe(
+			esp32Manifest.version,
+		);
+
+		// A 500 is a real failure: nothing is marked as synced.
+		rmSync(".version-esp32", { force: true });
+		await store.delete(".version-esp32");
+		globalThis.fetch = mock((url: string | URL | Request) =>
+			String(url).endsWith("esp32-4mb-client.bin")
+				? new Response("boom", { status: 500 })
+				: new Response(OK_BODY),
+		) as unknown as typeof fetch;
 		await expect(
 			syncFirmware(store, (m) => logs.push(m)),
 		).resolves.toBeUndefined();
-
 		expect(await store.get(".version-esp32")).toBeNull();
-		expect(await store.get("esp32-client.bin")).toBeNull();
 		expect(logs.some((m) => m.includes("sync failed"))).toBe(true);
 	});
 });

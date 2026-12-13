@@ -1,0 +1,7 @@
+# 8 MB variant: A/B OTA with bootloader rollback and a coredump partition.
+CONFIG_ESPTOOLPY_FLASHSIZE_8MB=y
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions-8mb-ota.csv"
+CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y
+# Anti-rollback uses eFuse secure_version fields; explicitly out of scope.
+# CONFIG_BOOTLOADER_APP_ANTI_ROLLBACK is not set
+CONFIG_ESP_COREDUMP_ENABLE_TO_FLASH=y

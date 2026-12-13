@@ -125,7 +125,7 @@ export async function downloadDeviceFirmware(
 	deviceId: string,
 	wifi: { ssid: string; password: string },
 	deviceType: DeviceType,
-	options?: { host?: string },
+	options?: { host?: string; flashSize?: number },
 ): Promise<Buffer> {
 	const url = `${await getApiUrl()}/v1/projects/${projectId}/devices/${deviceId}/firmware`;
 
@@ -141,6 +141,9 @@ export async function downloadDeviceFirmware(
 				pass: wifi.password,
 				device_type: deviceType,
 				...(options?.host ? { host: options.host } : {}),
+				...(options?.flashSize
+					? { flash_size: options.flashSize * 1024 * 1024 }
+					: {}),
 			}),
 			signal,
 		});

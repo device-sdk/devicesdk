@@ -17,27 +17,30 @@ const CHECKSUM_INIT = 0xef;
  *   then padding to 16-byte alignment (the last byte is the XOR checksum)
  *   then 32 bytes for the SHA256 if hash_appended.
  */
-function buildEsp32Image(opts: {
-	segments: number[][]; // each entry is the data bytes for a segment
-	hashAppended: boolean;
-}): Uint8Array {
+function buildEsp32Image(
+	opts: {
+		segments: number[][]; // each entry is the data bytes for a segment
+		hashAppended: boolean;
+	},
+	appOffset: number = APP_OFFSET,
+): Uint8Array {
 	const { segments, hashAppended } = opts;
 	// Compute the total image size (from magic byte through checksum byte).
 	let imageSize = HEADER_SIZE;
 	for (const seg of segments) imageSize += 8 + seg.length;
 	const alignedSize = Math.ceil((imageSize + 1) / 16) * 16;
-	let total = APP_OFFSET + alignedSize;
+	let total = appOffset + alignedSize;
 	if (hashAppended) total += 32;
 
 	const bytes = new Uint8Array(total);
 	// Fill the pre-app region with a recognizable pattern.
-	for (let i = 0; i < APP_OFFSET; i++) bytes[i] = i & 0xff;
+	for (let i = 0; i < appOffset; i++) bytes[i] = i & 0xff;
 
-	bytes[APP_OFFSET] = ESP_IMAGE_MAGIC;
-	bytes[APP_OFFSET + 1] = segments.length;
-	bytes[APP_OFFSET + 23] = hashAppended ? 1 : 0;
+	bytes[appOffset] = ESP_IMAGE_MAGIC;
+	bytes[appOffset + 1] = segments.length;
+	bytes[appOffset + 23] = hashAppended ? 1 : 0;
 
-	let off = APP_OFFSET + HEADER_SIZE;
+	let off = appOffset + HEADER_SIZE;
 	for (const seg of segments) {
 		// load_addr (arbitrary)
 		bytes[off] = 0x00;
@@ -226,5 +229,20 @@ describe("validateUf2Structure", () => {
 		const bytes = buildUf2(2);
 		new DataView(bytes.buffer).setUint32(24, 7, true);
 		expect(() => validateUf2Structure(bytes)).toThrow(/total blocks mismatch/i);
+	});
+});
+
+describe("recalculateEsp32Checksum at the 8 MB OTA app offset", () => {
+	test("patches the checksum and SHA-256 at 0x20000", async () => {
+		const segments = [[9, 8, 7, 6]];
+		const bytes = buildEsp32Image({ segments, hashAppended: true }, 0x20000);
+		await recalculateEsp32Checksum(bytes, 0x20000);
+		// Checksum byte sits at the 16-byte aligned end of the image.
+		const imageSize = HEADER_SIZE + 8 + 4;
+		const alignedSize = Math.ceil((imageSize + 1) / 16) * 16;
+		const checksumOffset = 0x20000 + alignedSize - 1;
+		expect(bytes[checksumOffset]).toBe(expectedChecksum(segments));
+		// And the factory offset was not used by mistake.
+		expect(bytes[0x10000]).toBe(0x00);
 	});
 });

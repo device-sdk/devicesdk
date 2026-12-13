@@ -348,6 +348,11 @@ program
 		"--before <method>",
 		"Reset method before flashing (default_reset or no_reset)",
 	)
+	.option(
+		"--flash-size <mb>",
+		"Board flash size in MB (4 = factory layout, 8 = A/B OTA layout; default 4)",
+		(value) => parseInt(value, 10),
+	)
 	.option("--json", "Emit progress events and a final JSON document")
 	.addHelpText(
 		"after",

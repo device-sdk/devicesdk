@@ -1,0 +1,7 @@
+# Name,   Type, SubType, Offset,  Size,   Flags
+# 4 MB boards without OTA (e.g. ESP32-C3 Super Mini): single factory app,
+# layout kept from the pre-OTA releases. See partitions-8mb-ota.csv for the
+# OTA-capable layout used by 8 MB boards.
+nvs,      data, nvs,     0x9000,  0x6000,
+phy_init, data, phy,     0xf000,  0x1000,
+factory,  app,  factory, 0x10000, 0x1F0000,

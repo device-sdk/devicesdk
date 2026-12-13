@@ -6,7 +6,11 @@ import {
 	commitDeviceTokenRotation,
 	prepareDeviceToken,
 } from "../../foundation/deviceToken";
-import { recalculateEsp32Checksum } from "../../foundation/esp32ImageChecksum";
+import {
+	ESP32_APP_OFFSET_FACTORY,
+	ESP32_APP_OFFSET_OTA,
+	recalculateEsp32Checksum,
+} from "../../foundation/esp32ImageChecksum";
 import { logger } from "../../foundation/logger";
 import { validateUf2Structure } from "../../foundation/picoUf2Checksum";
 import type { AppContext, tableProjects } from "../../types";
@@ -50,6 +54,15 @@ export class DownloadFirmware extends BaseRoute {
 							pass: z.string().max(63).optional(),
 							host: z.string().optional(),
 							device_type: z.enum(DEVICE_TYPES),
+							// Physical flash size of the board being flashed. The
+							// 8 MB variant carries the A/B OTA layout; 4 MB boards
+							// use the factory-only image. Unknown values fall back
+							// to 4 MB (safe: no OTA, layout works on both).
+							flash_size: z
+								.number()
+								.int()
+								.refine((value) => value === 4_194_304 || value === 8_388_608)
+								.optional(),
 						}),
 					},
 				},
@@ -116,19 +129,29 @@ export class DownloadFirmware extends BaseRoute {
 		const material = await prepareDeviceToken(c, project.id, device.id);
 
 		const deviceType = data.body.device_type;
+		const flashSize = data.body.flash_size ?? 4_194_304;
+		const sizeLabel = flashSize >= 8_388_608 ? "8mb" : "4mb";
+		const appOffset =
+			flashSize >= 8_388_608 ? ESP32_APP_OFFSET_OTA : ESP32_APP_OFFSET_FACTORY;
 
-		// Determine firmware key and filename based on device type
+		// Determine firmware key and filename based on device type and flash
+		// size. The sized names are what current releases publish; the legacy
+		// names are still served so an older server-side cache keeps working.
 		let firmwareKey: string;
+		let legacyKey: string | null = null;
 		let filename: string;
 		if (deviceType.startsWith("esp32")) {
-			firmwareKey = `${deviceType}-client.bin`;
-			filename = `${deviceType}-client.bin`;
+			firmwareKey = `${deviceType}-${sizeLabel}-client.bin`;
+			legacyKey = `${deviceType}-client.bin`;
+			filename = `${deviceType}-${sizeLabel}-client.bin`;
 		} else {
 			firmwareKey = `devicesdk-${deviceType}-client.uf2`;
 			filename = "devicesdk-client.uf2";
 		}
 
-		const object = await c.env.FIRMWARES.get(firmwareKey);
+		const object =
+			(await c.env.FIRMWARES.get(firmwareKey)) ??
+			(legacyKey ? await c.env.FIRMWARES.get(legacyKey) : null);
 		if (!object) {
 			// The Zod enum accepts a device_type but the firmware artifact may not
 			// have been published yet (e.g. esp32c3 is gated behind a build pipeline).
@@ -170,9 +193,10 @@ export class DownloadFirmware extends BaseRoute {
 			replacePossiblySplitAscii(bytes, OLD_HOST, hostBytes, "Hostname");
 			replacePossiblySplitAscii(bytes, OLD_PROJECT_ID, projectBytes, "Project");
 			replacePossiblySplitAscii(bytes, OLD_DEVICE_ID, deviceBytes, "Device");
-			// Recalculate ESP-IDF image checksum after patching credentials
+			// Recalculate ESP-IDF image checksum after patching credentials, at
+			// the app offset of the layout this board will run.
 			if (deviceType.startsWith("esp32")) {
-				await recalculateEsp32Checksum(bytes);
+				await recalculateEsp32Checksum(bytes, appOffset);
 			}
 
 			// Validate UF2 block structure after patching credentials.

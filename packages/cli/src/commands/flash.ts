@@ -29,6 +29,8 @@ interface FlashOptions {
 	port?: string;
 	baud?: number;
 	before?: string;
+	/** Physical flash size in MB: 4 = factory-only image, 8 = A/B OTA image. */
+	flashSize?: number;
 	json?: boolean;
 }
 
@@ -198,7 +200,7 @@ export default async function flash(
 				deviceId,
 				deviceConfig.wifi,
 				deviceType,
-				{ host: options.host },
+				{ host: options.host, flashSize: options.flashSize },
 			);
 
 			const firmwareDir = path.join(
@@ -251,7 +253,7 @@ export default async function flash(
 				deviceId,
 				deviceConfig.wifi,
 				deviceType,
-				{ host: options.host },
+				{ host: options.host, flashSize: options.flashSize },
 			);
 
 			const firmwareDir = path.join(configDir, ".devicesdk", "firmware");

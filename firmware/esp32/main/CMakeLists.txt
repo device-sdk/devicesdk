@@ -3,6 +3,7 @@ idf_component_register(SRCS "backoff.c" "devicesdk_main.c" "hal.c" "websocket_ha
                             "onewire_dht.c" "sensor_utils.c" "device_capabilities.c"
                             "ws_rx_state.c" "ws_reconnect.c" "boot_reason.c"
                        PRIV_REQUIRES esp_websocket_client json esp_driver_gpio esp_wifi nvs_flash esp_netif
+                                     app_update spi_flash
                                      esp_driver_ledc esp_adc esp_driver_i2c esp_timer
                                      driver esp_driver_spi esp_driver_uart espressif__onewire_bus
                        INCLUDE_DIRS "")

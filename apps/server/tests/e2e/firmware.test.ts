@@ -48,6 +48,26 @@ function buildEsp32Blob(): Uint8Array {
 	return bytes;
 }
 
+function buildEsp32BlobAt(appOffset: number): Uint8Array {
+	const payload = enc.encode(PLACEHOLDERS);
+	const dataLen = payload.length;
+	const imageSize = HEADER_SIZE + 8 + dataLen;
+	const alignedSize = Math.ceil((imageSize + 1) / 16) * 16;
+	const total = appOffset + alignedSize + 32;
+	const bytes = new Uint8Array(total);
+	bytes[appOffset] = ESP_IMAGE_MAGIC;
+	bytes[appOffset + 1] = 1;
+	bytes[appOffset + 23] = 1;
+	const segOff = appOffset + HEADER_SIZE;
+	bytes[segOff + 3] = 0x40;
+	bytes[segOff + 4] = dataLen & 0xff;
+	bytes[segOff + 5] = (dataLen >> 8) & 0xff;
+	bytes[segOff + 6] = (dataLen >> 16) & 0xff;
+	bytes[segOff + 7] = (dataLen >> 24) & 0xff;
+	bytes.set(payload, segOff + 8);
+	return bytes;
+}
+
 const UF2_BLOCK_SIZE = 512;
 
 /** A single valid UF2 block whose payload region carries the placeholders. */
@@ -147,8 +167,9 @@ describe("firmware download endpoint", () => {
 		});
 		expect(res.status).toBe(200);
 		expect(res.headers.get("content-type")).toBe("application/octet-stream");
+		// Legacy cache name is still served, with the sized download name.
 		expect(res.headers.get("content-disposition")).toBe(
-			'attachment; filename="esp32-client.bin"',
+			'attachment; filename="esp32-4mb-client.bin"',
 		);
 
 		const out = new Uint8Array(await res.arrayBuffer());
@@ -346,5 +367,37 @@ describe("firmware download endpoint", () => {
 		const out = new Uint8Array(await res.arrayBuffer());
 		const text = new TextDecoder("latin1").decode(out);
 		expect(text).toContain(ssid);
+	});
+});
+
+describe("firmware download: flash-size variants", () => {
+	test("a C61 with 8 MB gets the OTA layout image and its app offset", async () => {
+		const s = await srv.scaffold({ projectSlug: "fw-8mb", deviceSlug: "de8" });
+		// An 8 MB merged image carries the app at 0x20000.
+		const seed = buildEsp32BlobAt(0x20000);
+		await srv.services.FIRMWARES.put("esp32c61-8mb-client.bin", seed);
+
+		const res = await downloadRaw("fw-8mb", "de8", s.auth.token, {
+			device_type: "esp32c61",
+			flash_size: 8_388_608,
+		});
+		expect(res.status).toBe(200);
+		expect(res.headers.get("content-disposition")).toBe(
+			'attachment; filename="esp32c61-8mb-client.bin"',
+		);
+		const out = new Uint8Array(await res.arrayBuffer());
+		const text = new TextDecoder("latin1").decode(out);
+		expect(text).not.toContain(OLD_TOKEN);
+		// Factory offset holds filler; the app stayed at 0x20000.
+		expect(out[0x20000]).toBe(ESP_IMAGE_MAGIC);
+	});
+
+	test("rejects a flash size that is neither 4 nor 8 MB", async () => {
+		const s = await srv.scaffold({ projectSlug: "fw-bad", deviceSlug: "db" });
+		const res = await downloadRaw("fw-bad", "db", s.auth.token, {
+			device_type: "esp32",
+			flash_size: 16_777_216,
+		});
+		expect(res.status).toBe(400);
 	});
 });

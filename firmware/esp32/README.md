@@ -20,13 +20,20 @@ End users do **not** compile this firmware. Run:
 devicesdk flash <device>
 ```
 
-The CLI downloads the prebuilt image for your board (`esp32-client.bin`,
-`esp32c3-client.bin`, or `esp32c61-client.bin`) and the server patches **your**
+The CLI downloads the prebuilt image for your board and flash size
+(`<target>-4mb-client.bin` or `<target>-8mb-client.bin`; `devicesdk flash
+--flash-size 8` for the 8 MB A/B variant) and the server patches **your**
 configuration - Wi-Fi SSID/password, API token, server host, and project/device IDs -
 into the binary before flashing it over serial (`esptool`). Prebuilt binaries are
 published to versioned GitHub Releases (tagged `firmware-esp32@vX.Y.Z`) only when
 the changeset "Version packages" PR bumps the firmware version, and bundled into the
 Docker image.
+
+**Flash size matters:** only boards with **8 MB** get the A/B OTA layout
+(`partitions-8mb-ota.csv`: `ota_0`/`ota_1`/`otadata`/`coredump`). 4 MB boards
+(e.g. the ESP32-C3 Super Mini) keep the single `factory` layout, have no OTA and are
+updated over USB only. The firmware reports its flash size and the derived `ota`
+capability in the handshake; the server refuses OTA on boards without it.
 
 The rest of this document is for **firmware contributors** building from source. See
 [`IMPLEMENTATIONS.md`](IMPLEMENTATIONS.md) for the architecture.
@@ -43,10 +50,18 @@ The rest of this document is for **firmware contributors** building from source.
 ### Configure, build, flash
 
 ```bash
-idf.py set-target esp32        # or esp32c3 / esp32c61
+# 4 MB factory layout (no OTA) or 8 MB A/B OTA layout:
+export SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.defaults.8mb"
+idf.py set-target esp32c61     # or esp32 / esp32c3
 idf.py build
-idf.py -p /dev/ttyUSB0 flash monitor
 ```
+
+`scripts/build-variants.sh` builds the whole release matrix (esp32-4mb, esp32c3-4mb,
+esp32c61-8mb) into `dist/` with the merged image, the OTA app image and a sidecar
+(`<target>-<size>.json`). Flashing is guarded: use `scripts/flash.sh merged|app|
+reset-otadata|ota-state` (or `esp32dev` directly); `idf.py app-flash` is refused
+because it ignores the device partition table and can pair a stale `otadata` with a
+new app.
 
 > The Wi-Fi/token/host/project/device values in [`main/config.h`](main/config.h) are
 > **placeholders**. They are patched per device at `devicesdk flash` time - do not commit
@@ -55,8 +70,11 @@ idf.py -p /dev/ttyUSB0 flash monitor
 > `sdkconfig.defaults.<target>`).
 
 The build produces `build/devicesdk-client.bin`. CI repackages bootloader + partition table +
-app into the per-target `<target>-client.bin` artifacts the CLI flashes (bootloader offset
-`0x1000` on ESP32, `0x0` on the RISC-V C3/C61; app at `0x10000`).
+app into the per-target/per-size `<target>-<size>-client.bin` artifacts the CLI flashes
+(bootloader offset `0x1000` on ESP32, `0x0` on the RISC-V C3/C61; app at `0x10000` on the
+factory layout and `0x20000` on the 8 MB OTA layout). The sidecar records the layout,
+flash size, app offset and partition-table hash so a flash can be validated against the
+device before writing.
 
 ## Device status
 

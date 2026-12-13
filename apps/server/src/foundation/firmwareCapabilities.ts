@@ -91,6 +91,15 @@ const HandshakePayloadSchema = z
 		// fully understand. Unknown names are kept (logged once per handshake)
 		// and simply never match a command this server knows.
 		capabilities: z.array(z.string().min(1).max(64)).min(1).max(128),
+		// Physical flash size in bytes (plans/017): lets the server pick the
+		// 4 MB factory or 8 MB OTA artifact. Advisory only; the bootloader
+		// validates the image it boots.
+		flash_size: z
+			.number()
+			.int()
+			.positive()
+			.max(64 * 1024 * 1024)
+			.optional(),
 		limits: HandshakeLimitsSchema,
 		// Telemetry is advisory: a malformed object must not reject an
 		// otherwise valid handshake (a bad RSSI should not knock a device
@@ -115,6 +124,8 @@ export interface FirmwareCapabilityMatrix {
 	limits: FirmwareLimits;
 	/** Optional boot diagnostics reported with the handshake. */
 	telemetry?: FirmwareTelemetry;
+	/** Flash size in bytes when the firmware announces it (plans/017). */
+	flashSize?: number;
 }
 
 export type HandshakeRejectionCode =
@@ -208,6 +219,9 @@ export function parseDeviceHandshake(payload: unknown): HandshakeParseResult {
 			deviceType: parsed.data.device_type,
 			capabilities: [...new Set(parsed.data.capabilities)],
 			limits: parsed.data.limits as FirmwareLimits,
+			...(parsed.data.flash_size !== undefined
+				? { flashSize: parsed.data.flash_size }
+				: {}),
 			...(parsed.data.telemetry
 				? { telemetry: parsed.data.telemetry as FirmwareTelemetry }
 				: {}),

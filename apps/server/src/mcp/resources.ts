@@ -119,33 +119,65 @@ function resourceError(
 
 /** Derives the device type a firmware image asset is built for. */
 export function deviceTypeForAsset(asset: string): string | null {
+	// Sized assets (esp32-4mb-client.bin, esp32c61-8mb-client.bin) map to the
+	// same device type; the size is a layout variant, not a new target.
+	const sized = asset.match(
+		/^(?:devicesdk-)?([a-z0-9]+)-\d+mb-client\.(?:bin|uf2)$/,
+	);
+	if (sized) return sized[1] ?? null;
 	const match = asset.match(
 		/^(?:devicesdk-)?([a-z0-9-]+)-client\.(?:bin|uf2)$/,
 	);
 	return match?.[1] ?? null;
 }
 
+/** Flash-size metadata for a sized asset, if the name carries it. */
+export function flashSizeForAsset(asset: string): number | null {
+	const match = asset.match(/-([0-9]+)mb-client\.(?:bin|uf2)$/);
+	return match ? Number(match[1]) : null;
+}
+
 /** The firmware target matrix, generated from code. */
 export function firmwareTargets(): ResourcePayload {
-	const targets = FIRMWARE_FAMILIES.flatMap((family) =>
-		family.assets.flatMap((asset) => {
+	// One row per device type: the sized asset (esp32-4mb-client.bin) wins over
+	// the legacy name, and non-client assets (sidecars, SHA256SUMS) are skipped.
+	const byType = new Map<
+		string,
+		{
+			device_type: string;
+			family: string;
+			firmware_version: string;
+			image_asset: string;
+			flash_size_mb?: number;
+			ota?: boolean;
+			commands: string[];
+			commands_source: string;
+		}
+	>();
+	for (const family of FIRMWARE_FAMILIES) {
+		for (const asset of family.assets) {
 			const deviceType = deviceTypeForAsset(asset);
-			if (!deviceType) return [];
-			return [
-				{
-					device_type: deviceType,
-					family: family.family,
-					firmware_version: family.version,
-					image_asset: asset,
-					// The platform vocabulary; a device's actual subset is what its
-					// firmware announces in the handshake (status.capabilities).
-					commands: [...DEVICE_COMMAND_TYPES],
-					commands_source:
-						"platform vocabulary; per-device subset comes from the device_connected handshake",
-				},
-			];
-		}),
-	);
+			if (!deviceType) continue;
+			const flashSize = flashSizeForAsset(asset);
+			const existing = byType.get(deviceType);
+			if (existing && existing.flash_size_mb !== undefined) continue;
+			byType.set(deviceType, {
+				device_type: deviceType,
+				family: family.family,
+				firmware_version: family.version,
+				image_asset: asset,
+				...(flashSize !== null
+					? { flash_size_mb: flashSize, ota: flashSize >= 8 }
+					: {}),
+				// The platform vocabulary; a device's actual subset is what its
+				// firmware announces in the handshake (status.capabilities).
+				commands: [...DEVICE_COMMAND_TYPES],
+				commands_source:
+					"platform vocabulary; per-device subset comes from the device_connected handshake",
+			});
+		}
+	}
+	const targets = [...byType.values()];
 	return {
 		targets,
 		known_device_types: [...DEVICE_TYPES],

@@ -34,6 +34,30 @@ describe("parseDeviceHandshake", () => {
 		expect(result.matrix.limits.max_frame_bytes).toBe(4608);
 	});
 
+	test("keeps the optional flash size and the derived ota capability", () => {
+		const result = parseDeviceHandshake(
+			payload({ flash_size: 8_388_608, capabilities: [...CAPS, "ota"] }),
+		);
+		expect(result.ok).toBe(true);
+		if (!result.ok) return;
+		expect(result.matrix.flashSize).toBe(8_388_608);
+		expect(result.matrix.capabilities).toContain("ota");
+
+		const withoutSize = parseDeviceHandshake(payload());
+		expect(withoutSize.ok).toBe(true);
+		if (!withoutSize.ok) return;
+		expect(withoutSize.matrix.flashSize).toBeUndefined();
+	});
+
+	test("rejects a nonsensical flash size but not an absent one", () => {
+		const bad = parseDeviceHandshake(payload({ flash_size: 0 }));
+		expect(bad.ok).toBe(false);
+		const huge = parseDeviceHandshake(
+			payload({ flash_size: 128 * 1024 * 1024 }),
+		);
+		expect(huge.ok).toBe(false);
+	});
+
 	test("keeps optional telemetry and accepts handshakes without it", () => {
 		const withTelemetry = parseDeviceHandshake(
 			payload({

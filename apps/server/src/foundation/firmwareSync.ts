@@ -19,7 +19,26 @@ export const FIRMWARE_FAMILIES: readonly FirmwareFamily[] = [
 	{
 		family: "esp32",
 		version: esp32Manifest.version,
-		assets: ["esp32-client.bin", "esp32c61-client.bin", "esp32c3-client.bin"],
+		// Plans/017 matrix assets (target x flash size) plus the legacy merged
+		// names from releases before the matrix. Missing assets are skipped so
+		// a release that only has one of the two shapes still syncs.
+		assets: [
+			"esp32-4mb-client.bin",
+			"esp32-4mb.json",
+			"esp32-4mb-client.bin.json",
+			"esp32c3-4mb-client.bin",
+			"esp32c3-4mb.json",
+			"esp32c3-4mb-client.bin.json",
+			"esp32c61-8mb-client.bin",
+			"esp32c61-8mb.json",
+			"esp32c61-8mb-client.bin.json",
+			"esp32c61-8mb-app.bin",
+			"esp32c61-8mb-app.bin.json",
+			"SHA256SUMS",
+			"esp32-client.bin",
+			"esp32c61-client.bin",
+			"esp32c3-client.bin",
+		],
 	},
 	{
 		family: "pico",
@@ -61,18 +80,25 @@ export async function syncFirmware(
 							`https://github.com/${repo}/releases/download/firmware-${family}@v${version}/${asset}`,
 							{ signal: AbortSignal.timeout(30_000) },
 						);
+						if (res.status === 404) return null; // asset not in this release
 						if (!res.ok) {
 							throw new Error(`HTTP ${res.status} for ${asset}`);
 						}
 						return [asset, await res.arrayBuffer()] as const;
 					}),
 				);
-				for (const [asset, buffer] of downloaded) {
+				const present = downloaded.filter(
+					(entry): entry is readonly [string, ArrayBuffer] => entry !== null,
+				);
+				if (present.length === 0) {
+					throw new Error("no firmware assets found in the release");
+				}
+				for (const [asset, buffer] of present) {
 					await store.put(asset, buffer);
 				}
 				await store.put(marker, version);
 				log(
-					`firmware ${family}@${version} synced (${downloaded.length} assets)`,
+					`firmware ${family}@${version} synced (${present.length}/${assets.length} assets)`,
 				);
 			} catch (err) {
 				log(

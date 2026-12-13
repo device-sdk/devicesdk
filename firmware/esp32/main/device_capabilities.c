@@ -4,6 +4,14 @@
 
 #include "cJSON.h"
 
+#if defined(ESP_PLATFORM)
+// Real firmware: derive OTA support from the partition table and report the
+// physical flash size. The host unit tests compile this file without IDF, so
+// the fields stay absent there (both are optional in the server schema).
+#include "esp_flash.h"
+#include "esp_ota_ops.h"
+#endif
+
 /**
  * Keep this list in sync with `handle_websocket_message()`: it is the
  * authoritative "what this firmware can do" set. Order is irrelevant.
@@ -74,6 +82,20 @@ bool devicesdk_build_connected_message(
     cJSON_AddStringToObject(payload, "firmware_version", firmware_version);
     cJSON_AddStringToObject(payload, "device_type", device_type);
 
+    // OTA is derived from the partition table, not from a build flag: 4 MB
+    // boards flash the factory-only layout and have no next update partition.
+    bool has_ota = false;
+    uint32_t flash_size = 0;
+#if defined(ESP_PLATFORM)
+    has_ota = esp_ota_get_next_update_partition(NULL) != NULL;
+    if (esp_flash_get_size(NULL, &flash_size) != ESP_OK) {
+        flash_size = 0;
+    }
+#endif
+    if (flash_size > 0) {
+        cJSON_AddNumberToObject(payload, "flash_size", (double)flash_size);
+    }
+
     cJSON *capabilities = cJSON_AddArrayToObject(payload, "capabilities");
     cJSON *limits = cJSON_AddObjectToObject(payload, "limits");
     if (!capabilities || !limits) {
@@ -83,6 +105,9 @@ bool devicesdk_build_connected_message(
     for (size_t i = 0; i < DEVICESDK_COMMAND_CAPABILITY_COUNT; i++) {
         cJSON_AddItemToArray(
             capabilities, cJSON_CreateString(DEVICESDK_COMMAND_CAPABILITIES[i]));
+    }
+    if (has_ota) {
+        cJSON_AddItemToArray(capabilities, cJSON_CreateString("ota"));
     }
     cJSON_AddNumberToObject(limits, "max_frame_bytes", DEVICESDK_MAX_FRAME_BYTES);
     cJSON_AddNumberToObject(

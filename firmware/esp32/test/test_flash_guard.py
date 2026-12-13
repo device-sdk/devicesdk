@@ -156,3 +156,15 @@ def test_dry_run_ota_state_needs_no_port():
     result = run(["ota-state"])
     assert result.returncode == 0
     assert "DRY-RUN ota-state" in result.stderr
+
+
+def test_sidecar_without_kind_is_a_clear_error(tmp_path):
+    binary = artefact(tmp_path)
+    sidecar = tmp_path / f"{binary.name}.json"
+    data = json.loads(sidecar.read_text())
+    del data["kind"]
+    sidecar.write_text(json.dumps(data))
+    result = run(["flash-merged", str(binary)])
+    assert result.returncode != 0
+    assert "sem o campo 'kind'" in result.stderr
+    assert "Traceback" not in result.stderr

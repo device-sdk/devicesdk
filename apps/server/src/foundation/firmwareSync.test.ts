@@ -29,15 +29,22 @@ const PICO_ASSETS = [
 	"devicesdk-pico2-w-client.uf2",
 ];
 const OK_BODY = new Uint8Array([1, 2, 3]);
+// sha256([1,2,3]); the default mock serves a valid SHA256SUMS for matrix assets.
+const OK_HASH =
+	"039058c6f2c0cb492c533b0a4d14ef77cc0f78abccced5287d84a1a2011cfb81";
+const OK_SUMS = [
+	`${OK_HASH}  ./esp32-4mb-client.bin`,
+	`${OK_HASH}  ./esp32c3-4mb-client.bin`,
+	`${OK_HASH}  ./esp32c61-8mb-client.bin`,
+].join("\n");
 
 describe("syncFirmware", () => {
 	let dir: string;
 	let store: FsBlobStore;
 	const logs: string[] = [];
-	// SHA256SUMS is optional; serve 404 unless a test opts into checksums.
 	const fetchMock = mock((url: string | URL | Request) =>
 		String(url).endsWith("SHA256SUMS")
-			? new Response("missing", { status: 404 })
+			? new Response(OK_SUMS)
 			: new Response(OK_BODY),
 	);
 	/** syncFirmware with the injected mock: never replaces the global fetch. */
@@ -54,7 +61,7 @@ describe("syncFirmware", () => {
 		fetchMock.mockClear();
 		fetchMock.mockImplementation((url: string | URL | Request) =>
 			String(url).endsWith("SHA256SUMS")
-				? new Response("missing", { status: 404 })
+				? new Response(OK_SUMS)
 				: new Response(OK_BODY),
 		);
 	});
@@ -119,34 +126,51 @@ describe("syncFirmware", () => {
 		);
 	});
 
-	test("skips assets a release does not publish (404) but fails on real errors", async () => {
-		// 404 for the legacy names: the matrix release has no such assets, and a
-		// sync must still succeed with the sized ones.
-		fetchMock.mockImplementation((url: string | URL | Request) =>
-			/(esp32-client|esp32c3-client|esp32c61-client)\.bin$/.test(String(url)) ||
-			String(url).endsWith("SHA256SUMS")
-				? new Response("missing", { status: 404 })
-				: new Response(OK_BODY),
-		);
+	test("a legacy-only release (no sized assets, no sums) still syncs", async () => {
+		fetchMock.mockImplementation((url: string | URL | Request) => {
+			const name = String(url).split("/").pop() ?? "";
+			const legacy = new Set([
+				"esp32-client.bin",
+				"esp32c3-client.bin",
+				"esp32c61-client.bin",
+			]);
+			return legacy.has(name)
+				? new Response(OK_BODY)
+				: new Response("missing", { status: 404 });
+		});
 
 		await sync(store, (m) => logs.push(m));
-		expect(await store.get("esp32-4mb-client.bin")).not.toBeNull();
-		expect(await store.get("esp32-client.bin")).toBeNull();
+		expect(await store.get("esp32-client.bin")).not.toBeNull();
+		expect(await store.get("esp32-4mb-client.bin")).toBeNull();
 		expect(await (await store.get(".version-esp32"))?.text()).toBe(
 			esp32Manifest.version,
 		);
 
 		// A 500 is a real failure: nothing is marked as synced.
-		rmSync(".version-esp32", { force: true });
 		await store.delete(".version-esp32");
-		fetchMock.mockImplementation((url: string | URL | Request) =>
-			String(url).endsWith("esp32-4mb-client.bin")
-				? new Response("boom", { status: 500 })
-				: new Response(OK_BODY),
-		);
+		fetchMock.mockImplementation((url: string | URL | Request) => {
+			const name = String(url).split("/").pop() ?? "";
+			if (name === "esp32c61-client.bin")
+				return new Response("boom", { status: 500 });
+			const legacy = new Set(["esp32-client.bin", "esp32c3-client.bin"]);
+			return legacy.has(name)
+				? new Response(OK_BODY)
+				: new Response("missing", { status: 404 });
+		});
 		await expect(sync(store, (m) => logs.push(m))).resolves.toBeUndefined();
 		expect(await store.get(".version-esp32")).toBeNull();
 		expect(logs.some((m) => m.includes("sync failed"))).toBe(true);
+	});
+
+	test("a matrix release without SHA256SUMS is rejected", async () => {
+		fetchMock.mockImplementation((url: string | URL | Request) =>
+			String(url).endsWith("SHA256SUMS")
+				? new Response("missing", { status: 404 })
+				: new Response(OK_BODY),
+		);
+		await sync(store, (m) => logs.push(m));
+		expect(await store.get(".version-esp32")).toBeNull();
+		expect(logs.some((m) => m.includes("SHA256SUMS missing"))).toBe(true);
 	});
 });
 

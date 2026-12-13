@@ -39,7 +39,10 @@ esptool_() {
 }
 
 sidecar_field() { # $1 json, $2 key
-  python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))[sys.argv[2]])' "$1" "$2"
+  local value
+  value="$(python3 "$HERE/sidecar_field.py" "$1" "$2")" \
+    || die "metadados invalidos em $1 (ver mensagem acima)"
+  printf '%s' "$value"
 }
 
 device_flash_bytes() {

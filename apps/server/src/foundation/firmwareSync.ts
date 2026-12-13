@@ -156,7 +156,16 @@ export async function syncFirmware(
 				if (missing.length > 0) {
 					throw new Error(`missing required asset(s): ${missing.join("; ")}`);
 				}
+				// Matrix assets are checksummed: if the release ships any sized
+				// client, SHA256SUMS must be there and cover it. Legacy-only
+				// releases (pre-matrix) are tolerated without a sums file.
+				const usesMatrixNames = satisfied.some((name) =>
+					/-(?:4|8)mb-client\.bin$/.test(name),
+				);
 				const sums = present.find(([asset]) => asset === "SHA256SUMS");
+				if (!sums && usesMatrixNames) {
+					throw new Error("SHA256SUMS missing from a matrix release");
+				}
 				if (sums) await verifyChecksums(sums[1], present, satisfied);
 				for (const [asset, buffer] of present) {
 					await store.put(asset, buffer);

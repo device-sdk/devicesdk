@@ -75,10 +75,11 @@ device engine (`@devicesdk/core/engine`). No runtime deps.
 Host resolution precedence: `DEVICESDK_API_URL` env → `--host` flag → host stored
 in `~/.devicesdk/credentials.json` → mDNS auto-discovery (`devicesdk.local`).
 `devicesdk login` without `--host` works on most LANs via mDNS; pass `--host` for
-non-default setups or when mDNS is unavailable. `devicesdk test` and MCP
-`devicesdk_simulate` run on `@devicesdk/core/engine` (same as the server).
-`devicesdk dev` still uses the legacy workerd simulator until a future version; its command/
-cron semantics are documented as intentionally divergent.
+non-default setups or when mDNS is unavailable. `devicesdk test`, MCP
+`devicesdk_simulate` and `devicesdk dev` all run on `@devicesdk/core/engine`.
+`dev` runs the engine in a worker thread and serves the simulation UI over a
+local HTTP/WebSocket server; a blocked worker is killed and restarted. The
+legacy workerd simulator is no longer used.
 
 **`apps/simulation`** - Vue UI for the CLI dev simulator (built dist embedded in
 CLI).

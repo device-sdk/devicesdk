@@ -141,7 +141,7 @@ The `@devicesdk/cli` package provides the `devicesdk` command. The server URL is
 | `login` | Authenticate the CLI against your server (auto-discovers via mDNS; pass `--host` to pin a specific server) |
 | `init` | Scaffold a new project |
 | `build` | Bundle device scripts with esbuild |
-| `dev` | Local dev server with the workerd-based simulator |
+| `dev` | Local dev server on the shared device engine (worker thread + web UI) |
 | `deploy` | Deploy scripts to your server (creates an immutable version) |
 | `flash` | Flash firmware onto a Pico W or ESP32 |
 | `logs` | View and stream device logs (`--tail` for real-time) |

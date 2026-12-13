@@ -78,8 +78,9 @@ Examples:
 ```
 
 `login --json` never opens a browser: it emits `auth_url` and keeps polling the
-device-code flow. `dev --json` forwards workerd output as `workerd` events and
-emits `dev_started`, `file_changed`, `rebuilding`, and `workerd_restart`.
+device-code flow. `dev --json` emits NDJSON events: `devices_loaded`,
+`dev_started`, `file_changed`, `rebuilding`, `dev_reloaded`, `dev_log`,
+`dev_state`, `dev_error`, `script_blocked`, `worker_restart`, and `stopped`.
 `inspect --json` never prompts: pass `--command "gpio read 15"` (repeatable) or
 pipe one command per line on stdin (`{"command": "temperature"}` objects are
 also accepted), then read one `result`/`error` event per command and a final

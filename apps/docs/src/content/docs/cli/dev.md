@@ -19,20 +19,34 @@ devicesdk dev [flags]
 
 ## Description
 
-`devicesdk dev` starts a local simulator that loads your `devicesdk.ts`, bundles your device scripts with esbuild, and runs them in a browser-based simulator at `http://localhost:8181`. Useful for iterating on a device script without flashing a real board on every change.
+`devicesdk dev` starts a local simulator that loads your `devicesdk.ts`, bundles your device scripts with esbuild, and runs them at `http://localhost:8181`. Useful for iterating on a device script without flashing a real board on every change.
 
-The simulator wires up:
+Device scripts run on the **same shared engine as the server**
+(`@devicesdk/core/engine`) inside a worker thread. The simulator wires up:
 
 - A pretend GPIO/PWM/ADC bus you can drive from the UI.
 - An I2C bus mock with the bundled SSD1306 OLED + BME280 sensor stubs.
-- Live reload - saving a `src/devices/*.ts` rebuilds and reloads.
-- Console output piped to your terminal.
+- Live reload - saving a `src/devices/*.ts` rebuilds the worker and reconnects the UI.
+- Console output, `persistLog` and `emitState` streamed to your terminal.
+- Crons while the simulated device is connected, and `DEVICES` RPC between the
+  devices in the project.
+- `.dev.vars` exposed as `VARS`; `fetch` uses Node's global fetch.
 
-## What the simulator can't do
+## Isolation and limitations
 
-- Real hardware peripherals not yet supported in the simulator (notably PIO/WS2812 strips). For those, deploy and flash a real board.
-- Inter-device RPC across a real fleet - the simulator runs one device at a time.
-- Cron triggers - for those, deploy and rely on the actual cron scheduler.
+- Scripts run in a **worker thread**, not the CLI process and not a separate
+  process per device. A synchronous infinite loop is detected by the worker
+  heartbeat: the worker is killed and restarted, so the CLI and UI stay alive.
+- Asynchronous throws (`setTimeout`, rejected promises) are caught in the
+  worker, logged, and do not kill the dev server.
+- There is no per-device memory isolation; one runaway script can take the
+  worker down (then it is restarted). A blocked worker loses in-memory KV.
+- KV/state/logs are in-memory per worker lifetime; a reload restarts the worker
+  and resets KV (the production server persists it in SQLite).
+- The simulated firmware still answers the UI's hardware model; capabilities
+  announced by the UI gate commands exactly like the server.
+- Real hardware peripherals not covered by the UI model (notably PIO/WS2812
+  strips) are not simulated; deploy and flash a real board for those.
 
 ## Examples
 

@@ -1,0 +1,501 @@
+import { createReadStream, existsSync, statSync } from "node:fs";
+import { createServer, type Server } from "node:http";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
+import { Worker } from "node:worker_threads";
+import { type WebSocket, WebSocketServer } from "ws";
+
+/**
+ * Local HTTP + WebSocket server for `devicesdk dev`.
+ *
+ * Serves the built simulation SPA (embedded in the CLI package) and speaks the
+ * same protocol the UI already used with the workerd bridge:
+ *   GET  /api/devices          -> { devices: string[] }
+ *   WS   /ws/<deviceId>        -> UI sends device_connected, then answers commands
+ *
+ * User scripts run in a worker thread on @devicesdk/core/engine. The parent
+ * only routes frames and watches the worker heartbeat, so a synchronous loop
+ * can be terminated and restarted without killing the CLI or the server.
+ */
+
+export interface DevServerLog {
+	log(message: string): void;
+	warn(message: string): void;
+	emit(event: string, data: Record<string, unknown>): void;
+}
+
+export interface DevServerOptions {
+	port: number;
+	assetsDir: string;
+	devices: string[];
+	workerBundle: string;
+	devVars: Record<string, string>;
+	json: boolean;
+	logger: DevServerLog;
+}
+
+interface DevConnection {
+	ws: WebSocket;
+	deviceId: string;
+	capabilities?: string[];
+	connected: boolean;
+}
+
+interface WorkerCommand {
+	type: "command";
+	deviceId: string;
+	command: unknown;
+}
+
+interface WorkerText {
+	type: "log" | "state" | "script_error" | "ready" | "heartbeat";
+	deviceId?: string | null;
+	level?: string;
+	message?: string;
+	entityId?: string;
+	value?: unknown;
+	source?: string;
+	hook?: string;
+	name?: string;
+	devices?: string[];
+}
+
+const HEARTBEAT_TIMEOUT_MS = 4_000;
+const WATCHDOG_INTERVAL_MS = 1_000;
+const RESTART_DELAY_MS = 500;
+
+const MIME: Record<string, string> = {
+	".html": "text/html; charset=utf-8",
+	".js": "text/javascript; charset=utf-8",
+	".mjs": "text/javascript; charset=utf-8",
+	".css": "text/css; charset=utf-8",
+	".json": "application/json; charset=utf-8",
+	".svg": "image/svg+xml",
+	".png": "image/png",
+	".jpg": "image/jpeg",
+	".jpeg": "image/jpeg",
+	".gif": "image/gif",
+	".webp": "image/webp",
+	".ico": "image/x-icon",
+	".woff": "font/woff",
+	".woff2": "font/woff2",
+	".ttf": "font/ttf",
+	".map": "application/json; charset=utf-8",
+	".wasm": "application/wasm",
+	".webmanifest": "application/manifest+json",
+};
+
+export class DevEngineServer {
+	private readonly options: DevServerOptions;
+	private readonly connections = new Map<string, DevConnection>();
+	private http: Server | null = null;
+	private wss: WebSocketServer | null = null;
+	private worker: Worker | null = null;
+	private watchdog: ReturnType<typeof setInterval> | null = null;
+	private startupTimer: ReturnType<typeof setTimeout> | null = null;
+	private lastHeartbeat = Date.now();
+	private workerReady = false;
+	private restarting = false;
+	private stopping = false;
+	private restartAttempts = 0;
+	private restartTimer: ReturnType<typeof setTimeout> | null = null;
+	private readyAt = 0;
+	/** Reason for the next restart, used in the reload event. */
+	private pendingRestartReason: "reload" | "crash" | "blocked" | null = null;
+
+	constructor(options: DevServerOptions) {
+		this.options = options;
+	}
+
+	get port(): number {
+		const address = this.http?.address();
+		return typeof address === "object" && address
+			? address.port
+			: this.options.port;
+	}
+
+	async start(): Promise<number> {
+		await new Promise<void>((resolve, reject) => {
+			const server = createServer((req, res) => this.handleHttp(req, res));
+			this.http = server;
+			server.once("error", reject);
+			server.listen(this.options.port, () => {
+				server.off("error", reject);
+				resolve();
+			});
+		});
+
+		this.wss = new WebSocketServer({ noServer: true });
+		this.http?.on("upgrade", (req, socket, head) => {
+			const url = new URL(req.url ?? "/", "http://localhost");
+			const match = /^\/ws\/([^/]+)$/.exec(url.pathname);
+			const deviceId = match ? decodeURIComponent(match[1]) : "";
+			if (!deviceId || !this.options.devices.includes(deviceId)) {
+				socket.write("HTTP/1.1 404 Not Found\r\n\r\n");
+				socket.destroy();
+				return;
+			}
+			this.wss?.handleUpgrade(req, socket, head, (ws) => {
+				this.attachSocket(ws, deviceId);
+			});
+		});
+
+		this.startWatchdog();
+		this.spawnWorker();
+		return this.port;
+	}
+
+	/** Replaces the worker after a rebuild (same bundle path). */
+	async reloadWorker(): Promise<void> {
+		await this.restart("reload");
+	}
+
+	async close(): Promise<void> {
+		this.stopping = true;
+		if (this.restartTimer) {
+			clearTimeout(this.restartTimer);
+			this.restartTimer = null;
+		}
+		if (this.watchdog) {
+			clearInterval(this.watchdog);
+			this.watchdog = null;
+		}
+		if (this.startupTimer) {
+			clearTimeout(this.startupTimer);
+			this.startupTimer = null;
+		}
+		for (const connection of this.connections.values()) {
+			try {
+				connection.ws.close(1001, "dev server shutting down");
+			} catch {
+				/* already closed */
+			}
+		}
+		this.connections.clear();
+		const worker = this.worker;
+		this.worker = null;
+		if (worker) await worker.terminate().catch(() => undefined);
+		await new Promise<void>((resolve) => {
+			if (!this.wss) return resolve();
+			this.wss.close(() => resolve());
+		});
+		await new Promise<void>((resolve) => {
+			if (!this.http) return resolve();
+			this.http.close(() => resolve());
+		});
+	}
+
+	// ----------------------------------------------------------------- HTTP
+
+	private handleHttp(
+		req: import("node:http").IncomingMessage,
+		res: import("node:http").ServerResponse,
+	): void {
+		const url = new URL(req.url ?? "/", "http://localhost");
+		if (req.method !== "GET" && req.method !== "HEAD") {
+			res.writeHead(405, { allow: "GET, HEAD" });
+			res.end();
+			return;
+		}
+		if (url.pathname === "/api/devices") {
+			const body = JSON.stringify({ devices: this.options.devices });
+			res.writeHead(200, {
+				"content-type": "application/json; charset=utf-8",
+				"cache-control": "no-store",
+			});
+			res.end(req.method === "HEAD" ? undefined : body);
+			return;
+		}
+		if (url.pathname === "/health") {
+			res.writeHead(200, { "content-type": "application/json" });
+			res.end(JSON.stringify({ ok: true, app: "dev" }));
+			return;
+		}
+
+		const relative = decodeURIComponent(url.pathname).replace(/^\/+/, "");
+		let file = path.resolve(this.options.assetsDir, relative || "index.html");
+		const root = path.resolve(this.options.assetsDir);
+		if (file !== root && !file.startsWith(`${root}${path.sep}`)) {
+			res.writeHead(403);
+			res.end("Forbidden");
+			return;
+		}
+		if (existsSync(file) && statSync(file).isDirectory()) {
+			file = path.join(file, "index.html");
+		}
+		if (!existsSync(file)) {
+			// SPA fallback for client-side routes.
+			file = path.join(root, "index.html");
+		}
+		if (!existsSync(file)) {
+			res.writeHead(404);
+			res.end("Not found");
+			return;
+		}
+		const type =
+			MIME[path.extname(file).toLowerCase()] ?? "application/octet-stream";
+		res.writeHead(200, {
+			"content-type": type,
+			"cache-control": "no-store",
+		});
+		if (req.method === "HEAD") {
+			res.end();
+			return;
+		}
+		createReadStream(file)
+			.on("error", () => res.destroy())
+			.pipe(res);
+	}
+
+	// ------------------------------------------------------------------ WS
+
+	private attachSocket(ws: WebSocket, deviceId: string): void {
+		const previous = this.connections.get(deviceId);
+		if (previous && previous.ws !== ws) {
+			try {
+				previous.ws.close(4001, "Replaced by a new dev connection");
+			} catch {
+				/* already closing */
+			}
+		}
+		const connection: DevConnection = {
+			ws,
+			deviceId,
+			connected: false,
+		};
+		this.connections.set(deviceId, connection);
+
+		ws.on("message", (data) => {
+			let frame: Record<string, unknown>;
+			try {
+				frame = JSON.parse(String(data)) as Record<string, unknown>;
+			} catch {
+				return;
+			}
+			if (typeof frame.type !== "string") return;
+
+			if (frame.type === "device_connected" && !connection.connected) {
+				const payload = (frame.payload ?? {}) as {
+					capabilities?: unknown;
+				};
+				connection.capabilities = Array.isArray(payload.capabilities)
+					? payload.capabilities.filter(
+							(value): value is string => typeof value === "string",
+						)
+					: undefined;
+				connection.connected = true;
+				this.connectDevice(connection);
+				return;
+			}
+			if (connection.connected) {
+				this.worker?.postMessage({
+					type: "response",
+					deviceId,
+					message: frame,
+				});
+			}
+		});
+
+		ws.on("close", () => {
+			if (this.connections.get(deviceId) === connection) {
+				this.connections.delete(deviceId);
+			}
+			this.worker?.postMessage({ type: "disconnect", deviceId });
+		});
+		ws.on("error", () => {
+			/* close follows */
+		});
+	}
+
+	private connectDevice(connection: DevConnection): void {
+		if (!this.workerReady) return;
+		this.worker?.postMessage({
+			type: "connect",
+			deviceId: connection.deviceId,
+			capabilities: connection.capabilities,
+			vars: this.options.devVars,
+		});
+	}
+
+	private reconnectSockets(): void {
+		for (const connection of this.connections.values()) {
+			if (connection.connected) this.connectDevice(connection);
+		}
+	}
+
+	// -------------------------------------------------------------- worker
+
+	private spawnWorker(): void {
+		const worker = new Worker(pathToFileURL(this.options.workerBundle), {
+			execArgv: [],
+		});
+		this.worker = worker;
+		this.workerReady = false;
+		this.lastHeartbeat = Date.now();
+
+		worker.on("message", (message: WorkerText) => {
+			this.lastHeartbeat = Date.now();
+			this.handleWorkerMessage(message);
+		});
+		worker.on("error", (error) => {
+			this.options.logger.emit("worker_error", { message: error.message });
+			if (!this.stopping && !this.restarting) {
+				void this.restart("crash");
+			}
+		});
+		// Bundle/import code that never reaches startDevWorker (a top-level
+		// infinite loop) never sends `ready`, so the heartbeat watchdog alone
+		// would not fire.
+		if (this.startupTimer) clearTimeout(this.startupTimer);
+		this.startupTimer = setTimeout(() => {
+			if (this.stopping || this.restarting || this.workerReady) return;
+			this.options.logger.emit("script_blocked", {
+				message: "A script blocked worker startup; restarting the dev worker.",
+			});
+			void this.restart("blocked");
+		}, 10_000);
+		(this.startupTimer as { unref?: () => void }).unref?.();
+		worker.on("exit", (code) => {
+			if (this.stopping || this.restarting) return;
+			if (code !== 0) {
+				this.options.logger.emit("worker_exit", { code });
+			}
+			void this.restart("crash");
+		});
+	}
+
+	private handleWorkerMessage(message: WorkerText | WorkerCommand): void {
+		if (message.type === "heartbeat") return;
+		if (message.type === "ready") {
+			if (this.startupTimer) {
+				clearTimeout(this.startupTimer);
+				this.startupTimer = null;
+			}
+			this.workerReady = true;
+			this.readyAt = Date.now();
+			this.restartAttempts = 0;
+			const reason = this.pendingRestartReason;
+			this.pendingRestartReason = null;
+			if (reason === "reload") {
+				this.options.logger.emit("dev_reloaded", {
+					devices: message.devices ?? this.options.devices,
+				});
+			}
+			this.reconnectSockets();
+			return;
+		}
+		if (message.type === "command") {
+			const connection = this.connections.get(message.deviceId);
+			if (connection?.ws.readyState === 1) {
+				connection.ws.send(JSON.stringify(message.command));
+			}
+			return;
+		}
+		if (message.type === "log") {
+			const line = `[${message.deviceId}] ${message.level}: ${message.message}`;
+			this.options.logger.emit("dev_log", {
+				device: message.deviceId,
+				level: message.level,
+				message: message.message,
+			});
+			if (!this.options.json) this.options.logger.log(line);
+			return;
+		}
+		if (message.type === "state") {
+			this.options.logger.emit("dev_state", {
+				device: message.deviceId,
+				entity: message.entityId,
+				value: message.value,
+				source: message.source,
+			});
+			if (!this.options.json) {
+				this.options.logger.log(
+					`[${message.deviceId}] state ${message.entityId}=${JSON.stringify(message.value)}`,
+				);
+			}
+			return;
+		}
+		if (message.type === "script_error") {
+			this.options.logger.emit("dev_error", {
+				device: message.deviceId,
+				hook: message.hook,
+				name: message.name,
+				message: message.message,
+			});
+			this.options.logger.warn(
+				`[${message.deviceId ?? "worker"}] error: ${message.message}`,
+			);
+		}
+	}
+
+	private startWatchdog(): void {
+		if (this.watchdog) clearInterval(this.watchdog);
+		this.watchdog = setInterval(() => {
+			if (this.stopping || this.restarting || !this.worker) return;
+			if (!this.workerReady) return;
+			if (Date.now() - this.lastHeartbeat > HEARTBEAT_TIMEOUT_MS) {
+				this.options.logger.emit("script_blocked", {
+					message:
+						"A script blocked the worker event loop; restarting the dev worker.",
+				});
+				void this.restart("blocked");
+			}
+		}, WATCHDOG_INTERVAL_MS);
+		this.watchdog.unref?.();
+	}
+
+	private async restart(reason: "reload" | "crash" | "blocked"): Promise<void> {
+		if (this.stopping || this.restarting) return;
+		this.restarting = true;
+		this.pendingRestartReason = reason;
+		const worker = this.worker;
+		this.worker = null;
+		this.workerReady = false;
+		if (this.startupTimer) {
+			clearTimeout(this.startupTimer);
+			this.startupTimer = null;
+		}
+		if (worker) await worker.terminate().catch(() => undefined);
+
+		if (reason !== "reload") {
+			this.restartAttempts++;
+			this.options.logger.emit("worker_restart", {
+				reason,
+				attempt: this.restartAttempts,
+			});
+		}
+		if (this.restartAttempts > 10) {
+			this.options.logger.emit("error", {
+				code: "worker_gave_up",
+				message: "dev worker crashed too many times; check the script.",
+			});
+			this.restarting = false;
+			return;
+		}
+		const delay =
+			reason === "reload"
+				? 0
+				: Math.min(RESTART_DELAY_MS * this.restartAttempts, 5_000);
+		await new Promise<void>((resolve) => {
+			this.restartTimer = setTimeout(() => {
+				this.restartTimer = null;
+				resolve();
+			}, delay);
+		});
+		if (this.stopping) {
+			this.restarting = false;
+			return;
+		}
+		this.spawnWorker();
+		this.restarting = false;
+	}
+
+	/** Used by tests: whether a worker is currently alive. */
+	get workerAlive(): boolean {
+		return this.worker !== null;
+	}
+
+	get readySince(): number {
+		return this.readyAt;
+	}
+}

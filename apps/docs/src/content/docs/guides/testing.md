@@ -14,10 +14,9 @@ on top of it.
 `devicesdk test` and the MCP `devicesdk_simulate` tool run on the **same shared
 engine** as the production server (`@devicesdk/core/engine`): FIFO dispatch,
 console capture, command validation/capabilities/timeouts, KV rules, crons and
-inter-device RPC depth behave the same. `devicesdk dev` still uses the workerd
-simulator until a future version and keeps its legacy `localDeviceSender`
-semantics (e.g. it waits for acks on some fire-and-forget commands); do not use
-`dev` to validate subtle command semantics - use `devicesdk test`/`simulate`.
+inter-device RPC depth behave the same. `devicesdk dev` also runs this engine (in a worker thread) and serves the web
+simulation UI; its only extra differences are process/memory isolation and the
+UI's hardware model.
 
 **Migration note:** scenarios written against the old simulator may now fail
 because the shared engine validates pin/payload arguments, serializes handlers

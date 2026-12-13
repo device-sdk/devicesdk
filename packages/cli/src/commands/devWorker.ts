@@ -3,6 +3,7 @@ import {
 	DeviceEngine,
 	type EngineEntrypoint,
 	type EngineSink,
+	getActiveCaptureContext,
 	getActiveLogSink,
 	MAX_CALL_DEPTH,
 	MemoryStorage,
@@ -40,6 +41,13 @@ interface WorkerMessage {
 const engines = new Map<string, DeviceEngine>();
 const storages = new Map<string, MemoryStorage>();
 const sinkDevices = new WeakMap<EngineSink, string>();
+/**
+ * Fallback when a worker-level async error has no ALS context. Kept on
+ * globalThis so a duplicated bundle/module instance still shares it.
+ */
+const workerState = globalThis as typeof globalThis & {
+	__devWorkerActiveDevice?: string | null;
+};
 const cronTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
 function post(message: unknown): void {
@@ -49,8 +57,13 @@ function post(message: unknown): void {
 function reportError(error: unknown): void {
 	const message =
 		error instanceof Error ? (error.stack ?? error.message) : String(error);
-	post({ type: "script_error", deviceId: null, message });
-	const sink = getActiveLogSink();
+	const context = getActiveCaptureContext();
+	const sink = context?.sink ?? getActiveLogSink();
+	const active = workerState.__devWorkerActiveDevice ?? null;
+	const deviceId = sink
+		? (sinkDevices.get(sink) ?? active)
+		: (active ?? (engines.size > 0 ? [...engines.keys()][0] : null));
+	post({ type: "script_error", deviceId, message });
 	try {
 		sink?.log("error", message);
 	} catch {
@@ -66,17 +79,24 @@ process.on("unhandledRejection", reportError);
 
 function makeSink(deviceId: string): EngineSink {
 	const sink: EngineSink = {
-		log: (level, message) => post({ type: "log", deviceId, level, message }),
-		state: (entityId, value, source) =>
-			post({ type: "state", deviceId, entityId, value, source }),
-		error: (info) =>
+		log: (level, message) => {
+			workerState.__devWorkerActiveDevice = deviceId;
+			post({ type: "log", deviceId, level, message });
+		},
+		state: (entityId, value, source) => {
+			workerState.__devWorkerActiveDevice = deviceId;
+			post({ type: "state", deviceId, entityId, value, source });
+		},
+		error: (info) => {
+			workerState.__devWorkerActiveDevice = deviceId;
 			post({
 				type: "script_error",
 				deviceId,
 				hook: info.hook,
 				name: info.name,
 				message: info.message,
-			}),
+			});
+		},
 	};
 	sinkDevices.set(sink, deviceId);
 	return sink;
@@ -106,6 +126,8 @@ function armCron(deviceId: string): void {
 
 export function startDevWorker(options: DevWorkerOptions): void {
 	const definitions = options.devices;
+	const onlyDevice = Object.keys(definitions)[0];
+	if (onlyDevice) workerState.__devWorkerActiveDevice = onlyDevice;
 
 	const bridge = async (
 		slug: string,
@@ -156,6 +178,7 @@ export function startDevWorker(options: DevWorkerOptions): void {
 				});
 				return;
 			}
+			workerState.__devWorkerActiveDevice = deviceId;
 			const existing = engines.get(deviceId);
 			if (existing) {
 				// Reconnect the same engine instance (KV survives UI reconnects),
@@ -176,8 +199,10 @@ export function startDevWorker(options: DevWorkerOptions): void {
 				name: deviceId,
 				entrypoint,
 				transport: {
-					send: (command, expectsResponse) =>
-						post({ type: "command", deviceId, command, expectsResponse }),
+					send: (command, expectsResponse) => {
+						workerState.__devWorkerActiveDevice = deviceId;
+						post({ type: "command", deviceId, command, expectsResponse });
+					},
 				},
 				storage,
 				sink: makeSink(deviceId),

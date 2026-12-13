@@ -16,7 +16,7 @@ devicesdk dev [flags]
 
 - `-c, --config <path>` - Path to the `devicesdk.ts` config file (defaults to `./devicesdk.ts`).
 - `-p, --port <port>` - Port for the dev server (default: `8181`).
-- `--block-timeout <ms>` - Kill/restart the dev worker when a script blocks its event loop for this long (default: `10000`; env `DEVICESDK_DEV_BLOCK_TIMEOUT_MS`).
+- `--block-timeout <ms>` - Kill/restart the dev worker when a script blocks its event loop for this long (default: `10000`, minimum `2000`; env `DEVICESDK_DEV_BLOCK_TIMEOUT_MS`).
 
 ## Description
 
@@ -39,6 +39,13 @@ Device scripts run on the **same shared engine as the server**
 `dev_started`, `file_changed`, `rebuilding`, `dev_reloaded`, `dev_log`,
 `dev_state`, `dev_error`, `script_blocked`, `worker_restart`, `warning`,
 `error`, `stopped`.
+
+The server binds `127.0.0.1` only and validates `Host`/`Origin`. Opening the UI
+through `0.0.0.0`, a machine hostname, or a forwarded host/port (devcontainers,
+Codespaces, WSL port forwarding) returns **421 Misdirected Request**. Use
+`http://127.0.0.1:<port>`, `http://localhost:<port>` or `http://[::1]:<port>`
+on the same port instead (or forward that port so the browser URL keeps the
+same host and port).
 
 `dev_log` and `dev_state` are raw script output (`console.*`, `persistLog`,
 `emitState`): they can contain secrets or personal data that the script prints.

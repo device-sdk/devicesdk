@@ -131,7 +131,20 @@ export class DevEngineServer {
 	async start(): Promise<number> {
 		this.assetsRoot = realpathSync(this.options.assetsDir);
 		await new Promise<void>((resolve, reject) => {
-			const server = createServer((req, res) => this.handleHttp(req, res));
+			const server = createServer((req, res) => {
+				try {
+					this.handleHttp(req, res);
+				} catch {
+					if (!res.headersSent) {
+						res.writeHead(500, {
+							"content-type": "text/plain; charset=utf-8",
+						});
+						res.end("Internal dev server error");
+					} else {
+						res.destroy();
+					}
+				}
+			});
 			this.http = server;
 			server.once("error", reject);
 			server.listen(this.options.port, "127.0.0.1", () => {

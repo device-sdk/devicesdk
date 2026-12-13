@@ -200,7 +200,9 @@ export async function buildDevWorkerBundle(
 export const parseBlockTimeout = (raw: string | undefined): number | null => {
 	const fallback = Number(process.env.DEVICESDK_DEV_BLOCK_TIMEOUT_MS ?? 10_000);
 	const value = raw === undefined ? fallback : Number(raw);
-	if (!Number.isInteger(value) || value < 100 || value > 300_000) return null;
+	// At least 3x the worker heartbeat (500 ms) and above the 1 s watchdog,
+	// otherwise a healthy idle worker could be killed repeatedly.
+	if (!Number.isInteger(value) || value < 2_000 || value > 300_000) return null;
 	return value;
 };
 
@@ -347,7 +349,11 @@ const dev = async (options: {
 
 		const blockTimeoutMs = parseBlockTimeout(options.blockTimeout);
 		if (blockTimeoutMs === null) {
-			const message = `--block-timeout must be an integer between 100 and 300000 ms (got "${options.blockTimeout}").`;
+			const effective =
+				options.blockTimeout ??
+				process.env.DEVICESDK_DEV_BLOCK_TIMEOUT_MS ??
+				"10000";
+			const message = `--block-timeout must be an integer between 2000 and 300000 ms (got "${effective}").`;
 			if (json) emitEvent("error", { code: "invalid_block_timeout", message });
 			else console.error(`Error: ${message}`);
 			process.exit(EXIT.CONFIG_INVALID);

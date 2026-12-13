@@ -9,6 +9,7 @@ import { WebSocket } from "ws";
 import {
 	type BuildDevWorkerOptions,
 	buildDevWorkerBundle,
+	parseBlockTimeout,
 	removeDevFiles,
 } from "./dev";
 import { DevEngineServer } from "./devServer";
@@ -66,7 +67,7 @@ async function startServer(
 		workerBundle: bundle,
 		devVars: { MODE: "dev" },
 		json: true,
-		blockTimeoutMs: 1_500,
+		blockTimeoutMs: 2_000,
 		logger: {
 			log() {},
 			warn() {},
@@ -160,6 +161,14 @@ function wsStatus(
 	});
 }
 
+describe("dev block timeout", () => {
+	it("requires at least three worker heartbeats", () => {
+		expect(parseBlockTimeout("1999")).toBeNull();
+		expect(parseBlockTimeout("2000")).toBe(2000);
+		expect(parseBlockTimeout("abc")).toBeNull();
+	});
+});
+
 describe("dev engine server", () => {
 	it("serves the UI, runs a device script and survives async errors", async () => {
 		const dir = await tempDir("dev-engine-");
@@ -222,7 +231,7 @@ describe("dev engine server", () => {
 		expect(await api.json()).toEqual({ devices: ["demo"] });
 
 		ws.send(JSON.stringify({ type: "boom", payload: {} }));
-		await waitFor(
+		const errorEvent = await waitFor(
 			() =>
 				events.find(
 					(event) =>
@@ -231,6 +240,7 @@ describe("dev engine server", () => {
 				),
 			4_000,
 		);
+		expect(errorEvent.data.device).toBe("demo");
 		const health = await fetch(`http://127.0.0.1:${port}/health`);
 		expect(health.status).toBe(200);
 	}, 20_000);

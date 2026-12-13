@@ -12,3 +12,5 @@ global fetch. There is no per-device memory isolation and KV is in-memory
 (reset on reload), documented in the dev guide.
 
 A blocked script is detected by a worker heartbeat (default 10 s, `--block-timeout`/`DEVICESDK_DEV_BLOCK_TIMEOUT_MS`); the worker is killed and restarted. The dev server binds loopback only and validates Host/Origin.
+
+`dev_started` now reports `http://127.0.0.1:<port>` (loopback-only bind) instead of `localhost`/all interfaces; requests with a foreign Host/Origin are rejected.

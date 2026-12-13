@@ -115,35 +115,67 @@ patchar uma imagem por device para OTA. Decisao:
 `esp_app_desc_t` **nao tem** um campo `build` uint32: tem `version` (string de
 32 bytes), `time`, `date`, `idf_ver` e o digest. Decisao:
 
-- O build compila-se na `version` com formato fixo
-  `MAJOR.MINOR.PATCH+BUILD`, onde `BUILD` e um decimal de 10 digitos
-  (`AAAAMMDDnn`, ex.: `0.4.0+2026121301`). Cabe nos 32 bytes.
-- CI injeta-o via `DEVICESDK_FIRMWARE_BUILD`; um teste de CI valida o formato
-  (regex `^\d+\.\d+\.\d+\+\d{10}$`) e o servidor rejeita um asset cuja
-  `version` nao cumpra.
-- O device le a `version` da imagem **descarregada** (mapeando a particao
-  inativa e procurando a `esp_app_desc_t` pelo magic `0xABCD5432`), faz parse do
-  sufixo e compara com o build em execucao (`esp_ota_get_app_description()`),
-  o piso em NVS e o `manifest`. Nada disto usa `build` vindo do `ota_begin`.
+- O build e um **contador monotonico** `ota_seq` (uint32), nao uma data,
+  compilado na `version` com formato fixo `MAJOR.MINOR.PATCH+SSSSSSSSSS`
+  (10 digitos, ex.: `0.4.0+0000000042`). Cabe nos 32 bytes.
+- `ota_seq` vive em `firmware/BUILD_SEQ` (ficheiro versionado, inteiro decimal),
+  incrementado pelo PR de release; o CI falha se nao for maior que o `ota_seq`
+  da ultima tag `firmware-esp32@v*`. **Nao** se usa `secure_version` do IDF
+  (mexe no eFuse/anti-rollback de bootloader, fora de ambito).
+- O device le a descricao da imagem **descarregada** com
+  `esp_ota_get_partition_description()` (API publica, sem procurar o magic
+  `0xABCD5432` a mao), faz parse do sufixo da `version` e compara com o build em
+  execucao (`esp_ota_get_app_description()`), o piso em NVS e o `manifest`.
+  Nada disto usa `build` vindo do `ota_begin`.
+- O servidor recusa assinar um asset cujo `ota_seq` seja mais de **+1000** acima
+  da release mais alta em cache (protege contra um PR que salte o contador por
+  engano e contra um numero "no futuro").
 
-### D3b. Anti-downgrade e limites do piso
+### D3b. Anti-downgrade, piso e downgrade intencional
 
 Regra no device, **antes** de `esp_ota_set_boot_partition`:
 
 1. verificar a assinatura sobre os bytes exatos do manifesto (D2);
 2. comparar `manifest.sha256`/`size` com o ficheiro escrito;
-3. exigir que a `version` da imagem descarregada faca parse e que o seu BUILD
-   seja igual a `manifest.build`;
-4. exigir `manifest.build > build em execucao`, `manifest.build >= piso NVS`,
+3. exigir que a `version` da imagem descarregada faca parse e que o seu
+   `ota_seq` seja igual a `manifest.build`;
+4. exigir `manifest.build > ota_seq em execucao`, `manifest.build >= piso NVS`,
    `manifest.build >= manifest.min_build` (quando presente) e
    `manifest.target == alvo`;
 5. so depois `set_boot_partition`, e com o nonce ja gravado em NVS (fluxo 4).
 
-Piso NVS: so sobe **depois** de `mark_app_valid_cancel_rollback`, e apenas se o
-novo build estiver no intervalo `(em_execucao, em_execucao + 4096]`. Um build
-fora desse intervalo pode instalar-se (se todas as verificacoes passarem) mas
-**nao** move o piso, para que um valor corrompido nao trance a frota. Se o piso
-ficar errado, o UART/reflash limpa a NVS (documentado).
+Piso em NVS: depois de `mark_app_valid_cancel_rollback`, `piso = max(piso,
+ota_seq em execucao)`, **sem janela** (o contador e monotonico, nao e um
+relogio; nao ha "build absurdo no futuro"). Um `ota_seq` que nao seja maior que
+o piso e rejeitado para sempre.
+
+- **Reflash merged apaga a NVS** (0xFF na zona da NVS), portanto o piso volta a
+  0; quem tem acesso fisico e de confianca. Um flash **so da app** (sem merged)
+  mantem NVS e piso.
+- **Downgrade intencional** so por *roll-forward*: recompilar o codigo antigo
+  com um `ota_seq` novo e assinar. Nunca existe flag de "permitir downgrade".
+
+Testes host (P1b/P3): `41 -> 42` aceite; `42 -> 42` e `42 -> 41` rejeitados;
+piso so sobe depois do commit; regressao com dois sufixos com aspeto de data
+diferentes (nao ha comparacao por data); o parse rejeita qualquer `version` fora
+do formato `^\d+\.\d+\.\d+\+\d{10}$`.
+
+### D3c. Rotacao de confianca (`trust_update`) — **recomendacao a decidir**
+
+Sem isto, uma chave OTA ou CA comprometida obriga a reflash USB de toda a frota.
+Recomenda-se implementar **antes do reflash unico**, para nao pagar dois
+reflashes:
+
+- Manifesto ganha `format` (versao do formato) e `key_id` (indice da chave
+  publica usada na assinatura).
+- NVS guarda **2 slots de chave publica OTA** e **2-3 slots de CA** (DER). A
+  assinatura e valida se corresponder a um slot activo; o `key_id` diz qual.
+- Mensagem `trust_update` (WS, assinada pela chave activa, com nonce) permite
+  `add`/`remove` de uma chave/CA nos slots livres, com transicao (nova chave
+  aceite antes de retirar a antiga). E o caminho de rotacao sem USB.
+- Slots cheios ou `trust_update` invalido: rejeitado e reportado; nunca remove a
+  ultima chave/CA activa.
+- A decisao de implementar na P1a/P2 ou adiar e do dono (ver §7).
 
 ### D4. Tabelas de particoes (4 MB baseline; 8 MB para builds locais)
 
@@ -242,31 +274,31 @@ ficar errado, o UART/reflash limpa a NVS (documentado).
    reconstroi `https://<host configurado><path>` (ignora qualquer host vindo do
    servidor), descarrega sem seguir redirects, com a CA fixada e o token de
    device. O nonce vai no cabecalho `X-OTA-Nonce`, nunca na query.
-5. A meio do download o device reporta progresso por **HTTPS** (nao ha WS
-   aberto): `POST .../ota/:build/progress` com `X-OTA-Nonce` e
-   `{received,total}` no maximo 1x/s; um 409 significa tentativa cancelada e o
-   device aborta antes do `set_boot`. O servidor expoe o estado "em curso" ao
-   dashboard a partir destes POSTs.
+5. O download corre numa unica sessao HTTPS. **Nao ha POST de progresso**
+   (recomendacao do advisor): no C3, abrir uma segunda sessao TLS durante o OTA
+   custa heap que nao existe. O
+   servidor sabe quantos bytes serviu (contador por tentativa) e mostra "em
+   curso"; para **cancelar**, fecha o stream e marca a tentativa abortada (o
+   device ve o erro de leitura e nao chega a `set_boot`).
 6. Stream para a particao inativa (`esp_ota_begin/write/end`), SHA-256 em
    streaming, e aplica D3/D3b (assinatura do manifesto, hash, `version` da
    imagem, anti-downgrade) **antes** de `set_boot_partition`.
 7. `set_boot_partition` + reboot. Em qualquer falha antes do reboot o device
    reconecta o WS (backoff normal) e envia `ota_result` com o nonce; a particao
-   ativa fica intacta. O servidor pode cancelar uma tentativa (marca-a
-   abortada); o device observa-o no proximo POST de progresso ou no 404/409 do
-   download.
+   ativa fica intacta.
 8. O novo firmware arranca em `PENDING_VERIFY`. A saude e **TLS ok +
    `device_connected` aceite** pelo servidor; o servidor responde `ota_commit`
    com o `nonce`, o device valida-o e chama
    `esp_ota_mark_app_valid_cancel_rollback()`, e so entao grava o build (e sobe
-   o piso, D3b) em NVS. O timeout de commit conta **a partir da obtencao de IP,
-   ~5 minutos** (cobre DHCP/AP lentos).
-9. Sem `ota_commit` nesse prazo (ou 3 ligacoes falhadas), o device chama
+   o piso, D3b) em NVS. O prazo de commit e ~5 minutos **contados a partir da
+   obtencao de IP**, com retentativas nesse intervalo (WiFi lento, servidor a
+   reiniciar, backoff) - so conta como falha quando IP **e** TLS falham.
+9. Sem `ota_commit` nesse prazo, o device chama
    `esp_ota_mark_app_invalid_rollback_and_reboot()`.
 
-Durante o OTA o WS fica fechado; o dashboard mostra "em curso" pelos POSTs de
-progresso e "concluido" quando o novo build aparece no handshake (ou
-`ota_result`).
+Durante o OTA o WS fica fechado; o dashboard mostra "em curso" pelo progresso do
+lado do servidor (bytes servidos) e "concluido" quando o novo build aparece no
+handshake (ou chega o `ota_result`).
 
 ### 3.2 Protocolo (mensagens novas)
 
@@ -277,16 +309,18 @@ progresso e "concluido" quando o novo build aparece no handshake (ou
 | device→server | `ota_result` | `ok`, `code`, `version`, `build`, `nonce` |
 | server→device | `ota_commit` | `build`, `nonce` |
 
-- Nao existem `ota_progress`/`ota_abort` por WS: o WS esta fechado durante o
-  download. Progresso e cancelamento passam por HTTPS (fluxo 5).
+- Nao existem `ota_progress`/`ota_abort` por WS nem POST de progresso: o WS
+  esta fechado e o C3 nao tem heap para uma segunda sessao TLS. O progresso e
+  medido pelo servidor (bytes servidos) e o cancelamento e o fecho do stream
+  (fluxo 5).
 - `nonce`: emitido pelo servidor por tentativa, de uso unico, guardado em NVS
   antes do download e validado no servidor (download via `X-OTA-Nonce`,
-  progresso, resultado e commit). Substitui `expires_at`, que nao fazia sentido
-  sem relogio.
+  resultado e commit). Substitui `expires_at`, que nao fazia sentido sem
+  relogio.
 - `code` estavel: `download_failed`, `hash_mismatch`, `signature_invalid`,
   `manifest_mismatch`, `downgrade`, `flash_error`, `too_large`, `aborted`.
-- Limites: imagem <= slot; buffer 4 KB; progresso <=1/s; recusa em `ws://`; o
-  servidor recusa `ota_begin` sem capacidade `ota`.
+- Limites: imagem <= slot; buffer 4 KB; recusa em `ws://`; o servidor recusa
+  `ota_begin` sem capacidade `ota`.
 
 ### 3.3 Servidor, scopes e superficies
 
@@ -294,8 +328,8 @@ progresso e "concluido" quando o novo build aparece no handshake (ou
   `X-OTA-Nonce`): imagem do alvo do device; 404 se nao existir release valida e
   409 se a tentativa foi cancelada; `Content-Length`, `X-OTA-Signature`,
   `X-OTA-SHA256`, `X-OTA-Manifest`.
-- `POST /v1/projects/:p/devices/:d/ota/:build/progress` (scope `device`,
-  `X-OTA-Nonce`): `{received,total}`; 409 quando cancelada.
+- O download e a unica sessao HTTPS do OTA; nao ha endpoint de progresso. Um
+  cancelamento fecha o stream e marca a tentativa como abortada.
 - `POST /v1/projects/:p/devices/:d/ota` (scope `hardware` + `confirm`): instala
   a release assinada com `build >` o build reportado pelo device (a mais
   recente que cumpra o criterio); `--build N` exige `admin`.
@@ -336,7 +370,7 @@ progresso e "concluido" quando o novo build aparece no handshake (ou
 - `downloadFirmware.ts` ganha `OLD_CA`/`OLD_OTA_PUBKEY` com os mesmos
   invariantes de tamanho; CA e chave publica saem de `DATA_DIR/tls/ca.pem` e
   `DATA_DIR/.ota-signing-key.pub`; o checksum ESP e recalculado depois.
-- Placeholders de CA/chave entram na P1 (inativos) para que o **unico** reflash
+- Placeholders de CA/chave entram na P1a (inativos) para que o **unico** reflash
   da frota ja os instale.
 
 ## 5. Fases e criterios de aceitacao
@@ -345,11 +379,11 @@ progresso e "concluido" quando o novo build aparece no handshake (ou
 |---|---|---|---|
 | P1a | Particoes 4/8 MB, bootloader com rollback, flash size 4 MB, app a 0x20000 no merge/package.json, otadata explicito, placeholders ca/ota_pubkey (inativos), sdkconfig guards | build 3 alvos; app <=90% do slot; `CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y`, `ANTI_ROLLBACK=n`, `SECURE_BOOT=n`, `SECURE_FLASH_ENC_ENABLED=n`, `TASK_WDT_PANIC=y` verificados por script de CI; dispositivo arranca e reverte uma imagem invalida | host: parser/limites; placa: flash+rollback |
 | P1b | Config em NVS + `cfg_hash`/ressemeadura + build na `version` (D3) + `firmware_build` no handshake | token novo apos flash USB e usado; imagem OTA nao mexe na NVS; `version` casa `^\d+\.\d+\.\d+\+\d{10}$` e o handshake reporta o build; imagem de release **nao patchada** flashada por USB entra em estado "configuracao ausente" (LED/log, sem panic nem reboot-loop) | host: seed+regex; placa: 2 flash com tokens diferentes; placa: merged nao patchada |
-| P2 | CI publica `*-app.bin` + `SHA256SUMS`; manifesto+assinatura+cache; endpoints admin; verificacao da proveniencia | assinatura e manifesto verificam no host (mbedTLS/Node); o servidor so assina o asset cujo SHA-256 casa com o `SHA256SUMS` da release oficial (attestation do GitHub opcional como reforco) e rejeita um digest adulterado; cache por alvo/versao | server e2e com imagem sintetica + teste de digest errado |
+| P2 | CI publica `*-app.bin` + `SHA256SUMS`; manifesto+assinatura+cache; endpoints admin; verificacao da proveniencia | assinatura e manifesto verificam no host (mbedTLS/Node); o servidor so assina o asset cuja **attestation de build do GitHub** (obrigatoria, recomendacao do advisor) e cujo SHA-256 casam com a release oficial; um digest/attestation adulterado e rejeitado; cache por alvo/versao | server e2e com imagem sintetica + testes de digest e attestation errados |
 | P4 | TLS no servidor (CA/folha, `TLS_ENABLED`) + pin ESP32 + teste SAN | folha nova sem reflash; CA errada rejeitada; sem fallback para ws; SAN de IP provado (ou removido) | host (TLS, renovacao, SAN) + placa |
-| P3 | Cliente OTA ESP32 (fecha WS, download sem redirect, D3/D3b, nonce em NVS, progresso HTTPS, commit com timeout de IP) + rollback + um OTA por device | HIL atualiza C61 por LAN; manifesto/hash/version adulterados rejeitados (incluindo `build` do `ota_begin` ignorado); power-cut a >50% volta atras; imagem sem commit faz rollback; 409 de progresso aborta; WS reconecta apos falha; heap medido | HIL (C61) + host |
-| P5 | Pin no Pico + runbook USB | CA patchada verificada; hostname/mDNS (IP so se o teste SAN passar) | host + placa Pico |
-| P6 | CLI TOFU + MCP/CLI/dashboard + docs | TOFU detecta mudanca; docs completas; dashboard usa progresso HTTPS | cli/mcp e2e |
+| P3 | Cliente OTA ESP32 (fecha WS, download sem redirect, D3/D3b, nonce em NVS, commit com retentativas pos-IP) + rollback + um OTA por device | HIL atualiza C61 por LAN; manifesto/hash/version adulterados rejeitados (incluindo `build` do `ota_begin` ignorado); power-cut a >50% volta atras; imagem sem commit faz rollback; WiFi/servidor em baixo durante 3 min **nao** reverte imagem boa; fechar o stream cancela; WS reconecta apos falha; heap medido | HIL (C61) + host |
+| P5 | Pin no Pico + runbook USB | CA patchada verificada; ligacao por **hostname/mDNS** (o Pico nao promete SAN de IP; IP so se um teste SAN no mbedTLS do Pico o provar) | host + placa Pico |
+| P6 | CLI TOFU + MCP/CLI/dashboard + docs | TOFU detecta mudanca; docs completas; dashboard usa os bytes servidos pelo servidor | cli/mcp e2e |
 | P7 | Endurecimento: rate limits, auditoria, gate de tamanho, HIL noturno | HIL verde 3 noites | CI |
 
 Ordem de execucao: **P1a -> P1b -> P2 -> P4 -> P3 -> P5 -> P6 -> P7**. A P4
@@ -379,18 +413,44 @@ na release notes).
 - **Espaco**: 4 MB de flash com slots de 1,875 MiB; a app v0.3.2 ocupa 60-66%
   (merged 1,13-1,23 MiB); o gate de 90% falha o CI antes de um release que nao
   caiba.
+- **Sem flash encryption nem secure boot** (fora de ambito, recomendacao de
+  documentar explicitamente): token, password
+  WiFi, CA/chave publica e o coredump sao legiveis por quem tenha acesso fisico
+  e UART. A assinatura so protege contra imagens erradas/adulteradas, nao contra
+  leitura de credenciais no dispositivo. Documentar no modelo de ameaca e no
+  runbook.
+- **Release candidata** (recomendacao do advisor): antes de atualizar a frota,
+  uma **placa canario** (a referencia C61) recebe a release candidata e fica
+  ligada o tempo de uma janela de observacao; so depois se dispara o OTA da
+  frota.
+
+### 6.1 Riscos por verificar (investigacao, recomendacao do advisor)
+
+- Tamanho do **bootloader ESP32 com rollback** nos 3 alvos: medir e confirmar
+  que cabe no offset 0x1000/0x0 e que a tabela nova nao colide com o `otadata`.
+- **mbedTLS do Pico**: confirmar versao/curvas P-256 e comportamento de
+  `altcp_tls` com a CA do servidor (o Pico usa o fork do lwIP do pico-sdk).
+- `devicesdk dev`/LAN em `ws://`: o servidor de desenvolvimento e os clientes
+  locais precisam de continuar a funcionar quando `TLS_ENABLED=false`.
+- Raiz **GTS R4** no Pico: confirmar que sai do firmware quando a CA passa a ser
+  a do servidor (nao deixar uma raiz publica a mais).
 
 ## 7. Decisoes que precisam do utilizador
 
-Recomendacoes do desenho, escolha final do dono:
+Recomendacoes do desenho/advisor, escolha final do dono:
 
-1. **Chave OTA**: no servidor por deployment (recomendado) vs so CI.
-2. **Transicao `ws://`**: cortar ja (recomendado; `TLS_ENABLED=false` so em
-   desenvolvimento) vs uma release com `DEVICESDK_ALLOW_PLAINTEXT=1`.
-3. **Proxy TLS**: modo avancado documentado (recomendado) vs suporte de primeira
-   classe desde a P4.
-4. **8 MB**: 4 MB em todas as releases (recomendado) vs 8 MB default no C61.
-5. **Assinatura**: ECDSA P-256/DER (recomendado).
-6. **Scope**: `hardware`+`confirm` para instalar a release mais recente;
-   `--build N` e assinatura exigem `admin` (recomendado), com rate limit e
+1. **Chave OTA**: no servidor por deployment (recomendado) vs so CI; inclui
+   decidir se a rotacao sem USB (`trust_update`, D3c) entra antes do reflash.
+2. **`ws://`**: cortar ja (recomendado; `TLS_ENABLED=false` so em
+   desenvolvimento) vs uma release de transicao.
+3. **4 MB vs 8 MB**: 4 MB em todas as releases (recomendado) vs 8 MB default no
+   C61.
+4. **Scope**: `hardware`+`confirm` para instalar a release assinada mais recente
+   (recomendado); `--build N` e assinatura exigem `admin`, com rate limit e
    auditoria.
+5. **CA**: CA gerada pelo servidor (recomendado) vs CA do proxy fornecida pelo
+   operador; em ambos, o Pico so promete hostname/mDNS.
+6. **Rotacao de confianca**: implementar `trust_update` (2 slots de chave, 2-3 de
+   CA) antes do reflash unico (recomendado) vs adiar para uma fase seguinte.
+7. **Progresso/cancelamento**: sem POST de progresso, cancelar = fechar o stream
+   e o dashboard usa os bytes servidos (recomendado) vs manter um canal extra.

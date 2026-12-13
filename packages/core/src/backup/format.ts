@@ -37,6 +37,13 @@ export const MAX_MANIFEST_BYTES = 4 * 1024 * 1024;
 export const MAX_ENTRY_BYTES = 2 * 1024 * 1024 * 1024;
 /** Longest path we ever write; also the ustar name limit. */
 export const MAX_ARCHIVE_PATH_LENGTH = 255;
+/**
+ * Whole-archive bounds. They keep a hostile manifest from making a restore
+ * loop over millions of entries or extract an unreasonable amount of data
+ * before the free-space check can act.
+ */
+export const MAX_BACKUP_FILES = 100_000;
+export const MAX_BACKUP_BYTES = 64 * 1024 * 1024 * 1024; // 64 GiB
 
 export type BackupEntryKind = "sqlite" | "script" | "secret";
 
@@ -72,6 +79,12 @@ export interface BackupManifest {
 	entries: BackupEntry[];
 	/** SHA-256 over `entries` (see entriesChecksum). */
 	entries_sha256: string;
+	/**
+	 * Files that existed in the snapshot's database but could not be read
+	 * (e.g. a script purged while the backup ran). Recorded instead of
+	 * silently producing an archive with a dangling version reference.
+	 */
+	missing_files?: string[];
 }
 
 const SEGMENT = /^[A-Za-z0-9._-]+$/;
@@ -292,6 +305,18 @@ export function parseBackupManifest(value: unknown): BackupManifest {
 
 	const files = asInt(totals.files, "totals.files");
 	const bytes = asInt(totals.bytes, "totals.bytes");
+	if (entries.length > MAX_BACKUP_FILES) {
+		throw new BackupError(
+			"invalid_format",
+			`Backup has ${entries.length} files, above the ${MAX_BACKUP_FILES}-file limit`,
+		);
+	}
+	if (bytes > MAX_BACKUP_BYTES) {
+		throw new BackupError(
+			"invalid_format",
+			`Backup is ${bytes} bytes, above the ${MAX_BACKUP_BYTES}-byte limit`,
+		);
+	}
 	if (files !== entries.length) {
 		throw new BackupError(
 			"manifest_mismatch",
@@ -328,6 +353,22 @@ export function parseBackupManifest(value: unknown): BackupManifest {
 		counts[table] = asInt(value, `counts.${table}`);
 	}
 
+	const rawMissing = root.missing_files;
+	let missingFiles: string[] | undefined;
+	if (rawMissing !== undefined) {
+		if (!Array.isArray(rawMissing)) {
+			throw new BackupError(
+				"invalid_format",
+				"Backup manifest missing_files is not an array",
+			);
+		}
+		missingFiles = rawMissing.map((value) => {
+			const path = asString(value, "missing_files[]");
+			assertSafeArchivePath(path);
+			return path;
+		});
+	}
+
 	const latestMigration = schema.latest_migration ?? null;
 	if (latestMigration !== null && typeof latestMigration !== "string") {
 		throw new BackupError(
@@ -355,6 +396,7 @@ export function parseBackupManifest(value: unknown): BackupManifest {
 		totals: { files, bytes },
 		entries,
 		entries_sha256: entriesSha256,
+		...(missingFiles ? { missing_files: missingFiles } : {}),
 	};
 }
 

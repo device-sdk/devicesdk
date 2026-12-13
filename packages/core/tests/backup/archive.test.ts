@@ -1,12 +1,14 @@
+import { randomBytes } from "node:crypto";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { gzipSync } from "node:zlib";
+import { gunzipSync, gzipSync } from "node:zlib";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import {
 	BackupError,
 	type BackupManifest,
 	entriesChecksum,
+	MAX_BACKUP_BYTES,
 	parseBackupManifest,
 	readTar,
 	sha256Hex,
@@ -389,5 +391,170 @@ describe("tar parser hardening", () => {
 			"data/devicesdk.sqlite",
 			"scripts/u1/p1/d1/v1.js",
 		]);
+	});
+});
+
+describe("container integrity (plans/016 F6.1 review)", () => {
+	/**
+	 * Incompressible payload so the *ciphertext* spans several 64 KiB buffers:
+	 * the GCM tag must be checked after the last buffer, not when gzip ends.
+	 */
+	function bigFiles() {
+		return [
+			{
+				path: "data/devicesdk.sqlite",
+				data: new Uint8Array(randomBytes(400_000)),
+				kind: "sqlite" as const,
+			},
+			{
+				path: "scripts/u1/p1/d1/v1.js",
+				data: new TextEncoder().encode("x".repeat(5000)),
+				kind: "script" as const,
+			},
+		];
+	}
+
+	async function bigArchive(
+		name: string,
+		passphrase?: string,
+	): Promise<string> {
+		const base = makeManifest(bigFiles());
+		const path = join(dir, name);
+		await writeBackupArchive({
+			path,
+			manifest: base.manifest,
+			files: archiveFiles(base.files),
+			passphrase,
+		});
+		return path;
+	}
+
+	test("a tampered GCM tag is rejected even when the payload is fine", async () => {
+		const path = await bigArchive("tag.tar.gz", "passphrase-1234");
+		const bytes = await readFile(path);
+		// Flip a bit in the trailing authentication tag only.
+		bytes[bytes.length - 1] = (bytes[bytes.length - 1] as number) ^ 0x01;
+		await writeFile(path, bytes);
+		await expect(
+			verifyBackupArchive({ path, passphrase: "passphrase-1234" }),
+		).rejects.toMatchObject({ code: "passphrase_failed" });
+	});
+
+	test("a tampered final ciphertext byte is rejected", async () => {
+		const path = await bigArchive("tail.tar.gz", "passphrase-1234");
+		const bytes = await readFile(path);
+		const index = bytes.length - 17;
+		bytes[index] = (bytes[index] as number) ^ 0xff;
+		await writeFile(path, bytes);
+		await expect(
+			verifyBackupArchive({ path, passphrase: "passphrase-1234" }),
+		).rejects.toMatchObject({ code: "passphrase_failed" });
+	});
+
+	test("a tampered header (AAD) is rejected", async () => {
+		const path = await bigArchive("aad.tar.gz", "passphrase-1234");
+		const bytes = await readFile(path);
+		// IV lives at offset 32..43 and is authenticated as AAD.
+		bytes[40] = (bytes[40] as number) ^ 0xff;
+		await writeFile(path, bytes);
+		await expect(
+			verifyBackupArchive({ path, passphrase: "passphrase-1234" }),
+		).rejects.toMatchObject({ code: "passphrase_failed" });
+	});
+
+	test("a truncated encrypted archive is rejected", async () => {
+		const path = await bigArchive("short.tar.gz", "passphrase-1234");
+		const bytes = await readFile(path);
+		await writeFile(path, bytes.subarray(0, bytes.length - 5));
+		await expect(
+			verifyBackupArchive({ path, passphrase: "passphrase-1234" }),
+		).rejects.toBeInstanceOf(BackupError);
+	});
+
+	test("trailing zero padding is accepted, trailing data is not", async () => {
+		const path = await bigArchive("pad.tar.gz");
+		const plain = gunzipSync(await readFile(path));
+		const padded = join(dir, "padded.tar.gz");
+		await writeFile(
+			padded,
+			gzipSync(Buffer.concat([plain, new Uint8Array(4096)])),
+		);
+		await expect(verifyBackupArchive({ path: padded })).resolves.toBeTruthy();
+
+		const trailing = join(dir, "trailing.tar.gz");
+		await writeFile(
+			trailing,
+			gzipSync(Buffer.concat([plain, new Uint8Array(512).fill(0xff)])),
+		);
+		await expect(verifyBackupArchive({ path: trailing })).rejects.toMatchObject(
+			{ code: "corrupt_archive" },
+		);
+	});
+
+	test("an archive without the end-of-archive marker is rejected", async () => {
+		const path = await bigArchive("noend.tar.gz");
+		const plain = gunzipSync(await readFile(path));
+		const stripped = join(dir, "noend2.tar.gz");
+		await writeFile(stripped, gzipSync(plain.subarray(0, plain.length - 1024)));
+		await expect(verifyBackupArchive({ path: stripped })).rejects.toMatchObject(
+			{ code: "corrupt_archive" },
+		);
+	});
+});
+
+describe("manifest limits and metadata", () => {
+	test("missing_files is carried through and path-validated", () => {
+		const { manifest } = makeManifest([
+			{
+				path: "data/.api-token-secret",
+				data: new TextEncoder().encode("secret"),
+				kind: "secret",
+			},
+		]);
+		manifest.missing_files = ["scripts/u/p/d/gone.js"];
+		const parsed = parseBackupManifest(manifest);
+		expect(parsed.missing_files).toEqual(["scripts/u/p/d/gone.js"]);
+
+		manifest.missing_files = ["../../etc/passwd"];
+		expect(() => parseBackupManifest(manifest)).toThrow(BackupError);
+	});
+
+	test("a manifest above the byte limit is refused", () => {
+		const { manifest } = makeManifest([]);
+		manifest.entries = [
+			{
+				path: "data/devicesdk.sqlite",
+				kind: "sqlite",
+				size: MAX_BACKUP_BYTES + 1,
+				sha256: "a".repeat(64),
+				mode: 0o600,
+			},
+		];
+		manifest.totals = { files: 1, bytes: MAX_BACKUP_BYTES + 1 };
+		manifest.entries_sha256 = entriesChecksum(manifest.entries);
+		expect(() => parseBackupManifest(manifest)).toThrow(/byte limit/);
+	});
+
+	test("a corrupted gzip trailer (CRC) is rejected", async () => {
+		const base = makeManifest([
+			{
+				path: "data/.api-token-secret",
+				data: new TextEncoder().encode("secret"),
+				kind: "secret",
+			},
+		]);
+		const path = join(dir, "crc.tar.gz");
+		await writeBackupArchive({
+			path,
+			manifest: base.manifest,
+			files: archiveFiles(base.files),
+		});
+		const bytes = await readFile(path);
+		// Last 8 bytes are the gzip CRC + size trailer.
+		bytes[bytes.length - 6] = (bytes[bytes.length - 6] as number) ^ 0xff;
+		await writeFile(path, bytes);
+		await expect(verifyBackupArchive({ path })).rejects.toMatchObject({
+			code: "corrupt_archive",
+		});
 	});
 });

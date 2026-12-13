@@ -338,6 +338,30 @@ class ByteSource {
 	get atEnd(): boolean {
 		return this.ended && this.pendingBytes === 0;
 	}
+
+	/**
+	 * Consumes the rest of the stream and requires it to be zero padding. It
+	 * must reach EOF: an archive that simply stops after the marker (or that
+	 * carries another member/hidden payload) is rejected.
+	 */
+	async expectZeroToEnd(): Promise<void> {
+		for (;;) {
+			if (this.pendingBytes === 0) {
+				if (this.ended) return;
+				await this.fill(1);
+				continue;
+			}
+			const chunk = this.take(this.pendingBytes);
+			for (let i = 0; i < chunk.byteLength; i++) {
+				if (chunk[i] !== 0) {
+					throw new BackupError(
+						"corrupt_archive",
+						"tar archive has non-zero data after the end-of-archive marker",
+					);
+				}
+			}
+		}
+	}
 }
 
 export interface TarEntry {
@@ -379,7 +403,12 @@ export async function* readTar(
 		}
 		if (allZero) {
 			zeroBlocks++;
-			if (zeroBlocks >= 2) return;
+			if (zeroBlocks >= 2) {
+				// Drain the decompressed stream to EOF, so a bad gzip CRC or a
+				// hidden second member cannot slip past the archive checks.
+				await bytes.expectZeroToEnd();
+				return;
+			}
 			continue;
 		}
 		if (zeroBlocks > 0) {
@@ -461,6 +490,11 @@ export async function* readTar(
 		// next header; otherwise the next read would start mid-payload.
 		if (remaining > 0) await bytes.skip(remaining, `${path} payload`);
 		await skipPadding();
-		if (bytes.atEnd) return;
+		if (bytes.atEnd) {
+			throw new BackupError(
+				"corrupt_archive",
+				"tar archive is missing its end-of-archive marker",
+			);
+		}
 	}
 }

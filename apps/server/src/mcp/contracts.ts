@@ -517,6 +517,52 @@ export const TOOL_OUTPUT_SCHEMAS = {
 			})
 			.passthrough(),
 	),
+	// Backup metadata is the same shape the REST route returns; it is echoed
+	// leniently so a future field cannot turn a good backup into a protocol
+	// error (the archive already exists by then).
+	devicesdk_backup_create: okOrPlan(
+		z
+			.object({
+				backup: z
+					.object({
+						id: z.string(),
+						file: z.string(),
+						size: z.number(),
+						sha256: z.string(),
+						created_at: z.string(),
+						encrypted: z.boolean(),
+						totals: z
+							.object({ files: num, bytes: num })
+							.passthrough()
+							.optional(),
+						counts: z.record(z.string(), z.number()).optional(),
+					})
+					.passthrough(),
+			})
+			.passthrough(),
+	),
+	devicesdk_backup_list: ok(
+		z
+			.object({
+				items: z
+					.array(
+						z
+							.object({
+								id: z.string(),
+								file: z.string(),
+								size: num,
+								sha256: str,
+								created_at: str,
+								encrypted: z.boolean().optional(),
+							})
+							.passthrough(),
+					)
+					.optional(),
+				count: num,
+				keep: num,
+			})
+			.passthrough(),
+	),
 	devicesdk_docs_search: ok(
 		z
 			.object({
@@ -648,6 +694,10 @@ export const TOOL_ANNOTATIONS = {
 		true,
 		false,
 	),
+	// Creating an archive is not destructive, but it writes a new file per call
+	// (never idempotent) and produces a secret-bearing artefact.
+	devicesdk_backup_create: writeTool("Create a server backup", false, false),
+	devicesdk_backup_list: readTool("List server backups"),
 } as const satisfies Record<ToolName, ToolAnnotations>;
 
 function readTool(title: string): ToolAnnotations {

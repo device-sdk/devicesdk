@@ -50,6 +50,11 @@ export const TOOL_SCOPES = {
 	devicesdk_deploy_version: "write",
 	devicesdk_deploy_batch: "write",
 	devicesdk_device_token_rotate: "admin",
+	// Server-wide state: the archive contains every account's data plus the
+	// token HMAC secret, so creating one is admin. Listing only exposes sizes,
+	// hashes and counts, but the sidecars sit on the server's state too.
+	devicesdk_backup_create: "admin",
+	devicesdk_backup_list: "admin",
 	// devicesdk_docs_search / devicesdk_docs_read (F2.5), both local and both
 	// requiring `read`. Their module owns the table; this merge is the single
 	// runtime import edge (docsTools never imports this module at runtime).
@@ -178,6 +183,8 @@ export const TOOL_ROUTES = {
 		method: "POST",
 		path: "/v1/projects/:projectId/devices/:deviceId/token",
 	},
+	devicesdk_backup_create: { method: "POST", path: "/v1/admin/backup" },
+	devicesdk_backup_list: { method: "GET", path: "/v1/admin/backups" },
 	// Docs tools read the local FTS index and never re-enter REST.
 	...DOCS_TOOL_ROUTES,
 } as const satisfies Record<ToolName, ToolRoute>;

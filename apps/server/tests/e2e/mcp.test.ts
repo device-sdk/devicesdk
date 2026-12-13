@@ -49,6 +49,8 @@ const EXPECTED_TOOLS = [
 	"devicesdk_deploy_version",
 	"devicesdk_deploy_batch",
 	"devicesdk_device_token_rotate",
+	"devicesdk_backup_create",
+	"devicesdk_backup_list",
 	"devicesdk_docs_search",
 	"devicesdk_docs_read",
 ].sort();
@@ -204,7 +206,7 @@ describe("POST /mcp: tools/list", () => {
 		});
 	});
 
-	test("returns exactly the 16 devicesdk_* tools", async () => {
+	test("returns exactly the 28 devicesdk_* tools", async () => {
 		const res = await srv.post("/mcp", {
 			token: owner.token,
 			body: rpc("tools/list", {}),

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildEnvVarBindings, parseDevVars } from "./dev.js";
+import { parseDevVars } from "./dev.js";
 
 describe("parseDevVars", () => {
 	it("parses KEY=VALUE lines, quotes and comments", () => {
@@ -33,25 +33,5 @@ describe("parseDevVars", () => {
 	it("never inherits the shell environment", () => {
 		// Only explicit .dev.vars keys are carried into the simulator config.
 		expect(parseDevVars("EXPLICIT=1").vars).not.toHaveProperty("PATH");
-	});
-});
-
-describe("buildEnvVarBindings", () => {
-	it("emits a keys marker plus one text binding per var", () => {
-		const bindings = buildEnvVarBindings({ FOO: "bar", CUSTOM: 'a"b\\c' });
-
-		expect(bindings).toContain('(name = "DEVICESDK_VARS_KEYS"');
-		expect(bindings).toContain('(name = "FOO", text = "bar")');
-		// Cap'n Proto escapes must be applied to the value.
-		expect(bindings).toContain('(name = "CUSTOM", text = "a\\"b\\\\c")');
-	});
-
-	it("excludes a user var that collides with the marker binding", () => {
-		const bindings = buildEnvVarBindings({
-			DEVICESDK_VARS_KEYS: "[]",
-			FOO: "bar",
-		});
-
-		expect(bindings.match(/DEVICESDK_VARS_KEYS/g)).toHaveLength(1);
 	});
 });

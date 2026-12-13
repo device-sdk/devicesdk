@@ -16,6 +16,7 @@ devicesdk dev [flags]
 
 - `-c, --config <path>` - Path to the `devicesdk.ts` config file (defaults to `./devicesdk.ts`).
 - `-p, --port <port>` - Port for the dev server (default: `8181`).
+- `--block-timeout <ms>` - Kill/restart the dev worker when a script blocks its event loop for this long (default: `10000`; env `DEVICESDK_DEV_BLOCK_TIMEOUT_MS`).
 
 ## Description
 
@@ -31,6 +32,17 @@ Device scripts run on the **same shared engine as the server**
 - Crons while the simulated device is connected, and `DEVICES` RPC between the
   devices in the project.
 - `.dev.vars` exposed as `VARS`; `fetch` uses Node's global fetch.
+
+## JSON events
+
+`devicesdk dev --json` emits one JSON object per line: `devices_loaded`,
+`dev_started`, `file_changed`, `rebuilding`, `dev_reloaded`, `dev_log`,
+`dev_state`, `dev_error`, `script_blocked`, `worker_restart`, `warning`,
+`error`, `stopped`.
+
+`dev_log` and `dev_state` are raw script output (`console.*`, `persistLog`,
+`emitState`): they can contain secrets or personal data that the script prints.
+Do not publish or attach those streams without reviewing them.
 
 ## Isolation and limitations
 

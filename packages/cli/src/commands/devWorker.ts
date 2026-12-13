@@ -39,6 +39,7 @@ interface WorkerMessage {
 
 const engines = new Map<string, DeviceEngine>();
 const storages = new Map<string, MemoryStorage>();
+const sinkDevices = new WeakMap<EngineSink, string>();
 const cronTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
 function post(message: unknown): void {
@@ -64,7 +65,7 @@ process.on("uncaughtException", reportError);
 process.on("unhandledRejection", reportError);
 
 function makeSink(deviceId: string): EngineSink {
-	return {
+	const sink: EngineSink = {
 		log: (level, message) => post({ type: "log", deviceId, level, message }),
 		state: (entityId, value, source) =>
 			post({ type: "state", deviceId, entityId, value, source }),
@@ -77,6 +78,8 @@ function makeSink(deviceId: string): EngineSink {
 				message: info.message,
 			}),
 	};
+	sinkDevices.set(sink, deviceId);
+	return sink;
 }
 
 function armCron(deviceId: string): void {

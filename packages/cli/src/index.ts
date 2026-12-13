@@ -173,6 +173,10 @@ program
 	.description("Run the local development server")
 	.option("-c, --config <path>", "Path to the devicesdk.ts config file")
 	.option("-p, --port <port>", "Port for the dev server (default: 8181)")
+	.option(
+		"--block-timeout <ms>",
+		"Kill/restart the dev worker if a script blocks it for this long (default: 10000)",
+	)
 	.option("--json", "Emit NDJSON events instead of human output")
 	.addHelpText(
 		"after",

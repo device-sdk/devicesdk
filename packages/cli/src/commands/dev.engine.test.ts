@@ -1,4 +1,6 @@
 import fs from "node:fs/promises";
+import http from "node:http";
+import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { DEVICE_COMMAND_TYPES } from "@devicesdk/core";
@@ -64,6 +66,7 @@ async function startServer(
 		workerBundle: bundle,
 		devVars: { MODE: "dev" },
 		json: true,
+		blockTimeoutMs: 1_500,
 		logger: {
 			log() {},
 			warn() {},
@@ -108,6 +111,54 @@ afterEach(async () => {
 	}
 	events.length = 0;
 });
+
+function rawRequest(
+	port: number,
+	options: { path?: string; host?: string; headers?: Record<string, string> },
+): Promise<{ status: number }> {
+	return new Promise((resolve, reject) => {
+		const req = http.request(
+			{
+				host: "127.0.0.1",
+				port,
+				path: options.path ?? "/",
+				headers: {
+					host: options.host ?? `127.0.0.1:${port}`,
+					...options.headers,
+				},
+			},
+			(res) => {
+				res.resume();
+				res.on("end", () => resolve({ status: res.statusCode ?? 0 }));
+			},
+		);
+		req.on("error", reject);
+		req.end();
+	});
+}
+
+function wsStatus(
+	port: number,
+	origin: string,
+	host?: string,
+	pathName = "/ws/demo",
+): Promise<number> {
+	return new Promise((resolve, reject) => {
+		const ws = new WebSocket(`ws://127.0.0.1:${port}${pathName}`, {
+			origin,
+			headers: host ? { Host: host } : undefined,
+		});
+		ws.on("unexpected-response", (_req, res) => {
+			res.resume();
+			resolve(res.statusCode ?? 0);
+		});
+		ws.on("open", () => {
+			ws.close();
+			resolve(101);
+		});
+		ws.on("error", (error) => reject(error));
+	});
+}
 
 describe("dev engine server", () => {
 	it("serves the UI, runs a device script and survives async errors", async () => {
@@ -248,5 +299,89 @@ describe("dev engine server", () => {
 				),
 			10_000,
 		);
+
+		// A reload requested while another restart is in flight must not be
+		// dropped (the second call sets reloadPending).
+		const before = events.filter(
+			(event) => event.event === "dev_reloaded",
+		).length;
+		await Promise.all([server.reloadWorker(), server.reloadWorker()]);
+		await waitFor(
+			() =>
+				events.filter((event) => event.event === "dev_reloaded").length >=
+				before + 2,
+			10_000,
+		);
 	}, 30_000);
+
+	it("binds loopback and rejects foreign Host/Origin, bad URIs and symlink escapes", async () => {
+		const dir = await tempDir("dev-security-");
+		const assets = path.join(dir, "assets");
+		const outside = path.join(dir, "outside.txt");
+		await fs.mkdir(assets, { recursive: true });
+		await fs.writeFile(path.join(assets, "index.html"), "<h1>sim</h1>");
+		await fs.writeFile(outside, "outside");
+		await fs.symlink(outside, path.join(assets, "leak.txt"));
+		const entry = path.join(dir, "device.ts");
+		await fs.writeFile(
+			entry,
+			`export class Demo {
+	constructor(_ctx: unknown, env: unknown) { (this as any).env = env; }
+}`,
+		);
+		await fs.mkdir(path.join(dir, ".devicesdk"), { recursive: true });
+		const bundle = await buildDevWorkerBundle(
+			deviceOptions(dir, "Demo", entry),
+		);
+		const { server, port } = await startServer(assets, bundle);
+		expect(server.address).toEqual({ address: "127.0.0.1", port });
+
+		expect(await rawRequest(port, { path: "/health" })).toEqual({
+			status: 200,
+		});
+		expect(
+			await rawRequest(port, { path: "/health", host: "evil.example" }),
+		).toEqual({ status: 421 });
+		expect(await rawRequest(port, { path: "/%E0%A4%A" })).toEqual({
+			status: 400,
+		});
+		expect(await rawRequest(port, { path: "/leak.txt" })).toEqual({
+			status: 403,
+		});
+
+		expect(await wsStatus(port, "http://evil.example")).toBe(403);
+		expect(
+			await wsStatus(port, `http://127.0.0.1:${port}`, "evil.example"),
+		).toBe(421);
+		expect(
+			await wsStatus(
+				port,
+				`http://127.0.0.1:${port}`,
+				undefined,
+				"/ws/%E0%A4%A",
+			),
+		).toBe(400);
+		expect(await wsStatus(port, `http://127.0.0.1:${port}`)).toBe(101);
+
+		const interfaces = os.networkInterfaces();
+		const lan = Object.values(interfaces)
+			.flat()
+			.find(
+				(entry): entry is os.NetworkInterfaceInfo =>
+					!!entry && entry.family === "IPv4" && !entry.internal,
+			);
+		if (lan) {
+			const reachable = await new Promise<boolean>((resolve) => {
+				const socket = net.connect({ host: lan.address, port }, () =>
+					resolve(true),
+				);
+				socket.setTimeout(1_000, () => {
+					socket.destroy();
+					resolve(false);
+				});
+				socket.on("error", () => resolve(false));
+			});
+			expect(reachable).toBe(false);
+		}
+	}, 20_000);
 });

@@ -1,4 +1,4 @@
-import { createReadStream, existsSync, statSync } from "node:fs";
+import { createReadStream, existsSync, realpathSync, statSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -31,6 +31,8 @@ export interface DevServerOptions {
 	workerBundle: string;
 	devVars: Record<string, string>;
 	json: boolean;
+	/** A script blocking the worker event loop for this long is killed. */
+	blockTimeoutMs?: number;
 	logger: DevServerLog;
 }
 
@@ -60,7 +62,7 @@ interface WorkerText {
 	devices?: string[];
 }
 
-const HEARTBEAT_TIMEOUT_MS = 4_000;
+const DEFAULT_BLOCK_TIMEOUT_MS = 10_000;
 const WATCHDOG_INTERVAL_MS = 1_000;
 const RESTART_DELAY_MS = 500;
 
@@ -87,6 +89,7 @@ const MIME: Record<string, string> = {
 
 export class DevEngineServer {
 	private readonly options: DevServerOptions;
+	private assetsRoot = "";
 	private readonly connections = new Map<string, DevConnection>();
 	private http: Server | null = null;
 	private wss: WebSocketServer | null = null;
@@ -102,9 +105,12 @@ export class DevEngineServer {
 	private readyAt = 0;
 	/** Reason for the next restart, used in the reload event. */
 	private pendingRestartReason: "reload" | "crash" | "blocked" | null = null;
+	private reloadPending = false;
+	private readonly blockTimeoutMs: number;
 
 	constructor(options: DevServerOptions) {
 		this.options = options;
+		this.blockTimeoutMs = options.blockTimeoutMs ?? DEFAULT_BLOCK_TIMEOUT_MS;
 	}
 
 	get port(): number {
@@ -114,12 +120,21 @@ export class DevEngineServer {
 			: this.options.port;
 	}
 
+	/** Actual bound address (null before start/after close). */
+	get address(): { address: string; port: number } | null {
+		const address = this.http?.address();
+		return typeof address === "object" && address
+			? { address: address.address, port: address.port }
+			: null;
+	}
+
 	async start(): Promise<number> {
+		this.assetsRoot = realpathSync(this.options.assetsDir);
 		await new Promise<void>((resolve, reject) => {
 			const server = createServer((req, res) => this.handleHttp(req, res));
 			this.http = server;
 			server.once("error", reject);
-			server.listen(this.options.port, () => {
+			server.listen(this.options.port, "127.0.0.1", () => {
 				server.off("error", reject);
 				resolve();
 			});
@@ -127,9 +142,33 @@ export class DevEngineServer {
 
 		this.wss = new WebSocketServer({ noServer: true });
 		this.http?.on("upgrade", (req, socket, head) => {
-			const url = new URL(req.url ?? "/", "http://localhost");
-			const match = /^\/ws\/([^/]+)$/.exec(url.pathname);
-			const deviceId = match ? decodeURIComponent(match[1]) : "";
+			if (!this.hostAllowed(req.headers.host)) {
+				socket.write("HTTP/1.1 421 Misdirected Request\r\n\r\n");
+				socket.destroy();
+				return;
+			}
+			if (!this.originAllowed(req.headers.origin)) {
+				socket.write("HTTP/1.1 403 Forbidden\r\n\r\n");
+				socket.destroy();
+				return;
+			}
+			let pathname: string;
+			try {
+				pathname = new URL(req.url ?? "/", "http://localhost").pathname;
+			} catch {
+				socket.write("HTTP/1.1 400 Bad Request\r\n\r\n");
+				socket.destroy();
+				return;
+			}
+			const match = /^\/ws\/([^/]+)$/.exec(pathname);
+			let deviceId = "";
+			try {
+				deviceId = match ? decodeURIComponent(match[1]) : "";
+			} catch {
+				socket.write("HTTP/1.1 400 Bad Request\r\n\r\n");
+				socket.destroy();
+				return;
+			}
 			if (!deviceId || !this.options.devices.includes(deviceId)) {
 				socket.write("HTTP/1.1 404 Not Found\r\n\r\n");
 				socket.destroy();
@@ -147,6 +186,10 @@ export class DevEngineServer {
 
 	/** Replaces the worker after a rebuild (same bundle path). */
 	async reloadWorker(): Promise<void> {
+		if (this.restarting) {
+			this.reloadPending = true;
+			return;
+		}
 		await this.restart("reload");
 	}
 
@@ -177,12 +220,45 @@ export class DevEngineServer {
 		if (worker) await worker.terminate().catch(() => undefined);
 		await new Promise<void>((resolve) => {
 			if (!this.wss) return resolve();
+			for (const client of this.wss.clients) client.terminate();
 			this.wss.close(() => resolve());
 		});
 		await new Promise<void>((resolve) => {
-			if (!this.http) return resolve();
-			this.http.close(() => resolve());
+			const http = this.http;
+			if (!http) return resolve();
+			http.close(() => resolve());
+			http.closeAllConnections?.();
 		});
+	}
+
+	private allowedHosts(): Set<string> {
+		const port = this.port;
+		return new Set([`localhost:${port}`, `127.0.0.1:${port}`, `[::1]:${port}`]);
+	}
+
+	private hostAllowed(host: string | undefined): boolean {
+		return host ? this.allowedHosts().has(host.toLowerCase()) : false;
+	}
+
+	private originAllowed(origin: string | undefined): boolean {
+		if (!origin) return true; // non-browser clients omit Origin
+		const port = this.port;
+		return new Set([
+			`http://localhost:${port}`,
+			`http://127.0.0.1:${port}`,
+			`http://[::1]:${port}`,
+		]).has(origin.toLowerCase());
+	}
+
+	private isWithin(root: string, file: string): boolean {
+		const normalize = (value: string) =>
+			process.platform === "win32" ? value.toLowerCase() : value;
+		const normalizedRoot = normalize(root);
+		const normalizedFile = normalize(file);
+		return (
+			normalizedFile === normalizedRoot ||
+			normalizedFile.startsWith(`${normalizedRoot}${path.sep}`)
+		);
 	}
 
 	// ----------------------------------------------------------------- HTTP
@@ -191,7 +267,19 @@ export class DevEngineServer {
 		req: import("node:http").IncomingMessage,
 		res: import("node:http").ServerResponse,
 	): void {
-		const url = new URL(req.url ?? "/", "http://localhost");
+		if (!this.hostAllowed(req.headers.host)) {
+			res.writeHead(421, { "content-type": "text/plain; charset=utf-8" });
+			res.end("Misdirected request (host not allowed)");
+			return;
+		}
+		let url: URL;
+		try {
+			url = new URL(req.url ?? "/", "http://localhost");
+		} catch {
+			res.writeHead(400);
+			res.end("Bad request");
+			return;
+		}
 		if (req.method !== "GET" && req.method !== "HEAD") {
 			res.writeHead(405, { allow: "GET, HEAD" });
 			res.end();
@@ -212,10 +300,17 @@ export class DevEngineServer {
 			return;
 		}
 
-		const relative = decodeURIComponent(url.pathname).replace(/^\/+/, "");
-		let file = path.resolve(this.options.assetsDir, relative || "index.html");
-		const root = path.resolve(this.options.assetsDir);
-		if (file !== root && !file.startsWith(`${root}${path.sep}`)) {
+		let relative: string;
+		try {
+			relative = decodeURIComponent(url.pathname).replace(/^\/+/, "");
+		} catch {
+			res.writeHead(400);
+			res.end("Bad request");
+			return;
+		}
+		const root = this.assetsRoot;
+		let file = path.resolve(root, relative || "index.html");
+		if (!this.isWithin(root, file)) {
 			res.writeHead(403);
 			res.end("Forbidden");
 			return;
@@ -232,6 +327,20 @@ export class DevEngineServer {
 			res.end("Not found");
 			return;
 		}
+		let real: string;
+		try {
+			real = realpathSync(file);
+		} catch {
+			res.writeHead(404);
+			res.end("Not found");
+			return;
+		}
+		if (!this.isWithin(this.assetsRoot, real)) {
+			res.writeHead(403);
+			res.end("Forbidden");
+			return;
+		}
+		file = real;
 		const type =
 			MIME[path.extname(file).toLowerCase()] ?? "application/octet-stream";
 		res.writeHead(200, {
@@ -353,7 +462,7 @@ export class DevEngineServer {
 				message: "A script blocked worker startup; restarting the dev worker.",
 			});
 			void this.restart("blocked");
-		}, 10_000);
+		}, this.blockTimeoutMs);
 		(this.startupTimer as { unref?: () => void }).unref?.();
 		worker.on("exit", (code) => {
 			if (this.stopping || this.restarting) return;
@@ -433,7 +542,7 @@ export class DevEngineServer {
 		this.watchdog = setInterval(() => {
 			if (this.stopping || this.restarting || !this.worker) return;
 			if (!this.workerReady) return;
-			if (Date.now() - this.lastHeartbeat > HEARTBEAT_TIMEOUT_MS) {
+			if (Date.now() - this.lastHeartbeat > this.blockTimeoutMs) {
 				this.options.logger.emit("script_blocked", {
 					message:
 						"A script blocked the worker event loop; restarting the dev worker.",
@@ -457,7 +566,10 @@ export class DevEngineServer {
 		}
 		if (worker) await worker.terminate().catch(() => undefined);
 
-		if (reason !== "reload") {
+		if (reason === "reload") {
+			// A reload means the source changed: give it a fresh crash budget.
+			this.restartAttempts = 0;
+		} else {
 			this.restartAttempts++;
 			this.options.logger.emit("worker_restart", {
 				reason,
@@ -488,6 +600,10 @@ export class DevEngineServer {
 		}
 		this.spawnWorker();
 		this.restarting = false;
+		if (this.reloadPending && !this.stopping) {
+			this.reloadPending = false;
+			void this.restart("reload");
+		}
 	}
 
 	/** Used by tests: whether a worker is currently alive. */

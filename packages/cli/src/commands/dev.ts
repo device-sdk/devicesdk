@@ -15,6 +15,7 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const DEFAULT_PORT = 8181;
+const DEV_HOST = "127.0.0.1";
 
 type PortProbeResult = "available" | "in_use" | "denied";
 
@@ -33,7 +34,7 @@ export const probePort = (port: number): Promise<PortProbeResult> =>
 			server.close();
 			resolve("available");
 		});
-		server.listen(port);
+		server.listen(port, DEV_HOST);
 	});
 
 export const isPortAvailable = (port: number): Promise<boolean> =>
@@ -52,8 +53,6 @@ interface DeviceWithClass extends DeviceConfig {
 	resolvedEntrypoint: string;
 }
 
-const MAX_SIMULATED_ENV_VARS = 100;
-const VARS_KEYS_BINDING = "DEVICESDK_VARS_KEYS";
 const DEV_VARS_FILE = ".dev.vars";
 
 export interface ParsedDevVars {
@@ -104,52 +103,6 @@ export async function loadDevVars(
 		throw error;
 	}
 	return parseDevVars(content);
-}
-
-/**
- * Legacy capnp binding builder retained for the old `.dev.vars` tests. The
- * engine dev path passes a plain vars map to the worker instead.
- */
-function escapeCapnpText(value: string): string {
-	let out = "";
-	for (const ch of value) {
-		if (ch === "\\") out += "\\\\";
-		else if (ch === '"') out += '\\"';
-		else if (ch === "\n") out += "\\n";
-		else if (ch === "\r") out += "\\r";
-		else if (ch === "\t") out += "\\t";
-		else if (ch.charCodeAt(0) < 0x20) {
-			out += `\\x${ch.charCodeAt(0).toString(16).padStart(2, "0")}`;
-		} else {
-			out += ch;
-		}
-	}
-	return out;
-}
-
-export function buildEnvVarBindings(
-	envVars: Record<string, string>,
-	opts: { silent?: boolean } = {},
-): string {
-	const entries = Object.entries(envVars).filter(
-		(entry): entry is [string, string] => entry[0] !== VARS_KEYS_BINDING,
-	);
-	if (entries.length > MAX_SIMULATED_ENV_VARS && !opts.silent) {
-		console.warn(
-			`⚠ ${DEV_VARS_FILE} has ${entries.length} vars; only the first ${MAX_SIMULATED_ENV_VARS} are passed to the simulator.`,
-		);
-	}
-	const keys = entries.slice(0, MAX_SIMULATED_ENV_VARS).map(([key]) => key);
-	const bindings = [
-		`(name = "${VARS_KEYS_BINDING}", text = "${escapeCapnpText(JSON.stringify(keys))}")`,
-		...entries
-			.slice(0, MAX_SIMULATED_ENV_VARS)
-			.map(
-				([key, value]) =>
-					`(name = "${escapeCapnpText(key)}", text = "${escapeCapnpText(value)}")`,
-			),
-	];
-	return bindings.join(",");
 }
 
 // Files `dev` writes into the shared .devicesdk dir. build/deploy own
@@ -244,9 +197,17 @@ export async function buildDevWorkerBundle(
 	return outfile;
 }
 
+export const parseBlockTimeout = (raw: string | undefined): number | null => {
+	const fallback = Number(process.env.DEVICESDK_DEV_BLOCK_TIMEOUT_MS ?? 10_000);
+	const value = raw === undefined ? fallback : Number(raw);
+	if (!Number.isInteger(value) || value < 100 || value > 300_000) return null;
+	return value;
+};
+
 const dev = async (options: {
 	config?: string;
 	port?: string;
+	blockTimeout?: string;
 	json?: boolean;
 }) => {
 	const json = isJsonMode(options);
@@ -295,6 +256,7 @@ const dev = async (options: {
 	let server: DevEngineServer | null = null;
 	let watcher: ReturnType<typeof chokidar.watch> | null = null;
 	let isExiting = false;
+	let shuttingDown = false;
 	let rebuilt = false;
 
 	const cleanup = async () => {
@@ -307,13 +269,21 @@ const dev = async (options: {
 	};
 
 	const shutdown = async () => {
+		if (shuttingDown) return;
+		shuttingDown = true;
 		log("\nShutting down devicesdk...");
 		if (json) emitEvent("stopped", { exitCode: EXIT.SUCCESS });
-		await cleanup();
+		await Promise.race([
+			cleanup(),
+			new Promise<void>((resolve) => setTimeout(resolve, 3_000)),
+		]);
 		process.exit(EXIT.SUCCESS);
 	};
 	process.on("SIGINT", () => void shutdown());
 	process.on("SIGTERM", () => void shutdown());
+	if (process.platform === "win32") {
+		process.on("SIGBREAK", () => void shutdown());
+	}
 
 	try {
 		const config = await loadConfig(options.config);
@@ -375,6 +345,13 @@ const dev = async (options: {
 			}
 		}
 
+		const blockTimeoutMs = parseBlockTimeout(options.blockTimeout);
+		if (blockTimeoutMs === null) {
+			const message = `--block-timeout must be an integer between 100 and 300000 ms (got "${options.blockTimeout}").`;
+			if (json) emitEvent("error", { code: "invalid_block_timeout", message });
+			else console.error(`Error: ${message}`);
+			process.exit(EXIT.CONFIG_INVALID);
+		}
 		const port = parseDevPort(options.port);
 		if (Number.isNaN(port)) {
 			const message = `--port must be an integer between 1 and 65535 (got "${options.port}").`;
@@ -443,6 +420,7 @@ const dev = async (options: {
 					workerBundle: bundle,
 					devVars,
 					json,
+					blockTimeoutMs,
 					logger: {
 						log,
 						warn,
@@ -454,10 +432,10 @@ const dev = async (options: {
 				const actualPort = await nextServer.start();
 				server = nextServer;
 				resolvedPort = actualPort;
-				log(`\nStarting devicesdk on http://localhost:${resolvedPort}...\n`);
+				log(`\nStarting devicesdk on http://127.0.0.1:${resolvedPort}...\n`);
 				if (json) {
 					emitEvent("dev_started", {
-						url: `http://localhost:${resolvedPort}`,
+						url: `http://127.0.0.1:${resolvedPort}`,
 						port: resolvedPort,
 						devices: Object.keys(devicesWithClass),
 					});
@@ -489,7 +467,11 @@ const dev = async (options: {
 			rebuilt = true;
 			log("Rebuilding...\n");
 			if (json) emitEvent("rebuilding", {});
-			await startOrReload();
+			try {
+				await startOrReload();
+			} finally {
+				rebuilt = false;
+			}
 		});
 
 		await new Promise(() => {});

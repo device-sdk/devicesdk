@@ -69,6 +69,7 @@ mkdir -p data && sudo chown -R 1000:1000 data
 | `MDNS_ENABLED` | `true` | Advertise server over mDNS for device auto-discovery |
 | `MDNS_HOSTNAME` | `devicesdk` | mDNS short hostname (devices reach `devicesdk.local`) |
 | `LOG_FILE` | `DATA_DIR/server.log` | Server log path |
+| `BACKUP_KEEP` | `10` | How many backup archives to keep under `DATA_DIR/backups` (`0` keeps all). Oldest are pruned after a successful backup |
 | `SIMULATE_SANDBOX` | `auto` | `devicesdk_simulate` policy: `auto` (inline scripts only when bubblewrap passes its startup self-test), `off` (tool disabled) or `unsafe` (inline scripts run **without** an OS sandbox - explicit opt-in) |
 | `SIMULATE_INLINE` | `true` | Set to `false` to allow only the deployed script, even when a sandbox is available |
 
@@ -216,27 +217,117 @@ If you front the server with the Cloudflare tunnel (this machine's setup),
 requests arrive on loopback, which counts as secure, and the tunnel already
 validates Access/JWT at the edge.
 
-## Backups
+## Backup and restore
 
-All persistent state lives in `DATA_DIR` (default `./data`). A hot SQLite backup is safe to take while the server is running:
+`devicesdk backup` exports and imports the **whole server**: the SQLite database, every
+deployed device script, and the server secrets (`DATA_DIR/.api-token-secret`, plus the OTA
+signing key and TLS material once those features are enabled). The firmware release cache
+is not included - the server downloads it again at boot.
+
+The archive is a single `tar.gz` with a versioned `manifest.json`: format version, schema
+(where the migration table stood), timestamp, row counts, and the size and SHA-256 of every
+file. It can be encrypted with AES-256-GCM and a scrypt-derived key. Because it contains
+password/token hashes, env-var values and your device scripts, **treat it as a secret**: keep
+it mode `0600` and, whenever it leaves the host, encrypt it with a passphrase.
+
+### Create, list, download, verify
 
 ```bash
-# Backup using SQLite's online backup API (safe while running)
-sqlite3 ./data/devicesdk.sqlite ".backup /backups/devicesdk-$(date +%Y%m%d-%H%M%S).sqlite"
+# Create an archive (stored under DATA_DIR/backups, mode 0600)
+devicesdk backup create
 
-# Or stop the container and copy the entire data dir
-docker stop devicesdk
-cp -r ./data /backups/devicesdk-data-$(date +%Y%m%d)
-docker start devicesdk
+# Recommended for anything you copy off-site: encrypted with a passphrase
+printf '%s' 'a long passphrase' > ~/.config/devicesdk-backup.pass
+chmod 600 ~/.config/devicesdk-backup.pass
+devicesdk backup create --passphrase-file ~/.config/devicesdk-backup.pass
+
+devicesdk backup list
+devicesdk backup download <id> --out /mnt/usb/devicesdk-backup.tar.gz
+devicesdk backup verify /mnt/usb/devicesdk-backup.tar.gz   --passphrase-file ~/.config/devicesdk-backup.pass
 ```
 
-To restore, stop the container, replace `./data/devicesdk.sqlite` with the backup, and restart.
+Everything is available over REST too (`POST /v1/admin/backup`,
+`GET /v1/admin/backups`, `GET /v1/admin/backups/<id>`); every route needs an `admin`
+token. The MCP tools `devicesdk_backup_create` and `devicesdk_backup_list` wrap the same
+routes, but the agent only creates and lists: the archive stays on the server, and no tool
+accepts or returns a passphrase. One backup runs at a time.
 
-Schedule regular backups with cron:
+The database is snapshot with `VACUUM INTO`, never by copying the live file: a `cp` of
+`devicesdk.sqlite` plus its `-wal` can capture a torn state. Scripts are read right after the
+snapshot; a blob deleted concurrently by a purge is reported as missing in the manifest
+instead of silently truncating the archive.
 
-```cron
-0 3 * * * sqlite3 /path/to/data/devicesdk.sqlite ".backup /backups/devicesdk-$(date +\%Y\%m\%d).sqlite"
+### Restore (offline only)
+
+Restore replaces server state, so it is a local command with the server **stopped** - there
+is no REST or MCP restore. The command refuses to touch a `DATA_DIR` owned by a live process
+(checks `DATA_DIR/server.pid`) and creates `DATA_DIR/.restore.lock` so a server cannot start
+half-way through.
+
+```bash
+# Docker Compose: stop the service, then run from a checkout of this repo
+docker compose stop devicesdk
+cd apps/server
+DATA_DIR=/path/to/data bun run restore -- /backups/devicesdk-backup.tar.gz --force
+cd ../..
+docker compose start devicesdk
 ```
+
+`DATA_DIR` must point at the host directory bind-mounted as `/data` (or `./data` for a
+checkout install). `MIGRATIONS_DIR` defaults to the checkout's `apps/server/migrations`,
+so no Docker image change is required.
+
+What it does, in order:
+
+1. reads the manifest and **refuses an archive from a newer server** (migrations are
+   forward-only; upgrade the server first);
+2. verifies every entry's size and SHA-256 while extracting into
+   `DATA_DIR/.restore-staging-<id>/` (paths validated, symlinks rejected, no file can
+   escape the staging directory);
+3. runs `PRAGMA integrity_check` and compares row counts with the manifest;
+4. writes an automatic **pre-restore backup** of the current state into
+   `DATA_DIR/backups/`;
+5. swaps files with renames, keeping the previous data in `.restore-undo-<id>/` until every
+   move succeeded, then migrates an older database forward and removes the debris.
+
+Without `--force` it prints the plan and exits with code 3 when `DATA_DIR` already holds
+state. `--dry-run` verifies the archive and prints the plan without touching anything. An
+encrypted archive needs `--passphrase-file`.
+
+### Scheduling and off-site copies
+
+A user systemd timer on the host is enough:
+
+```ini
+# ~/.config/systemd/user/devicesdk-backup.service
+[Service]
+Type=oneshot
+WorkingDirectory=%h/devicesdk
+ExecStart=/usr/bin/env devicesdk backup create --json
+# Then copy the newest archive off the machine (rsync/rclone/restic), e.g.:
+# ExecStartPost=/usr/bin/rsync -a %h/devicesdk/data/backups/ backup-host:/srv/backups/
+```
+
+```ini
+# ~/.config/systemd/user/devicesdk-backup.timer
+[Timer]
+OnCalendar=*-*-* 03:00:00
+Persistent=true
+[Install]
+WantedBy=timers.target
+```
+
+```bash
+systemctl --user enable --now devicesdk-backup.timer
+```
+
+Cron works the same way (`0 3 * * * devicesdk backup create --json`); `--json` prints one
+envelope so a failed run is easy to alert on. `BACKUP_KEEP` (default 10) bounds local disk
+usage - keep enough copies locally for a quick rollback and push the rest off-site.
+
+Restoring also needs the archive, so store it somewhere the server host is not the only
+copy. A passphrase-protected archive is safe to hand to object storage; an unencrypted one
+is not.
 
 ## Multi-server LAN considerations
 

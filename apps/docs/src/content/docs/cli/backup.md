@@ -1,0 +1,83 @@
+---
+title: backup
+description: Create, list, download and verify full server backups from the CLI
+sidebar:
+  order: 11
+---
+
+`devicesdk backup` exports the server's state as one archive: a consistent SQLite snapshot,
+every deployed script, and the server secrets that keep existing credentials valid. Restore
+is **not** a CLI command - it runs offline on the server host (`bun run restore`), because it
+replaces the running state. The full procedure, including scheduling and off-site copies,
+is in the [self-hosting guide](/guides/self-hosting/#backup-and-restore).
+
+All four subcommands accept `--json` and follow the standard envelope.
+
+## `backup create`
+
+```bash
+devicesdk backup create
+devicesdk backup create --passphrase-file ~/.config/devicesdk-backup.pass
+devicesdk backup create --note "before the 2.0 upgrade" --json
+```
+
+| Option | Description |
+|---|---|
+| `--passphrase-file <path>` | Encrypt the archive with AES-256-GCM (scrypt-derived key). The CLI warns when the file is readable by other users. |
+| `--note <text>` | Label stored in the manifest (no secrets). |
+| `--json` | Print `{ ok, command, data: { backup } }`. |
+
+The archive is written by the **server** under `DATA_DIR/backups/` (mode `0600`) and its
+metadata is returned: `id`, relative `file`, `size`, `sha256`, schema version, row counts
+and file totals. One backup runs at a time; a second request fails with
+`backup_in_progress`. Without `--passphrase-file` the archive is plain - it is still a
+secret, so only copy it off-site after encrypting it.
+
+Pruning is controlled by the server's `BACKUP_KEEP` (default 10; `0` keeps everything).
+
+## `backup list`
+
+```bash
+devicesdk backup list
+devicesdk backup list --json
+```
+
+Lists archives newest first from the server's metadata sidecars, so encrypted archives are
+included (only sizes, hashes and counts are shown).
+
+## `backup download`
+
+```bash
+devicesdk backup download backup-20261213T120000Z-0123456789ab
+devicesdk backup download backup-... --out /mnt/usb/devicesdk.tar.gz
+devicesdk backup download backup-... --out - > archive.tar.gz
+```
+
+The body is streamed (never buffered) and written with mode `0600`; the CLI verifies the
+bytes against the server's `X-Backup-Sha256` header. `-o -` writes the archive to stdout for
+pipes, in which case `--json` must not be used.
+
+## `backup verify`
+
+```bash
+devicesdk backup verify backup-20261213T120000Z-0123456789ab.tar.gz
+devicesdk backup verify archive.tar.gz --passphrase-file ~/.backup.pass --json
+```
+
+Verifies the container, the manifest's own checksum and the size/SHA-256 of **every** file
+without contacting a server. Encrypted archives need the passphrase; a wrong one and a
+tampered archive both fail (`passphrase_failed` vs `checksum_mismatch` / `corrupt_archive`).
+
+## Restoring
+
+On the server host, with the server stopped:
+
+```bash
+cd apps/server
+DATA_DIR=/path/to/data bun run restore -- /backups/archive.tar.gz --force
+```
+
+Without `--force`, restore prints the plan and refuses to overwrite an existing `DATA_DIR`.
+It verifies everything, writes an automatic pre-restore backup and swaps files atomically.
+`--dry-run` verifies and prints the plan without changing anything. See
+[self-hosting → Backup and restore](/guides/self-hosting/#backup-and-restore).

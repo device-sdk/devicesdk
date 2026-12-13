@@ -85,6 +85,17 @@ export function validateHexBytes(data: unknown, docs = I2C_DOCS): void {
 			docs,
 		);
 	}
+	if (data.length > 1024) {
+		// The ESP32 firmware caps inline byte arrays at 1024 entries (and the
+		// 4608-byte frame limit makes even that unreachable); fail here instead
+		// of sending a command the device will reject.
+		fail(
+			"data",
+			`an array with ${data.length} entries`,
+			"at most 1024 single-byte entries",
+			docs,
+		);
+	}
 	for (const byte of data) {
 		if (typeof byte !== "string" || !I2C_BYTE_RE.test(byte)) {
 			fail(

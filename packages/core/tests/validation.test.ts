@@ -177,6 +177,16 @@ describe("validateDeviceCommandPayload", () => {
 		}
 	});
 
+	test("rejects more than 1024 hex bytes before the wire", () => {
+		const tooMany = Array.from({ length: 1025 }, () => "0x00");
+		expect(() =>
+			validateDeviceCommandPayload({
+				type: "uart_write",
+				payload: { port: 1, data: tooMany },
+			} as never),
+		).toThrow(/invalid data/);
+	});
+
 	test("throws invalid_argument with a docs link", () => {
 		try {
 			validateDeviceCommandPayload({

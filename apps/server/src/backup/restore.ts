@@ -1,6 +1,18 @@
 import { Database } from "bun:sqlite";
 import { existsSync } from "node:fs";
-import { chmod, mkdir, open, readdir, rename, rm } from "node:fs/promises";
+import {
+	chmod,
+	mkdir,
+	mkdtemp,
+	open,
+	readdir,
+	readFile,
+	rename,
+	rm,
+	statfs,
+	writeFile,
+} from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { dirname, join, resolve, sep } from "node:path";
 import {
 	BackupError,
@@ -14,6 +26,9 @@ import { applyMigrations } from "../db/migrate";
 import {
 	acquireRestoreLock,
 	assertServerStopped,
+	checkServerStopped,
+	findInterruptedRestores,
+	type InterruptedRestore,
 	releaseRestoreLock,
 } from "./lock";
 import { type BackupService, createBackup, tableCounts } from "./service";
@@ -21,20 +36,27 @@ import { type BackupService, createBackup, tableCounts } from "./service";
 /**
  * Offline restore (plans/016 F6.1).
  *
- * Restore is deliberately NOT a REST/MCP tool: it replaces the database,
- * the scripts and the server secrets, so it only runs as a local command with
- * the server stopped. The steps are ordered so a failure never leaves a
+ * Restore is deliberately NOT a REST/MCP tool: it replaces the database, the
+ * scripts and the server secrets, so it only runs as a local command with the
+ * server stopped. The steps are ordered so a failure never leaves a
  * half-written DATA_DIR:
  *
- * 1. refuse when a server pid is alive or another restore holds the lock;
- * 2. read the manifest and refuse a newer schema (forward-only migrations);
- * 3. verify + extract into `DATA_DIR/.restore-staging-<id>/` (every entry is
- *    SHA-256 checked, paths validated, no symlinks);
- * 4. `PRAGMA integrity_check` and row counts on the extracted database;
- * 5. take an automatic pre-restore backup of the current state;
- * 6. swap with renames inside the same filesystem, keeping the previous files
- *    in `.restore-undo-<id>/` until every install succeeded;
- * 7. apply migrations that the archive predates, then compare counts.
+ * 1. refuse when a server pid is alive, and roll back an interrupted restore
+ *    (a previous run killed mid-swap leaves `.restore-undo-<id>/`);
+ * 2. take the restore lock, then re-check the server pid (the server does the
+ *    symmetric re-check, so both cannot proceed);
+ * 3. read the manifest and refuse a newer schema (migrations are forward-only);
+ * 4. verify + extract into a staging directory (every entry SHA-256 checked,
+ *    paths validated, no symlinks), after checking free space;
+ * 5. `PRAGMA integrity_check` and row counts on the extracted database;
+ * 6. take an automatic pre-restore backup of the current state;
+ * 7. swap with renames inside the same filesystem, journalled in
+ *    `.restore-undo-<id>/`, keeping the previous files until every install and
+ *    the migrations succeeded; on any failure the swap is rolled back.
+ *
+ * `--dry-run` never writes to DATA_DIR: no lock, no pid cleanup, no staging
+ * inside it, and only the database is extracted (to a temp directory) for the
+ * integrity check.
  */
 
 export interface RestoreOptions {
@@ -44,10 +66,12 @@ export interface RestoreOptions {
 	passphrase?: string | null;
 	/** Required when DATA_DIR already holds a database or scripts. */
 	force?: boolean;
-	/** Verify, extract and print the plan without touching the target. */
+	/** Verify and print the plan without touching DATA_DIR. */
 	dryRun?: boolean;
 	now?: number;
 	log?: (line: string) => void;
+	/** Tests only: throws right after installing this target (rel path). */
+	__faultAfterInstall?: string;
 }
 
 export interface RestoreResult {
@@ -60,9 +84,29 @@ export interface RestoreResult {
 	countsMatch: boolean;
 	appliedMigrations: string[];
 	preRestoreBackup: string | null;
+	recoveredRestores: string[];
 }
 
 const OPTIONAL_SECRET_FILES = [".api-token-secret", ".ota-signing-key"];
+const REQUIRED_TOP_LEVEL = new Set([
+	"devicesdk.sqlite",
+	"scripts",
+	...OPTIONAL_SECRET_FILES,
+	"tls",
+]);
+
+interface JournalTarget {
+	rel: string;
+	hadOld: boolean;
+	hasNew: boolean;
+}
+
+interface RestoreJournal {
+	version: 1;
+	archive: string;
+	started_at: number;
+	targets: JournalTarget[];
+}
 
 function archiveId(): string {
 	return `${Date.now().toString(36)}-${crypto.randomUUID().slice(0, 8)}`;
@@ -70,7 +114,6 @@ function archiveId(): string {
 
 /** Paths that a restore replaces, derived from what the archive carries. */
 function replacementTargets(
-	dataDir: string,
 	manifest: BackupManifest,
 ): { rel: string; optional: boolean }[] {
 	const rels = new Set<string>();
@@ -80,7 +123,14 @@ function replacementTargets(
 			rels.add("scripts");
 			continue;
 		}
-		rels.add(rel.split("/")[0] ?? rel);
+		const top = rel.split("/")[0] ?? rel;
+		if (!REQUIRED_TOP_LEVEL.has(top)) {
+			throw new BackupError(
+				"invalid_format",
+				`Backup entry ${entry.path} maps to an unknown DATA_DIR path (${top})`,
+			);
+		}
+		rels.add(top);
 	}
 	// The scripts directory is always replaced, so a database that expects no
 	// script cannot be left pointing at a stale one.
@@ -138,9 +188,82 @@ function buildPlan(
 		`  target  : ${options.dataDir}`,
 		`  contents: ${manifest.totals.files} files, ${formatBytes(manifest.totals.bytes)} (database ${formatBytes(dbSize?.size ?? 0)}, ${scripts.length} scripts)`,
 		`  counts  : ${counts}`,
-		`  replace : ${targets.map((target) => (target.optional ? `${target.rel} (optional)` : `${target.rel}`)).join(", ")}`,
+		`  replace : ${targets.map((target) => (target.optional ? `${target.rel} (optional)` : target.rel)).join(", ")}`,
 		`  pre-restore backup: ${targetNotEmpty ? "yes, automatic" : "skipped (target is empty)"}`,
 	];
+}
+
+/**
+ * Rolls back a restore that died mid-swap. The journal records which targets
+ * existed before and which were installed, so recovery can put the old files
+ * back and remove anything that had no predecessor.
+ */
+export async function recoverInterruptedRestore(
+	dataDir: string,
+	restore: InterruptedRestore,
+	log: (line: string) => void = () => {},
+): Promise<void> {
+	const journalPath = join(restore.undoDir, "journal.json");
+	let journal: RestoreJournal | null = null;
+	try {
+		journal = JSON.parse(
+			await readFile(journalPath, "utf-8"),
+		) as RestoreJournal;
+	} catch {
+		journal = null;
+	}
+
+	if (journal && Array.isArray(journal.targets)) {
+		for (const target of journal.targets) {
+			if (!REQUIRED_TOP_LEVEL.has(target.rel)) continue;
+			const undoPath = join(restore.undoDir, target.rel);
+			const targetAbs = targetPath(dataDir, target.rel);
+			if (existsSync(undoPath)) {
+				await rm(targetAbs, { recursive: true, force: true });
+				await mkdir(dirname(targetAbs), { recursive: true, mode: 0o700 });
+				await rename(undoPath, targetAbs);
+				log(`Recovered ${target.rel} from the interrupted restore.`);
+			} else if (!target.hadOld) {
+				await rm(targetAbs, { recursive: true, force: true });
+				log(`Removed partially installed ${target.rel}.`);
+			}
+			// hadOld with no undo copy: the move never happened, nothing to undo.
+		}
+	} else {
+		// Journal missing (crash before it was written): best effort, move every
+		// saved path back. Anything installed without a predecessor stays; that
+		// window is one rename wide.
+		log(
+			"Interrupted restore has no journal; restoring saved files best-effort.",
+		);
+		await moveTreeBack(restore.undoDir, dataDir, log);
+	}
+	await rm(restore.undoDir, { recursive: true, force: true });
+	log(`Cleared interrupted restore ${restore.id}.`);
+}
+
+async function moveTreeBack(
+	undoDir: string,
+	dataDir: string,
+	log: (line: string) => void,
+): Promise<void> {
+	const walk = async (dir: string, rel: string): Promise<void> => {
+		for (const entry of await readdir(dir, { withFileTypes: true })) {
+			const entryRel = rel ? `${rel}/${entry.name}` : entry.name;
+			const abs = join(dir, entry.name);
+			if (entry.isDirectory()) {
+				await walk(abs, entryRel);
+				continue;
+			}
+			if (entry.name === "journal.json") continue;
+			const target = targetPath(dataDir, entryRel);
+			await rm(target, { recursive: true, force: true });
+			await mkdir(dirname(target), { recursive: true, mode: 0o700 });
+			await rename(abs, target);
+			log(`Recovered ${entryRel}.`);
+		}
+	};
+	await walk(undoDir, "");
 }
 
 /**
@@ -153,23 +276,59 @@ export async function restoreBackup(
 	const log = options.log ?? (() => {});
 	const now = options.now ?? Date.now();
 	const id = archiveId();
+	const dryRun = options.dryRun === true;
 	const pidPath = join(options.dataDir, "server.pid");
 	const lockPath = join(options.dataDir, ".restore.lock");
-	const stagingRoot = join(options.dataDir, `.restore-staging-${id}`);
+	const stagingRoot = dryRun
+		? await mkdtemp(join(tmpdir(), "devicesdk-restore-dryrun-"))
+		: join(options.dataDir, `.restore-staging-${id}`);
 	const undoRoot = join(options.dataDir, `.restore-undo-${id}`);
 
-	const stale = await assertServerStopped(pidPath);
+	// dry-run is read-only on DATA_DIR: no stale pid removal either.
+	const stale = await assertServerStopped(pidPath, { removeStale: !dryRun });
 	if (stale.removedStalePidFile) {
 		log("Removed a stale server.pid (no such process).");
 	}
-	await acquireRestoreLock(lockPath, {
-		pid: process.pid,
-		started_at: now,
-		version: "restore",
-	});
 
-	let lockHeld = true;
+	const recovered: string[] = [];
+	const interrupted = findInterruptedRestores(options.dataDir);
+	if (dryRun && interrupted.length > 0) {
+		log(
+			`Dry run: an interrupted restore is pending (${interrupted
+				.map((item) => item.id)
+				.join(", ")}); a real run rolls it back first.`,
+		);
+	}
+
+	let lockHeld = false;
+	if (!dryRun) {
+		await acquireRestoreLock(lockPath, {
+			pid: process.pid,
+			started_at: now,
+			version: "restore",
+		});
+		lockHeld = true;
+	}
+
 	try {
+		if (!dryRun) {
+			// Re-check now that the lock exists: a server that booted between the
+			// first check and the lock either refused to start (it re-checks the
+			// lock) or is still alive, in which case this restore must stop.
+			const running = await checkServerStopped(pidPath);
+			if (running.running) {
+				throw new BackupError(
+					"server_running",
+					`The server started while the restore was acquiring its lock (pid ${running.running.pid}). Stop it and retry.`,
+				);
+			}
+			// Roll back any restore that died mid-swap before adding new state.
+			for (const item of interrupted) {
+				await recoverInterruptedRestore(options.dataDir, item, log);
+				recovered.push(item.id);
+			}
+		}
+
 		const migrations = (await readdir(options.migrationsDir))
 			.filter((name) => name.endsWith(".sql"))
 			.sort();
@@ -194,7 +353,7 @@ export async function restoreBackup(
 			);
 		}
 
-		const targets = replacementTargets(options.dataDir, manifest);
+		const targets = replacementTargets(manifest);
 		const targetNotEmpty = targets
 			.filter((target) => !target.optional)
 			.some((target) => existsSync(targetPath(options.dataDir, target.rel)));
@@ -209,14 +368,22 @@ export async function restoreBackup(
 
 		if (!targetNotEmpty) {
 			log("Target DATA_DIR is empty: nothing to overwrite.");
-		} else if (!options.force && !options.dryRun) {
+		} else if (!options.force && !dryRun) {
 			throw new BackupError(
 				"force_required",
-				`DATA_DIR already holds server state. Re-run with --force to replace it (a pre-restore backup is taken automatically).`,
+				"DATA_DIR already holds server state. Re-run with --force to replace it (a pre-restore backup is taken automatically).",
 			);
 		}
 
-		// 2. Verify + extract into staging.
+		// 2. Free space: extraction needs about the uncompressed manifest total.
+		await assertEnoughSpace(
+			dryRun ? tmpdir() : options.dataDir,
+			manifest.totals.bytes,
+			!dryRun,
+		);
+
+		// 3. Verify + extract into staging. A dry run extracts only the database
+		// (for integrity_check) and hashes everything else in place.
 		await mkdir(stagingRoot, { recursive: true, mode: 0o700 });
 		const stagedRoot = join(stagingRoot, "root");
 		await mkdir(stagedRoot, { recursive: true, mode: 0o700 });
@@ -226,6 +393,10 @@ export async function restoreBackup(
 				path: options.archivePath,
 				passphrase: options.passphrase,
 				onEntry: async (manifestEntry, entry) => {
+					if (dryRun && manifestEntry.path !== "data/devicesdk.sqlite") {
+						// verifyBackupArchive drains the entry for the digest.
+						return;
+					}
 					const rel = dataDirRelativePath(manifestEntry.path);
 					const dest = resolve(stagedRoot, rel);
 					if (!dest.startsWith(resolve(stagedRoot) + sep)) {
@@ -255,13 +426,12 @@ export async function restoreBackup(
 			throw error;
 		}
 
-		// 3. Integrity + counts on the extracted database.
+		// 4. Integrity + counts on the extracted database.
 		const stagedDbPath = join(stagedRoot, "devicesdk.sqlite");
 		const stagedCounts = checkStagedDatabase(stagedDbPath, manifest);
 
-		if (options.dryRun) {
+		if (dryRun) {
 			log("Dry run: archive verified, nothing was written to the target.");
-			await rm(stagingRoot, { recursive: true, force: true });
 			return {
 				manifest,
 				encrypted,
@@ -272,38 +442,86 @@ export async function restoreBackup(
 				countsMatch: stagedCounts.match,
 				appliedMigrations: [],
 				preRestoreBackup: null,
+				recoveredRestores: [],
 			};
 		}
 
-		// 4. Automatic pre-restore backup of whatever is there now.
+		// 5. Automatic pre-restore backup of whatever is there now.
 		let preRestoreBackup: string | null = null;
 		if (targetNotEmpty) {
-			const db = new Database(join(options.dataDir, "devicesdk.sqlite"));
-			db.exec("PRAGMA busy_timeout = 5000");
-			try {
-				const service: BackupService = {
-					dataDir: options.dataDir,
-					dbPath: join(options.dataDir, "devicesdk.sqlite"),
-					db,
-					scriptsDir: join(options.dataDir, "scripts"),
-					backupsDir: join(options.dataDir, "backups"),
-					keep: 0,
-				};
-				const metadata = await createBackup(service, {
-					note: "automatic pre-restore snapshot",
-					now,
-				});
-				preRestoreBackup = metadata.id;
-				log(`Pre-restore backup written: backups/${metadata.id}.tar.gz`);
-			} finally {
-				db.close();
+			const liveDbPath = join(options.dataDir, "devicesdk.sqlite");
+			if (!existsSync(liveDbPath)) {
+				// Scripts/secrets without a database: nothing usable to snapshot,
+				// and creating an empty database here would be a side effect.
+				log(
+					"Pre-restore backup skipped: the target has no database (only scripts/secrets).",
+				);
+			} else {
+				const db = new Database(liveDbPath);
+				db.exec("PRAGMA busy_timeout = 5000");
+				try {
+					const service: BackupService = {
+						dataDir: options.dataDir,
+						dbPath: liveDbPath,
+						db,
+						scriptsDir: join(options.dataDir, "scripts"),
+						backupsDir: join(options.dataDir, "backups"),
+						keep: 0,
+					};
+					const metadata = await createBackup(service, {
+						note: "automatic pre-restore snapshot",
+						now,
+						idPrefix: "pre-restore",
+					});
+					preRestoreBackup = metadata.id;
+					log(`Pre-restore backup written: backups/${metadata.id}.tar.gz`);
+				} finally {
+					db.close();
+				}
 			}
 		}
 
-		// 5. Swap with renames, keeping the previous files until it all worked.
+		// 6. Swap with renames, journalled, keeping the previous files until the
+		// migrations also succeeded.
 		await mkdir(undoRoot, { recursive: true, mode: 0o700 });
+		const journalTargets: JournalTarget[] = targets.map((target) => ({
+			rel: target.rel,
+			hadOld: existsSync(targetPath(options.dataDir, target.rel)),
+			hasNew: existsSync(join(stagedRoot, target.rel)),
+		}));
+		await writeFile(
+			join(undoRoot, "journal.json"),
+			`${JSON.stringify(
+				{
+					version: 1,
+					archive: options.archivePath,
+					started_at: now,
+					targets: journalTargets,
+				} satisfies RestoreJournal,
+				null,
+				2,
+			)}\n`,
+			{ mode: 0o600 },
+		);
+
 		const undo: { from: string; to: string }[] = [];
 		const installed: string[] = [];
+		const rollback = async (): Promise<boolean> => {
+			let clean = true;
+			for (const path of [...installed].reverse()) {
+				await rm(path, { recursive: true, force: true }).catch(() => {
+					clean = false;
+				});
+			}
+			for (const move of [...undo].reverse()) {
+				await rename(move.from, move.to).catch(() => {
+					clean = false;
+				});
+			}
+			return clean;
+		};
+
+		let appliedMigrations: string[] = [];
 		try {
 			for (const target of targets) {
 				const rel = target.rel;
@@ -318,58 +536,71 @@ export async function restoreBackup(
 					await rename(targetAbs, undoPath);
 					undo.push({ from: undoPath, to: targetAbs });
 					if (rel === "devicesdk.sqlite") {
-						// WAL/SHM belong to the database that just moved away; a new
-						// database must never be paired with a stale WAL.
-						await rm(`${targetAbs}-wal`, { force: true });
-						await rm(`${targetAbs}-shm`, { force: true });
+						// WAL/SHM belong to the database that just moved away. They
+						// move with it (and the rollback restores them) instead of
+						// being deleted: a stale WAL must never be paired with the
+						// restored database.
+						for (const suffix of ["-wal", "-shm"]) {
+							const sidecar = `${targetAbs}${suffix}`;
+							if (existsSync(sidecar)) {
+								const sidecarUndo = join(undoRoot, `${rel}${suffix}`);
+								await rename(sidecar, sidecarUndo);
+								undo.push({ from: sidecarUndo, to: sidecar });
+							}
+						}
 					}
 				}
 				if (hasNew) {
 					await rename(stagedAbs, targetAbs);
 					installed.push(targetAbs);
+					if (options.__faultAfterInstall === rel) {
+						throw new Error("injected fault after install (test)");
+					}
 				} else if (hadOld && target.optional) {
 					log(
 						`Warning: ${rel} existed in the target but not in the backup; it was moved to .restore-undo-${id}/`,
 					);
 				}
 			}
-		} catch (error) {
-			// Roll back: remove what we installed, put the old files back.
-			for (const path of installed.reverse()) {
-				await rm(path, { recursive: true, force: true }).catch(() => {});
+
+			// 7. Forward-migrate an older archive. A failure here is part of the
+			// restore: roll the files back rather than leave a migrated mix.
+			if (
+				manifest.schema.latest_migration !== migrations[migrations.length - 1]
+			) {
+				const db = new Database(join(options.dataDir, "devicesdk.sqlite"));
+				db.exec("PRAGMA foreign_keys = ON");
+				db.exec("PRAGMA busy_timeout = 5000");
+				try {
+					appliedMigrations = applyMigrations(db, options.migrationsDir);
+				} finally {
+					db.close();
+				}
+				if (appliedMigrations.length > 0) {
+					log(
+						`Applied ${appliedMigrations.length} migration(s): ${appliedMigrations.join(", ")}`,
+					);
+				}
 			}
-			for (const move of undo.reverse()) {
-				await rename(move.from, move.to).catch(() => {});
+		} catch (error) {
+			const clean = await rollback();
+			if (clean) {
+				await rm(undoRoot, { recursive: true, force: true }).catch(() => {});
 			}
 			throw new BackupError(
 				"corrupt_archive",
-				`Restore failed while swapping files; the previous state was restored where possible (undo copy kept in ${undoRoot}): ${
-					error instanceof Error ? error.message : String(error)
-				}`,
+				clean
+					? `Restore failed while swapping files; the previous state was fully restored: ${
+							error instanceof Error ? error.message : String(error)
+						}`
+					: `Restore failed while swapping files and the rollback was incomplete; the undo copy is kept in ${undoRoot}: ${
+							error instanceof Error ? error.message : String(error)
+						}`,
 			);
 		}
 
-		// 6. Forward-migrate an older archive and compare counts.
-		let appliedMigrations: string[] = [];
 		let counts: Record<string, number> = stagedCounts.counts;
 		let countsMatch = stagedCounts.match;
-		if (
-			manifest.schema.latest_migration !== migrations[migrations.length - 1]
-		) {
-			const db = new Database(join(options.dataDir, "devicesdk.sqlite"));
-			db.exec("PRAGMA foreign_keys = ON");
-			db.exec("PRAGMA busy_timeout = 5000");
-			try {
-				appliedMigrations = applyMigrations(db, options.migrationsDir);
-			} finally {
-				db.close();
-			}
-			if (appliedMigrations.length > 0) {
-				log(
-					`Applied ${appliedMigrations.length} migration(s): ${appliedMigrations.join(", ")}`,
-				);
-			}
-		}
 		{
 			const db = new Database(join(options.dataDir, "devicesdk.sqlite"), {
 				readonly: true,
@@ -383,9 +614,14 @@ export async function restoreBackup(
 				([table, expected]) => counts[table] === expected,
 			);
 		}
+		if (!countsMatch) {
+			log(
+				"Warning: row counts differ from the manifest; inspect the server (the pre-restore archive is the rollback path).",
+			);
+		}
+		await rm(undoRoot, { recursive: true, force: true });
 
 		await rm(stagingRoot, { recursive: true, force: true });
-		await rm(undoRoot, { recursive: true, force: true });
 		await chmod(join(options.dataDir, "devicesdk.sqlite"), 0o600).catch(
 			() => {},
 		);
@@ -401,13 +637,40 @@ export async function restoreBackup(
 			countsMatch,
 			appliedMigrations,
 			preRestoreBackup,
+			recoveredRestores: recovered,
 		};
 	} finally {
 		await rm(stagingRoot, { recursive: true, force: true }).catch(() => {});
 		if (lockHeld) {
-			lockHeld = false;
 			await releaseRestoreLock(lockPath).catch(() => {});
 		}
+	}
+}
+
+/** Refuses when the filesystem cannot hold the uncompressed archive. */
+async function assertEnoughSpace(
+	dir: string,
+	requiredBytes: number,
+	createDir: boolean,
+): Promise<void> {
+	if (createDir) await mkdir(dir, { recursive: true });
+	let info: Awaited<ReturnType<typeof statfs>>;
+	try {
+		info = await statfs(dir);
+	} catch {
+		// Platform without statfs: the extraction itself still fails cleanly on
+		// ENOSPC, so a missing probe must not block restore.
+		return;
+	}
+	const free = info.bavail * info.bsize;
+	const needed = requiredBytes + 64 * 1024 * 1024;
+	if (free < needed) {
+		throw new BackupError(
+			"invalid_format",
+			`Not enough free space to restore: ${formatBytes(requiredBytes)} of data plus margin needs ${formatBytes(
+				needed,
+			)}, ${formatBytes(free)} available in ${dir}.`,
+		);
 	}
 }
 

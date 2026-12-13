@@ -41,6 +41,7 @@ export class ListBackups extends BaseRoute {
 										files: z.number(),
 										bytes: z.number(),
 									}),
+									missing_files: z.array(z.string()).optional(),
 								}),
 							),
 							count: z.number(),

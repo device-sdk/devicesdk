@@ -1,7 +1,13 @@
 import { Database } from "bun:sqlite";
 import { existsSync, mkdirSync, rmSync } from "node:fs";
 import pkg from "../package.json" with { type: "json" };
-import { isProcessAlive, readIdentity, writeIdentity } from "./backup/lock";
+import {
+	createIdentityExclusiveSync,
+	findInterruptedRestores,
+	isProcessAlive,
+	readIdentity,
+	removeIdentityIfOwnedSync,
+} from "./backup/lock";
 import { loadConfig } from "./config";
 import { BunSqliteQB } from "./db/bunSqliteQB";
 import { D1CompatDatabase } from "./db/d1Compat";
@@ -23,9 +29,15 @@ const logger: ServerLogger = createLogger(config);
 
 mkdirSync(config.dataDir, { recursive: true });
 
-// Offline restore guard: `bun run restore` writes .restore.lock while it owns
-// DATA_DIR. Starting a server mid-swap would read half-restored state, so boot
-// fails loudly instead. A lock whose process is gone is stale and removed.
+// --- offline restore guard -------------------------------------------------
+// `bun run restore` owns DATA_DIR while it swaps files. The handshake is:
+//   1. a live .restore.lock (or its helper process) blocks boot;
+//   2. a leftover `.restore-undo-*` means a restore died mid-swap: booting now
+//      would serve a mix of old and new state, so refuse until it is recovered;
+//   3. a live server.pid means another server instance owns this DATA_DIR;
+//   4. this process creates server.pid exclusively;
+//   5. the lock is re-checked: a restore that started between 1 and 4 wins, and
+//      this process backs off (it removes only its own pid file).
 if (existsSync(config.restoreLockPath)) {
 	const identity = readIdentity(config.restoreLockPath);
 	if (identity && isProcessAlive(identity.pid)) {
@@ -38,13 +50,51 @@ if (existsSync(config.restoreLockPath)) {
 	logger.warn("Removing a stale restore lock (no restore process is running).");
 	rmSync(config.restoreLockPath, { force: true });
 }
-// The restore command checks this file before touching anything. It is
-// best-effort: a crash leaves a stale pid that restore recognises.
-writeIdentity(config.serverPidPath, {
+
+const interrupted = findInterruptedRestores(config.dataDir);
+if (interrupted.length > 0) {
+	logger.error(
+		null,
+		`Refusing to start: a restore was interrupted mid-swap (${interrupted
+			.map((restore) => restore.undoDir)
+			.join(
+				", ",
+			)}). Run \`bun run restore\` again to roll it back before starting the server.`,
+	);
+	process.exit(1);
+}
+
+const existingPid = readIdentity(config.serverPidPath);
+if (
+	existingPid &&
+	isProcessAlive(existingPid.pid) &&
+	existingPid.pid !== process.pid
+) {
+	logger.error(
+		null,
+		`Refusing to start: another server (pid ${existingPid.pid}) is already using ${config.dataDir}.`,
+	);
+	process.exit(1);
+}
+if (existingPid) rmSync(config.serverPidPath, { force: true });
+
+const createdPid = createIdentityExclusiveSync(config.serverPidPath, {
 	pid: process.pid,
 	started_at: Date.now(),
 	version: pkg.version,
-}).catch(() => {});
+});
+const lockAppeared = existsSync(config.restoreLockPath);
+if (!createdPid || lockAppeared) {
+	// Lost a race with a restore or another boot: leave no pid behind.
+	removeIdentityIfOwnedSync(config.serverPidPath, process.pid);
+	logger.error(
+		null,
+		lockAppeared
+			? "Refusing to start: a restore started while this server was booting."
+			: `Refusing to start: could not claim ${config.serverPidPath}.`,
+	);
+	process.exit(1);
+}
 
 // --- database ---
 const db = new Database(config.dbPath, { create: true });
@@ -130,14 +180,15 @@ function shutdown(signal: string) {
 	shuttingDown = true;
 	logger.info("Shutting down", { signal });
 	// Never leave a pid file behind: the offline restore trusts its absence.
-	rmSync(config.serverPidPath, { force: true });
+	removeIdentityIfOwnedSync(config.serverPidPath, process.pid);
 	mdns?.stop();
 	server.stop();
 	process.exit(0);
 }
 process.on("SIGTERM", () => shutdown("SIGTERM"));
 process.on("SIGINT", () => shutdown("SIGINT"));
-// A crash must not leave a pid file that permanently blocks restore.
+// A crash must not leave a pid file that permanently blocks restore; only this
+// process may remove it (a newer instance may have claimed it meanwhile).
 process.on("exit", () => {
-	rmSync(config.serverPidPath, { force: true });
+	removeIdentityIfOwnedSync(config.serverPidPath, process.pid);
 });

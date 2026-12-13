@@ -124,9 +124,14 @@ export async function main(argv: string[]): Promise<number> {
 				"Warning: row counts after restore do not match the manifest exactly (inspect the server).",
 			);
 		}
+		if (result.recoveredRestores.length > 0) {
+			console.log(
+				`Rolled back interrupted restore(s) first: ${result.recoveredRestores.join(", ")}`,
+			);
+		}
 		if (result.preRestoreBackup) {
 			console.log(
-				`Undo: restore backups/${result.preRestoreBackup}.tar.gz if needed.`,
+				`Undo: restore backups/${result.preRestoreBackup}.tar.gz if needed (never pruned by BACKUP_KEEP).`,
 			);
 		}
 		return 0;

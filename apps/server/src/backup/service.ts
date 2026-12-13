@@ -1,4 +1,4 @@
-import type { Database } from "bun:sqlite";
+import { Database } from "bun:sqlite";
 import { randomBytes } from "node:crypto";
 import {
 	chmod,
@@ -11,7 +11,7 @@ import {
 	stat,
 	writeFile,
 } from "node:fs/promises";
-import { join, resolve, sep } from "node:path";
+import { dirname, join, resolve, sep } from "node:path";
 import {
 	assertSafeArchivePath,
 	BACKUP_COUNTED_TABLES,
@@ -19,9 +19,11 @@ import {
 	BackupError,
 	type BackupManifest,
 	checkBackupManifestForRestore,
+	createSha256,
 	entriesChecksum,
 	kindForArchivePath,
-	sha256File,
+	MAX_BACKUP_BYTES,
+	MAX_BACKUP_FILES,
 	writeBackupArchive,
 } from "@devicesdk/core/backup";
 import pkg from "../../package.json" with { type: "json" };
@@ -53,7 +55,10 @@ import pkg from "../../package.json" with { type: "json" };
  * skipped and the count mismatch is visible in the manifest).
  */
 
-export const BACKUP_ID_PATTERN = /^backup-\d{8}T\d{6}Z-[a-f0-9]{12}$/;
+export const BACKUP_ID_PATTERN =
+	/^(?:backup|pre-restore)-\d{8}T\d{6}Z-[a-f0-9]{12}$/;
+/** Archives the restore command writes before replacing state; never pruned. */
+export const PRE_RESTORE_ID_PREFIX = "pre-restore";
 const BACKUP_FILE_SUFFIX = ".tar.gz";
 const BACKUP_META_SUFFIX = ".json";
 const TEMP_PREFIX = ".tmp-";
@@ -76,6 +81,8 @@ export interface BackupMetadata {
 	schema: { latest_migration: string | null; applied_count: number };
 	counts: Record<string, number>;
 	totals: { files: number; bytes: number };
+	/** Snapshot files that disappeared before they could be copied. */
+	missing_files: string[];
 }
 
 export interface BackupService {
@@ -92,6 +99,8 @@ export interface CreateBackupOptions {
 	passphrase?: string | null;
 	note?: string | null;
 	now?: number;
+	/** `pre-restore` archives are never pruned by BACKUP_KEEP. */
+	idPrefix?: "backup" | "pre-restore";
 }
 
 /** Thrown when a backup is already running: the REST layer maps it to 409. */
@@ -114,12 +123,15 @@ export function resetBackupState(): void {
 	backupInFlight = false;
 }
 
-export function backupId(now: number): string {
+export function backupId(
+	now: number,
+	prefix: "backup" | "pre-restore" = "backup",
+): string {
 	const stamp = new Date(now)
 		.toISOString()
 		.replace(/[-:]/g, "")
 		.replace(/\.\d{3}Z$/, "Z");
-	return `backup-${stamp}-${randomBytes(6).toString("hex")}`;
+	return `${prefix}-${stamp}-${randomBytes(6).toString("hex")}`;
 }
 
 function assertBackupId(id: string): void {
@@ -162,6 +174,14 @@ export function schemaInfo(db: Database): {
 	latest_migration: string | null;
 	applied_count: number;
 } {
+	// A pre-restore snapshot may come from a directory whose database never
+	// finished its first migration; that must not block the backup.
+	const hasTable = db
+		.query(
+			"SELECT 1 AS ok FROM sqlite_master WHERE type = 'table' AND name = 'migrations'",
+		)
+		.get();
+	if (!hasTable) return { latest_migration: null, applied_count: 0 };
 	const row = db
 		.query("SELECT name FROM migrations ORDER BY id DESC LIMIT 1")
 		.get() as { name: string } | null;
@@ -173,18 +193,91 @@ export function schemaInfo(db: Database): {
 
 interface CollectedFile {
 	path: string;
+	/** Stable copy inside the backup temp dir (never the live file). */
 	absPath: string;
 	size: number;
 	sha256: string;
 	mtime: number;
 }
 
-/** Walks `scripts/` (and optional secret files) into archive entries. */
+/**
+ * Copies `source` to `dest` while hashing it, in a single pass. The copy is
+ * what goes into the archive: a script overwritten or purged after this point
+ * cannot change the bytes the manifest already committed to.
+ */
+async function copyAndHash(
+	source: string,
+	dest: string,
+): Promise<{ size: number; sha256: string; mtime: number } | null> {
+	let input: Awaited<ReturnType<typeof open>>;
+	try {
+		input = await open(source, "r");
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+		throw error;
+	}
+	await mkdir(dirname(dest), { recursive: true, mode: 0o700 });
+	const output = await open(dest, "w", 0o600);
+	const hash = createSha256();
+	const buffer = new Uint8Array(64 * 1024);
+	let size = 0;
+	try {
+		for (;;) {
+			const { bytesRead } = await input.read(buffer, 0, buffer.length, null);
+			if (bytesRead === 0) break;
+			const chunk = buffer.subarray(0, bytesRead);
+			hash.update(chunk);
+			await output.write(chunk);
+			size += bytesRead;
+		}
+		const info = await input.stat();
+		return {
+			size,
+			sha256: hash.digest(),
+			mtime: Math.floor(info.mtimeMs / 1000),
+		};
+	} finally {
+		await output.close();
+		await input.close();
+	}
+}
+
+/** Single read pass over an already-stable file (the VACUUM INTO snapshot). */
+async function hashStableFile(path: string): Promise<string> {
+	const handle = await open(path, "r");
+	const hash = createSha256();
+	const buffer = new Uint8Array(64 * 1024);
+	try {
+		for (;;) {
+			const { bytesRead } = await handle.read(buffer, 0, buffer.length, null);
+			if (bytesRead === 0) break;
+			hash.update(buffer.subarray(0, bytesRead));
+		}
+	} finally {
+		await handle.close();
+	}
+	return hash.digest();
+}
+
+/** Walks `scripts/`, the secret files and `tls/` into hashed temp copies. */
 async function collectFiles(
 	service: BackupService,
+	copyRoot: string,
 	onMissing: (path: string) => void,
 ): Promise<CollectedFile[]> {
 	const files: CollectedFile[] = [];
+
+	const collect = async (rel: string, abs: string): Promise<void> => {
+		const dest = join(copyRoot, rel);
+		const copied = await copyAndHash(abs, dest);
+		if (!copied) {
+			// Vanished between listing and reading (e.g. a purge): keep the
+			// archive complete for everything else and report it in the manifest.
+			onMissing(rel);
+			return;
+		}
+		files.push({ path: rel, absPath: dest, ...copied });
+	};
 
 	const walk = async (absDir: string, relDir: string): Promise<void> => {
 		let entries: import("node:fs").Dirent[];
@@ -205,25 +298,7 @@ async function collectFiles(
 			if (entry.name.endsWith(".tmp")) continue; // FsBlobStore temp files
 			assertSafeArchivePath(rel);
 			if (!kindForArchivePath(rel)) continue;
-			try {
-				const info = await stat(abs);
-				const sha256 = await sha256File(abs);
-				files.push({
-					path: rel,
-					absPath: abs,
-					size: info.size,
-					sha256,
-					mtime: Math.floor(info.mtimeMs / 1000),
-				});
-			} catch (error) {
-				if ((error as NodeJS.ErrnoException).code === "ENOENT") {
-					// Deleted between listing and reading (purge): keep the archive
-					// complete for everything else and report it.
-					onMissing(rel);
-					continue;
-				}
-				throw error;
-			}
+			await collect(rel, abs);
 		}
 	};
 
@@ -234,14 +309,7 @@ async function collectFiles(
 		try {
 			const info = await stat(abs);
 			if (!info.isFile()) continue;
-			const path = `data/${name}`;
-			files.push({
-				path,
-				absPath: abs,
-				size: info.size,
-				sha256: await sha256File(abs),
-				mtime: Math.floor(info.mtimeMs / 1000),
-			});
+			await collect(`data/${name}`, abs);
 		} catch (error) {
 			if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
 		}
@@ -274,12 +342,13 @@ async function createBackupExclusive(
 	options: CreateBackupOptions,
 ): Promise<BackupMetadata> {
 	const now = options.now ?? Date.now();
-	const id = backupId(now);
+	const id = backupId(now, options.idPrefix);
 	await mkdir(service.backupsDir, { recursive: true, mode: 0o700 });
 
 	const tempDir = join(service.backupsDir, `${TEMP_PREFIX}${id}`);
 	await mkdir(tempDir, { recursive: true, mode: 0o700 });
 	const snapshotPath = join(tempDir, "devicesdk.sqlite");
+	const copyRoot = join(tempDir, "files");
 	const tempArchive = join(tempDir, `${id}${BACKUP_FILE_SUFFIX}`);
 	const finalArchive = backupPath(service, id);
 	const finalMeta = metadataPath(service, id);
@@ -290,14 +359,26 @@ async function createBackupExclusive(
 		service.db.query("VACUUM INTO ?1").run(snapshotPath);
 		await chmod(snapshotPath, 0o600);
 
-		const counts = tableCounts(service.db);
-		const schema = schemaInfo(service.db);
+		// Counts and schema come from the *snapshot*, not the live database:
+		// a write between VACUUM INTO and this point would otherwise make the
+		// manifest describe rows the archive does not contain.
+		const snapshotDb = new Database(snapshotPath, { readonly: true });
+		let counts: Record<string, number>;
+		let schema: { latest_migration: string | null; applied_count: number };
+		try {
+			counts = tableCounts(snapshotDb);
+			schema = schemaInfo(snapshotDb);
+		} finally {
+			snapshotDb.close();
+		}
 
-		// 2. Files: hashes first (they go into the manifest which is written
-		// before the payload), then stream them into the tar.
+		// 2. Files: copy + hash in one pass into the temp dir (the manifest is
+		// written before the payload, so the hashes must exist first).
+		const sqliteSha = await hashStableFile(snapshotPath);
 		const sqliteInfo = await stat(snapshotPath);
-		const sqliteSha = await sha256File(snapshotPath);
-		const files = await collectFiles(service, (path) => missing.push(path));
+		const files = await collectFiles(service, copyRoot, (path) =>
+			missing.push(path),
+		);
 		files.unshift({
 			path: "data/devicesdk.sqlite",
 			absPath: snapshotPath,
@@ -313,6 +394,20 @@ async function createBackupExclusive(
 			sha256: file.sha256,
 			mode: 0o600,
 		}));
+
+		if (entries.length > MAX_BACKUP_FILES) {
+			throw new BackupError(
+				"invalid_format",
+				`Refusing to create a backup with ${entries.length} files (limit ${MAX_BACKUP_FILES}).`,
+			);
+		}
+		const totalBytes = entries.reduce((sum, entry) => sum + entry.size, 0);
+		if (totalBytes > MAX_BACKUP_BYTES) {
+			throw new BackupError(
+				"invalid_format",
+				`Refusing to create a backup of ${totalBytes} bytes (limit ${MAX_BACKUP_BYTES}).`,
+			);
+		}
 
 		const manifest: BackupManifest = {
 			format: "devicesdk-backup",
@@ -330,6 +425,7 @@ async function createBackupExclusive(
 			},
 			entries,
 			entries_sha256: entriesChecksum(entries),
+			...(missing.length > 0 ? { missing_files: [...missing].sort() } : {}),
 		};
 
 		await writeBackupArchive({
@@ -347,7 +443,7 @@ async function createBackupExclusive(
 		await chmod(tempArchive, 0o600);
 
 		const archiveInfo = await stat(tempArchive);
-		const archiveSha = await sha256File(tempArchive);
+		const archiveSha = await hashStableFile(tempArchive);
 
 		const metadata: BackupMetadata = {
 			id,
@@ -362,6 +458,7 @@ async function createBackupExclusive(
 			schema,
 			counts,
 			totals: manifest.totals,
+			missing_files: manifest.missing_files ?? [],
 		};
 
 		// 3. Sidecar metadata: the archive may be encrypted, so the list route
@@ -491,6 +588,9 @@ export async function pruneBackups(service: BackupService): Promise<string[]> {
 	const items = await listBackups(service);
 	const removed: string[] = [];
 	for (const item of items.slice(service.keep)) {
+		// Pre-restore snapshots are the undo path for a restore; BACKUP_KEEP
+		// must never turn a failed restore into an unrecoverable one.
+		if (item.id.startsWith(`${PRE_RESTORE_ID_PREFIX}-`)) continue;
 		await rm(backupPath(service, item.id), { force: true });
 		await rm(metadataPath(service, item.id), { force: true });
 		removed.push(item.id);

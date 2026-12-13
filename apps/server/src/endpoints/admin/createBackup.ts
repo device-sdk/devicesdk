@@ -27,6 +27,7 @@ const metadataSchema = z.object({
 	}),
 	counts: z.record(z.string(), z.number()),
 	totals: z.object({ files: z.number(), bytes: z.number() }),
+	missing_files: z.array(z.string()).optional(),
 });
 
 /**

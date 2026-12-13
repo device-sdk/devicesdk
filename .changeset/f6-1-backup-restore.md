@@ -47,7 +47,8 @@ Add backup and offline restore for the self-hosted server (plans/016 F6.1).
 - Verification round: closing a large archive mid-stream can no longer hang (the
   decompression pump wakes on destroy and `close()` has a hard time bound; regression tests
   cover `readBackupManifest`, aborted verification and double close on 3 MiB archives);
-  a recycled pid or orphan lock is detected via `/proc/<pid>/cmdline` and the boot/restore
+  a recycled pid or orphan lock is detected by comparing the process starttime recorded in
+the pid/lock file (never by cmdline, so a compiled server is still recognised), and the boot/restore
   errors spell out how to recover; `bun run restore -- --recover` rolls back an interrupted
   restore (metadata and WAL/SHM included) and the boot message names it; pre-restore
   snapshots get their own `BACKUP_KEEP_PRE_RESTORE` budget; scrypt is capped at 128 MiB and

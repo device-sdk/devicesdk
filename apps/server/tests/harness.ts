@@ -130,6 +130,10 @@ export class DeviceSim {
 				rssi_dbm?: number;
 				reset_reason?: string;
 			};
+			buildSeq?: number;
+			trustSeq?: number;
+			otaKeyIds?: string[];
+			caIds?: string[];
 		} = {},
 	): void {
 		this.send({
@@ -143,6 +147,14 @@ export class DeviceSim {
 					max_frame_bytes: 4608,
 					max_command_payload_bytes: 4096,
 				},
+				...(options.buildSeq !== undefined
+					? { build_seq: options.buildSeq }
+					: {}),
+				...(options.trustSeq !== undefined
+					? { trust_seq: options.trustSeq }
+					: {}),
+				...(options.otaKeyIds ? { ota_key_ids: options.otaKeyIds } : {}),
+				...(options.caIds ? { ca_ids: options.caIds } : {}),
 				...(options.telemetry ? { telemetry: options.telemetry } : {}),
 			},
 		});

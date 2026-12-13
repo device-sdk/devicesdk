@@ -41,6 +41,9 @@ set(TESTABLE_SOURCES
     ../main/ws_rx_state.c
     ../main/ws_reconnect.c
     ../main/boot_reason.c
+    ../main/build_seq.c
+    ../main/trust_store.c
+    ../main/sha256.c
 )
 
 # Mock sources
@@ -64,6 +67,8 @@ set(TEST_SOURCES
     unit/test_ws_reconnect.cpp
     unit/test_boot_reason.cpp
     unit/test_sensor_utils.cpp
+    unit/test_build_seq.cpp
+    unit/test_trust_store.cpp
 )
 
 function(add_devicesdk_test_target target_name)

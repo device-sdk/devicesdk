@@ -1,3 +1,4 @@
+import { parseFirmwareBuildSeq } from "@devicesdk/core";
 import { contentJson } from "chanfana";
 import { z } from "zod";
 import { BaseRoute } from "../../foundation/baseRoute";
@@ -49,6 +50,10 @@ export class GetDeviceStatus extends BaseRoute {
 									reset_reason: z.string().optional(),
 								})
 								.nullable(),
+							build_seq: z.number().nullable(),
+							trust_seq: z.number().nullable(),
+							ota_key_ids: z.array(z.string()),
+							ca_ids: z.array(z.string()),
 							last_error: z
 								.object({
 									message: z.string(),
@@ -144,6 +149,18 @@ export class GetDeviceStatus extends BaseRoute {
 				limits: liveStatus.limits ?? parsePersistedLimits(device.limits),
 				// Boot diagnostics from the last handshake (live only).
 				telemetry: liveStatus.telemetry ?? null,
+				// build_seq is derived from the version suffix; fall back to the
+				// persisted version when the device is offline. Trust ids are
+				// live-only handshake state, like telemetry.
+				build_seq:
+					liveStatus.buildSeq ??
+					parseFirmwareBuildSeq(
+						liveStatus.firmwareVersion ?? device.firmware_version,
+					) ??
+					null,
+				trust_seq: liveStatus.trustSeq ?? null,
+				ota_key_ids: liveStatus.otaKeyIds ?? [],
+				ca_ids: liveStatus.caIds ?? [],
 				last_error: lastError,
 			},
 		});

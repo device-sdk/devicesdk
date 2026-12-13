@@ -19,6 +19,8 @@ hardware. For build/flash instructions and the status-LED codes, see [`README.md
 | `main/command_queue.h`, `main/response_queue.h`, `main/shared_buffers.c/.h` | Lock-free-ish queues + shared buffers bridging the WebSocket and worker tasks. |
 | `main/display.c/.h`, `main/font5x7.c` | SSD1306-style OLED boot panel + text rendering. |
 | `main/base64.c/.h` | Base64 used for binary payloads (e.g. SPI/UART data, framebuffers). |
+| `main/trust_store.c/.h`, `main/sha256.c/.h` | Declarative OTA-key/pinned-CA store: TRUST_BLOCK parsing, CRC, A/B NVS blobs, key/CA fingerprint ids. |
+| `main/build_seq.c/.h` | Monotonic `build_seq` parser, image/partition description reader and NVS floor (plan 017 D3). |
 | `main/config.h`, `main/Kconfig.projbuild` | Compile-time config placeholders + the *DeviceSDK Configuration* menuconfig (onboard LED pin/type). |
 
 ## Boot & connection flow

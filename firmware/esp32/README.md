@@ -35,6 +35,37 @@ Docker image.
 updated over USB only. The firmware reports its flash size and the derived `ota`
 capability in the handshake; the server refuses OTA on boards without it.
 
+### Build sequence and trust store (P1b)
+
+- `firmware/BUILD_SEQ` is a monotonic release counter. The build appends it to
+  the package version as `MAJOR.MINOR.PATCH+SSSSSSSSSS` (ten digits, e.g.
+  `0.3.3+0000000042`), and the server parses `build_seq` from that suffix. CI
+  rejects a PR whose `BUILD_SEQ` did not advance past the last
+  `firmware-esp32@v*` tag. The firmware reads the running image's description
+  via `esp_app_get_description()`; an OTA image is inspected with
+  `esp_ota_get_partition_description()` in the next phase.
+- `main/trust_store.c` owns the declarative OTA-key/pinned-CA state. The
+  in-image `TRUST_BLOCK` is a fixed 4,830-byte placeholder with an **invalid
+  CRC** (only magic/version non-zero), so booting an unpatched release/OTA image
+  never overwrites NVS. A USB download patches it to a neutral inactive record
+  (no key, no CA) and fixes the CRC. When keys/CAs are introduced, the server
+  fills the same record.
+- Two NVS blobs (`trust_a`/`trust_b`, namespace `devcfg`) hold the active state
+  with CRC and `trust_seq`. Boot uses the valid blob with the higher sequence
+  and writes the next rotation into the slot with the lower sequence before
+  `nvs_commit`, so a power cut always leaves one valid copy. Reseeding from
+  `TRUST_BLOCK` keeps the hash of the compiled block (`cfg_hash`) and never
+  lowers `trust_seq`; an image whose block is older than NVS is ignored.
+- 4 MB boards use a reduced profile (1 OTA key, 2 CAs of at most 1 KB) because
+  the 4 MB NVS is only 24 KB; 8 MB boards keep the full 2-key/3-CA profile.
+  `scripts/nvs_budget.py` prints the measured budget (4 MB peak 27.3%, full
+  store on 4 MB would be 59.7%).
+- The handshake adds optional `build_seq`, `trust_seq`, `ota_key_ids[]` and
+  `ca_ids[]`. The server treats them as advisory, parses each in isolation and
+  never rejects a handshake because of them; the version suffix remains the
+  authoritative `build_seq`.
+
+
 The rest of this document is for **firmware contributors** building from source. See
 [`IMPLEMENTATIONS.md`](IMPLEMENTATIONS.md) for the architecture.
 

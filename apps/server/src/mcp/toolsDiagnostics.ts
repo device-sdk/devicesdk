@@ -233,9 +233,15 @@ export function registerDiagnosticsTools(
 							firmware_version: status.firmware_version ?? null,
 							device_type: status.device_type ?? null,
 							protocol: status.protocol ?? null,
+							build_seq: status.build_seq ?? null,
+							trust_seq: status.trust_seq ?? null,
 							current_version_id: currentVersionId ?? null,
 						},
 						capabilities: status.capabilities ?? [],
+						trust_store: {
+							ota_key_ids: status.ota_key_ids ?? [],
+							ca_ids: status.ca_ids ?? [],
+						},
 						current_script: currentVersion
 							? {
 									version_id: currentVersion.version_id,
@@ -252,6 +258,7 @@ export function registerDiagnosticsTools(
 							"recent_warnings[].message",
 							"last_error.message",
 							"telemetry",
+							"trust_store",
 						],
 						read_units: 5,
 						metrics: {

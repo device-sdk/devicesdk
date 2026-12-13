@@ -26,10 +26,11 @@
 
 /**
  * Buffer for the serialized `device_connected` handshake. 768 bytes was tight
- * once the addressable-LED capabilities were added; 1024 leaves room for a few
- * more commands without silently dropping the handshake.
+ * once the addressable-LED capabilities were added, and the trust-store ids
+ * (up to 5 x 16 hex chars) plus build_seq raised it again; 1536 leaves room
+ * without silently dropping the handshake.
  */
-#define DEVICESDK_CONNECTED_MESSAGE_MAX_LEN 1024
+#define DEVICESDK_CONNECTED_MESSAGE_MAX_LEN 1536
 
 extern const char *const DEVICESDK_COMMAND_CAPABILITIES[];
 extern const size_t DEVICESDK_COMMAND_CAPABILITY_COUNT;

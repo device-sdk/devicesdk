@@ -414,6 +414,10 @@ export function registerResources(
 							protocol: status.protocol ?? null,
 							capabilities: status.capabilities ?? [],
 							limits: status.limits ?? null,
+							build_seq: status.build_seq ?? null,
+							trust_seq: status.trust_seq ?? null,
+							ota_key_ids: status.ota_key_ids ?? [],
+							ca_ids: status.ca_ids ?? [],
 						}
 					: null,
 				current_script: currentVersion

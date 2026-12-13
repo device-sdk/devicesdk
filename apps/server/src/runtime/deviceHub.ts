@@ -23,6 +23,10 @@ export interface DeviceHandle {
 		capabilities: string[];
 		limits: FirmwareLimits | null;
 		telemetry: FirmwareTelemetry | null;
+		buildSeq: number | null;
+		trustSeq: number | null;
+		otaKeyIds: string[];
+		caIds: string[];
 		lastError: { message: string; kind: string; at: number } | null;
 	}>;
 	handleCommand(

@@ -394,6 +394,73 @@ describe("device session runtime", () => {
 		await device.close();
 	});
 
+	test("trust state and build_seq are exposed in the device status", async () => {
+		const token = await setupRig("fwtrust");
+		const device = await srv.connectDevice(token, "fwtrust", "dev");
+		device.sendConnected({
+			firmwareVersion: "0.3.3+0000000042",
+			buildSeq: 42,
+			trustSeq: 7,
+			otaKeyIds: ["ba7816bf8f01cfea"],
+			caIds: ["0123456789abcdef"],
+		});
+		await Bun.sleep(100);
+
+		const res = await srv.get("/v1/projects/fwtrust/devices/dev/status", {
+			token,
+		});
+		expect(res.status).toBe(200);
+		const result = (
+			res.body as {
+				result: {
+					build_seq: number;
+					trust_seq: number;
+					ota_key_ids: string[];
+					ca_ids: string[];
+				};
+			}
+		).result;
+		expect(result.build_seq).toBe(42);
+		expect(result.trust_seq).toBe(7);
+		expect(result.ota_key_ids).toEqual(["ba7816bf8f01cfea"]);
+		expect(result.ca_ids).toEqual(["0123456789abcdef"]);
+		await device.close();
+	});
+
+	test("malformed trust fields are dropped without rejecting the handshake", async () => {
+		const token = await setupRig("fwbtrust");
+		const device = await srv.connectDevice(token, "fwbtrust", "dev");
+		device.sendConnected({
+			firmwareVersion: "0.3.3+0000000042",
+			trustSeq: -1,
+			otaKeyIds: ["nope"],
+			caIds: [42 as unknown as string],
+		});
+		await Bun.sleep(100);
+
+		const res = await srv.get("/v1/projects/fwbtrust/devices/dev/status", {
+			token,
+		});
+		expect(res.status).toBe(200);
+		const result = (
+			res.body as {
+				result: {
+					connected: boolean;
+					build_seq: number;
+					trust_seq: number | null;
+					ota_key_ids: string[];
+					ca_ids: string[];
+				};
+			}
+		).result;
+		expect(result.connected).toBe(true);
+		expect(result.build_seq).toBe(42);
+		expect(result.trust_seq).toBeNull();
+		expect(result.ota_key_ids).toEqual([]);
+		expect(result.ca_ids).toEqual([]);
+		await device.close();
+	});
+
 	test("malformed telemetry is dropped without rejecting the handshake", async () => {
 		const token = await setupRig("fwbadtel");
 		const device = await srv.connectDevice(token, "fwbadtel", "dev");

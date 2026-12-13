@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { trustCrc32 } from "../../src/foundation/trustBlock";
 import { TestServer } from "../harness";
 
 // Placeholder ASCII strings copied verbatim from
@@ -18,6 +19,16 @@ const enc = new TextEncoder();
 const APP_OFFSET = 0x10000;
 const HEADER_SIZE = 24;
 const ESP_IMAGE_MAGIC = 0xe9;
+const TRUST_BLOCK_SIZE = 4830;
+const TRUST_PREFIX = new Uint8Array([0x54, 0x52, 0x53, 0x54, 1, 0, 0, 0]);
+
+/** Append the unpatched TRUST_BLOCK placeholder the real firmware image has. */
+function withTrustBlock(bytes: Uint8Array): Uint8Array {
+	const out = new Uint8Array(bytes.length + TRUST_BLOCK_SIZE);
+	out.set(bytes);
+	out.set(TRUST_PREFIX, bytes.length);
+	return out;
+}
 
 /**
  * A synthetic ESP-IDF merged image whose single segment's data carries the six
@@ -45,7 +56,7 @@ function buildEsp32Blob(): Uint8Array {
 	bytes[segOff + 6] = (dataLen >> 16) & 0xff;
 	bytes[segOff + 7] = (dataLen >> 24) & 0xff;
 	bytes.set(payload, segOff + 8);
-	return bytes;
+	return withTrustBlock(bytes);
 }
 
 function buildEsp32BlobAt(appOffset: number): Uint8Array {
@@ -65,7 +76,7 @@ function buildEsp32BlobAt(appOffset: number): Uint8Array {
 	bytes[segOff + 6] = (dataLen >> 16) & 0xff;
 	bytes[segOff + 7] = (dataLen >> 24) & 0xff;
 	bytes.set(payload, segOff + 8);
-	return bytes;
+	return withTrustBlock(bytes);
 }
 
 const UF2_BLOCK_SIZE = 512;
@@ -182,6 +193,18 @@ describe("firmware download endpoint", () => {
 		const text = new TextDecoder("latin1").decode(out);
 		expect(text).not.toContain(OLD_TOKEN);
 		expect(text).not.toContain(OLD_PROJECT_ID);
+
+		// TRUST_BLOCK was neutralised and its CRC fixed; no stale state remains.
+		const blockAt = out.length - TRUST_BLOCK_SIZE;
+		expect([...out.subarray(blockAt, blockAt + 8)]).toEqual([
+			0x54, 0x52, 0x53, 0x54, 1, 0, 0, 0,
+		]);
+		expect(out[blockAt + 12]).toBe(0);
+		expect(out[blockAt + 13]).toBe(0);
+		const crcView = new DataView(out.buffer, out.byteOffset);
+		expect(crcView.getUint32(blockAt + 16, true)).toBe(
+			trustCrc32(out.subarray(blockAt, blockAt + 16)),
+		);
 
 		// Token rotation: exactly one managed token row for this device.
 		// Description is keyed by project+device UUIDs, not the device slug.

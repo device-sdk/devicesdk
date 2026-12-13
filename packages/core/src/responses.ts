@@ -22,6 +22,29 @@ export interface FirmwareLimits {
 }
 
 /**
+ * Canonical firmware build version: `MAJOR.MINOR.PATCH+SSSSSSSSSS` with exactly
+ * ten decimal digits for the monotonic build sequence (plans/017 D3). The
+ * suffix is NOT a date and NOT the IDF otadata counter.
+ */
+export const FIRMWARE_BUILD_VERSION_REGEX =
+	/^(?<major>\d{1,10})\.(?<minor>\d{1,10})\.(?<patch>\d{1,10})\+(?<seq>\d{10})$/;
+
+/**
+ * Extracts `build_seq` from a firmware version string, or undefined when the
+ * version predates the suffix. The version string is the authoritative source;
+ * the handshake's explicit `build_seq` is only advisory.
+ */
+export function parseFirmwareBuildSeq(
+	version: string | null | undefined,
+): number | undefined {
+	if (typeof version !== "string") return undefined;
+	const match = FIRMWARE_BUILD_VERSION_REGEX.exec(version);
+	if (!match?.groups?.seq) return undefined;
+	const seq = Number(match.groups.seq);
+	return Number.isSafeInteger(seq) && seq <= 0xffffffff ? seq : undefined;
+}
+
+/**
  * Optional boot diagnostics a firmware may include with the handshake. All
  * fields are advisory: servers that do not understand them ignore the object,
  * and fields may be absent on older firmware.
@@ -53,6 +76,14 @@ export interface DeviceConnected extends BaseResponse {
 		/** Command type names this firmware actually implements. */
 		capabilities: DeviceCommandType[];
 		limits: FirmwareLimits;
+		/** Monotonic build sequence from the image version (plans/017 D3). */
+		build_seq?: number;
+		/** Flash size in bytes when the firmware announces it. */
+		flash_size?: number;
+		/** Trust-store sequence and fingerprint ids (advisory, untrusted). */
+		trust_seq?: number;
+		ota_key_ids?: string[];
+		ca_ids?: string[];
 		/** Optional boot diagnostics; unknown fields are ignored by readers. */
 		telemetry?: FirmwareTelemetry;
 	};
@@ -70,6 +101,11 @@ export function buildDeviceConnectedFrame(input: {
 	capabilities?: readonly DeviceCommandType[];
 	limits?: FirmwareLimits;
 	telemetry?: FirmwareTelemetry;
+	buildSeq?: number;
+	flashSize?: number;
+	trustSeq?: number;
+	otaKeyIds?: string[];
+	caIds?: string[];
 	protocol?: number;
 	id?: string;
 }): DeviceConnected {
@@ -85,6 +121,11 @@ export function buildDeviceConnectedFrame(input: {
 				max_frame_bytes: 4608,
 				max_command_payload_bytes: 4096,
 			},
+			...(input.buildSeq !== undefined ? { build_seq: input.buildSeq } : {}),
+			...(input.flashSize !== undefined ? { flash_size: input.flashSize } : {}),
+			...(input.trustSeq !== undefined ? { trust_seq: input.trustSeq } : {}),
+			...(input.otaKeyIds ? { ota_key_ids: input.otaKeyIds } : {}),
+			...(input.caIds ? { ca_ids: input.caIds } : {}),
 			...(input.telemetry ? { telemetry: input.telemetry } : {}),
 		},
 	};

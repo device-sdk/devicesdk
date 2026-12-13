@@ -71,6 +71,12 @@ export interface DeviceStatus {
 	current_version_id: string | null;
 	firmware_version: string | null;
 	device_type: string | null;
+	/** Monotonic build sequence parsed from the firmware version suffix. */
+	build_seq?: number | null;
+	/** Trust-store sequence / fingerprint ids announced by the firmware. */
+	trust_seq?: number | null;
+	ota_key_ids?: string[];
+	ca_ids?: string[];
 	/** Last user-code error recorded for the device (plans/016 F3.6). */
 	last_error?: {
 		message: string;

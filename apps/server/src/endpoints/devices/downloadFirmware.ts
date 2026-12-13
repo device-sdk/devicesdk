@@ -13,6 +13,7 @@ import {
 } from "../../foundation/esp32ImageChecksum";
 import { logger } from "../../foundation/logger";
 import { validateUf2Structure } from "../../foundation/picoUf2Checksum";
+import { patchInactiveTrustBlock } from "../../foundation/trustBlock";
 import type { AppContext, tableProjects } from "../../types";
 
 // These are the build-time patch placeholder strings baked into firmware binaries
@@ -233,9 +234,13 @@ export class DownloadFirmware extends BaseRoute {
 			replacePossiblySplitAscii(bytes, OLD_HOST, hostBytes, "Hostname");
 			replacePossiblySplitAscii(bytes, OLD_PROJECT_ID, projectBytes, "Project");
 			replacePossiblySplitAscii(bytes, OLD_DEVICE_ID, deviceBytes, "Device");
-			// Recalculate ESP-IDF image checksum after patching credentials, at
-			// the app offset of the layout this board will run.
+			// ESP32 only: rewrite the TRUST_BLOCK placeholder to a neutral,
+			// inactive trust state (no OTA key, no CA yet in P1b) with a valid
+			// CRC. The block is deliberately invalid in release/OTA images so
+			// booting one never overwrites NVS. Then recalculate the image
+			// checksum over the patched bytes.
 			if (deviceType.startsWith("esp32")) {
+				patchInactiveTrustBlock(bytes);
 				await recalculateEsp32Checksum(bytes, appOffset);
 			}
 

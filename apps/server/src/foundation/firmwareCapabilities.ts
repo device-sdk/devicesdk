@@ -7,6 +7,7 @@ import {
 	type DeviceType,
 	type FirmwareLimits,
 	type FirmwareTelemetry,
+	parseFirmwareBuildSeq,
 } from "@devicesdk/core";
 import { z } from "zod";
 
@@ -36,6 +37,34 @@ import { z } from "zod";
 export const KNOWN_COMMAND_TYPES: readonly string[] = DEVICE_COMMAND_TYPES;
 
 const semver = /^\d+\.\d+\.\d+([-.+][0-9A-Za-z.-]+)?$/;
+
+const fingerprintId = /^[0-9a-f]{16}$/;
+
+function sanitizeUint32(value: unknown): number | undefined {
+	if (typeof value !== "number" || !Number.isInteger(value)) return undefined;
+	return value >= 0 && value <= 0xffffffff ? value : undefined;
+}
+
+/**
+ * Fingerprint ids are device-supplied and advisory. Filter to the documented
+ * 16-hex-char shape, deduplicate, and cap the slot count instead of rejecting
+ * the handshake (a bad id must not knock a working device offline).
+ */
+function sanitizeFingerprintIds(
+	value: unknown,
+	max: number,
+): string[] | undefined {
+	if (!Array.isArray(value)) return undefined;
+	const ids: string[] = [];
+	for (const entry of value) {
+		if (typeof entry !== "string") continue;
+		const id = entry.toLowerCase();
+		if (!fingerprintId.test(id) || ids.includes(id)) continue;
+		ids.push(id);
+		if (ids.length >= max) break;
+	}
+	return ids.length > 0 ? ids : undefined;
+}
 
 const HandshakeLimitsSchema = z
 	.object({
@@ -103,6 +132,17 @@ const HandshakePayloadSchema = z
 				}
 				return value > 0 && value <= 64 * 1024 * 1024 ? value : undefined;
 			}),
+		// Trust-store state (plans/017 D3c). Advisory only: parse each field in
+		// isolation and drop a malformed value without rejecting the handshake.
+		trust_seq: z.unknown().optional().transform(sanitizeUint32),
+		ota_key_ids: z
+			.unknown()
+			.optional()
+			.transform((value) => sanitizeFingerprintIds(value, 2)),
+		ca_ids: z
+			.unknown()
+			.optional()
+			.transform((value) => sanitizeFingerprintIds(value, 3)),
 		limits: HandshakeLimitsSchema,
 		// Telemetry is advisory: a malformed object must not reject an
 		// otherwise valid handshake (a bad RSSI should not knock a device
@@ -129,6 +169,14 @@ export interface FirmwareCapabilityMatrix {
 	telemetry?: FirmwareTelemetry;
 	/** Flash size in bytes when the firmware announces it (plans/017). */
 	flashSize?: number;
+	/** Monotonic build sequence parsed from the version suffix. */
+	buildSeq?: number;
+	/** Trust-store sequence reported by the firmware (advisory). */
+	trustSeq?: number;
+	/** OTA key fingerprint ids (first 8 bytes of SHA-256(SPKI DER), hex). */
+	otaKeyIds?: string[];
+	/** Pinned-CA fingerprint ids, same encoding. */
+	caIds?: string[];
 }
 
 export type HandshakeRejectionCode =
@@ -214,6 +262,8 @@ export function parseDeviceHandshake(payload: unknown): HandshakeParseResult {
 		};
 	}
 
+	const buildSeq = parseFirmwareBuildSeq(parsed.data.firmware_version);
+
 	return {
 		ok: true,
 		matrix: {
@@ -225,6 +275,14 @@ export function parseDeviceHandshake(payload: unknown): HandshakeParseResult {
 			...(parsed.data.flash_size !== undefined
 				? { flashSize: parsed.data.flash_size }
 				: {}),
+			...(buildSeq !== undefined ? { buildSeq } : {}),
+			...(parsed.data.trust_seq !== undefined
+				? { trustSeq: parsed.data.trust_seq }
+				: {}),
+			...(parsed.data.ota_key_ids
+				? { otaKeyIds: parsed.data.ota_key_ids }
+				: {}),
+			...(parsed.data.ca_ids ? { caIds: parsed.data.ca_ids } : {}),
 			...(parsed.data.telemetry
 				? { telemetry: parsed.data.telemetry as FirmwareTelemetry }
 				: {}),

@@ -967,6 +967,10 @@ export class DeviceSession {
 		capabilities: string[];
 		limits: FirmwareLimits | null;
 		telemetry: FirmwareTelemetry | null;
+		buildSeq: number | null;
+		trustSeq: number | null;
+		otaKeyIds: string[];
+		caIds: string[];
 		lastError: { message: string; kind: string; at: number } | null;
 	}> {
 		return {
@@ -982,6 +986,10 @@ export class DeviceSession {
 			// device reconnects. `uptime_ms` is a snapshot taken at handshake
 			// time; it does not advance while the connection is up.
 			telemetry: this.deviceWs ? (this.capabilities?.telemetry ?? null) : null,
+			buildSeq: this.deviceWs ? (this.capabilities?.buildSeq ?? null) : null,
+			trustSeq: this.deviceWs ? (this.capabilities?.trustSeq ?? null) : null,
+			otaKeyIds: this.deviceWs ? (this.capabilities?.otaKeyIds ?? []) : [],
+			caIds: this.deviceWs ? (this.capabilities?.caIds ?? []) : [],
 			lastError: this.lastError,
 		};
 	}

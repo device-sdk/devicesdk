@@ -2,7 +2,9 @@
 
 #include <string.h>
 
+#include "build_seq.h"
 #include "cJSON.h"
+#include "trust_store.h"
 
 #if defined(ESP_PLATFORM)
 // Real firmware: derive OTA support from the partition table and report the
@@ -94,6 +96,43 @@ bool devicesdk_build_connected_message(
 #endif
     if (flash_size > 0) {
         cJSON_AddNumberToObject(payload, "flash_size", (double)flash_size);
+    }
+
+    // build_seq comes from the running image description (D3), never from the
+    // version of a manifest received over the wire. Host builds parse the
+    // compile-time version string so the handshake is testable without IDF.
+    uint32_t build_seq = 0;
+#if defined(ESP_PLATFORM)
+    build_seq = devicesdk_build_seq_running();
+#else
+    (void)devicesdk_build_version_parse(firmware_version, &build_seq);
+#endif
+    if (build_seq > 0) {
+        cJSON_AddNumberToObject(payload, "build_seq", (double)build_seq);
+    }
+
+    // Trust state is advisory: the server parses these in isolation and never
+    // rejects the handshake for a malformed value. IDs are the first 8 bytes
+    // of SHA-256(SPKI/DER) as hex, not slot indices.
+    const devicesdk_trust_store_t *trust = devicesdk_trust_current();
+    cJSON_AddNumberToObject(payload, "trust_seq", (double)trust->trust_seq);
+    if (trust->n_keys > 0) {
+        cJSON *key_ids = cJSON_AddArrayToObject(payload, "ota_key_ids");
+        for (uint8_t i = 0; key_ids && i < trust->n_keys; i++) {
+            char id[17];
+            if (devicesdk_trust_store_key_id(trust, i, id)) {
+                cJSON_AddItemToArray(key_ids, cJSON_CreateString(id));
+            }
+        }
+    }
+    if (trust->n_cas > 0) {
+        cJSON *ca_ids = cJSON_AddArrayToObject(payload, "ca_ids");
+        for (uint8_t i = 0; ca_ids && i < trust->n_cas; i++) {
+            char id[17];
+            if (devicesdk_trust_store_ca_id(trust, i, id)) {
+                cJSON_AddItemToArray(ca_ids, cJSON_CreateString(id));
+            }
+        }
     }
 
     cJSON *capabilities = cJSON_AddArrayToObject(payload, "capabilities");

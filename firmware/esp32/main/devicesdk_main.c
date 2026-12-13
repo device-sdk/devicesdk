@@ -30,6 +30,8 @@
 #include "ws_reconnect.h"
 #include "websocket_handler.h"
 #include "device_capabilities.h"
+#include "build_seq.h"
+#include "trust_store.h"
 #include "boot_reason.h"
 #include "command_queue.h"
 #include "response_queue.h"
@@ -1011,6 +1013,10 @@ static void websocket_task(void *pvParameters) {
         // (re-sends device_connected → server re-arms the cron). The steady
         // PING traffic also keeps NAT mappings warm, avoiding the idle drop in
         // the first place. TCP keep-alive is a second, lower-layer backstop.
+        // The device_connected frame (capabilities + trust ids) is built on
+        // this task with a 1536-byte buffer; raise the library default (4 KB)
+        // so the handshake cannot grow into the stack.
+        .task_stack = 6 * 1024,
         .ping_interval_sec = 20,
         .pingpong_timeout_sec = 10,
         .keep_alive_enable = true,
@@ -1142,6 +1148,20 @@ void app_main(void) {
         ret = nvs_flash_init();
     }
     ESP_ERROR_CHECK(ret);
+
+    // Declarative trust store (plans/017 D3c): load the A/B NVS blobs and seed
+    // from the patched TRUST_BLOCK when needed. A missing/unpatched block is
+    // logged and leaves an empty store; it never panics or reboot-loops.
+    devicesdk_trust_boot_init();
+    {
+        const devicesdk_trust_store_t *trust = devicesdk_trust_current();
+        ESP_LOGI(TAG, "Trust store: seq=%u keys=%u cas=%u",
+                 (unsigned)trust->trust_seq, (unsigned)trust->n_keys,
+                 (unsigned)trust->n_cas);
+    }
+    ESP_LOGI(TAG, "Build sequence: %u (floor %u)",
+             (unsigned)devicesdk_build_seq_running(),
+             (unsigned)devicesdk_build_seq_floor_load());
 
     // The mapping in boot_reason.c duplicates the esp_reset_reason_t values so
     // it can be host-tested; prove the numbers still match this IDF version.

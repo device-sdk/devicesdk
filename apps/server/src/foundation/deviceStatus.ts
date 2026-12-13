@@ -13,6 +13,13 @@ export interface DeviceStatusResult {
 	limits: FirmwareLimits | null;
 	/** Optional boot diagnostics from the last handshake. */
 	telemetry: FirmwareTelemetry | null;
+	/** Monotonic build sequence from the handshake version (live only). */
+	buildSeq: number | null;
+	/** Trust-store sequence reported at handshake time (live only). */
+	trustSeq: number | null;
+	/** OTA key / pinned-CA fingerprint ids reported at handshake time. */
+	otaKeyIds: string[];
+	caIds: string[];
 	/** Last user-code error recorded for this device (plans/016 F3.6). */
 	lastError: { message: string; kind: string; at: number } | null;
 }
@@ -47,6 +54,10 @@ export async function getDeviceConnectionStatus(
 			capabilities: [],
 			limits: null,
 			telemetry: null,
+			buildSeq: null,
+			trustSeq: null,
+			otaKeyIds: [],
+			caIds: [],
 			lastError: null,
 		};
 	}

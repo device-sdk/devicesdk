@@ -169,6 +169,10 @@ export const TOOL_OUTPUT_SCHEMAS = {
 					})
 					.nullable()
 					.optional(),
+				build_seq: z.number().nullable().optional(),
+				trust_seq: z.number().nullable().optional(),
+				ota_key_ids: z.array(z.string()).optional(),
+				ca_ids: z.array(z.string()).optional(),
 				// Device-supplied at handshake time; declare the known fields
 				// leniently and pass unknown ones through.
 				telemetry: z

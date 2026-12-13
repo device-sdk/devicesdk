@@ -14,6 +14,28 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  build-seq-gate:
+    name: Build sequence gate
+    runs-on: [self-hosted, linux, proxmox-ephemeral]
+    timeout-minutes: 5
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout (tags included)
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: BUILD_SEQ must advance past the last release tag
+        run: |
+          last_tag=$(git tag --list 'firmware-esp32@v*' --sort=-v:refname | head -n1)
+          previous=0
+          if [ -n "$last_tag" ]; then
+            previous=$(git show "$last_tag:firmware/BUILD_SEQ" 2>/dev/null || echo 0)
+          fi
+          python3 firmware/scripts/check_build_seq.py firmware/BUILD_SEQ "$previous"
+
   unit-tests:
     name: Host unit tests
     runs-on: [self-hosted, linux, proxmox-ephemeral]
@@ -71,9 +93,13 @@ jobs:
         working-directory: firmware/esp32
         run: ../../.venv/bin/python -m pytest test_websocket_mock.py test_message_handler.py test_integration.py test_rtos_config.py test/test_flash_guard.py -v
 
+      - name: Check the trust-store NVS budget
+        working-directory: firmware/esp32
+        run: python3 scripts/nvs_budget.py
+
   build:
     name: Build ESP32 firmware
-    needs: [unit-tests, python-tests]
+    needs: [build-seq-gate, unit-tests, python-tests]
     # All targets build in one job so the runner clones esp-idf and installs the
     # toolchains once, rather than fanning out to one runner per target.
     # proxmox-ephemeral image is expected to have system libs that ESP-IDF's

@@ -58,6 +58,83 @@ describe("parseDeviceHandshake", () => {
 		}
 	});
 
+	test("parses build_seq from the canonical version suffix only", () => {
+		const withSeq = parseDeviceHandshake(
+			payload({ firmware_version: "0.3.3+0000000042" }),
+		);
+		expect(withSeq.ok).toBe(true);
+		if (!withSeq.ok) return;
+		expect(withSeq.matrix.buildSeq).toBe(42);
+
+		for (const version of [
+			"0.3.3",
+			"0.3.3+42",
+			"0.3.3+000000004",
+			"0.3.3+00000000001",
+			"0.3.3+4294967296",
+		]) {
+			const result = parseDeviceHandshake(
+				payload({ firmware_version: version }),
+			);
+			expect(result.ok).toBe(true);
+			if (!result.ok) continue;
+			expect(result.matrix.buildSeq).toBeUndefined();
+		}
+	});
+
+	test("keeps optional trust state and filters malformed ids in isolation", () => {
+		const valid = parseDeviceHandshake(
+			payload({
+				trust_seq: 7,
+				ota_key_ids: ["ba7816bf8f01cfea", "BA7816BF8F01CFEA", "not-hex"],
+				ca_ids: ["0123456789abcdef", 42, "aaaaaaaaaaaaaaaa"],
+			}),
+		);
+		expect(valid.ok).toBe(true);
+		if (!valid.ok) return;
+		expect(valid.matrix.trustSeq).toBe(7);
+		expect(valid.matrix.otaKeyIds).toEqual(["ba7816bf8f01cfea"]);
+		expect(valid.matrix.caIds).toEqual([
+			"0123456789abcdef",
+			"aaaaaaaaaaaaaaaa",
+		]);
+
+		const malformed = parseDeviceHandshake(
+			payload({
+				trust_seq: "7",
+				ota_key_ids: "nope",
+				ca_ids: [{ id: "x" }],
+			}),
+		);
+		expect(malformed.ok).toBe(true);
+		if (!malformed.ok) return;
+		expect(malformed.matrix.trustSeq).toBeUndefined();
+		expect(malformed.matrix.otaKeyIds).toBeUndefined();
+		expect(malformed.matrix.caIds).toBeUndefined();
+	});
+
+	test("caps trust id arrays at the slot counts", () => {
+		const result = parseDeviceHandshake(
+			payload({
+				ota_key_ids: [
+					"0000000000000001",
+					"0000000000000002",
+					"0000000000000003",
+				],
+				ca_ids: [
+					"0000000000000011",
+					"0000000000000012",
+					"0000000000000013",
+					"0000000000000014",
+				],
+			}),
+		);
+		expect(result.ok).toBe(true);
+		if (!result.ok) return;
+		expect(result.matrix.otaKeyIds).toHaveLength(2);
+		expect(result.matrix.caIds).toHaveLength(3);
+	});
+
 	test("keeps optional telemetry and accepts handshakes without it", () => {
 		const withTelemetry = parseDeviceHandshake(
 			payload({

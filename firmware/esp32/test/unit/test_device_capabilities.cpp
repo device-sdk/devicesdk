@@ -8,6 +8,7 @@
 extern "C" {
 #include "cJSON.h"
 #include "device_capabilities.h"
+#include "trust_store.h"
 #include "websocket_handler.h"
 }
 
@@ -204,4 +205,69 @@ TEST(DeviceCapabilities, ConnectedMessageRefusesASmallBuffer) {
     char small[64];
     EXPECT_FALSE(devicesdk_build_connected_message("9.9.9", "esp32c61", nullptr, small,
                                                    sizeof(small)));
+}
+
+TEST(DeviceCapabilities, ConnectedMessageReportsBuildSeqFromTheVersion) {
+    char buf[DEVICESDK_CONNECTED_MESSAGE_MAX_LEN];
+    ASSERT_TRUE(devicesdk_build_connected_message("0.3.3+0000000042", "esp32c61",
+                                                  nullptr, buf, sizeof(buf)));
+    cJSON *root = cJSON_Parse(buf);
+    ASSERT_NE(root, nullptr);
+    cJSON *payload = cJSON_GetObjectItem(root, "payload");
+    ASSERT_TRUE(cJSON_IsObject(payload));
+    cJSON *build = cJSON_GetObjectItem(payload, "build_seq");
+    ASSERT_TRUE(cJSON_IsNumber(build));
+    EXPECT_EQ(build->valuedouble, 42.0);
+
+    // A version without the suffix (host tests, legacy firmware) omits it.
+    ASSERT_TRUE(devicesdk_build_connected_message("9.9.9", "esp32c61", nullptr, buf,
+                                                  sizeof(buf)));
+    root = cJSON_Parse(buf);
+    ASSERT_NE(root, nullptr);
+    EXPECT_EQ(cJSON_GetObjectItem(cJSON_GetObjectItem(root, "payload"), "build_seq"),
+              nullptr);
+    cJSON_Delete(root);
+}
+
+TEST(DeviceCapabilities, ConnectedMessageReportsTrustSeqAndFingerprintIds) {
+    devicesdk_trust_store_t store;
+    std::memset(&store, 0, sizeof(store));
+    store.trust_seq = 12;
+    store.n_keys = 1;
+    store.key_len[0] = 3;
+    std::memcpy(store.keys[0], "abc", 3);
+    store.n_cas = 1;
+    store.ca_len[0] = 3;
+    std::memcpy(store.cas[0], "abc", 3);
+    devicesdk_trust_set_current_for_test(&store);
+
+    char buf[DEVICESDK_CONNECTED_MESSAGE_MAX_LEN];
+    ASSERT_TRUE(devicesdk_build_connected_message("0.3.3+0000000042", "esp32c61",
+                                                  nullptr, buf, sizeof(buf)));
+    cJSON *root = cJSON_Parse(buf);
+    ASSERT_NE(root, nullptr);
+    cJSON *payload = cJSON_GetObjectItem(root, "payload");
+    ASSERT_TRUE(cJSON_IsObject(payload));
+    EXPECT_EQ(cJSON_GetObjectItem(payload, "trust_seq")->valuedouble, 12.0);
+    cJSON *keys = cJSON_GetObjectItem(payload, "ota_key_ids");
+    ASSERT_TRUE(cJSON_IsArray(keys));
+    ASSERT_EQ(cJSON_GetArraySize(keys), 1);
+    EXPECT_STREQ(cJSON_GetArrayItem(keys, 0)->valuestring, "ba7816bf8f01cfea");
+    cJSON *cas = cJSON_GetObjectItem(payload, "ca_ids");
+    ASSERT_TRUE(cJSON_IsArray(cas));
+    ASSERT_EQ(cJSON_GetArraySize(cas), 1);
+    EXPECT_STREQ(cJSON_GetArrayItem(cas, 0)->valuestring, "ba7816bf8f01cfea");
+    cJSON_Delete(root);
+
+    // Empty trust store still reports trust_seq 0 and omits the id arrays.
+    devicesdk_trust_set_current_for_test(nullptr);
+    ASSERT_TRUE(devicesdk_build_connected_message("0.3.3+0000000042", "esp32c61",
+                                                  nullptr, buf, sizeof(buf)));
+    root = cJSON_Parse(buf);
+    ASSERT_NE(root, nullptr);
+    payload = cJSON_GetObjectItem(root, "payload");
+    EXPECT_EQ(cJSON_GetObjectItem(payload, "trust_seq")->valuedouble, 0.0);
+    EXPECT_EQ(cJSON_GetObjectItem(payload, "ota_key_ids"), nullptr);
+    EXPECT_EQ(cJSON_GetObjectItem(payload, "ca_ids"), nullptr);
+    cJSON_Delete(root);
 }

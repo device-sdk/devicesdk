@@ -1,13 +1,29 @@
-import { existsSync, readFileSync } from "node:fs";
-import { readFile, rm, writeFile } from "node:fs/promises";
+import {
+	closeSync,
+	existsSync,
+	fsyncSync,
+	openSync,
+	readdirSync,
+	readFileSync,
+	rmSync,
+	writeSync,
+} from "node:fs";
+import { open, readFile, rm } from "node:fs/promises";
 
 /**
  * Server/restore mutual exclusion (plans/016 F6.1).
  *
- * The server writes `DATA_DIR/server.pid` on boot and removes it on shutdown.
- * The offline restore command refuses to run while that process is alive, and
- * creates `DATA_DIR/.restore.lock` so a server starting mid-restore refuses to
- * boot instead of reading half-swapped state.
+ * Two files coordinate the pair:
+ * - `DATA_DIR/server.pid` is created **exclusively** by the server before it
+ *   opens the database and removed by that same process on the way out;
+ * - `DATA_DIR/.restore.lock` is created **exclusively** by the offline restore
+ *   command before it touches anything.
+ *
+ * Whoever creates its file re-checks the other one, so a restore and a server
+ * boot cannot both win: the loser sees a live process or a fresh lock and
+ * aborts. A stale pid (process gone) is ignored and cleaned up; a stale lock
+ * (crashed restore) is detected separately by its leftover undo directory, see
+ * `findInterruptedRestores`.
  *
  * `kill(pid, 0)` answers "does any process with this pid exist"; a recycled
  * pid can therefore block a restore that is in fact safe. That is the correct
@@ -32,12 +48,9 @@ export function isProcessAlive(pid: number): boolean {
 	}
 }
 
-export function readIdentity(path: string): ProcessIdentity | null {
+function parseIdentity(raw: string): ProcessIdentity | null {
 	try {
-		if (!existsSync(path)) return null;
-		const parsed = JSON.parse(
-			readFileSync(path, "utf-8"),
-		) as Partial<ProcessIdentity>;
+		const parsed = JSON.parse(raw) as Partial<ProcessIdentity>;
 		if (typeof parsed.pid !== "number") return null;
 		return {
 			pid: parsed.pid,
@@ -49,64 +62,179 @@ export function readIdentity(path: string): ProcessIdentity | null {
 	}
 }
 
-/** Writes the pid file atomically (mode 0600). */
+/** Synchronous read: used where an async race would defeat the check. */
+export function readIdentity(path: string): ProcessIdentity | null {
+	try {
+		if (!existsSync(path)) return null;
+		return parseIdentity(readFileSync(path, "utf-8"));
+	} catch {
+		return null;
+	}
+}
+
+export async function readIdentityAsync(
+	path: string,
+): Promise<ProcessIdentity | null> {
+	try {
+		return parseIdentity(await readFile(path, "utf-8"));
+	} catch {
+		return null;
+	}
+}
+
+function serializeIdentity(identity: ProcessIdentity): string {
+	return `${JSON.stringify(identity, null, 2)}\n`;
+}
+
+/**
+ * Creates `path` exclusively (O_CREAT|O_EXCL) and fsyncs it, so a crash
+ * immediately after this returns still leaves a readable identity. Returns
+ * false when the file already exists.
+ */
+export function createIdentityExclusiveSync(
+	path: string,
+	identity: ProcessIdentity,
+): boolean {
+	let fd: number;
+	try {
+		fd = openSync(path, "wx", 0o600);
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code === "EEXIST") return false;
+		throw error;
+	}
+	try {
+		writeSync(fd, serializeIdentity(identity));
+		fsyncSync(fd);
+	} finally {
+		closeSync(fd);
+	}
+	return true;
+}
+
+/** Removes a pid file only when it still belongs to `pid`. */
+export function removeIdentityIfOwnedSync(path: string, pid: number): boolean {
+	const existing = readIdentity(path);
+	if (!existing || existing.pid !== pid) return false;
+	rmSync(path, { force: true });
+	return true;
+}
+
 export async function writeIdentity(
 	path: string,
 	identity: ProcessIdentity,
 ): Promise<void> {
-	await writeFile(path, `${JSON.stringify(identity, null, 2)}\n`, {
-		mode: 0o600,
-	});
+	const handle = await open(path, "w", 0o600);
+	try {
+		await handle.writeFile(serializeIdentity(identity));
+	} finally {
+		await handle.close();
+	}
 }
 
 export async function removeIdentity(path: string): Promise<void> {
 	await rm(path, { force: true });
 }
 
-export interface RunningServerInfo {
-	pid: number;
-	started_at: number;
-	version?: string;
+export interface StoppedServerCheck {
+	removedStalePidFile: boolean;
+	running?: ProcessIdentity;
 }
 
 /**
- * Throws when a server process still owns DATA_DIR. A stale pid file is
- * removed so the operator does not have to clean it up manually.
+ * Reports whether a server owns `DATA_DIR`. A dead pid is treated as stale;
+ * with `removeStale` (everything except --dry-run) the file is cleaned up.
  */
-export async function assertServerStopped(
+export async function checkServerStopped(
 	pidPath: string,
-): Promise<{ removedStalePidFile: boolean }> {
+	options: { removeStale?: boolean } = {},
+): Promise<StoppedServerCheck> {
 	const identity = readIdentity(pidPath);
 	if (!identity) return { removedStalePidFile: false };
-	if (isProcessAlive(identity.pid)) {
-		throw new Error(
-			`The server is still running (pid ${identity.pid}). Stop it first: ` +
-				`systemctl stop devicesdk (or Ctrl-C), then retry.`,
-		);
-	}
+	if (isProcessAlive(identity.pid))
+		return { removedStalePidFile: false, running: identity };
+	if (options.removeStale === false) return { removedStalePidFile: false };
 	await removeIdentity(pidPath);
 	return { removedStalePidFile: true };
 }
 
+export async function assertServerStopped(
+	pidPath: string,
+	options: { removeStale?: boolean } = {},
+): Promise<{ removedStalePidFile: boolean }> {
+	const result = await checkServerStopped(pidPath, options);
+	if (result.running) {
+		throw new Error(
+			`The server is still running (pid ${result.running.pid}). Stop it first: ` +
+				`systemctl stop devicesdk (or Ctrl-C), then retry.`,
+		);
+	}
+	return { removedStalePidFile: result.removedStalePidFile };
+}
+
+/**
+ * Acquires the restore lock atomically. The file is created first and the
+ * caller re-checks the server pid afterwards, so a booting server that passed
+ * its own check in the meantime is caught by its second check.
+ */
 export async function acquireRestoreLock(
 	path: string,
 	identity: ProcessIdentity,
 ): Promise<void> {
-	const existing = readIdentity(path);
-	if (
-		existing &&
-		isProcessAlive(existing.pid) &&
-		existing.pid !== process.pid
-	) {
-		throw new Error(
-			`Another restore is already running (pid ${existing.pid}).`,
-		);
+	for (let attempt = 0; attempt < 3; attempt++) {
+		try {
+			const handle = await open(path, "wx", 0o600);
+			try {
+				await handle.writeFile(serializeIdentity(identity));
+			} finally {
+				await handle.close();
+			}
+			return;
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+		}
+		const existing = await readIdentityAsync(path);
+		if (
+			existing &&
+			isProcessAlive(existing.pid) &&
+			existing.pid !== process.pid
+		) {
+			throw new Error(
+				`Another restore is already running (pid ${existing.pid}).`,
+			);
+		}
+		// Stale lock (crash) or our own leftover: remove and retry the exclusive
+		// create. Two restores cannot both win the retry: the second one sees a
+		// live pid and aborts.
+		await removeIdentity(path);
 	}
-	await writeIdentity(path, identity);
+	throw new Error(`Could not acquire the restore lock ${path}.`);
 }
 
 export async function releaseRestoreLock(path: string): Promise<void> {
 	await removeIdentity(path);
+}
+
+export interface InterruptedRestore {
+	/** Absolute path of the undo directory left by a killed restore. */
+	undoDir: string;
+	id: string;
+}
+
+/** Finds `.restore-undo-*` directories: a restore died mid-swap. */
+export function findInterruptedRestores(dataDir: string): InterruptedRestore[] {
+	let names: string[];
+	try {
+		names = readdirSync(dataDir);
+	} catch {
+		return [];
+	}
+	return names
+		.filter((name) => name.startsWith(".restore-undo-"))
+		.sort()
+		.map((name) => ({
+			undoDir: `${dataDir.replace(/\/+$/, "")}/${name}`,
+			id: name.slice(".restore-undo-".length),
+		}));
 }
 
 /** Reads the passphrase file, refusing an empty file. */

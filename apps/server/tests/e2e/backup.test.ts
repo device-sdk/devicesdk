@@ -110,6 +110,7 @@ describe("POST /v1/admin/backup", () => {
 		expect(backup.counts.devices).toBe(3);
 		expect(backup.counts.device_scripts).toBe(3);
 		expect(backup.counts.user).toBe(2);
+		expect(backup.missing_files).toEqual([]);
 
 		const archivePath = join(config().dataDir, backup.file);
 		const info = await stat(archivePath);

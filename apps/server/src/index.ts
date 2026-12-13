@@ -252,6 +252,7 @@ app.route("/v1/user", userRouter);
 // the service; the limiter keeps accidental agent loops from queuing dozens.
 app.use("/v1/admin/backup", rateLimitMiddleware(6, 60_000, ["POST"]));
 app.use("/v1/admin/backups", rateLimitMiddleware(120, 60_000));
+app.use("/v1/admin/backups/:id", rateLimitMiddleware(120, 60_000));
 app.route("/v1/admin", adminRouter);
 app.route("/v1/projects", projectsRouter);
 app.route("/v1/tokens", tokensRouter);

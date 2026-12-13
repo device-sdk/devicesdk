@@ -2,6 +2,7 @@ import { Database } from "bun:sqlite";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync } from "node:fs";
 import {
+	mkdir,
 	mkdtemp,
 	readdir,
 	readFile,
@@ -19,7 +20,10 @@ import {
 	sha256Hex,
 	writeBackupArchive,
 } from "@devicesdk/core/backup";
-import { restoreBackup } from "../../src/backup/restore";
+import {
+	recoverInterruptedRestore,
+	restoreBackup,
+} from "../../src/backup/restore";
 import { deviceScriptSource, TestServer, type TestUser } from "../harness";
 
 /**
@@ -315,7 +319,7 @@ describe("restoreBackup", () => {
 				archivePath: archive,
 				force: true,
 			});
-			expect(result.preRestoreBackup).toMatch(/^backup-/);
+			expect(result.preRestoreBackup).toMatch(/^pre-restore-/);
 			expect(result.countsMatch).toBe(true);
 			const restored = new Database(join(target, "devicesdk.sqlite"), {
 				readonly: true,
@@ -493,6 +497,211 @@ describe("restoreBackup", () => {
 				}),
 			).rejects.toMatchObject({ code: "checksum_mismatch" });
 			expect(await readdir(target)).toEqual([]);
+		} finally {
+			await rm(target, { recursive: true, force: true });
+		}
+	});
+});
+
+describe("restore resilience (plans/016 F6.1 review)", () => {
+	async function restoredTarget(): Promise<string> {
+		const target = await freshDir();
+		await restoreBackup({
+			dataDir: target,
+			migrationsDir: MIGRATIONS_DIR,
+			archivePath: archive,
+		});
+		return target;
+	}
+
+	test("a failure mid-swap rolls the data and the WAL back", async () => {
+		const target = await restoredTarget();
+		// Keep a live WAL-mode connection open so a real -wal file exists: the
+		// restore must move it aside with the database and put it back on
+		// rollback, never pairing it with the restored database.
+		const live = new Database(join(target, "devicesdk.sqlite"));
+		try {
+			live.exec("PRAGMA journal_mode = WAL");
+			live.exec("CREATE TABLE IF NOT EXISTS restore_marker (id INTEGER)");
+			live.query("INSERT INTO restore_marker (id) VALUES (1)").run();
+
+			await expect(
+				restoreBackup({
+					dataDir: target,
+					migrationsDir: MIGRATIONS_DIR,
+					archivePath: archive,
+					force: true,
+					__faultAfterInstall: "devicesdk.sqlite",
+				}),
+			).rejects.toMatchObject({ code: "corrupt_archive" });
+
+			expect(existsSync(join(target, "devicesdk.sqlite-wal"))).toBe(true);
+			expect(
+				(await readdir(target)).filter((name) => name.startsWith(".restore-")),
+			).toEqual([]);
+		} finally {
+			live.close();
+		}
+		try {
+			// The file behind the old connection is the original database again.
+			const db = new Database(join(target, "devicesdk.sqlite"), {
+				readonly: true,
+			});
+			try {
+				const marker = db
+					.query("SELECT COUNT(*) AS count FROM restore_marker")
+					.get() as { count: number };
+				expect(marker.count).toBe(1);
+			} finally {
+				db.close();
+			}
+		} finally {
+			await rm(target, { recursive: true, force: true });
+		}
+	});
+
+	test("recovery puts the pre-restore files back and removes partial installs", async () => {
+		const target = await freshDir();
+		const undo = join(target, ".restore-undo-crash");
+		try {
+			await writeFile(join(target, "devicesdk.sqlite"), "INSTALLED-NEW");
+			await mkdir(join(target, "scripts"), { recursive: true });
+			await writeFile(join(target, "scripts", "partial.js"), "partial");
+			await mkdir(undo, { recursive: true });
+			await writeFile(join(undo, "devicesdk.sqlite"), "OLD-DATABASE");
+			await writeFile(
+				join(undo, "journal.json"),
+				JSON.stringify({
+					version: 1,
+					archive: "fixture",
+					started_at: 0,
+					targets: [
+						{ rel: "devicesdk.sqlite", hadOld: true, hasNew: true },
+						{ rel: "scripts", hadOld: false, hasNew: true },
+					],
+				}),
+			);
+
+			const lines: string[] = [];
+			await recoverInterruptedRestore(
+				target,
+				{ undoDir: undo, id: "crash" },
+				(line) => lines.push(line),
+			);
+
+			expect(await readFile(join(target, "devicesdk.sqlite"), "utf-8")).toBe(
+				"OLD-DATABASE",
+			);
+			// hadOld=false and no undo copy: the partially installed dir is gone.
+			expect(existsSync(join(target, "scripts"))).toBe(false);
+			expect(existsSync(undo)).toBe(false);
+			expect(lines.join("\n")).toContain("Recovered devicesdk.sqlite");
+		} finally {
+			await rm(target, { recursive: true, force: true });
+		}
+	});
+
+	test("a pending interrupted restore is recovered before the new one", async () => {
+		const target = await restoredTarget();
+		try {
+			const leftover = join(target, ".restore-undo-leftover");
+			await mkdir(leftover, { recursive: true });
+			await writeFile(
+				join(leftover, "journal.json"),
+				JSON.stringify({
+					version: 1,
+					archive: "old",
+					started_at: 0,
+					targets: [{ rel: "scripts", hadOld: false, hasNew: true }],
+				}),
+			);
+
+			const result = await restoreBackup({
+				dataDir: target,
+				migrationsDir: MIGRATIONS_DIR,
+				archivePath: archive,
+				force: true,
+			});
+			expect(result.recoveredRestores).toEqual(["leftover"]);
+			expect(
+				(await readdir(target)).filter((name) => name.startsWith(".restore-")),
+			).toEqual([]);
+			expect(result.countsMatch).toBe(true);
+		} finally {
+			await rm(target, { recursive: true, force: true });
+		}
+	});
+
+	test("--dry-run does not write to DATA_DIR, not even the stale pid cleanup", async () => {
+		const target = await freshDir();
+		try {
+			await writeFile(
+				join(target, "server.pid"),
+				JSON.stringify({ pid: 999_999_999, started_at: 0 }),
+			);
+			const result = await restoreBackup({
+				dataDir: target,
+				migrationsDir: MIGRATIONS_DIR,
+				archivePath: archive,
+				dryRun: true,
+			});
+			expect(result.dryRun).toBe(true);
+			expect(result.verified.files).toBeGreaterThan(0);
+			expect(await readdir(target)).toEqual(["server.pid"]);
+		} finally {
+			await rm(target, { recursive: true, force: true });
+		}
+	});
+
+	test("--dry-run on a missing DATA_DIR creates nothing", async () => {
+		const parent = await freshDir();
+		const missing = join(parent, "does-not-exist");
+		try {
+			const result = await restoreBackup({
+				dataDir: missing,
+				migrationsDir: MIGRATIONS_DIR,
+				archivePath: archive,
+				dryRun: true,
+			});
+			expect(result.dryRun).toBe(true);
+			expect(existsSync(missing)).toBe(false);
+			expect(await readdir(parent)).toEqual([]);
+		} finally {
+			await rm(parent, { recursive: true, force: true });
+		}
+	});
+
+	test("a target without a database skips the pre-restore snapshot", async () => {
+		const target = await freshDir();
+		try {
+			await mkdir(join(target, "scripts"), { recursive: true });
+			await writeFile(join(target, "scripts", "stale.js"), "old");
+			const result = await restoreBackup({
+				dataDir: target,
+				migrationsDir: MIGRATIONS_DIR,
+				archivePath: archive,
+				force: true,
+			});
+			expect(result.preRestoreBackup).toBeNull();
+			expect(result.countsMatch).toBe(true);
+			expect(existsSync(join(target, "scripts", "stale.js"))).toBe(false);
+		} finally {
+			await rm(target, { recursive: true, force: true });
+		}
+	});
+
+	test("a restored database never inherits the previous WAL", async () => {
+		const target = await restoredTarget();
+		try {
+			await writeFile(join(target, "devicesdk.sqlite-wal"), "stale");
+			await restoreBackup({
+				dataDir: target,
+				migrationsDir: MIGRATIONS_DIR,
+				archivePath: archive,
+				force: true,
+			});
+			expect(existsSync(join(target, "devicesdk.sqlite-wal"))).toBe(false);
+			expect(existsSync(join(target, "devicesdk.sqlite-shm"))).toBe(false);
 		} finally {
 			await rm(target, { recursive: true, force: true });
 		}

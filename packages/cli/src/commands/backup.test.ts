@@ -207,3 +207,20 @@ describe("devicesdk backup", () => {
 		}
 	});
 });
+
+describe("backup id validation", () => {
+	it("refuses an id that could escape the output filename", async () => {
+		const exitSpy = vi.spyOn(process, "exit").mockImplementation(((
+			code?: number,
+		) => {
+			throw new Error(`exit:${code ?? 0}`);
+		}) as never);
+		for (const id of ["..", "../../devicesdk.sqlite", "backup-2026/evil"]) {
+			await expect(backupDownload(id, { json: true })).rejects.toThrow(
+				/exit:1/,
+			);
+		}
+		expect(api.downloadBackup).not.toHaveBeenCalled();
+		expect(exitSpy).toHaveBeenCalledWith(1);
+	});
+});

@@ -7,6 +7,12 @@ const require = createRequire(import.meta.url);
 const pkg = require("../package.json") as { version: string };
 
 import { isVerboseLogging } from "./api/shared.js";
+import {
+	backupCreate,
+	backupDownload,
+	backupList,
+	backupVerify,
+} from "./commands/backup.js";
 import build from "./commands/build.js";
 import deploy from "./commands/deploy.js";
 import dev from "./commands/dev.js";
@@ -535,5 +541,85 @@ Examples:
   $ devicesdk env unset DISCORD_WEBHOOK --json`,
 	)
 	.action((key, options) => envUnset(key, options));
+
+// Backup commands (plans/016 F6.1). Restore is intentionally not here: it is
+// an offline command on the server host (`bun run restore`).
+const backupCmd = program
+	.command("backup")
+	.description("Create, list, download and verify server backups");
+
+backupCmd
+	.command("create")
+	.description("Create a full server backup archive")
+	.option(
+		"--passphrase-file <path>",
+		"Encrypt the archive with this passphrase (mode 600 file)",
+	)
+	.option("--note <text>", "Label stored in the archive manifest")
+	.option("--json", "Emit a machine-readable JSON document and exit")
+	.addHelpText(
+		"after",
+		`
+The archive contains a consistent SQLite snapshot, every deployed script and
+the server's token secret. Without --passphrase-file it is written mode 0600 on
+the server and relies on file permissions. One backup runs at a time.
+
+Examples:
+  $ devicesdk backup create
+  $ devicesdk backup create --passphrase-file ~/.config/devicesdk-backup.pass
+  $ devicesdk backup create --json
+
+More: https://docs.devicesdk.com/guides/self-hosting/#backup-and-restore`,
+	)
+	.action((options) => backupCreate(options));
+
+backupCmd
+	.command("list")
+	.description("List the backups stored on the server")
+	.option("--json", "Emit a machine-readable JSON document and exit")
+	.action((options) => backupList(options));
+
+backupCmd
+	.command("download <id>")
+	.description("Download a backup archive (streamed)")
+	.option(
+		"-o, --out <path>",
+		"Destination file (default: <id>.tar.gz; - for stdout)",
+	)
+	.option("--json", "Emit a machine-readable JSON document and exit")
+	.addHelpText(
+		"after",
+		`
+The download is streamed and verified against the server's SHA-256 header;
+the file is written mode 0600.
+
+Examples:
+  $ devicesdk backup download backup-20261213T120000Z-0123456789ab
+  $ devicesdk backup download backup-... --out /mnt/usb/devicesdk.tar.gz`,
+	)
+	.action((id, options) => backupDownload(id, options));
+
+backupCmd
+	.command("verify <file>")
+	.description("Verify an archive locally (manifest, checksums, passphrase)")
+	.option(
+		"--passphrase-file <path>",
+		"Passphrase file for an encrypted archive",
+	)
+	.option("--json", "Emit a machine-readable JSON document and exit")
+	.addHelpText(
+		"after",
+		`
+Checks the container, the manifest checksum and the SHA-256 of every file
+without touching a server.
+
+Examples:
+  $ devicesdk backup verify backup-20261213T120000Z-0123456789ab.tar.gz
+  $ devicesdk backup verify backup.tar.gz --passphrase-file ~/.backup.pass
+
+Restore is offline: on the server host, with the server stopped,
+\`bun run restore -- <archive> --force\`.`,
+	)
+	.action((file, options) => backupVerify(file, options));
 
 program.parse(process.argv);

@@ -38,32 +38,42 @@ async function waitFor<T>(
 	throw new Error("waitFor timed out");
 }
 
+function devicesOptions(
+	dir: string,
+	entries: Record<string, { className: string; entrypoint: string }>,
+): BuildDevWorkerOptions {
+	const devices: Record<string, unknown> = {};
+	for (const [slug, entry] of Object.entries(entries)) {
+		devices[slug] = {
+			main: entry.entrypoint,
+			className: entry.className,
+			entrypoint: entry.className,
+			resolvedEntrypoint: entry.entrypoint,
+		};
+	}
+	return {
+		tmpDir: path.join(dir, ".devicesdk"),
+		devices,
+	} as unknown as BuildDevWorkerOptions;
+}
+
 function deviceOptions(
 	dir: string,
 	className: string,
 	entrypoint: string,
 ): BuildDevWorkerOptions {
-	return {
-		tmpDir: path.join(dir, ".devicesdk"),
-		devices: {
-			demo: {
-				main: entrypoint,
-				className,
-				entrypoint: className,
-				resolvedEntrypoint: entrypoint,
-			},
-		},
-	} as unknown as BuildDevWorkerOptions;
+	return devicesOptions(dir, { demo: { className, entrypoint } });
 }
 
 async function startServer(
 	assets: string,
 	bundle: string,
+	devices: string[] = ["demo"],
 ): Promise<{ server: DevEngineServer; port: number }> {
 	const server = new DevEngineServer({
 		port: 0,
 		assetsDir: assets,
-		devices: ["demo"],
+		devices,
 		workerBundle: bundle,
 		devVars: { MODE: "dev" },
 		json: true,
@@ -81,9 +91,9 @@ async function startServer(
 	return { server, port };
 }
 
-function openDevice(port: number): Promise<WebSocket> {
+function openDevice(port: number, deviceId = "demo"): Promise<WebSocket> {
 	return new Promise((resolve, reject) => {
-		const ws = new WebSocket(`ws://127.0.0.1:${port}/ws/demo`);
+		const ws = new WebSocket(`ws://127.0.0.1:${port}/ws/${deviceId}`);
 		sockets.push(ws);
 		ws.once("open", () => {
 			ws.send(
@@ -393,5 +403,67 @@ describe("dev engine server", () => {
 			});
 			expect(reachable).toBe(false);
 		}
+	}, 20_000);
+	it("attributes async errors to the right device and keeps contextless errors global", async () => {
+		const dir = await tempDir("dev-attribution-");
+		const assets = path.join(dir, "assets");
+		await fs.mkdir(assets, { recursive: true });
+		await fs.writeFile(path.join(assets, "index.html"), "<h1>sim</h1>");
+		const script = (
+			name: string,
+			withGlobal: boolean,
+		) => `export class ${name} {
+	constructor(_ctx: unknown, env: unknown) { (this as any).env = env; }
+	async onMessage(message: any) {
+		if (message.type === "async-throw") {
+			setTimeout(() => { throw new Error("async-${name}"); }, 5);
+		}
+		if (message.type === "global-error") {
+			(globalThis as any).__devGlobalError = true;
+		}
+	}
+}
+${withGlobal ? 'setInterval(() => { if ((globalThis as any).__devGlobalError) throw new Error("global-error"); }, 20);' : ""}`;
+		const entryA = path.join(dir, "device-a.ts");
+		const entryB = path.join(dir, "device-b.ts");
+		await fs.writeFile(entryA, script("DeviceA", false));
+		await fs.writeFile(entryB, script("DeviceB", true));
+		await fs.mkdir(path.join(dir, ".devicesdk"), { recursive: true });
+		const bundle = await buildDevWorkerBundle(
+			devicesOptions(dir, {
+				a: { className: "DeviceA", entrypoint: entryA },
+				b: { className: "DeviceB", entrypoint: entryB },
+			}),
+		);
+		const { server, port } = await startServer(assets, bundle, ["a", "b"]);
+		const wsA = await openDevice(port, "a");
+		const wsB = await openDevice(port, "b");
+		await new Promise((resolve) => setTimeout(resolve, 300));
+
+		wsA.send(JSON.stringify({ type: "async-throw", payload: {} }));
+		const deviceA = await waitFor(
+			() =>
+				events.find(
+					(event) =>
+						event.event === "dev_error" &&
+						String(event.data.message).includes("async-DeviceA"),
+				),
+			5_000,
+		);
+		expect(deviceA.data.device).toBe("a");
+
+		wsB.send(JSON.stringify({ type: "global-error", payload: {} }));
+		const globalError = await waitFor(
+			() =>
+				events.find(
+					(event) =>
+						event.event === "dev_error" &&
+						String(event.data.message).includes("global-error"),
+				),
+			5_000,
+		);
+		expect(globalError.data.device).toBeNull();
+		const health = await fetch(`http://127.0.0.1:${port}/health`);
+		expect(health.status).toBe(200);
 	}, 20_000);
 });

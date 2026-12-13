@@ -29,6 +29,7 @@ import {
 	checkServerStopped,
 	findInterruptedRestores,
 	type InterruptedRestore,
+	ownProcessIdentity,
 	releaseRestoreLock,
 } from "./lock";
 import { type BackupService, createBackup, tableCounts } from "./service";
@@ -293,9 +294,8 @@ export async function recoverPendingRestores(options: {
 
 	await assertServerStopped(pidPath);
 	await acquireRestoreLock(lockPath, {
-		pid: process.pid,
+		...ownProcessIdentity("recover"),
 		started_at: now,
-		version: "recover",
 	});
 	try {
 		const running = await checkServerStopped(pidPath);
@@ -356,9 +356,8 @@ export async function restoreBackup(
 	let lockHeld = false;
 	if (!dryRun) {
 		await acquireRestoreLock(lockPath, {
-			pid: process.pid,
+			...ownProcessIdentity("restore"),
 			started_at: now,
-			version: "restore",
 		});
 		lockHeld = true;
 	}

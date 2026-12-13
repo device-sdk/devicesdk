@@ -560,6 +560,7 @@ export const TOOL_OUTPUT_SCHEMAS = {
 					.optional(),
 				count: num,
 				keep: num,
+				keep_pre_restore: num,
 			})
 			.passthrough(),
 	),

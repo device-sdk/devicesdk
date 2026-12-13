@@ -47,6 +47,7 @@ export class DownloadBackup extends BaseRoute {
 			scriptsDir: config.scriptsDir,
 			backupsDir: config.backupsDir,
 			keep: config.backupKeep,
+			keepPreRestore: config.backupKeepPreRestore,
 		};
 		const download = await resolveBackupDownload(service, id);
 		if (!download) {

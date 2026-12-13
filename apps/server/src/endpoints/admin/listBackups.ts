@@ -46,6 +46,7 @@ export class ListBackups extends BaseRoute {
 							),
 							count: z.number(),
 							keep: z.number(),
+							keep_pre_restore: z.number(),
 						}),
 					}),
 				),
@@ -62,11 +63,17 @@ export class ListBackups extends BaseRoute {
 			scriptsDir: config.scriptsDir,
 			backupsDir: config.backupsDir,
 			keep: config.backupKeep,
+			keepPreRestore: config.backupKeepPreRestore,
 		});
 		return c.json(
 			{
 				success: true,
-				result: { items, count: items.length, keep: config.backupKeep },
+				result: {
+					items,
+					count: items.length,
+					keep: config.backupKeep,
+					keep_pre_restore: config.backupKeepPreRestore,
+				},
 			},
 			200,
 		);

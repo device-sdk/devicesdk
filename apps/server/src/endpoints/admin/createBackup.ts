@@ -111,6 +111,7 @@ export class CreateBackup extends BaseRoute {
 					scriptsDir: config.scriptsDir,
 					backupsDir: config.backupsDir,
 					keep: config.backupKeep,
+					keepPreRestore: config.backupKeepPreRestore,
 				},
 				{ passphrase, note },
 			);

@@ -48,6 +48,7 @@ function service() {
 		scriptsDir: config().scriptsDir,
 		backupsDir: config().backupsDir,
 		keep: config().backupKeep,
+		keepPreRestore: config().backupKeepPreRestore,
 	};
 }
 
@@ -140,11 +141,17 @@ describe("POST /v1/admin/backup", () => {
 		expect(res.status).toBe(200);
 		const result = (
 			res.body as {
-				result: { items: BackupMetadata[]; count: number; keep: number };
+				result: {
+					items: BackupMetadata[];
+					count: number;
+					keep: number;
+					keep_pre_restore: number;
+				};
 			}
 		).result;
 		expect(result.count).toBeGreaterThan(0);
 		expect(result.keep).toBe(5);
+		expect(result.keep_pre_restore).toBe(3);
 		const times = result.items.map((item) => item.created_at_ms);
 		expect([...times].sort((a, b) => b - a)).toEqual(times);
 	});

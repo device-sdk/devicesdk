@@ -58,8 +58,10 @@ export interface ServerConfig {
 	firmwaresDir: string;
 	/** Root for `POST /v1/admin/backup` archives (never inside scripts/). */
 	backupsDir: string;
-	/** Keep at most this many archives (0 keeps everything). */
+	/** Keep at most this many normal archives (0 keeps everything). */
 	backupKeep: number;
+	/** Keep at most this many pre-restore snapshots (0 keeps everything). */
+	backupKeepPreRestore: number;
 	/** PID file written by the running server; the restore command checks it. */
 	serverPidPath: string;
 	/** Present while an offline restore owns DATA_DIR; the server refuses to boot. */
@@ -173,6 +175,11 @@ export function loadConfig(
 		firmwaresDir: join(dataDir, "firmwares"),
 		backupsDir: join(dataDir, "backups"),
 		backupKeep: parseCount(env.BACKUP_KEEP, 10, "BACKUP_KEEP"),
+		backupKeepPreRestore: parseCount(
+			env.BACKUP_KEEP_PRE_RESTORE,
+			3,
+			"BACKUP_KEEP_PRE_RESTORE",
+		),
 		serverPidPath: join(dataDir, "server.pid"),
 		restoreLockPath: join(dataDir, ".restore.lock"),
 		// Overridable because the Docker image runs a bundled server.js whose

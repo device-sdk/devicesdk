@@ -25,7 +25,8 @@ Per-flash-size ESP32 layouts: OTA only on 8 MB boards.
   C61, 4 otherwise); a C61 flashed with the old 4 MB default is now rejected by
   the server with `FLASH_SIZE_NOT_SUPPORTED`, so use `--flash-size 8`.
 - Flashing is guarded by `firmware/esp32/scripts/flash.sh` (repo-local, no
-  private paths): merged/app/reset-otadata/ota-state with sidecar, flash-id and
-  partition-table checks; app-only preserves NVS and the OTA floor and writes
-  `otadata` separately. `scripts/build-variants.sh` is the single build path for
-  CI and local builds (per-variant sdkconfig guard included).
+  private paths): merged/app/reset-otadata/ota-state with sidecar (`kind`
+  merged|app, slot size), flash-id and partition-table checks; app-only
+  preserves NVS and the OTA floor and writes the versioned 8 KB
+  `ota_data_initial.bin` separately. `scripts/build-variants.sh` is the single
+  build path for CI and local builds (per-variant sdkconfig guard included).

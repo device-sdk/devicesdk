@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 """Print the two otadata entries (read-only).
 
-Usage: ota_state.py <esptool> <port> <chip> <baud> [--dry-run]
+The otadata partition holds the two 32-byte entries at offsets 0x0 and 0x1000,
+not adjacent.
+
+Usage: ota_state.py <esptool> <port> <chip> <baud>
 """
 import os
 import struct
@@ -38,7 +41,8 @@ def ota_select_crc(data: bytes) -> int:
 
 
 for index in range(2):
-    entry = blob[index * 32:(index + 1) * 32]
+    start = index * 0x1000
+    entry = blob[start:start + 32]
     ota_seq, = struct.unpack_from("<I", entry, 0)
     state, crc = struct.unpack_from("<II", entry, 24)
     valid = crc == ota_select_crc(entry[:4]) and ota_seq != 0xFFFFFFFF

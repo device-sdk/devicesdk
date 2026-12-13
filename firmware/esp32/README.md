@@ -70,10 +70,11 @@ invoke them. The local `esp32dev` helper delegates to this script.
 > `idf.py menuconfig` → *DeviceSDK Configuration* (defaults are set per target in
 > `sdkconfig.defaults.<target>`).
 
-Changing the layout (4 MB factory ↔ 8 MB OTA) requires a merged flash with
-`--change-layout`: it erases the whole flash, **including NVS and the OTA floor**,
-so the patched USB image re-seeds credentials on first boot. An app-only flash
-(`flash-app`) preserves NVS and the floor and writes `otadata` separately.
+A merged flash (`flash-merged`) always erases the whole flash, **including NVS
+and the OTA floor** (the merged image covers the NVS/otadata regions with 0xFF);
+with `--change-layout` it also erases a device that currently runs a different
+partition table. An app-only flash (`flash-app`) preserves NVS and the floor and
+writes `otadata` separately.
 
 The build produces `build/devicesdk-client.bin`. CI repackages bootloader + partition table +
 app into the per-target/per-size `<target>-<size>-client.bin` artifacts the CLI flashes

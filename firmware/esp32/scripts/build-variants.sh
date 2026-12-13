@@ -45,12 +45,18 @@ build_variant() {
   table_sha=$(sha256sum build/partition_table/partition-table.bin | awk '{print $1}')
   local flash_size=4194304
   [ "$size" = "8mb" ] && flash_size=8388608
-  printf '{"target":"%s","flash_size":%d,"layout":"%s","app_offset":%d,"table_sha256":"%s"}\n' \
-    "$target" "$flash_size" "$layout" "$(( app_offset ))" "$table_sha" \
+  # Sidecars: `kind` keeps merged and app-only artifacts apart (both start with
+  # 0xE9) and `slot_bytes` lets the flasher bound-check the app.
+  printf '{"target":"%s","flash_size":%d,"layout":"%s","app_offset":%d,"kind":"merged","slot_bytes":%d,"table_sha256":"%s"}\n' \
+    "$target" "$flash_size" "$layout" "$(( app_offset ))" "$slot_bytes" "$table_sha" \
     > "dist/$label.json"
   # Guarded flashers look for <artifact>.json next to the binary.
   cp "dist/$label.json" "dist/$label-client.bin.json"
-  [ "$size" = "8mb" ] && cp "dist/$label.json" "dist/$label-app.bin.json"
+  if [ "$size" = "8mb" ]; then
+    printf '{"target":"%s","flash_size":%d,"layout":"%s","app_offset":%d,"kind":"app","slot_bytes":%d,"table_sha256":"%s"}\n' \
+      "$target" "$flash_size" "$layout" "$(( app_offset ))" "$slot_bytes" "$table_sha" \
+      > "dist/$label-app.bin.json"
+  fi
 
   python3 scripts/check-sdkconfig.py sdkconfig "$size"
   echo "$label: app $app_bytes B of $slot_bytes B ($(( app_bytes * 100 / slot_bytes ))%)"

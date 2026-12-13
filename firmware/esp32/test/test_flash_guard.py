@@ -11,8 +11,9 @@ SCRIPT = REPO / "scripts" / "flash.sh"
 TABLE_SHA = "6a283bba75ee8126f480615cb4ea198d35f5eb5d43cc19b3aff696ab3e4a8117"
 
 
-def artefact(tmp_path: Path, size="8mb", flash=8388608, offset=0x20000):
-    binary = tmp_path / f"esp32c61-{size}-client.bin"
+def artefact(tmp_path: Path, size="8mb", flash=8388608, offset=0x20000, kind="merged"):
+    suffix = "client" if kind == "merged" else "app"
+    binary = tmp_path / f"esp32c61-{size}-{suffix}.bin"
     binary.write_bytes(b"\xe9" + b"\x00" * 31)
     (tmp_path / f"{binary.name}.json").write_text(
         json.dumps(
@@ -21,6 +22,8 @@ def artefact(tmp_path: Path, size="8mb", flash=8388608, offset=0x20000):
                 "flash_size": flash,
                 "layout": f"ota-{size}" if size == "8mb" else f"factory-{size}",
                 "app_offset": offset,
+                "kind": kind,
+                "slot_bytes": 0x300000,
                 "table_sha256": TABLE_SHA,
             }
         )
@@ -84,7 +87,7 @@ def test_merged_writes_at_zero_when_table_matches(tmp_path):
 
 
 def test_app_only_writes_app_then_otadata_separately(tmp_path):
-    binary = artefact(tmp_path)
+    binary = artefact(tmp_path, kind="app")
     result = run(["flash-app", str(binary)])
     assert result.returncode == 0, result.stderr
     lines = [line for line in result.stderr.splitlines() if "DRY-RUN" in line]
@@ -105,3 +108,51 @@ def test_reset_otadata_writes_the_initial_blob(tmp_path):
     result = run(["reset-otadata"])
     assert result.returncode == 0, result.stderr
     assert "write-flash 0x11000" in result.stderr
+
+def test_merged_and_app_kinds_are_not_interchangeable(tmp_path):
+    merged = artefact(tmp_path, kind="merged")
+    app = artefact(tmp_path, kind="app")
+    assert run(["flash-app", str(merged)]).returncode != 0
+    assert "flash-app exige uma app image" in run(["flash-app", str(merged)]).stderr
+    assert run(["flash-merged", str(app)]).returncode != 0
+    assert "flash-merged exige um merged image" in run(["flash-merged", str(app)]).stderr
+
+
+def test_ota_state_reads_entries_at_0_and_0x1000(tmp_path):
+    import struct
+
+    entry0 = bytearray(32)
+    struct.pack_into("<I", entry0, 0, 1)
+    struct.pack_into("<I", entry0, 24, 2)  # ota_state = VALID
+    # CRC over ota_seq only (IDF bootloader rule).
+    crc = 0
+    for byte in entry0[:4]:
+        crc ^= byte
+        for _ in range(8):
+            crc = (crc >> 1) ^ 0xEDB88320 if crc & 1 else crc >> 1
+    struct.pack_into("<I", entry0, 28, crc ^ 0xFFFFFFFF)
+    blob = bytearray(b"\xff" * 0x2000)
+    blob[0:32] = entry0
+
+    fake = tmp_path / "esptool"
+    fake.write_text(
+        "#!/usr/bin/env python3\n"
+        "import sys, shutil\n"
+        f"shutil.copyfile({str(tmp_path / 'otadata.bin')!r}, sys.argv[-1])\n"
+    )
+    fake.chmod(0o755)
+    (tmp_path / "otadata.bin").write_bytes(blob)
+    result = subprocess.run(
+        ["python3", str(REPO / "scripts" / "ota_state.py"), str(fake), "p", "esp32c61", "921600"],
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stderr
+    assert "entry 0: seq=1 state=VALID crc_ok=True" in result.stdout
+    assert "entry 1: seq=4294967295 state=ERASED crc_ok=False" in result.stdout
+
+
+def test_dry_run_ota_state_needs_no_port():
+    result = run(["ota-state"])
+    assert result.returncode == 0
+    assert "DRY-RUN ota-state" in result.stderr

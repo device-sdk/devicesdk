@@ -69,7 +69,7 @@ jobs:
 
       - name: Run protocol tests
         working-directory: firmware/esp32
-        run: ../../.venv/bin/python -m pytest test_websocket_mock.py test_message_handler.py test_integration.py test_rtos_config.py test_flash_guard.py -v
+        run: ../../.venv/bin/python -m pytest test_websocket_mock.py test_message_handler.py test_integration.py test_rtos_config.py test/test_flash_guard.py -v
 
   build:
     name: Build ESP32 firmware
@@ -189,8 +189,9 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           # A release counts as published only once it carries every asset
-          # uploaded by publish-release (3 merged + 1 app + 3 sidecars +
-          # SHA256SUMS = 8). Keep this in sync with the publish step below.
+          # uploaded by publish-release (3 merged + 1 app + 3 label sidecars +
+          # 4 artifact sidecars + SHA256SUMS = 12). Keep this in sync with the
+          # `assets` array in the publish step below.
           version=$(python3 -c "import json; print(json.load(open('package.json'))['version'])")
           echo "version=$version" >> "$GITHUB_OUTPUT"
           assets=$(gh release view "firmware-esp32@v$version" --json assets -q '.assets | length' 2>/dev/null || echo 0)

@@ -52,17 +52,18 @@ function markerKey(family: string): string {
 }
 
 /**
- * Assets a release must carry for a family to count as synced. Sidecars, the
- * optional app image and legacy names may be absent (older or partial
- * releases); a required client binary may not.
+ * Required client binaries per family, as alternatives: a legacy release ships
+ * only the unsized names while matrix releases ship the sized ones, and either
+ * keeps the server able to flash every supported target. Sidecars, the optional
+ * app image and SHA256SUMS may be absent; one name per group may not.
  */
-const REQUIRED_ASSETS: Record<string, readonly string[]> = {
+const REQUIRED_GROUPS: Record<string, readonly (readonly string[])[]> = {
 	esp32: [
-		"esp32-4mb-client.bin",
-		"esp32c3-4mb-client.bin",
-		"esp32c61-8mb-client.bin",
+		["esp32-4mb-client.bin", "esp32-client.bin"],
+		["esp32c3-4mb-client.bin", "esp32c3-client.bin"],
+		["esp32c61-8mb-client.bin", "esp32c61-client.bin"],
 	],
-	pico: ["devicesdk-pico-w-client.uf2", "devicesdk-pico2-w-client.uf2"],
+	pico: [["devicesdk-pico-w-client.uf2"], ["devicesdk-pico2-w-client.uf2"]],
 };
 
 async function sha256Hex(buffer: ArrayBuffer): Promise<string> {
@@ -76,6 +77,7 @@ async function sha256Hex(buffer: ArrayBuffer): Promise<string> {
 async function verifyChecksums(
 	sums: ArrayBuffer,
 	downloaded: ReadonlyArray<readonly [string, ArrayBuffer]>,
+	requiredNames: readonly string[],
 ): Promise<void> {
 	const expected = new Map<string, string>();
 	for (const line of new TextDecoder().decode(sums).split("\n")) {
@@ -84,7 +86,12 @@ async function verifyChecksums(
 		const name = (match[2] ?? "").replace(/^\.\//, "");
 		expected.set(name, (match[1] ?? "").toLowerCase());
 	}
-	if (expected.size === 0) return; // not a checksum file (older releases)
+	if (expected.size === 0) throw new Error("SHA256SUMS is empty");
+	for (const name of requiredNames) {
+		if (!expected.has(name)) {
+			throw new Error(`SHA256SUMS has no entry for required ${name}`);
+		}
+	}
 	for (const [asset, buffer] of downloaded) {
 		const want = expected.get(asset);
 		if (!want) continue; // sidecars may predate the sums file
@@ -107,6 +114,8 @@ export async function syncFirmware(
 	store: FsBlobStore,
 	log: (message: string) => void,
 	repo = FIRMWARE_REPO_DEFAULT,
+	/** Injectable for tests; defaults to the global fetch. */
+	fetchImpl: typeof fetch = fetch,
 ): Promise<void> {
 	await Promise.all(
 		FIRMWARE_FAMILIES.map(async ({ family, version, assets }) => {
@@ -120,7 +129,7 @@ export async function syncFirmware(
 			try {
 				const downloaded = await Promise.all(
 					assets.map(async (asset) => {
-						const res = await fetch(
+						const res = await fetchImpl(
 							`https://github.com/${repo}/releases/download/firmware-${family}@v${version}/${asset}`,
 							{ signal: AbortSignal.timeout(30_000) },
 						);
@@ -134,15 +143,21 @@ export async function syncFirmware(
 				const present = downloaded.filter(
 					(entry): entry is readonly [string, ArrayBuffer] => entry !== null,
 				);
-				const required = REQUIRED_ASSETS[family] ?? [];
-				const missing = required.filter(
-					(name) => !present.some(([asset]) => asset === name),
-				);
+				const groups = REQUIRED_GROUPS[family] ?? [];
+				const satisfied: string[] = [];
+				const missing: string[] = [];
+				for (const group of groups) {
+					const found = group.find((name) =>
+						present.some(([asset]) => asset === name),
+					);
+					if (found) satisfied.push(found);
+					else missing.push(group.join(" or "));
+				}
 				if (missing.length > 0) {
-					throw new Error(`missing required asset(s): ${missing.join(", ")}`);
+					throw new Error(`missing required asset(s): ${missing.join("; ")}`);
 				}
 				const sums = present.find(([asset]) => asset === "SHA256SUMS");
-				if (sums) await verifyChecksums(sums[1], present);
+				if (sums) await verifyChecksums(sums[1], present, satisfied);
 				for (const [asset, buffer] of present) {
 					await store.put(asset, buffer);
 				}

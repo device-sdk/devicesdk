@@ -15,9 +15,15 @@ on top of it.
 engine** as the production server (`@devicesdk/core/engine`): FIFO dispatch,
 console capture, command validation/capabilities/timeouts, KV rules, crons and
 inter-device RPC depth behave the same. `devicesdk dev` still uses the workerd
-simulator until the F4 convergence and keeps its legacy `localDeviceSender`
+simulator until a future version and keeps its legacy `localDeviceSender`
 semantics (e.g. it waits for acks on some fire-and-forget commands); do not use
 `dev` to validate subtle command semantics - use `devicesdk test`/`simulate`.
+
+**Migration note:** scenarios written against the old simulator may now fail
+because the shared engine validates pin/payload arguments, serializes handlers
+FIFO and enforces the inter-device RPC depth limit of 3. Fix the script or the
+scenario rather than weakening the assertions; these are the production
+semantics.
 
 ## The CLI loop
 

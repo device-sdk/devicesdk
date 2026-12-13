@@ -449,23 +449,26 @@ describe("device session runtime", () => {
 				.get() as { id: string }
 		).id;
 		const deadline = Date.now() + 5_000;
-		let connectCount = 0;
-		let disconnectCount = 0;
+		let lifecycle: string[] = [];
 		while (Date.now() < deadline) {
 			const rows = srv.db
 				.query(
-					"SELECT message FROM device_logs WHERE device_id = ?1 AND level = 'log'",
+					`SELECT message FROM device_logs
+					 WHERE device_id = ?1 AND level = 'log'
+					   AND message IN ('["connected"]', '["disconnected"]')
+					 ORDER BY created_at, id`,
 				)
 				.all(deviceId) as { message: string }[];
-			connectCount = rows.filter((r) => r.message === '["connected"]').length;
-			disconnectCount = rows.filter(
-				(r) => r.message === '["disconnected"]',
-			).length;
-			if (connectCount >= 2 && disconnectCount >= 1) break;
+			lifecycle = rows.map((row) => row.message);
+			if (lifecycle.length >= 3) break;
 			await Bun.sleep(50);
 		}
-		expect(connectCount).toBeGreaterThanOrEqual(2);
-		expect(disconnectCount).toBeGreaterThanOrEqual(1);
+		// Order, not counts: first connect, replacement disconnect, reconnect.
+		expect(lifecycle).toEqual([
+			'["connected"]',
+			'["disconnected"]',
+			'["connected"]',
+		]);
 
 		const errors = srv.db
 			.query(

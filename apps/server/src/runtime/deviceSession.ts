@@ -70,6 +70,14 @@ import {
 } from "./stateStore";
 import type { DeviceMeta, RuntimeSocket } from "./types";
 
+class EngineConnectTimeoutError extends Error {
+	readonly code = "engine_connect_timeout";
+	constructor() {
+		super("Device connect handler did not finish within 5 seconds");
+		this.name = "EngineConnectTimeoutError";
+	}
+}
+
 const DeviceMessageSchema = z.object({
 	id: z.string().max(64).optional().default(""),
 	type: z.string().max(64),
@@ -96,6 +104,12 @@ export interface SessionDeps {
 export class DeviceSession {
 	/** How often connected_seconds accrues into the usage buckets. */
 	private static readonly USAGE_TICK_MS = 60_000;
+	/**
+	 * Upper bound for waiting on a handshake's engine connect. A user
+	 * onDeviceConnect that never resolves must not hang REST/MCP commands or
+	 * block subsequent handshakes forever; the transport stays usable.
+	 */
+	private static readonly ENGINE_READY_TIMEOUT_MS = 5_000;
 
 	readonly projectId: string;
 	readonly deviceId: string;
@@ -526,8 +540,18 @@ export class DeviceSession {
 				// (the second used to hit "already connected" and be logged as
 				// a false load error).
 				this.engineReady = this.engineReady
-					.then(() => this.connectEngine(meta))
+					.then(() => this.boundedConnect(meta))
 					.catch((error) => {
+						if (
+							(error as { code?: string } | null)?.code ===
+							"engine_connect_timeout"
+						) {
+							this.deps.logger.warn(
+								"Device connect handler did not finish in time; keeping the transport usable",
+								{ deviceId: this.deviceId },
+							);
+							return;
+						}
 						this.recordUserError("load", error);
 						this.deps.logger.error(error, "Failed to start device engine", {
 							deviceId: this.deviceId,
@@ -770,6 +794,54 @@ export class DeviceSession {
 
 	// ------------------------------------------------------- engine loading
 
+	/** Waits up to ENGINE_READY_TIMEOUT_MS for the handshake transition. */
+	private waitForEngineReady(): Promise<void> {
+		return new Promise<void>((resolve) => {
+			let settled = false;
+			let timer: ReturnType<typeof setTimeout> | undefined;
+			const finish = () => {
+				if (settled) return;
+				settled = true;
+				if (timer) clearTimeout(timer);
+				resolve();
+			};
+			timer = setTimeout(finish, DeviceSession.ENGINE_READY_TIMEOUT_MS);
+			(timer as { unref?: () => void }).unref?.();
+			this.engineReady.then(finish, finish);
+		});
+	}
+
+	/**
+	 * Bounds one connect transition. The engine sets `connected` before running
+	 * onDeviceConnect, so after a timeout commands still have a usable
+	 * transport; a later handshake is not blocked behind the hung handler.
+	 */
+	private boundedConnect(meta: DeviceMeta): Promise<void> {
+		return new Promise<void>((resolve, reject) => {
+			let settled = false;
+			const timer = setTimeout(() => {
+				if (settled) return;
+				settled = true;
+				reject(new EngineConnectTimeoutError());
+			}, DeviceSession.ENGINE_READY_TIMEOUT_MS);
+			(timer as { unref?: () => void }).unref?.();
+			this.connectEngine(meta).then(
+				() => {
+					if (settled) return;
+					settled = true;
+					clearTimeout(timer);
+					resolve();
+				},
+				(error) => {
+					if (settled) return;
+					settled = true;
+					clearTimeout(timer);
+					reject(error);
+				},
+			);
+		});
+	}
+
 	private async connectEngine(meta: DeviceMeta): Promise<void> {
 		const engine = await this.getEngine(meta);
 		if (engine.isConnected) await engine.disconnect();
@@ -953,7 +1025,7 @@ export class DeviceSession {
 				}),
 			};
 		}
-		await this.engineReady;
+		await this.waitForEngineReady();
 		const engine = this.engine;
 		if (engine?.isConnected) {
 			try {
@@ -1059,7 +1131,7 @@ export class DeviceSession {
 			return { rebooted: false, reason: (error as Error).message };
 		}
 		try {
-			await this.engineReady;
+			await this.waitForEngineReady();
 			const engine = this.engine;
 			if (engine?.isConnected) {
 				// Don't close the WebSocket - the device reboots and the

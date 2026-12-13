@@ -10,6 +10,17 @@ throw new Error("import-explosion");
 export class Broken {}
 `;
 
+const HANGING_CONNECT_SCRIPT = `
+export class Hanging {
+	constructor(ctx, env) { this.env = env; }
+	async onDeviceConnect() {
+		console.log("hang-connected");
+		await new Promise(() => {});
+	}
+	async onDeviceDisconnect() { console.log("hang-disconnected"); }
+}
+`;
+
 const BOOM_SCRIPT = `
 export class Boom {
 	constructor(ctx, env) { this.env = env; }
@@ -197,6 +208,47 @@ export class Fixed {
 		await waitForLogged(watcher, "fixed-connected");
 		await fixedDevice.close();
 	});
+
+	test("a blocked onDeviceConnect does not hang REST commands or deploy reboot", async () => {
+		const scaffold = await srv.scaffold({ projectSlug: "errhang" });
+		const token = scaffold.auth.token;
+		await deploy(token, "errhang", HANGING_CONNECT_SCRIPT, "Hanging");
+		const watcher = await srv.connectWatcher(token, "errhang", "dev");
+		const device = await srv.connectDevice(token, "errhang", "dev");
+		const stopAck = device.startAutoAck();
+		device.sendConnected();
+		await waitForLogged(watcher, "hang-connected");
+
+		const startedAt = Date.now();
+		const res = await srv.post("/v1/projects/errhang/devices/dev/command", {
+			token,
+			body: { type: "get_pin_state", payload: { pin: 1 } },
+		});
+		expect(res.status).toBe(200);
+		expect(Date.now() - startedAt).toBeLessThan(7_000);
+
+		// Deploying a fixed script must still reboot the device: the deploy
+		// path cannot wait forever on the hung onDeviceConnect.
+		const fixed = `
+export class Fixed {
+	constructor(ctx, env) { this.env = env; }
+	async onDeviceConnect() { console.log("hang-fixed"); }
+}
+`;
+		const uploadStart = Date.now();
+		const upload = await srv.put("/v1/projects/errhang/devices/dev/script", {
+			token,
+			body: { script: fixed, entrypoint: "Fixed" },
+		});
+		expect(upload.status).toBe(201);
+		expect(Date.now() - uploadStart).toBeLessThan(10_000);
+		expect(
+			(upload.body as { result: { device_rebooted: boolean } }).result
+				.device_rebooted,
+		).toBe(true);
+		stopAck();
+		await device.close();
+	}, 15_000);
 
 	test("a throwing onMessage handler is logged, updates status and is rate limited", async () => {
 		const { auth, projectSlug } = await srv.scaffold({

@@ -456,7 +456,7 @@ describe("device session runtime", () => {
 					`SELECT message FROM device_logs
 					 WHERE device_id = ?1 AND level = 'log'
 					   AND message IN ('["connected"]', '["disconnected"]')
-					 ORDER BY created_at, id`,
+					 ORDER BY created_at, rowid`,
 				)
 				.all(deviceId) as { message: string }[];
 			lifecycle = rows.map((row) => row.message);

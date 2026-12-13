@@ -56,6 +56,14 @@ export interface ServerConfig {
 	dbPath: string;
 	scriptsDir: string;
 	firmwaresDir: string;
+	/** Root for `POST /v1/admin/backup` archives (never inside scripts/). */
+	backupsDir: string;
+	/** Keep at most this many archives (0 keeps everything). */
+	backupKeep: number;
+	/** PID file written by the running server; the restore command checks it. */
+	serverPidPath: string;
+	/** Present while an offline restore owns DATA_DIR; the server refuses to boot. */
+	restoreLockPath: string;
 	migrationsDir: string;
 	/**
 	 * Path to the build-time SQLite FTS5 docs index queried by
@@ -163,6 +171,10 @@ export function loadConfig(
 		dbPath: join(dataDir, "devicesdk.sqlite"),
 		scriptsDir: join(dataDir, "scripts"),
 		firmwaresDir: join(dataDir, "firmwares"),
+		backupsDir: join(dataDir, "backups"),
+		backupKeep: parseCount(env.BACKUP_KEEP, 10, "BACKUP_KEEP"),
+		serverPidPath: join(dataDir, "server.pid"),
+		restoreLockPath: join(dataDir, ".restore.lock"),
 		// Overridable because the Docker image runs a bundled server.js whose
 		// import.meta.url no longer sits next to the migrations directory.
 		// fileURLToPath (not .pathname) so percent-encoded chars like spaces

@@ -1,0 +1,511 @@
+import type { Database } from "bun:sqlite";
+import { randomBytes } from "node:crypto";
+import {
+	chmod,
+	mkdir,
+	open,
+	readdir,
+	readFile,
+	rename,
+	rm,
+	stat,
+	writeFile,
+} from "node:fs/promises";
+import { join, resolve, sep } from "node:path";
+import {
+	assertSafeArchivePath,
+	BACKUP_COUNTED_TABLES,
+	type BackupEntry,
+	BackupError,
+	type BackupManifest,
+	checkBackupManifestForRestore,
+	entriesChecksum,
+	kindForArchivePath,
+	sha256File,
+	writeBackupArchive,
+} from "@devicesdk/core/backup";
+import pkg from "../../package.json" with { type: "json" };
+
+/**
+ * Backup service behind `POST /v1/admin/backup` (plans/016 F6.1).
+ *
+ * What goes in and why:
+ * - `data/devicesdk.sqlite`: `VACUUM INTO`, never a copy of the live file.
+ *   Copying `devicesdk.sqlite` + `-wal` is only consistent if the writer is
+ *   stopped; `VACUUM INTO` takes a read snapshot and writes a defragmented,
+ *   self-contained database, so concurrent writes cannot produce a torn file.
+ * - `data/.api-token-secret`: every API/CLI/OAuth token hash, session hash and
+ *   device token hash is HMAC-SHA-256 of the token with this secret. Restoring
+ *   the database without it would invalidate every credential and force a
+ *   reflash of every device, so it belongs in the backup (and is another
+ *   reason the archive can be encrypted).
+ * - `data/.ota-signing-key` and `data/tls/*`: created by F6.2/F6.3; included
+ *   when present so the format does not need to change again.
+ * - `scripts/...`: deployed script blobs written by FsBlobStore.
+ * - `firmwares/`: excluded on purpose - a release cache re-downloaded at boot.
+ * - `backups/` and `server.log`: excluded (the archive would nest and self
+ *   inflate; the log is not state worth restoring).
+ *
+ * The database snapshot is taken first and the scripts are read right after.
+ * Script blobs are written atomically (temp + rename) and only ever removed by
+ * a purge, so the only inconsistency a concurrent write can cause is an extra
+ * blob (harmless) or a blob that disappeared between snapshot and read (it is
+ * skipped and the count mismatch is visible in the manifest).
+ */
+
+export const BACKUP_ID_PATTERN = /^backup-\d{8}T\d{6}Z-[a-f0-9]{12}$/;
+const BACKUP_FILE_SUFFIX = ".tar.gz";
+const BACKUP_META_SUFFIX = ".json";
+const TEMP_PREFIX = ".tmp-";
+
+/** Extra DATA_DIR files carried into the archive when they exist (F6.2/F6.3). */
+const EXTRA_SECRET_FILES = [".api-token-secret", ".ota-signing-key"];
+const TLS_DIR = "tls";
+
+export interface BackupMetadata {
+	id: string;
+	/** Path relative to DATA_DIR, e.g. `backups/backup-...tar.gz`. */
+	file: string;
+	size: number;
+	sha256: string;
+	created_at: string;
+	created_at_ms: number;
+	encrypted: boolean;
+	format_version: number;
+	note: string | null;
+	schema: { latest_migration: string | null; applied_count: number };
+	counts: Record<string, number>;
+	totals: { files: number; bytes: number };
+}
+
+export interface BackupService {
+	dataDir: string;
+	dbPath: string;
+	db: Database;
+	scriptsDir: string;
+	backupsDir: string;
+	/** Archives kept after a successful backup; 0 disables pruning. */
+	keep: number;
+}
+
+export interface CreateBackupOptions {
+	passphrase?: string | null;
+	note?: string | null;
+	now?: number;
+}
+
+/** Thrown when a backup is already running: the REST layer maps it to 409. */
+export class BackupBusyError extends Error {
+	constructor() {
+		super("A backup is already running. Wait for it to finish.");
+		this.name = "BackupBusyError";
+	}
+}
+
+let backupInFlight = false;
+
+/** True while one backup request is writing its archive. */
+export function isBackupRunning(): boolean {
+	return backupInFlight;
+}
+
+/** Resets the single-flight guard (tests only). */
+export function resetBackupState(): void {
+	backupInFlight = false;
+}
+
+export function backupId(now: number): string {
+	const stamp = new Date(now)
+		.toISOString()
+		.replace(/[-:]/g, "")
+		.replace(/\.\d{3}Z$/, "Z");
+	return `backup-${stamp}-${randomBytes(6).toString("hex")}`;
+}
+
+function assertBackupId(id: string): void {
+	if (!BACKUP_ID_PATTERN.test(id)) {
+		throw new BackupError("invalid_format", "Invalid backup id");
+	}
+}
+
+export function backupPath(service: BackupService, id: string): string {
+	assertBackupId(id);
+	return join(service.backupsDir, `${id}${BACKUP_FILE_SUFFIX}`);
+}
+
+function metadataPath(service: BackupService, id: string): string {
+	assertBackupId(id);
+	return join(service.backupsDir, `${id}${BACKUP_META_SUFFIX}`);
+}
+
+/** Counts rows in the tables that exist, so a restore can compare afterwards. */
+export function tableCounts(db: Database): Record<string, number> {
+	const existing = new Set(
+		(
+			db.query("SELECT name FROM sqlite_master WHERE type = 'table'").all() as {
+				name: string;
+			}[]
+		).map((row) => row.name),
+	);
+	const counts: Record<string, number> = {};
+	for (const table of BACKUP_COUNTED_TABLES) {
+		if (!existing.has(table)) continue;
+		const row = db.query(`SELECT COUNT(*) AS count FROM "${table}"`).get() as {
+			count: number;
+		};
+		counts[table] = row.count;
+	}
+	return counts;
+}
+
+export function schemaInfo(db: Database): {
+	latest_migration: string | null;
+	applied_count: number;
+} {
+	const row = db
+		.query("SELECT name FROM migrations ORDER BY id DESC LIMIT 1")
+		.get() as { name: string } | null;
+	const total = db.query("SELECT COUNT(*) AS count FROM migrations").get() as {
+		count: number;
+	};
+	return { latest_migration: row?.name ?? null, applied_count: total.count };
+}
+
+interface CollectedFile {
+	path: string;
+	absPath: string;
+	size: number;
+	sha256: string;
+	mtime: number;
+}
+
+/** Walks `scripts/` (and optional secret files) into archive entries. */
+async function collectFiles(
+	service: BackupService,
+	onMissing: (path: string) => void,
+): Promise<CollectedFile[]> {
+	const files: CollectedFile[] = [];
+
+	const walk = async (absDir: string, relDir: string): Promise<void> => {
+		let entries: import("node:fs").Dirent[];
+		try {
+			entries = await readdir(absDir, { withFileTypes: true });
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
+			throw error;
+		}
+		for (const entry of entries) {
+			const rel = relDir ? `${relDir}/${entry.name}` : entry.name;
+			const abs = join(absDir, entry.name);
+			if (entry.isDirectory()) {
+				await walk(abs, rel);
+				continue;
+			}
+			if (!entry.isFile()) continue; // never archive symlinks or sockets
+			if (entry.name.endsWith(".tmp")) continue; // FsBlobStore temp files
+			assertSafeArchivePath(rel);
+			if (!kindForArchivePath(rel)) continue;
+			try {
+				const info = await stat(abs);
+				const sha256 = await sha256File(abs);
+				files.push({
+					path: rel,
+					absPath: abs,
+					size: info.size,
+					sha256,
+					mtime: Math.floor(info.mtimeMs / 1000),
+				});
+			} catch (error) {
+				if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+					// Deleted between listing and reading (purge): keep the archive
+					// complete for everything else and report it.
+					onMissing(rel);
+					continue;
+				}
+				throw error;
+			}
+		}
+	};
+
+	await walk(service.scriptsDir, "scripts");
+
+	for (const name of EXTRA_SECRET_FILES) {
+		const abs = join(service.dataDir, name);
+		try {
+			const info = await stat(abs);
+			if (!info.isFile()) continue;
+			const path = `data/${name}`;
+			files.push({
+				path,
+				absPath: abs,
+				size: info.size,
+				sha256: await sha256File(abs),
+				mtime: Math.floor(info.mtimeMs / 1000),
+			});
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+		}
+	}
+
+	await walk(join(service.dataDir, TLS_DIR), `data/${TLS_DIR}`);
+
+	return files;
+}
+
+/**
+ * Creates one archive under `DATA_DIR/backups/` and returns its metadata.
+ * Single-flight: a second concurrent call throws BackupBusyError.
+ */
+export async function createBackup(
+	service: BackupService,
+	options: CreateBackupOptions = {},
+): Promise<BackupMetadata> {
+	if (backupInFlight) throw new BackupBusyError();
+	backupInFlight = true;
+	try {
+		return await createBackupExclusive(service, options);
+	} finally {
+		backupInFlight = false;
+	}
+}
+
+async function createBackupExclusive(
+	service: BackupService,
+	options: CreateBackupOptions,
+): Promise<BackupMetadata> {
+	const now = options.now ?? Date.now();
+	const id = backupId(now);
+	await mkdir(service.backupsDir, { recursive: true, mode: 0o700 });
+
+	const tempDir = join(service.backupsDir, `${TEMP_PREFIX}${id}`);
+	await mkdir(tempDir, { recursive: true, mode: 0o700 });
+	const snapshotPath = join(tempDir, "devicesdk.sqlite");
+	const tempArchive = join(tempDir, `${id}${BACKUP_FILE_SUFFIX}`);
+	const finalArchive = backupPath(service, id);
+	const finalMeta = metadataPath(service, id);
+
+	const missing: string[] = [];
+	try {
+		// 1. Consistent database snapshot. Bound parameter, no string splicing.
+		service.db.query("VACUUM INTO ?1").run(snapshotPath);
+		await chmod(snapshotPath, 0o600);
+
+		const counts = tableCounts(service.db);
+		const schema = schemaInfo(service.db);
+
+		// 2. Files: hashes first (they go into the manifest which is written
+		// before the payload), then stream them into the tar.
+		const sqliteInfo = await stat(snapshotPath);
+		const sqliteSha = await sha256File(snapshotPath);
+		const files = await collectFiles(service, (path) => missing.push(path));
+		files.unshift({
+			path: "data/devicesdk.sqlite",
+			absPath: snapshotPath,
+			size: sqliteInfo.size,
+			sha256: sqliteSha,
+			mtime: Math.floor(now / 1000),
+		});
+
+		const entries: BackupEntry[] = files.map((file) => ({
+			path: file.path,
+			kind: kindForArchivePath(file.path) as BackupEntry["kind"],
+			size: file.size,
+			sha256: file.sha256,
+			mode: 0o600,
+		}));
+
+		const manifest: BackupManifest = {
+			format: "devicesdk-backup",
+			format_version: 1,
+			created_at: new Date(now).toISOString(),
+			created_at_ms: now,
+			note: options.note?.slice(0, 500) ?? null,
+			tool: { name: "@devicesdk/server", version: pkg.version },
+			schema,
+			encryption: { enabled: Boolean(options.passphrase) },
+			counts,
+			totals: {
+				files: entries.length,
+				bytes: entries.reduce((sum, entry) => sum + entry.size, 0),
+			},
+			entries,
+			entries_sha256: entriesChecksum(entries),
+		};
+
+		await writeBackupArchive({
+			path: tempArchive,
+			manifest,
+			files: files.map((file) => ({
+				path: file.path,
+				size: file.size,
+				mode: 0o600,
+				mtime: file.mtime,
+				open: () => fileStream(file.absPath),
+			})),
+			passphrase: options.passphrase ?? null,
+		});
+		await chmod(tempArchive, 0o600);
+
+		const archiveInfo = await stat(tempArchive);
+		const archiveSha = await sha256File(tempArchive);
+
+		const metadata: BackupMetadata = {
+			id,
+			file: `backups/${id}${BACKUP_FILE_SUFFIX}`,
+			size: archiveInfo.size,
+			sha256: archiveSha,
+			created_at: manifest.created_at,
+			created_at_ms: now,
+			encrypted: manifest.encryption.enabled,
+			format_version: manifest.format_version,
+			note: manifest.note,
+			schema,
+			counts,
+			totals: manifest.totals,
+		};
+
+		// 3. Sidecar metadata: the archive may be encrypted, so the list route
+		// cannot open it without the passphrase. It records sizes/counts only.
+		await writeFile(
+			join(tempDir, `${id}${BACKUP_META_SUFFIX}`),
+			`${JSON.stringify({ version: 1, backup: metadata }, null, 2)}\n`,
+			{ mode: 0o600 },
+		);
+
+		await rename(tempArchive, finalArchive);
+		await rename(join(tempDir, `${id}${BACKUP_META_SUFFIX}`), finalMeta);
+		await chmod(finalArchive, 0o600);
+		await chmod(finalMeta, 0o600);
+
+		await pruneBackups(service);
+		return metadata;
+	} finally {
+		await rm(tempDir, { recursive: true, force: true });
+	}
+}
+
+async function* fileStream(path: string): AsyncGenerator<Uint8Array> {
+	const handle = await open(path, "r");
+	try {
+		const buffer = new Uint8Array(64 * 1024);
+		for (;;) {
+			const { bytesRead } = await handle.read(buffer, 0, buffer.length, null);
+			if (bytesRead === 0) return;
+			yield buffer.slice(0, bytesRead);
+		}
+	} finally {
+		await handle.close();
+	}
+}
+
+/** Parses a sidecar; returns null for anything unexpected (never throws). */
+function parseMetadata(raw: string): BackupMetadata | null {
+	try {
+		const parsed = JSON.parse(raw) as { version?: unknown; backup?: unknown };
+		if (parsed.version !== 1 || !parsed.backup) return null;
+		const backup = parsed.backup as BackupMetadata;
+		if (
+			typeof backup.id !== "string" ||
+			!BACKUP_ID_PATTERN.test(backup.id) ||
+			typeof backup.file !== "string" ||
+			!backup.file.startsWith("backups/") ||
+			typeof backup.sha256 !== "string" ||
+			typeof backup.size !== "number" ||
+			typeof backup.created_at_ms !== "number"
+		) {
+			return null;
+		}
+		return backup;
+	} catch {
+		return null;
+	}
+}
+
+/** Lists archives newest first, from the sidecars written next to them. */
+export async function listBackups(
+	service: BackupService,
+): Promise<BackupMetadata[]> {
+	let names: string[];
+	try {
+		names = await readdir(service.backupsDir);
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+		throw error;
+	}
+	const items: BackupMetadata[] = [];
+	for (const name of names) {
+		if (!name.endsWith(BACKUP_META_SUFFIX) || name.startsWith(TEMP_PREFIX)) {
+			continue;
+		}
+		try {
+			const raw = await readFile(join(service.backupsDir, name), "utf-8");
+			const metadata = parseMetadata(raw);
+			if (metadata) items.push(metadata);
+		} catch {
+			// A sidecar that cannot be read is skipped, not fatal.
+		}
+	}
+	items.sort((a, b) => b.created_at_ms - a.created_at_ms);
+	return items;
+}
+
+export async function readBackupMetadata(
+	service: BackupService,
+	id: string,
+): Promise<BackupMetadata | null> {
+	try {
+		const raw = await readFile(metadataPath(service, id), "utf-8");
+		return parseMetadata(raw);
+	} catch {
+		return null;
+	}
+}
+
+/** Resolves a download path, refusing anything that is not our own archive. */
+export async function resolveBackupDownload(
+	service: BackupService,
+	id: string,
+): Promise<{ path: string; size: number } | null> {
+	let path: string;
+	try {
+		path = backupPath(service, id);
+	} catch {
+		// An id that is not one of ours is "not found", never a 500.
+		return null;
+	}
+	const root = resolve(service.backupsDir);
+	const abs = resolve(path);
+	if (!abs.startsWith(root + sep)) return null;
+	try {
+		const info = await stat(abs);
+		if (!info.isFile()) return null;
+		return { path: abs, size: info.size };
+	} catch {
+		return null;
+	}
+}
+
+/** Deletes the oldest archives beyond `keep` (0 keeps everything). */
+export async function pruneBackups(service: BackupService): Promise<string[]> {
+	if (service.keep <= 0) return [];
+	const items = await listBackups(service);
+	const removed: string[] = [];
+	for (const item of items.slice(service.keep)) {
+		await rm(backupPath(service, item.id), { force: true });
+		await rm(metadataPath(service, item.id), { force: true });
+		removed.push(item.id);
+	}
+	return removed;
+}
+
+/**
+ * Restore support shared with `restore.ts`: rejects an archive whose schema is
+ * newer than this binary (migrations are forward-only, so restoring a newer
+ * database into an older server would corrupt it).
+ */
+export function checkRestoreCompatibility(
+	manifest: BackupManifest,
+	migrations: readonly string[],
+): void {
+	checkBackupManifestForRestore(manifest, migrations);
+}

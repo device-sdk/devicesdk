@@ -1,5 +1,7 @@
 import { Database } from "bun:sqlite";
-import { mkdirSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync } from "node:fs";
+import pkg from "../package.json" with { type: "json" };
+import { isProcessAlive, readIdentity, writeIdentity } from "./backup/lock";
 import { loadConfig } from "./config";
 import { BunSqliteQB } from "./db/bunSqliteQB";
 import { D1CompatDatabase } from "./db/d1Compat";
@@ -20,6 +22,29 @@ const config = loadConfig();
 const logger: ServerLogger = createLogger(config);
 
 mkdirSync(config.dataDir, { recursive: true });
+
+// Offline restore guard: `bun run restore` writes .restore.lock while it owns
+// DATA_DIR. Starting a server mid-swap would read half-restored state, so boot
+// fails loudly instead. A lock whose process is gone is stale and removed.
+if (existsSync(config.restoreLockPath)) {
+	const identity = readIdentity(config.restoreLockPath);
+	if (identity && isProcessAlive(identity.pid)) {
+		logger.error(
+			null,
+			`Refusing to start: a restore is in progress (pid ${identity.pid}). Wait for it to finish.`,
+		);
+		process.exit(1);
+	}
+	logger.warn("Removing a stale restore lock (no restore process is running).");
+	rmSync(config.restoreLockPath, { force: true });
+}
+// The restore command checks this file before touching anything. It is
+// best-effort: a crash leaves a stale pid that restore recognises.
+writeIdentity(config.serverPidPath, {
+	pid: process.pid,
+	started_at: Date.now(),
+	version: pkg.version,
+}).catch(() => {});
 
 // --- database ---
 const db = new Database(config.dbPath, { create: true });
@@ -104,9 +129,15 @@ function shutdown(signal: string) {
 	if (shuttingDown) return;
 	shuttingDown = true;
 	logger.info("Shutting down", { signal });
+	// Never leave a pid file behind: the offline restore trusts its absence.
+	rmSync(config.serverPidPath, { force: true });
 	mdns?.stop();
 	server.stop();
 	process.exit(0);
 }
 process.on("SIGTERM", () => shutdown("SIGTERM"));
 process.on("SIGINT", () => shutdown("SIGINT"));
+// A crash must not leave a pid file that permanently blocks restore.
+process.on("exit", () => {
+	rmSync(config.serverPidPath, { force: true });
+});

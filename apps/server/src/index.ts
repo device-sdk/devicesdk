@@ -4,6 +4,7 @@ import { cors } from "hono/cors";
 import { HTTPException } from "hono/http-exception";
 import { secureHeaders } from "hono/secure-headers";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
+import { adminRouter } from "./endpoints/admin/router";
 import {
 	handleAuthStatus,
 	handleChangePassword,
@@ -247,6 +248,11 @@ app.route("/v1/cli/auth", cliAuthRouterPostAuth);
 app.post("/v1/auth/logout", handleLogout);
 app.post("/v1/auth/change-password", handleChangePassword);
 app.route("/v1/user", userRouter);
+// Server-wide administration (backups). One backup at a time is enforced by
+// the service; the limiter keeps accidental agent loops from queuing dozens.
+app.use("/v1/admin/backup", rateLimitMiddleware(6, 60_000, ["POST"]));
+app.use("/v1/admin/backups", rateLimitMiddleware(120, 60_000));
+app.route("/v1/admin", adminRouter);
 app.route("/v1/projects", projectsRouter);
 app.route("/v1/tokens", tokensRouter);
 app.route("/v1/projects/:projectId/env", envVarsRouter);

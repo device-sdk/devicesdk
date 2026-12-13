@@ -132,7 +132,9 @@ image never 404s on first boot.
     destroy/dispose and the engine adapters (transport/storage/logger/sink).
     Engine-ready waits are bounded at 5 s: a script that never finishes
     `onDeviceConnect` cannot hang commands or later handshakes; its lifecycle
-    hooks stay queued in the engine FIFO.
+    hooks stay queued in the engine FIFO and its crons stay unarmed until a
+    new deploy/reconnect completes connect. A connect already in flight
+    collapses queued handshakes instead of stacking them.
   - `engineAdapters.ts` - SQLite `EngineStorage` over `device_kv` and the logger
     port.
   - `consoleCapture.ts` - adapter for the engine's single AsyncLocalStorage

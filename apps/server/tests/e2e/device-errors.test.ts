@@ -218,6 +218,8 @@ export class Fixed {
 		const stopAck = device.startAutoAck();
 		device.sendConnected();
 		await waitForLogged(watcher, "hang-connected");
+		// A second handshake is collapsed while the connect is in flight.
+		device.sendConnected();
 
 		const startedAt = Date.now();
 		const res = await srv.post("/v1/projects/errhang/devices/dev/command", {
@@ -226,6 +228,36 @@ export class Fixed {
 		});
 		expect(res.status).toBe(200);
 		expect(Date.now() - startedAt).toBeLessThan(7_000);
+
+		const deviceId = scaffold.deviceId;
+		const hangLogs = srv.db
+			.query(
+				"SELECT message FROM device_logs WHERE device_id = ?1 AND message LIKE '%hang-connected%'",
+			)
+			.all(deviceId) as { message: string }[];
+		expect(hangLogs).toHaveLength(1);
+		const warnings = srv.db
+			.query(
+				"SELECT message FROM device_logs WHERE device_id = ?1 AND level = 'warn'",
+			)
+			.all(deviceId) as { message: string }[];
+		expect(
+			warnings.some((row) =>
+				row.message.includes("device connect handler exceeded 5 s"),
+			),
+		).toBe(true);
+		const loadErrors = srv.db
+			.query(
+				"SELECT message FROM device_logs WHERE device_id = ?1 AND level = 'error'",
+			)
+			.all(deviceId) as { message: string }[];
+		expect(
+			loadErrors.some(
+				(row) =>
+					row.message.includes("already connected") ||
+					row.message.includes("Failed to start device engine"),
+			),
+		).toBe(false);
 
 		// Deploying a fixed script must still reboot the device: the deploy
 		// path cannot wait forever on the hung onDeviceConnect.

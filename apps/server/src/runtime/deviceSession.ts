@@ -203,6 +203,8 @@ export class DeviceSession {
 	private engine: DeviceEngine | null = null;
 	private engineVersionId: string | null = null;
 	private enginePromise: Promise<DeviceEngine> | null = null;
+	/** A connect transition is in flight (collapses queued handshakes). */
+	private connectInFlight = false;
 	/** Resolves after the handshake's engine connect; orders early messages. */
 	private engineReady: Promise<void> = Promise.resolve();
 
@@ -546,6 +548,10 @@ export class DeviceSession {
 							(error as { code?: string } | null)?.code ===
 							"engine_connect_timeout"
 						) {
+							this.persistLog(
+								"warn",
+								"device connect handler exceeded 5 s; commands use the direct transport, crons stay unarmed until the next deploy/reconnect",
+							);
 							this.deps.logger.warn(
 								"Device connect handler did not finish in time; keeping the transport usable",
 								{ deviceId: this.deviceId },
@@ -843,10 +849,23 @@ export class DeviceSession {
 	}
 
 	private async connectEngine(meta: DeviceMeta): Promise<void> {
-		const engine = await this.getEngine(meta);
-		if (engine.isConnected) await engine.disconnect();
-		await engine.connect();
-		await this.armCronTimer(await engine.nextCronFireAt());
+		// A hung onDeviceConnect keeps `connectInFlight` true; later handshakes
+		// collapse instead of queueing disconnect/connect behind it forever.
+		if (this.connectInFlight) {
+			this.deps.logger.warn("Device connect already in progress; collapsing", {
+				deviceId: this.deviceId,
+			});
+			return;
+		}
+		this.connectInFlight = true;
+		try {
+			const engine = await this.getEngine(meta);
+			if (engine.isConnected) await engine.disconnect();
+			await engine.connect();
+			await this.armCronTimer(await engine.nextCronFireAt());
+		} finally {
+			this.connectInFlight = false;
+		}
 	}
 
 	private async getEngine(meta: DeviceMeta): Promise<DeviceEngine> {

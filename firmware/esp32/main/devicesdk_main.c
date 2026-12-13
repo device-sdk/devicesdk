@@ -27,6 +27,7 @@
 #include "ws_rx_state.h"
 #include "ws_json_guard.h"
 #include "ws_rate_limit.h"
+#include "ws_reconnect.h"
 #include "websocket_handler.h"
 #include "device_capabilities.h"
 #include "command_queue.h"
@@ -111,7 +112,11 @@ static volatile bool ws_stop_by_us = false;
 static volatile bool ws_auth_suspended = false;
 static uint32_t ws_auth_retry_at_ms = 0;
 static uint32_t ws_restart_at_ms = 0;
-static uint32_t ws_retry_count = 0;
+// Reconnect policy (dedupe per drop, backoff ladder). Pure and host-tested.
+static ws_reconnect_t s_reconnect;
+// Whether we believe the client task is running. ESP_FAIL from start() means
+// "already started" only in that case; otherwise it is a real failure.
+static bool ws_client_running = false;
 // Written by the WebSocket client task, read by the websocket task. A bool is
 // a single-byte store on this core; volatile documents the cross-task access.
 static volatile bool ws_user_commands_seen = false;
@@ -124,7 +129,6 @@ typedef enum {
 } ws_display_state_t;
 static volatile ws_display_state_t ws_display_target = WS_DISPLAY_NONE;
 static ws_display_state_t ws_display_shown = WS_DISPLAY_NONE;
-#define WS_MAX_AUTH_FAILURES 5
 // After the 5 fast probes, the device retries at most once every 30 minutes
 // (i.e. 5 handshakes + 2 probes per hour), which keeps a revoked token off
 // the server without bricking the device on a transient 401.
@@ -200,7 +204,7 @@ static void heartbeat_cb(void *arg) {
              (unsigned long)s_ws_out_of_order_drops,
              (unsigned long)worker_response_queue_drops(),
              (int)ws_connected,
-             (unsigned long)ws_retry_count,
+             (unsigned long)s_reconnect.retries,
              ws_auth_failure_count,
              (unsigned long)stack_ws,
              (unsigned long)stack_worker);
@@ -574,13 +578,7 @@ static void wifi_reconnect_timer_cb(void *arg) {
 // Shared teardown for every way the WebSocket link can drop (DISCONNECTED,
 // CLOSED). Must run in the WS client event task: it only sets flags, never
 // calls stop()/start() (the client forbids those from its own event handler).
-static void handle_ws_link_down(const char *why) {
-    // The client may report DISCONNECTED and CLOSED for the same drop; only
-    // the first one may bump the retry counter or rewrite the timers.
-    if (!ws_connected) {
-        ESP_LOGD(TAG, "WebSocket link down (%s) ignored: already down", why);
-        return;
-    }
+static void handle_ws_link_down(const char *why, ws_link_event_t event) {
     ESP_LOGI(TAG, "WebSocket link down (%s)", why);
     ws_connected = false;
     ws_rx_state_reset(&s_ws_rx);
@@ -601,12 +599,14 @@ static void handle_ws_link_down(const char *why) {
 
     // Exponential backoff with jitter for the implicit auto-reconnect. The
     // library's fixed 10 s interval hammers a down/erroring server forever;
-    // 1,2,4,8,16 then 30 s (+/- jitter) recovers fast and stays quiet.
-    if (ws_client) {
-        uint32_t delay_ms = wifi_backoff_delay_ms(ws_retry_count, esp_random());
-        if (ws_retry_count < 100) ws_retry_count++;
+    // 1,2,4,8,16 then 30 s (+/- jitter) recovers fast and stays quiet. A drop
+    // reported as DISCONNECTED+CLOSED advances the ladder once; every failed
+    // attempt (DISCONNECTED with no preceding CONNECTED) advances it.
+    if (ws_reconnect_link_down(&s_reconnect, event) && ws_client) {
+        uint32_t delay_ms = ws_reconnect_delay(&s_reconnect, esp_random());
         esp_websocket_client_set_reconnect_timeout(ws_client, (int)delay_ms);
-        ESP_LOGI(TAG, "next WebSocket attempt in %lu ms", (unsigned long)delay_ms);
+        ESP_LOGI(TAG, "next WebSocket attempt in %lu ms (retry %lu)",
+                 (unsigned long)delay_ms, (unsigned long)s_reconnect.retries);
     }
 }
 
@@ -739,12 +739,17 @@ static void wifi_init_sta(void) {
 static void websocket_event_handler(void *handler_args, esp_event_base_t base, int32_t event_id, void *event_data) {
     esp_websocket_event_data_t *data = (esp_websocket_event_data_t *)event_data;
     switch (event_id) {
+        case WEBSOCKET_EVENT_BEFORE_CONNECT:
+            // A new attempt starts: a following down event is a new failure
+            // even if the previous event was the other kind of down report.
+            ws_reconnect_attempt_started(&s_reconnect);
+            break;
         case WEBSOCKET_EVENT_CONNECTED:
             ESP_LOGI(TAG, "WEBSOCKET_EVENT_CONNECTED");
             ws_connected = true;
             ws_auth_failure_count = 0;
             ws_auth_suspended = false;
-            ws_retry_count = 0;
+            ws_reconnect_connected(&s_reconnect);
             // A successful handshake supersedes every pending restart timer.
             ws_restart_at_ms = 0;
             rate_limit_reconnect_at_ms = 0;
@@ -783,7 +788,7 @@ static void websocket_event_handler(void *handler_args, esp_event_base_t base, i
             break;
         case WEBSOCKET_EVENT_DISCONNECTED:
             ESP_LOGI(TAG, "WEBSOCKET_EVENT_DISCONNECTED");
-            handle_ws_link_down("disconnected");
+            handle_ws_link_down("disconnected", WS_LINK_EV_DISCONNECTED);
             break;
         case WEBSOCKET_EVENT_CLOSED:
             // With enable_close_reconnect the library reports a clean
@@ -792,7 +797,7 @@ static void websocket_event_handler(void *handler_args, esp_event_base_t base, i
             // disconnect, ws_connected stayed true and the device never came
             // back. Order: CLOSED then, only if reconnect is disabled, FINISH.
             ESP_LOGW(TAG, "WEBSOCKET_EVENT_CLOSED (server closed the connection)");
-            handle_ws_link_down("closed");
+            handle_ws_link_down("closed", WS_LINK_EV_CLOSED);
             break;
         case WEBSOCKET_EVENT_FINISH:
             // The client task exited (stop() or a close when reconnecting was
@@ -800,12 +805,14 @@ static void websocket_event_handler(void *handler_args, esp_event_base_t base, i
             // otherwise the device stays offline until a power cycle.
             ESP_LOGW(TAG, "WEBSOCKET_EVENT_FINISH");
             ws_connected = false;
+            ws_client_running = false;
             ws_rx_state_reset(&s_ws_rx);
             // stop() dispatches FINISH synchronously, so ws_stop_by_us tells
             // an expected exit from a task that died on its own.
-            if (!ws_stop_by_us && !ws_auth_stop_requested &&
-                !ws_rate_limit_stop_requested && !ws_auth_suspended &&
-                ws_auth_retry_at_ms == 0 && rate_limit_reconnect_at_ms == 0) {
+            if (ws_reconnect_finish_restart(
+                    ws_stop_by_us, ws_auth_stop_requested,
+                    ws_rate_limit_stop_requested, ws_auth_suspended,
+                    ws_auth_retry_at_ms, rate_limit_reconnect_at_ms)) {
                 uint32_t now_ms = xTaskGetTickCount() * portTICK_PERIOD_MS;
                 ws_restart_at_ms = now_ms + 2000;
                 ws_display_target = WS_DISPLAY_SERVER;
@@ -903,7 +910,7 @@ static void websocket_event_handler(void *handler_args, esp_event_base_t base, i
             // 401. The count resets on any successful connection.
             if (data->error_handle.esp_ws_handshake_status_code == 401) {
                 ws_auth_failure_count++;
-                if (ws_auth_failure_count >= WS_MAX_AUTH_FAILURES && !ws_auth_suspended) {
+                if (ws_reconnect_auth_suspend(ws_auth_failure_count, ws_auth_suspended)) {
                     ws_auth_suspended = true;
                     ws_auth_stop_requested = true;
                     ESP_LOGE(TAG, "Server rejected the API token (HTTP 401) %d times. "
@@ -929,6 +936,7 @@ static void ws_client_stop(void) {
     // Do not depend on a DISCONNECTED event to observe the stop: some paths
     // (server close with reconnect disabled, a failed start) emit none.
     ws_connected = false;
+    ws_client_running = false;
     ws_stop_by_us = false;
     if (err != ESP_OK) {
         ESP_LOGW(TAG, "esp_websocket_client_stop: %s", esp_err_to_name(err));
@@ -938,12 +946,19 @@ static void ws_client_stop(void) {
 static bool ws_client_start(void) {
     if (!ws_client) return false;
     esp_err_t err = esp_websocket_client_start(ws_client);
-    if (err == ESP_OK) return true;
-    // ESP_FAIL is also what "The client has started" returns; the task is
-    // alive and will reconnect by itself, which is success for the caller.
-    ESP_LOGW(TAG, "esp_websocket_client_start: %s (treating as started)",
-             esp_err_to_name(err));
-    return true;
+    if (err == ESP_OK) {
+        ws_client_running = true;
+        return true;
+    }
+    if (ws_client_running) {
+        // ESP_FAIL is also what "The client has started" returns; the task is
+        // alive and will reconnect by itself.
+        ESP_LOGW(TAG, "esp_websocket_client_start: %s (already started)",
+                 esp_err_to_name(err));
+        return true;
+    }
+    ESP_LOGE(TAG, "esp_websocket_client_start failed: %s", esp_err_to_name(err));
+    return false;
 }
 
 static void websocket_task(void *pvParameters) {
@@ -1015,6 +1030,7 @@ static void websocket_task(void *pvParameters) {
     // WEBSOCKET_EVENT_CONNECTED handler swaps it to "Connected" on success, so
     // a panel stuck on "Server" means the server connection never completed.
     display_boot_text("Server");
+    ws_client_running = true;
     esp_websocket_client_start(ws_client);
 
     while (1) {

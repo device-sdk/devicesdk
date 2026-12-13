@@ -6,6 +6,7 @@ import type {
 	DeviceResponse,
 	DeviceType,
 	FirmwareLimits,
+	FirmwareTelemetry,
 } from "@devicesdk/core";
 import type { EngineBridge } from "@devicesdk/core/engine";
 import {
@@ -965,6 +966,7 @@ export class DeviceSession {
 		protocol: number | null;
 		capabilities: string[];
 		limits: FirmwareLimits | null;
+		telemetry?: FirmwareTelemetry | null;
 		lastError: { message: string; kind: string; at: number } | null;
 	}> {
 		return {
@@ -975,6 +977,9 @@ export class DeviceSession {
 			protocol: this.capabilities?.protocol ?? null,
 			capabilities: this.capabilities?.capabilities ?? [],
 			limits: this.capabilities?.limits ?? null,
+			// Live-only: telemetry is not persisted, so it is null after a
+			// server restart until the device reconnects.
+			telemetry: this.capabilities?.telemetry ?? null,
 			lastError: this.lastError,
 		};
 	}

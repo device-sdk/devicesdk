@@ -123,6 +123,13 @@ export class DeviceSim {
 			firmwareVersion?: string;
 			deviceType?: string;
 			limits?: { max_frame_bytes: number; max_command_payload_bytes: number };
+			telemetry?: {
+				uptime_ms?: number;
+				free_heap_bytes?: number;
+				largest_free_block_bytes?: number;
+				rssi_dbm?: number;
+				reset_reason?: string;
+			};
 		} = {},
 	): void {
 		this.send({
@@ -136,6 +143,7 @@ export class DeviceSim {
 					max_frame_bytes: 4608,
 					max_command_payload_bytes: 4096,
 				},
+				...(options.telemetry ? { telemetry: options.telemetry } : {}),
 			},
 		});
 	}

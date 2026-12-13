@@ -40,6 +40,15 @@ export class GetDeviceStatus extends BaseRoute {
 									max_command_payload_bytes: z.number(),
 								})
 								.nullable(),
+							telemetry: z
+								.object({
+									uptime_ms: z.number().optional(),
+									free_heap_bytes: z.number().optional(),
+									largest_free_block_bytes: z.number().optional(),
+									rssi_dbm: z.number().optional(),
+									reset_reason: z.string().optional(),
+								})
+								.nullable(),
 							last_error: z
 								.object({
 									message: z.string(),
@@ -133,6 +142,8 @@ export class GetDeviceStatus extends BaseRoute {
 						? liveStatus.capabilities
 						: parsePersistedCapabilities(device.capabilities),
 				limits: liveStatus.limits ?? parsePersistedLimits(device.limits),
+				// Boot diagnostics from the last handshake (live only).
+				telemetry: liveStatus.telemetry ?? null,
 				last_error: lastError,
 			},
 		});

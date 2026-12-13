@@ -61,6 +61,7 @@ const HandshakeTelemetrySchema = z
 	.object({
 		uptime_ms: z.number().int().nonnegative().optional(),
 		free_heap_bytes: z.number().int().nonnegative().optional(),
+		largest_free_block_bytes: z.number().int().nonnegative().optional(),
 		rssi_dbm: z.number().int().optional(),
 		reset_reason: z.string().max(32).optional(),
 	})

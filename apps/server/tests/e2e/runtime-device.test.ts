@@ -365,6 +365,35 @@ describe("device session runtime", () => {
 		await device.close();
 	});
 
+	test("handshake telemetry is exposed in the device status", async () => {
+		const token = await setupRig("fwtelemetry");
+		const device = await srv.connectDevice(token, "fwtelemetry", "dev");
+		device.sendConnected({
+			telemetry: {
+				uptime_ms: 123456,
+				free_heap_bytes: 98765,
+				largest_free_block_bytes: 54321,
+				rssi_dbm: -61,
+				reset_reason: "command_reboot",
+			},
+		});
+		await Bun.sleep(100);
+
+		const res = await srv.get("/v1/projects/fwtelemetry/devices/dev/status", {
+			token,
+		});
+		expect(res.status).toBe(200);
+		const result = (res.body as { result: { telemetry: unknown } }).result;
+		expect(result.telemetry).toEqual({
+			uptime_ms: 123456,
+			free_heap_bytes: 98765,
+			largest_free_block_bytes: 54321,
+			rssi_dbm: -61,
+			reset_reason: "command_reboot",
+		});
+		await device.close();
+	});
+
 	test("invalid payloads are rejected at the HTTP contract, before the device", async () => {
 		const token = await setupRig("fwpayload");
 		const device = await srv.connectDevice(token, "fwpayload", "dev");

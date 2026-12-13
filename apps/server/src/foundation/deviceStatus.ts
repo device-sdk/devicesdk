@@ -1,4 +1,4 @@
-import type { FirmwareLimits } from "@devicesdk/core";
+import type { FirmwareLimits, FirmwareTelemetry } from "@devicesdk/core";
 import type { Env } from "../types";
 import { getDeviceStub } from "./deviceHandle";
 import { logger } from "./logger";
@@ -11,6 +11,8 @@ export interface DeviceStatusResult {
 	protocol: number | null;
 	capabilities: string[];
 	limits: FirmwareLimits | null;
+	/** Optional boot diagnostics from the last handshake. */
+	telemetry: FirmwareTelemetry | null;
 	/** Last user-code error recorded for this device (plans/016 F3.6). */
 	lastError: { message: string; kind: string; at: number } | null;
 }
@@ -44,6 +46,7 @@ export async function getDeviceConnectionStatus(
 			protocol: null,
 			capabilities: [],
 			limits: null,
+			telemetry: null,
 			lastError: null,
 		};
 	}

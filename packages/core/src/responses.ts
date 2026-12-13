@@ -31,6 +31,8 @@ export interface FirmwareTelemetry {
 	uptime_ms?: number;
 	/** Free heap reported by the firmware, in bytes. */
 	free_heap_bytes?: number;
+	/** Largest contiguous free heap block, in bytes. */
+	largest_free_block_bytes?: number;
 	/** Wi-Fi RSSI in dBm (negative). */
 	rssi_dbm?: number;
 	/** Why the device last booted, e.g. "power_on" or "watchdog". */

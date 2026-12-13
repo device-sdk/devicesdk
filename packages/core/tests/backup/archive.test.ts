@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { createCipheriv, randomBytes, scryptSync } from "node:crypto";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -683,5 +683,135 @@ describe("hostile KDF parameters (F6.1 verification)", () => {
 		await expect(
 			readBackupManifest({ path, passphrase: "passphrase-1234" }),
 		).rejects.toMatchObject({ code: "invalid_format" });
+	});
+});
+
+describe("authentic encrypted archives report their real defect", () => {
+	/** Wraps arbitrary gzip bytes in a valid DSBK1 envelope (correct tag). */
+	function encryptGzip(plainGz: Buffer, passphrase: string): Buffer {
+		const salt = randomBytes(16);
+		const iv = randomBytes(12);
+		const header = new Uint8Array(60);
+		header.set(new TextEncoder().encode("DSBK1"), 0);
+		header[5] = 1;
+		header[6] = 1;
+		header[7] = 15;
+		const view = new DataView(header.buffer);
+		view.setUint32(8, 8, false);
+		view.setUint32(12, 1, false);
+		header.set(salt, 16);
+		header.set(iv, 32);
+		const key = scryptSync(passphrase, salt, 32, {
+			N: 1 << 15,
+			r: 8,
+			p: 1,
+			maxmem: 128 * 1024 * 1024,
+		});
+		const cipher = createCipheriv("aes-256-gcm", key, iv);
+		cipher.setAAD(header);
+		const body = Buffer.concat([cipher.update(plainGz), cipher.final()]);
+		return Buffer.concat([header, body, cipher.getAuthTag()]);
+	}
+
+	async function sealedTar(name: string, extra: Uint8Array): Promise<string> {
+		const { manifest } = makeManifest([]);
+		const head = rawTarEntry(
+			"manifest.json",
+			"0",
+			new TextEncoder().encode(JSON.stringify(manifest)),
+		);
+		const path = join(dir, name);
+		await writeFile(
+			path,
+			encryptGzip(
+				gzipSync(Buffer.concat([head, extra, new Uint8Array(1024)])),
+				"passphrase-1234",
+			),
+		);
+		return path;
+	}
+
+	test("a symlink entry inside a correctly sealed archive is not a passphrase error", async () => {
+		const path = await sealedTar(
+			"sealed-symlink.tar.gz",
+			rawTarEntry("data/devicesdk.sqlite", "2"),
+		);
+		await expect(
+			verifyBackupArchive({ path, passphrase: "passphrase-1234" }),
+		).rejects.toMatchObject({ code: "unsupported_entry_type" });
+	});
+
+	test("a corrupt tar header inside a correctly sealed archive is corrupt_archive", async () => {
+		const header = rawTarEntry(
+			"data/devicesdk.sqlite",
+			"0",
+			new Uint8Array([1]),
+		);
+		header[148] = 0x30;
+		header[149] = 0x30;
+		const path = await sealedTar("sealed-badheader.tar.gz", header);
+		await expect(
+			verifyBackupArchive({ path, passphrase: "passphrase-1234" }),
+		).rejects.toMatchObject({ code: "corrupt_archive" });
+	});
+});
+
+describe("scrypt parameter policy", () => {
+	function sealedHeader(logN: number, r: number, p: number): Buffer {
+		const header = new Uint8Array(60);
+		header.set(new TextEncoder().encode("DSBK1"), 0);
+		header[5] = 1;
+		header[6] = 1;
+		header[7] = logN;
+		const view = new DataView(header.buffer);
+		view.setUint32(8, r, false);
+		view.setUint32(12, p, false);
+		return Buffer.concat([
+			Buffer.from(header),
+			new Uint8Array(32), // ciphertext
+			new Uint8Array(16), // tag
+		]);
+	}
+
+	async function classify(name: string, logN: number, r: number, p: number) {
+		const path = join(dir, name);
+		await writeFile(path, sealedHeader(logN, r, p));
+		try {
+			await readBackupManifest({ path, passphrase: "x" });
+			return "accepted";
+		} catch (error) {
+			return (error as BackupError).code;
+		}
+	}
+
+	test("accepted pairs reach decryption, rejected pairs are refused with a typed error", async () => {
+		// Accepted (<= 128 MiB of scrypt memory, cheap to derive).
+		expect(await classify("kdf-15-8-1.tar.gz", 15, 8, 1)).toBe(
+			"passphrase_failed",
+		);
+		expect(await classify("kdf-10-1-1.tar.gz", 10, 1, 1)).toBe(
+			"passphrase_failed",
+		);
+		expect(await classify("kdf-12-16-1.tar.gz", 12, 16, 1)).toBe(
+			"passphrase_failed",
+		);
+		// Rejected before any allocation.
+		for (const [logN, r, p] of [
+			[9, 8, 1],
+			[21, 8, 1],
+			[15, 0, 1],
+			[15, 33, 1],
+			[15, 8, 0],
+			[15, 8, 17],
+			[19, 8, 1], // 512 MiB
+			[18, 16, 1], // 512 MiB
+		] as const) {
+			expect({
+				logN,
+				r,
+				p,
+				code: await classify(`kdf-${logN}-${r}-${p}.tar.gz`, logN, r, p),
+			}).toEqual({ logN, r, p, code: "invalid_format" });
+		}
 	});
 });

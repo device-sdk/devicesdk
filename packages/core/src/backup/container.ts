@@ -54,6 +54,19 @@ export const ARCHIVE_MAGIC = new TextEncoder().encode("DSBK1");
 export const CONTAINER_HEADER_BYTES = 60;
 export const GCM_TAG_BYTES = 16;
 
+/**
+ * Internal marker for "we tore this archive down on purpose". It is not a
+ * BackupError: it must never be reported to a caller or mistaken for a
+ * decryption failure.
+ */
+class ArchiveStreamClosedError extends Error {
+	readonly synthetic = true;
+	constructor() {
+		super("backup archive stream closed");
+		this.name = "ArchiveStreamClosedError";
+	}
+}
+
 const KDF_ID_SCRYPT = 1;
 const SCRYPT_N = 1 << 15; // 32768 (about 32 MiB, ~100 ms)
 const SCRYPT_R = 8;
@@ -517,7 +530,19 @@ export async function openBackupArchive(
 		if (encrypted) {
 			destroyPlain();
 			const containerError = await plainDone.catch((reason) => reason);
-			if (containerError) return mapStreamError(containerError, true);
+			// A genuine container verdict wins: decryptChunks reports a wrong
+			// passphrase or a bad tag as a typed BackupError, and that is the root
+			// cause behind any downstream gzip/tar symptom.
+			if (containerError instanceof BackupError) return containerError;
+			// The container was fine (authentic archive): a real tar/manifest
+			// BackupError is the actual problem, never "wrong passphrase". Only the
+			// synthetic close marker (our own teardown) is ignored.
+			if (
+				error instanceof BackupError &&
+				!(error instanceof ArchiveStreamClosedError)
+			) {
+				return error;
+			}
 		}
 		return mapStreamError(error, encrypted);
 	};
@@ -603,14 +628,7 @@ function gunzipSource(source: AsyncIterable<Uint8Array>): {
 	// with an error makes events.once reject, and this promise also races the
 	// drain explicitly.
 	const closed = new Promise<never>((_, reject) => {
-		gunzip.once("close", () =>
-			reject(
-				new BackupError(
-					"corrupt_archive",
-					"Backup archive stream was closed before it finished",
-				),
-			),
-		);
+		gunzip.once("close", () => reject(new ArchiveStreamClosedError()));
 	});
 	void closed.catch(() => {});
 	const done = (async () => {
@@ -649,7 +667,7 @@ function gunzipSource(source: AsyncIterable<Uint8Array>): {
 		done,
 		destroy: () => {
 			// With an error so a pump waiting for 'drain' wakes up.
-			gunzip.destroy(new Error("backup archive closed"));
+			gunzip.destroy(new ArchiveStreamClosedError());
 			out.destroy();
 		},
 	};

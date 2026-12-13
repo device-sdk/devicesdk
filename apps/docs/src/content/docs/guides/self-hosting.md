@@ -291,8 +291,15 @@ What it does, in order:
    move succeeded, then migrates an older database forward and removes the debris.
 
 Without `--force` it prints the plan and exits with code 3 when `DATA_DIR` already holds
-state. `--dry-run` verifies the archive and prints the plan without touching anything. An
-encrypted archive needs `--passphrase-file`.
+state. `--dry-run` verifies the archive (including `PRAGMA integrity_check`) and prints the
+plan while writing nothing to `DATA_DIR` at all - no lock, no staging, not even a stale
+`server.pid` cleanup. An encrypted archive needs `--passphrase-file`.
+
+If a restore is killed mid-swap, the next run first rolls the interrupted one back from its
+`.restore-undo-<id>/` journal, and the server refuses to boot while that directory exists
+instead of serving a mix of old and new data. The automatic pre-restore archive is named
+`pre-restore-…` and is exempt from `BACKUP_KEEP`, so retention never deletes the rollback
+point of the last restore.
 
 ### Scheduling and off-site copies
 

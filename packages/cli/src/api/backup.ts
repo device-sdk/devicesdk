@@ -27,6 +27,7 @@ export interface BackupMetadata {
 	schema: { latest_migration: string | null; applied_count: number };
 	counts: Record<string, number>;
 	totals: { files: number; bytes: number };
+	missing_files?: string[];
 }
 
 export interface BackupList {

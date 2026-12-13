@@ -1,4 +1,4 @@
-import { readFileSync, statSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { isBackupError, verifyBackupArchive } from "@devicesdk/core/backup";
 import {
 	type BackupMetadata,
@@ -22,6 +22,13 @@ import { emitJsonError, emitJsonSuccess, isJsonMode } from "../output.js";
 
 const DOCS =
 	"https://docs.devicesdk.com/guides/self-hosting/#backup-and-restore";
+
+/**
+ * Same shape the server enforces. Checked client-side too, because the id is
+ * interpolated into the default output filename: ".." or a slash must never
+ * reach the filesystem.
+ */
+const BACKUP_ID_PATTERN = /^(?:backup|pre-restore)-\d{8}T\d{6}Z-[a-f0-9]{12}$/;
 
 interface BackupOptions {
 	json?: boolean;
@@ -96,7 +103,7 @@ function printBackup(backup: BackupMetadata): void {
 		.map(([table, count]) => `${table}=${count}`)
 		.join(" ");
 	if (counts) console.log(`  counts    : ${counts}`);
-	console.log("  next      : devicesdk backup download " + backup.id);
+	console.log(`  next      : devicesdk backup download ${backup.id}`);
 }
 
 export async function backupCreate(options: BackupOptions = {}): Promise<void> {
@@ -164,6 +171,13 @@ export async function backupDownload(
 	id: string,
 	options: BackupOptions = {},
 ): Promise<void> {
+	if (!BACKUP_ID_PATTERN.test(id)) {
+		fail(
+			`"${id}" is not a backup id. Run \`devicesdk backup list\` to see the available ids.`,
+			options,
+			{ code: "invalid_backup_id" },
+		);
+	}
 	const token = await requireAuth();
 	const out = options.out ?? `${id}.tar.gz`;
 	try {
@@ -196,6 +210,9 @@ export async function backupVerify(
 	file: string,
 	options: BackupOptions = {},
 ): Promise<void> {
+	if (!existsSync(file)) {
+		fail(`File not found: ${file}`, options, { code: "file_not_found" });
+	}
 	const passphrase = options.passphraseFile
 		? readPassphrase(options.passphraseFile, options)
 		: undefined;

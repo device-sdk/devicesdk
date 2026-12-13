@@ -35,6 +35,15 @@ Add backup and offline restore for the self-hosted server (plans/016 F6.1).
   SHA-256. **MCP**: `devicesdk_backup_create` (admin, `confirm`/`dry_run`) and
   `devicesdk_backup_list` (admin); the archive stays on the server and no tool
   accepts a passphrase.
+- Review hardening: the archive is only considered valid after the gzip stream is drained
+  to EOF (the GCM tag and CRC are verified even when the tar ends earlier), the container
+  header is authenticated as AAD, scrypt is asynchronous and rejects hostile parameters,
+  `verifyBackupArchive` always closes its streams, and manifest size/file limits are
+  enforced. Restore takes the lock atomically before checking the server pid (the server
+  mirrors the re-check), journals the swap and rolls back an interrupted restore, protects
+  pre-restore snapshots from `BACKUP_KEEP`, moves the old `-wal`/`-shm` into the undo copy,
+  reads counts/schema from the snapshot itself, copies+hashes scripts in one pass (recording
+  `missing_files`), and `--dry-run` no longer writes to `DATA_DIR`.
 - Docs: a rewritten self-hosting backup/restore section (schema guard,
   staging, pre-restore snapshot, scheduling with a systemd user timer, off-site
   copies and file security) and a `devicesdk backup` CLI reference.

@@ -1,6 +1,11 @@
 import type { DeviceCommand } from "../commands.js";
 import { nextCronTime } from "../engine/cron.js";
-import { DeviceEngine, type EngineEntrypoint, type EngineTransport, loadEntrypoint } from "../engine/index.js";
+import {
+	DeviceEngine,
+	type EngineEntrypoint,
+	type EngineTransport,
+	loadEntrypoint,
+} from "../engine/index.js";
 import { FakeClock, MemorySink, MemoryStorage } from "../engine/memory.js";
 import { assertRpcCallDepth, MAX_CALL_DEPTH } from "../engine/script.js";
 import type { DeviceResponse } from "../responses.js";

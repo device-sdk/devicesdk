@@ -79,5 +79,7 @@ DATA_DIR=/path/to/data bun run restore -- /backups/archive.tar.gz --force
 
 Without `--force`, restore prints the plan and refuses to overwrite an existing `DATA_DIR`.
 It verifies everything, writes an automatic pre-restore backup and swaps files atomically.
-`--dry-run` verifies and prints the plan without changing anything. See
+`--dry-run` verifies (including an integrity check) and prints the plan without writing to
+`DATA_DIR` at all. If a restore was killed mid-swap, `bun run restore -- --recover` rolls it
+back without touching the archive. See
 [self-hosting → Backup and restore](/guides/self-hosting/#backup-and-restore).

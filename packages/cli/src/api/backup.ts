@@ -34,6 +34,7 @@ export interface BackupList {
 	items: BackupMetadata[];
 	count: number;
 	keep: number;
+	keep_pre_restore?: number;
 }
 
 export async function createBackup(

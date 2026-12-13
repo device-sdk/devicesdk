@@ -5,6 +5,9 @@ import type {
 	KVInterface,
 } from "@devicesdk/core";
 
+// DEV-ONLY sender for the workerd simulator; removed in F4. `devicesdk test`
+// and MCP simulate use the shared engine sender, not this legacy path.
+
 interface PendingCommand {
 	resolve: (value: DeviceResponse) => void;
 	reject: (reason?: unknown) => void;

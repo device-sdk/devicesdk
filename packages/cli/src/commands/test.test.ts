@@ -235,6 +235,55 @@ describe("isolated runner", () => {
 		expect(Date.now() - started).toBeLessThan(5000);
 	});
 
+	it("uses the shared engine semantics in the isolated child", async () => {
+		const script = `
+export class EngineSemantics {
+	constructor(ctx, env) { this.env = env; }
+	async onDeviceConnect() {
+		await this.env.DEVICE.setGpioState(99, "high");
+		await this.env.DEVICE.persistLog("warn", "engine-warn");
+		await this.env.DEVICE.emitState("engine_state", 42);
+	}
+	async invalidPin() {
+		await this.env.DEVICE.setGpioState(100, "high");
+	}
+}
+`;
+		const outcome = await runDeviceIsolated({
+			harnessUrl: harnessModuleUrl(),
+			bundleUrl: `data:text/javascript,${encodeURIComponent(script)}`,
+			className: "EngineSemantics",
+			vars: {},
+			scenario: {
+				steps: [
+					{ connect: true },
+					{
+						call: { method: "invalidPin" },
+						expect: { error: { contains: "invalid pin" } },
+					},
+				],
+			},
+		});
+		expect(outcome.ok).toBe(true);
+		if (!outcome.ok) return;
+		expect(outcome.report.errors).toEqual([]);
+		expect(outcome.report.commands?.map((c) => c.type)).toEqual([
+			"set_gpio_state",
+		]);
+		expect(outcome.report.commands?.[0].payload).toEqual({
+			pin: 99,
+			state: "high",
+		});
+		expect(outcome.report.logs).toEqual(
+			expect.arrayContaining([
+				expect.objectContaining({ level: "warn", message: "engine-warn" }),
+			]),
+		);
+		expect(outcome.report.state).toEqual([
+			expect.objectContaining({ entityId: "engine_state", value: 42 }),
+		]);
+	});
+
 	it("runs a scenario delivered as JSON in the child and reports results", async () => {
 		const outcome = await runDeviceIsolated({
 			harnessUrl: harnessModuleUrl(),

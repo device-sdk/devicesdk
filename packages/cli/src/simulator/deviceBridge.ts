@@ -1,5 +1,11 @@
 /// <reference path="./cloudflare-workers.d.ts" />
 
+// DEV-ONLY simulator. `devicesdk test` and MCP `devicesdk_simulate` do NOT use
+// this bridge: they run on @devicesdk/core/engine. Kept until F4 replaces
+// `devicesdk dev`; known differences (fire-and-forget acks, validation,
+// capabilities, FIFO, DEVICES, cron matcher) are documented in the testing
+// guide and intentionally not fixed here.
+
 import { DurableObject } from "cloudflare:workers";
 import type {
 	DeviceEntrypoint,

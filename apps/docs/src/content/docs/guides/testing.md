@@ -11,6 +11,14 @@ a server, or a network. DeviceSDK ships a headless harness in
 `@devicesdk/core/harness` plus the [`devicesdk test`](/cli/test/) command built
 on top of it.
 
+`devicesdk test` and the MCP `devicesdk_simulate` tool run on the **same shared
+engine** as the production server (`@devicesdk/core/engine`): FIFO dispatch,
+console capture, command validation/capabilities/timeouts, KV rules, crons and
+inter-device RPC depth behave the same. `devicesdk dev` still uses the workerd
+simulator until the F4 convergence and keeps its legacy `localDeviceSender`
+semantics (e.g. it waits for acks on some fire-and-forget commands); do not use
+`dev` to validate subtle command semantics - use `devicesdk test`/`simulate`.
+
 ## The CLI loop
 
 ```bash
@@ -71,8 +79,9 @@ expect(h.commands.map((c) => c.type)).toEqual(["get_temperature"]);
   (`3`) and lifecycle hooks are blocked.
 - **`VARS`** is the `vars` object you provide.
 - **`emitState` / `persistLog` / `console.*`** are recorded with levels and the
-  harness clock timestamp. Console capture is per step; detached async work
-  after a step returns is not captured.
+  harness clock timestamp. Console capture uses AsyncLocalStorage like the
+  server: work started inside a handler keeps the capture context; host code
+  outside a dispatch is never captured.
 
 ### Time and crons
 

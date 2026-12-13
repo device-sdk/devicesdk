@@ -108,15 +108,7 @@ export async function loadDevVars(
 // Files `dev` writes into the shared .devicesdk dir. build/deploy own
 // .devicesdk/build/ and flash owns .devicesdk/firmware/ - Ctrl-C on dev must
 // never delete those.
-const DEV_TMP_FILES = [
-	"dev-worker.mjs",
-	"_dev_worker_entry.ts",
-	// Legacy workerd artefacts: still removed if a previous version left them.
-	"bundle.js",
-	"config.capnp",
-	"simulator.js",
-	"_workerd_entry.ts",
-];
+const DEV_TMP_FILES = ["dev-worker.mjs", "_dev_worker_entry.ts"];
 
 export const removeDevFiles = async (tmpDir: string): Promise<void> => {
 	await Promise.all(

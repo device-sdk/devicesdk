@@ -44,10 +44,8 @@ describe("dev command e2e", () => {
 		const firmwareDir = path.join(tmpDir, "firmware");
 		await fs.mkdir(configsDir, { recursive: true });
 		await fs.mkdir(firmwareDir, { recursive: true });
-		await fs.writeFile(path.join(tmpDir, "bundle.js"), "x");
-		await fs.writeFile(path.join(tmpDir, "config.capnp"), "x");
-		await fs.writeFile(path.join(tmpDir, "simulator.js"), "x");
-		await fs.writeFile(path.join(tmpDir, "_workerd_entry.ts"), "x");
+		await fs.writeFile(path.join(tmpDir, "dev-worker.mjs"), "x");
+		await fs.writeFile(path.join(tmpDir, "_dev_worker_entry.ts"), "x");
 		// build/deploy/flash state must survive dev shutdown
 		await fs.writeFile(path.join(buildDir, "sensor-1.js"), "x");
 		await fs.writeFile(path.join(configsDir, "config.mjs"), "x");
@@ -55,12 +53,7 @@ describe("dev command e2e", () => {
 
 		await removeDevFiles(tmpDir);
 
-		for (const devFile of [
-			"bundle.js",
-			"config.capnp",
-			"simulator.js",
-			"_workerd_entry.ts",
-		]) {
+		for (const devFile of ["dev-worker.mjs", "_dev_worker_entry.ts"]) {
 			await expect(fs.access(path.join(tmpDir, devFile))).rejects.toThrow();
 		}
 		// The dir itself and the other commands' state are untouched.

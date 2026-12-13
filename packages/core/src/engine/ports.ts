@@ -11,7 +11,7 @@ export interface EngineClock {
 	setNow?(now: number): void;
 }
 
-/** The only thing the engine needs from the transport (WS, workerd, memory). */
+/** The only thing the engine needs from the transport (WS, memory). */
 export interface EngineTransport {
 	/**
 	 * Sends one already-identified command frame to the device.

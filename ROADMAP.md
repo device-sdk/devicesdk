@@ -36,11 +36,8 @@ declarations per device (`HaEntityDeclaration` in `@devicesdk/core`, the
 
 ## CLI dev-engine convergence
 
-`devicesdk dev` still runs the workerd-based simulator. Extract the server's
-in-process device runtime (`apps/server/src/runtime/`) into a shared
-`packages/device-engine` and run the simulator on it, so local dev semantics
-are byte-for-byte the production server's - and the workerd binary dependency
-goes away.
+Done: `devicesdk dev`, `devicesdk test` and MCP `devicesdk_simulate` run the
+shared `@devicesdk/core/engine`, and the simulator binary dependency is gone.
 
 ## Firmware
 

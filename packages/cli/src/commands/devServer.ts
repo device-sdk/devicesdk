@@ -9,7 +9,7 @@ import { type WebSocket, WebSocketServer } from "ws";
  * Local HTTP + WebSocket server for `devicesdk dev`.
  *
  * Serves the built simulation SPA (embedded in the CLI package) and speaks the
- * same protocol the UI already used with the workerd bridge:
+ * same protocol the simulation UI has always used:
  *   GET  /api/devices          -> { devices: string[] }
  *   WS   /ws/<deviceId>        -> UI sends device_connected, then answers commands
  *

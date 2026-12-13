@@ -111,18 +111,16 @@ async function buildDevice(
 		bundle: true,
 		outfile,
 		format: "esm",
-		target: "es2022",
+		target: "node22",
 		platform: "node",
-		conditions: ["workerd", "worker", "browser"],
-		external: ["cloudflare:workers"],
 		minify: options.minify || false,
 		sourcemap: options.sourcemap || false,
 		metafile: true,
 	});
 
-	// The Worker runtime imports the device class by name (`import { ${className} } from "..."`).
-	// A `export default class` won't resolve that named import and produces a confusing
-	// "No matching export" error at deploy time. Catch the misuse here with a fix-up hint.
+	// The server imports the device class by name (`import { ${className} } from "..."`).
+	// A `export default class` won't resolve that named import and produces a
+	// confusing "No matching export" error at deploy time. Catch it here.
 	const outputs = result.metafile?.outputs ?? {};
 	const entry = Object.entries(outputs).find(([, o]) => o.entryPoint)?.[1];
 	if (!entry) {

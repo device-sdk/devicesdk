@@ -8,7 +8,7 @@ CLI reliability fixes:
   its own generated files are removed, so `build`/`deploy`/`flash` state
   survives Ctrl-C. Config discovery matches the other commands (parent
   directories), `--port` is validated, unprivileged bind failures are reported
-  separately from "port in use", workerd crashes restart with bounded backoff,
+  separately from "port in use", dev worker crashes restart with bounded backoff,
   startup script errors keep the watcher alive, SIGTERM is handled, and
   generated type files no longer trigger a rebuild loop.
 - `flash`: the ESP32 flow only flashes a board that appears after the wait
@@ -20,8 +20,7 @@ CLI reliability fixes:
   minute, no overlap, missed minutes skipped) and sends after the UI disconnects
   fail with a clear error. `VARS` comes only from an explicit `.dev.vars` file
   next to `devicesdk.ts` (never the shell environment, which carries tokens),
-  the generated `config.capnp` is written `0600` and removed on the give-up
-  restart path, loading more than 100 vars prints a truncation warning, and
+  the worker bundle carries no secrets (`.dev.vars` is sent at runtime), loading more than 100 vars prints a truncation warning, and
   `init` adds `.dev.vars` to the generated `.gitignore`.
 - `logs`: WebSocket handshake timeout (fatal for a one-shot run, a normal
   reconnect in `--tail`), reconnect budget only resets after a connection

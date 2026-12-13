@@ -78,8 +78,7 @@ in `~/.devicesdk/credentials.json` → mDNS auto-discovery (`devicesdk.local`).
 non-default setups or when mDNS is unavailable. `devicesdk test`, MCP
 `devicesdk_simulate` and `devicesdk dev` all run on `@devicesdk/core/engine`.
 `dev` runs the engine in a worker thread and serves the simulation UI over a
-local HTTP/WebSocket server; a blocked worker is killed and restarted. The
-legacy workerd simulator is no longer used.
+local HTTP/WebSocket server; a blocked worker is killed and restarted.
 
 **`apps/simulation`** - Vue UI for the CLI dev simulator (built dist embedded in
 CLI).

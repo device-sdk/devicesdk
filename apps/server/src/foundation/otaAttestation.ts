@@ -3,17 +3,13 @@ import { stat } from "node:fs/promises";
 /**
  * GitHub attestation gate for OTA signing (plans/017 P2).
  *
- * The server does not invent a release signature for an arbitrary blob: the
- * admin endpoint verifies a GitHub build attestation for the exact cached
- * artifact before signing. `gh attestation verify` is the viable mechanism
- * (public repo, no new server credential required when the host has gh auth or
- * anonymous access); the command is injectable so tests and self-hosted
- * setups can use an equivalent verifier.
+ * Fail closed: the verifier must succeed within 60 s. The signer workflow and
+ * source ref are fixed to the release workflow; a generic attestation from
+ * another workflow in the repo is not enough. `gh attestation verify` is the
+ * default and needs no secret beyond the host's gh auth/network.
  *
- * Default: `gh attestation verify <file> --repo <owner/repo>`. Set
- * `DEVICESDK_OTA_ATTESTATION_CMD=/path/to/verifier` to override. A missing
- * command, non-zero exit or unreadable file is a hard refusal (503), never a
- * silent "signed anyway".
+ * The command override and timeout override are honoured only when
+ * NODE_ENV=test. They are a test seam, NOT a production bypass.
  */
 
 export class AttestationError extends Error {
@@ -35,6 +31,45 @@ export interface AttestationInput {
 	sha256: string;
 }
 
+const DEFAULT_TIMEOUT_MS = 60_000;
+
+export function attestationConfig(repo: string): {
+	command: string;
+	args: string[];
+	timeoutMs: number;
+} {
+	const testMode = process.env.NODE_ENV === "test";
+	const command =
+		(testMode && process.env.DEVICESDK_OTA_ATTESTATION_CMD) || "gh";
+	const timeoutMs =
+		testMode && process.env.DEVICESDK_OTA_ATTESTATION_TIMEOUT_MS
+			? Number(process.env.DEVICESDK_OTA_ATTESTATION_TIMEOUT_MS)
+			: DEFAULT_TIMEOUT_MS;
+	const signerWorkflow =
+		process.env.DEVICESDK_OTA_ATTESTATION_SIGNER_WORKFLOW ??
+		`${repo}/.github/workflows/firmware-esp32.yml`;
+	const sourceRef =
+		process.env.DEVICESDK_OTA_ATTESTATION_SOURCE_REF ?? "refs/heads/main";
+	return {
+		command,
+		args: [
+			"attestation",
+			"verify",
+			// file is appended by verifyFirmwareAttestation
+			"--repo",
+			repo,
+			"--signer-workflow",
+			signerWorkflow,
+			"--source-ref",
+			sourceRef,
+		],
+		timeoutMs:
+			Number.isFinite(timeoutMs) && timeoutMs > 0
+				? timeoutMs
+				: DEFAULT_TIMEOUT_MS,
+	};
+}
+
 export async function verifyFirmwareAttestation(
 	input: AttestationInput,
 ): Promise<void> {
@@ -43,23 +78,32 @@ export async function verifyFirmwareAttestation(
 	} catch {
 		throw new AttestationError(
 			"attestation_unavailable",
-			"Cached firmware artifact is missing; cannot verify an attestation.",
+			"Cached firmware snapshot is missing; cannot verify an attestation.",
 		);
 	}
-	const command = process.env.DEVICESDK_OTA_ATTESTATION_CMD || "gh";
+	const config = attestationConfig(input.repo);
+	const [first, second, ...rest] = config.args;
 	let proc: ReturnType<typeof Bun.spawn>;
 	try {
-		proc = Bun.spawn(
-			[command, "attestation", "verify", input.file, "--repo", input.repo],
-			{ stdout: "pipe", stderr: "pipe" },
-		);
+		proc = Bun.spawn([config.command, first, second, input.file, ...rest], {
+			stdout: "pipe",
+			stderr: "pipe",
+		});
 	} catch {
 		throw new AttestationError(
 			"attestation_unavailable",
-			"Cannot run the attestation verifier. Install gh or set DEVICESDK_OTA_ATTESTATION_CMD.",
+			"Cannot run the attestation verifier. Install gh or set DEVICESDK_OTA_ATTESTATION_CMD in test mode.",
 		);
 	}
+	const timer = setTimeout(() => {
+		try {
+			proc.kill("SIGKILL");
+		} catch {
+			/* already exited */
+		}
+	}, config.timeoutMs);
 	const exit = await proc.exited;
+	clearTimeout(timer);
 	if (exit !== 0) {
 		const stderr =
 			typeof proc.stderr === "number"

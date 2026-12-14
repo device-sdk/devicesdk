@@ -62,6 +62,11 @@ export const ROUTE_SCOPES: readonly RouteScopeRule[] = [
 		path: "/v1/admin/ota/keys/standby/export",
 		policy: "admin",
 	},
+	{
+		method: "POST",
+		path: "/v1/admin/ota/keys/standby/confirm",
+		policy: "admin",
+	},
 	{ method: "POST", path: "/v1/admin/ota/sign", policy: "admin" },
 	{ method: "GET", path: "/v1/admin/ota/releases", policy: "admin" },
 	{ method: "GET", path: "/v1/admin/ota/trust", policy: "admin" },

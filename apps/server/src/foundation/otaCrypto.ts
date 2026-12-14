@@ -60,20 +60,36 @@ export function rawEcdsaToDer(raw: Uint8Array): Uint8Array {
 }
 
 export function derEcdsaToRaw(der: Uint8Array): Uint8Array {
-	if (der.length < 8 || der[0] !== 0x30)
-		throw new Error("invalid DER signature");
-	if (der[1] !== der.length - 2)
+	if (der.length < 8 || der.length > 72)
 		throw new Error("invalid DER signature length");
+	if (der[0] !== 0x30) throw new Error("invalid DER sequence");
+	if (der[1] !== der.length - 2) throw new Error("invalid DER sequence length");
 	const out = new Uint8Array(64);
 	let off = 2;
 	for (let part = 0; part < 2; part++) {
-		if (der[off] !== 0x02) throw new Error("invalid DER integer");
+		if (off + 2 > der.length || der[off] !== 0x02) {
+			throw new Error("invalid DER integer");
+		}
 		const len = der[off + 1];
+		if (len === 0 || off + 2 + len > der.length) {
+			throw new Error("invalid DER integer length");
+		}
 		let value = der.subarray(off + 2, off + 2 + len);
-		if (value.length > 33) throw new Error("invalid DER integer length");
-		while (value.length > 32) value = value.subarray(1);
+		if (value[0] & 0x80) throw new Error("negative DER integer");
+		if (value.length > 1 && value[0] === 0 && !(value[1] & 0x80)) {
+			throw new Error("non-minimal DER integer");
+		}
+		if (value.length > 33) throw new Error("DER integer too large");
+		if (value.length === 33) {
+			if (value[0] !== 0) throw new Error("invalid DER integer padding");
+			value = value.subarray(1);
+		}
+		if (value.length > 32 || value.every((byte) => byte === 0)) {
+			throw new Error("invalid DER integer value");
+		}
 		out.set(value, part * 32 + (32 - value.length));
 		off += 2 + len;
 	}
+	if (off !== der.length) throw new Error("trailing DER bytes");
 	return out;
 }

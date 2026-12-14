@@ -131,7 +131,17 @@ export class PlanDeviceOta extends BaseRoute {
 				409,
 			);
 		}
-		const target = `${status.deviceType}-${flashSize >= 8 * 1024 * 1024 ? "8mb" : "4mb"}`;
+		if (!status.deviceType) {
+			return c.json(
+				{
+					success: false,
+					error: "Device did not announce its type.",
+					code: "invalid_handshake",
+				},
+				409,
+			);
+		}
+		const target = `${status.deviceType}-8mb`;
 		const currentBuild = status.buildSeq ?? 0;
 		const manifest = body.build
 			? c.env.qb.db

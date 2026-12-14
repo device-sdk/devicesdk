@@ -69,14 +69,24 @@ export async function otaSign(
 	return result.manifest;
 }
 
+export interface EncryptedStandbyKey {
+	format: 1;
+	type: "ota_standby_key";
+	key_id: string;
+	kdf: "scrypt";
+	salt: string;
+	iv: string;
+	tag: string;
+	ciphertext: string;
+	confirmation_sha256: string;
+}
+
 export async function otaExportStandby(
 	token: string,
 	passphrase: string,
 	out: string,
 ): Promise<{ key_id: string }> {
-	const result = await request<{
-		key: { key_id: string; [key: string]: unknown };
-	}>(
+	const result = await request<{ key: EncryptedStandbyKey }>(
 		"/v1/admin/ota/keys/standby/export",
 		{
 			method: "POST",
@@ -84,11 +94,39 @@ export async function otaExportStandby(
 		},
 		token,
 	);
-	await writeFile(out, `${JSON.stringify(result.key, null, 2)}\n`, {
-		mode: 0o600,
-	});
+	const blob = result.key;
+	await writeFile(out, `${JSON.stringify(blob, null, 2)}\n`, { mode: 0o600 });
 	await chmod(out, 0o600);
-	return { key_id: result.key.key_id };
+
+	// Prove the file decrypts before letting the server destroy its copy.
+	const { scryptSync, createDecipheriv } = await import("node:crypto");
+	const key = scryptSync(passphrase, Buffer.from(blob.salt, "base64"), 32);
+	const decipher = createDecipheriv(
+		"aes-256-gcm",
+		key,
+		Buffer.from(blob.iv, "base64"),
+	);
+	decipher.setAuthTag(Buffer.from(blob.tag, "base64"));
+	const plain = Buffer.concat([
+		decipher.update(Buffer.from(blob.ciphertext, "base64")),
+		decipher.final(),
+	]).toString("utf-8");
+	if (!plain.includes("PRIVATE KEY")) {
+		throw new Error("decrypted standby blob is not a PKCS#8 private key");
+	}
+
+	await request(
+		"/v1/admin/ota/keys/standby/confirm",
+		{
+			method: "POST",
+			body: JSON.stringify({
+				key_id: blob.key_id,
+				ciphertext_sha256: blob.confirmation_sha256,
+			}),
+		},
+		token,
+	);
+	return { key_id: blob.key_id };
 }
 
 export async function otaPlan(

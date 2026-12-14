@@ -19,13 +19,22 @@ On first boot the server creates:
 
 `key_id` is the first 8 bytes of SHA-256 over the SPKI DER, hex encoded. Export
 the standby private key once with `devicesdk ota export-standby`; it is
-encrypted with your passphrase (scrypt + AES-256-GCM) and deleted from
-`DATA_DIR`. Keep it offline with the passphrase.
+encrypted with your passphrase (scrypt + AES-256-GCM). The server does **not**
+delete its copy until the CLI has written the file and proved it decrypts, then
+confirms the export. The private key is removed only after that confirmation,
+so a lost response or failed local write is repeatable. Keep the exported blob
+offline with the passphrase.
 
-A backup that contains `.ota-signing-key` **must** be encrypted. The server
-refuses an unencrypted backup with `passphrase_required`.
+A backup that contains `.ota-signing-key` **must** be encrypted. After the
+first boot creates signing keys, unencrypted backups fail with
+`passphrase_required`; use `--passphrase-file`.
 
 ## Canonical documents
+
+Signing reads a private 0600 snapshot of the cached artifact, hashes and
+attests that copy, and signs its digest; concurrent signs for one target are
+serialized. Builds older than the highest signed build are refused (roll
+forward with a new build sequence).
 
 `ota_manifest` and `trust_update` are signed as exact canonical JSON (fixed
 field order, no extra fields, no whitespace). The signature is DER-encoded
@@ -56,3 +65,7 @@ validates the device's `ota` capability, 8 MB flash, `build_seq` and selects a
 newer signed manifest. In this phase the server only returns the prepared plan;
 the WebSocket transfer, nonce and rollback arrive in P3. The private key is
 never returned by any endpoint or MCP tool.
+
+Rotating the active signing key through a signed `trust_update` is a later
+phase (P3); the server refuses to start if the active key is not part of the
+latest trust document.

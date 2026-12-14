@@ -1,7 +1,13 @@
 import { createCipheriv, randomBytes, scryptSync } from "node:crypto";
-import { chmod, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { chmod, open, readFile, rename, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
-import { derToPem, keyIdFromSpki, pemToDer, rawEcdsaToDer } from "./otaCrypto";
+import {
+	derToPem,
+	keyIdFromSpki,
+	pemToDer,
+	rawEcdsaToDer,
+	sha256Hex,
+} from "./otaCrypto";
 
 /**
  * OTA signing keys (plans/017 D2/D5).
@@ -53,13 +59,57 @@ async function exists(path: string): Promise<boolean> {
 	}
 }
 
-async function writePrivate(path: string, pem: string): Promise<void> {
-	await writeFile(path, pem, { mode: 0o600 });
-	await chmod(path, 0o600);
+async function writeAtomic(
+	path: string,
+	content: string,
+	mode: number,
+): Promise<void> {
+	const temp = `${path}.tmp-${process.pid}-${randomBytes(4).toString("hex")}`;
+	const handle = await open(temp, "wx", mode);
+	try {
+		await handle.writeFile(content, "utf-8");
+		await handle.sync();
+	} finally {
+		await handle.close();
+	}
+	await chmod(temp, mode);
+	await rename(temp, path);
 }
 
-async function writePublic(path: string, pem: string): Promise<void> {
-	await writeFile(path, pem, { mode: 0o644 });
+async function assertPrivateFile(path: string): Promise<void> {
+	const info = await stat(path);
+	if ((info.mode & 0o077) !== 0) {
+		throw new Error(
+			`${path} must be mode 0600 (found ${(info.mode & 0o777).toString(8)}); restore the file from the encrypted backup`,
+		);
+	}
+	const uid = process.getuid?.();
+	if (uid !== undefined && info.uid !== uid) {
+		throw new Error(
+			`${path} is owned by uid ${info.uid}, expected ${uid}; restore it from the encrypted backup`,
+		);
+	}
+}
+
+async function assertDataDir(dataDir: string): Promise<void> {
+	const info = await stat(dataDir);
+	if ((info.mode & 0o022) !== 0) {
+		throw new Error(
+			`${dataDir} is group/world writable (mode ${(info.mode & 0o777).toString(8)}); chmod 700 it before starting`,
+		);
+	}
+}
+
+async function writePair(
+	privatePath: string,
+	publicPath: string,
+	privatePem: string,
+	publicPem: string,
+): Promise<void> {
+	// Public first: a crash before the private rename leaves no key, and the
+	// next boot generates a fresh pair instead of trusting a partial file.
+	await writeAtomic(publicPath, publicPem, 0o644);
+	await writeAtomic(privatePath, privatePem, 0o600);
 }
 
 async function generatePair(): Promise<{
@@ -92,12 +142,13 @@ async function importPrivate(pem: string): Promise<CryptoKey> {
 		"pkcs8",
 		pemToDer(pem),
 		{ name: "ECDSA", namedCurve: "P-256" },
-		true,
+		false,
 		["sign"],
 	);
 }
 
 async function loadOrCreate(dataDir: string): Promise<OtaKeys> {
+	await assertDataDir(dataDir);
 	const activePath = join(dataDir, ACTIVE);
 	const activePubPath = join(dataDir, ACTIVE_PUB);
 	const standbyPath = join(dataDir, STANDBY);
@@ -106,17 +157,22 @@ async function loadOrCreate(dataDir: string): Promise<OtaKeys> {
 	let activePrivateKey: CryptoKey;
 	let activeSpkiDer: Uint8Array;
 	if (await exists(activePath)) {
+		await assertPrivateFile(activePath);
 		activePrivateKey = await importPrivate(await readFile(activePath, "utf-8"));
 		if (!(await exists(activePubPath))) {
 			throw new Error(
-				`${ACTIVE_PUB} is missing; restore it with the backup or remove ${ACTIVE} and start again`,
+				`${ACTIVE_PUB} is missing; restore the active key pair from the encrypted backup`,
 			);
 		}
 		activeSpkiDer = pemToDer(await readFile(activePubPath, "utf-8"));
 	} else {
 		const generated = await generatePair();
-		await writePrivate(activePath, generated.privatePem);
-		await writePublic(activePubPath, generated.publicPem);
+		await writePair(
+			activePath,
+			activePubPath,
+			generated.privatePem,
+			generated.publicPem,
+		);
 		activePrivateKey = generated.privateKey;
 		activeSpkiDer = generated.spkiDer;
 	}
@@ -124,7 +180,8 @@ async function loadOrCreate(dataDir: string): Promise<OtaKeys> {
 	let standbySpkiDer: Uint8Array;
 	const standbyExported = await exists(join(dataDir, STANDBY_EXPORTED));
 	const standbyPrivateExists = await exists(standbyPath);
-	if (standbyPrivateExists || standbyExported) {
+	if (standbyPrivateExists) {
+		await assertPrivateFile(standbyPath);
 		// The public half is always written with the pair and survives the
 		// private-key export; the initial trust doc still references it.
 		if (!(await exists(standbyPubPath))) {
@@ -133,12 +190,16 @@ async function loadOrCreate(dataDir: string): Promise<OtaKeys> {
 			);
 		}
 		standbySpkiDer = pemToDer(await readFile(standbyPubPath, "utf-8"));
-	} else if (await exists(standbyPubPath)) {
+	} else if (standbyExported || (await exists(standbyPubPath))) {
 		standbySpkiDer = pemToDer(await readFile(standbyPubPath, "utf-8"));
 	} else {
 		const generated = await generatePair();
-		await writePrivate(standbyPath, generated.privatePem);
-		await writePublic(standbyPubPath, generated.publicPem);
+		await writePair(
+			standbyPath,
+			standbyPubPath,
+			generated.privatePem,
+			generated.publicPem,
+		);
 		standbySpkiDer = generated.spkiDer;
 	}
 
@@ -183,10 +244,17 @@ export async function signWithActive(
 	return rawEcdsaToDer(raw);
 }
 
+export interface PendingStandbyExport {
+	keyId: string;
+	ciphertextSha256: string;
+}
+
+const pendingExports = new Map<string, PendingStandbyExport>();
+
 export async function exportStandbyKey(
 	dataDir: string,
 	passphrase: string,
-): Promise<EncryptedStandbyKey> {
+): Promise<EncryptedStandbyKey & { confirmation_sha256: string }> {
 	const keys = await getOtaKeys(dataDir);
 	const standbyPath = join(dataDir, STANDBY);
 	if (!(await exists(standbyPath))) {
@@ -212,11 +280,44 @@ export async function exportStandbyKey(
 		tag: tag.toString("base64"),
 		ciphertext: ciphertext.toString("base64"),
 	};
-	await rm(standbyPath, { force: true });
-	await writeFile(
+	const confirmation = sha256Hex(exported.ciphertext);
+	pendingExports.set(dataDir, {
+		keyId: exported.key_id,
+		ciphertextSha256: confirmation,
+	});
+	return { ...exported, confirmation_sha256: confirmation };
+}
+
+/**
+ * Second step: the client has written the blob and decrypted it. Only now we
+ * persist the exported marker (atomically) and delete the private key.
+ */
+export async function confirmStandbyExport(
+	dataDir: string,
+	keyId: string,
+	ciphertextSha256: string,
+): Promise<void> {
+	const pending = pendingExports.get(dataDir);
+	if (!pending) {
+		throw new Error("no pending standby export; run export again");
+	}
+	if (
+		pending.keyId !== keyId ||
+		pending.ciphertextSha256 !== ciphertextSha256
+	) {
+		throw new Error(
+			"standby export confirmation does not match the pending blob",
+		);
+	}
+	const standbyPath = join(dataDir, STANDBY);
+	if (!(await exists(standbyPath))) {
+		throw new Error("standby private key is already gone");
+	}
+	await writeAtomic(
 		join(dataDir, STANDBY_EXPORTED),
-		JSON.stringify({ key_id: keys.standbyKeyId, exported_at: Date.now() }),
-		{ mode: 0o600 },
+		JSON.stringify({ key_id: keyId, exported_at: Date.now() }),
+		0o600,
 	);
-	return exported;
+	await rm(standbyPath, { force: true });
+	pendingExports.delete(dataDir);
 }

@@ -13,8 +13,9 @@ OTA signing keys, canonical manifests and trust history (P2 of plans/017).
   (`trust_seq=1`, both public keys, no CAs until P4). `key_id` is the first 8
   bytes of SHA-256(SPKI DER). The standby private key can be exported once
   encrypted with scrypt/AES-256-GCM; the server deletes its copy only after the
-  client writes and decrypts the blob and confirms, so a lost response is
-  repeatable. Key files are written atomically (0600) and loaded with mode/owner
+  client writes and decrypts the blob and confirms with a hash of the decrypted
+  PEM, so a lost response is repeatable; pending state expires after 15 min and
+  five failed proofs. Key files are written atomically (0600) and loaded with mode/owner
   checks.
 - Canonical JSON (`format`/`type`/fixed field order) and DER ECDSA signatures
   for `ota_manifest` and `trust_update`; signing refuses size/sha256
@@ -22,7 +23,10 @@ OTA signing keys, canonical manifests and trust history (P2 of plans/017).
   serializes concurrent signs per target, and requires a GitHub build
   attestation on a private 0600 snapshot of the artifact, pinned to the release
   workflow/ref with a 60 s timeout (`gh attestation verify`; the test seam is
-  ignored outside NODE_ENV=test).
+  ignored outside NODE_ENV=test). The firmware workflow now emits
+  `actions/attest-build-provenance` for merged/app binaries; firmware releases
+  published before this change have no attestation, so they cannot be signed
+  until rebuilt and republished.
 - Admin API (scope `admin`, rate-limited, audited): list public keys, export +
   confirm standby, sign release, list signed manifests and trust history.
   Backups that contain signing keys now require a passphrase; this is a

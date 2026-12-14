@@ -1,6 +1,7 @@
 import { contentJson } from "chanfana";
 import { z } from "zod";
 import { BaseRoute } from "../../foundation/baseRoute";
+import { otaUnavailableResponse } from "../../foundation/otaAvailability";
 import { getOtaKeys } from "../../foundation/otaKeys";
 import { ensureInitialTrust } from "../../foundation/otaTrust";
 import type { AppContext } from "../../types";
@@ -35,6 +36,8 @@ export class ListOtaKeys extends BaseRoute {
 	};
 
 	public async handle(c: AppContext) {
+		const blocked = await otaUnavailableResponse(c);
+		if (blocked) return blocked;
 		const keys = await getOtaKeys(c.env.config.dataDir);
 		const trust = await ensureInitialTrust(c.env.qb.db, keys);
 		return c.json({

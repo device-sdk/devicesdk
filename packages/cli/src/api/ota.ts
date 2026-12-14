@@ -78,7 +78,6 @@ export interface EncryptedStandbyKey {
 	iv: string;
 	tag: string;
 	ciphertext: string;
-	confirmation_sha256: string;
 }
 
 export async function otaExportStandby(
@@ -114,6 +113,8 @@ export async function otaExportStandby(
 	if (!plain.includes("PRIVATE KEY")) {
 		throw new Error("decrypted standby blob is not a PKCS#8 private key");
 	}
+	const { createHash } = await import("node:crypto");
+	const plaintextSha256 = createHash("sha256").update(plain).digest("hex");
 
 	await request(
 		"/v1/admin/ota/keys/standby/confirm",
@@ -121,7 +122,7 @@ export async function otaExportStandby(
 			method: "POST",
 			body: JSON.stringify({
 				key_id: blob.key_id,
-				ciphertext_sha256: blob.confirmation_sha256,
+				plaintext_sha256: plaintextSha256,
 			}),
 		},
 		token,

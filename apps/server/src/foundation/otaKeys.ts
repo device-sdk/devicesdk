@@ -147,8 +147,23 @@ async function importPrivate(pem: string): Promise<CryptoKey> {
 	);
 }
 
+async function reconcileStandbyExport(dataDir: string): Promise<void> {
+	const marker = await exists(join(dataDir, STANDBY_EXPORTED));
+	const privateExists = await exists(join(dataDir, STANDBY));
+	if (marker && privateExists) {
+		// The marker is written only after the client proved it decrypted the
+		// blob; a crash between marker and rm must be completed, not treated as
+		// "private still available".
+		console.warn(
+			"[ota] completing interrupted standby export: exported marker exists, removing private key",
+		);
+		await rm(join(dataDir, STANDBY), { force: true });
+	}
+}
+
 async function loadOrCreate(dataDir: string): Promise<OtaKeys> {
 	await assertDataDir(dataDir);
+	await reconcileStandbyExport(dataDir);
 	const activePath = join(dataDir, ACTIVE);
 	const activePubPath = join(dataDir, ACTIVE_PUB);
 	const standbyPath = join(dataDir, STANDBY);
@@ -246,15 +261,20 @@ export async function signWithActive(
 
 export interface PendingStandbyExport {
 	keyId: string;
-	ciphertextSha256: string;
+	plaintextSha256: string;
+	createdAt: number;
+	attempts: number;
 }
+
+const STANDBY_PENDING_TTL_MS = 15 * 60 * 1000;
+const STANDBY_CONFIRM_MAX_ATTEMPTS = 5;
 
 const pendingExports = new Map<string, PendingStandbyExport>();
 
 export async function exportStandbyKey(
 	dataDir: string,
 	passphrase: string,
-): Promise<EncryptedStandbyKey & { confirmation_sha256: string }> {
+): Promise<EncryptedStandbyKey> {
 	const keys = await getOtaKeys(dataDir);
 	const standbyPath = join(dataDir, STANDBY);
 	if (!(await exists(standbyPath))) {
@@ -280,38 +300,71 @@ export async function exportStandbyKey(
 		tag: tag.toString("base64"),
 		ciphertext: ciphertext.toString("base64"),
 	};
-	const confirmation = sha256Hex(exported.ciphertext);
 	pendingExports.set(dataDir, {
 		keyId: exported.key_id,
-		ciphertextSha256: confirmation,
+		plaintextSha256: sha256Hex(pem),
+		createdAt: Date.now(),
+		attempts: 0,
 	});
-	return { ...exported, confirmation_sha256: confirmation };
+	return exported;
 }
 
 /**
  * Second step: the client has written the blob and decrypted it. Only now we
  * persist the exported marker (atomically) and delete the private key.
  */
+export class StandbyConfirmError extends Error {
+	readonly code: "mismatch" | "expired" | "no_pending" | "locked";
+
+	constructor(
+		code: "mismatch" | "expired" | "no_pending" | "locked",
+		message: string,
+	) {
+		super(message);
+		this.name = "StandbyConfirmError";
+		this.code = code;
+	}
+}
+
 export async function confirmStandbyExport(
 	dataDir: string,
 	keyId: string,
-	ciphertextSha256: string,
+	plaintextSha256: string,
 ): Promise<void> {
 	const pending = pendingExports.get(dataDir);
 	if (!pending) {
-		throw new Error("no pending standby export; run export again");
+		throw new StandbyConfirmError(
+			"no_pending",
+			"no pending standby export; run export again",
+		);
 	}
-	if (
-		pending.keyId !== keyId ||
-		pending.ciphertextSha256 !== ciphertextSha256
-	) {
-		throw new Error(
-			"standby export confirmation does not match the pending blob",
+	if (Date.now() - pending.createdAt > STANDBY_PENDING_TTL_MS) {
+		pendingExports.delete(dataDir);
+		throw new StandbyConfirmError(
+			"expired",
+			"standby export pending state expired; run export again",
+		);
+	}
+	if (pending.attempts >= STANDBY_CONFIRM_MAX_ATTEMPTS) {
+		pendingExports.delete(dataDir);
+		throw new StandbyConfirmError(
+			"locked",
+			"too many failed standby confirmations; run export again",
+		);
+	}
+	if (pending.keyId !== keyId || pending.plaintextSha256 !== plaintextSha256) {
+		pending.attempts++;
+		throw new StandbyConfirmError(
+			"mismatch",
+			"standby confirmation proof does not match the decrypted key",
 		);
 	}
 	const standbyPath = join(dataDir, STANDBY);
 	if (!(await exists(standbyPath))) {
-		throw new Error("standby private key is already gone");
+		throw new StandbyConfirmError(
+			"no_pending",
+			"standby private key is already gone",
+		);
 	}
 	await writeAtomic(
 		join(dataDir, STANDBY_EXPORTED),

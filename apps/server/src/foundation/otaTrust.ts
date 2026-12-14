@@ -1,6 +1,6 @@
 import type { Database } from "bun:sqlite";
 import { canonicalTrustUpdate, parseTrustDocument } from "./otaCanonical";
-import { type OtaKeys, signWithActive } from "./otaKeys";
+import { getOtaKeys, type OtaKeys, signWithActive } from "./otaKeys";
 
 /** Initial trust store and history replay (plans/017 D3c/P2). */
 
@@ -27,11 +27,7 @@ export async function ensureInitialTrust(
 	keys: OtaKeys,
 ): Promise<TrustDocumentRow> {
 	const latest = latestTrustRow(db);
-	if (latest) {
-		const state = parseTrustDocument(latest.doc);
-		assertActiveKeyInTrust(latest, state, keys);
-		return latest;
-	}
+	if (latest) return latest;
 	const doc = canonicalTrustUpdate({
 		keyId: keys.activeKeyId,
 		trustSeq: 1,
@@ -47,27 +43,41 @@ export async function ensureInitialTrust(
 	).run(1, keys.activeKeyId, doc, signature, now);
 	const row = latestTrustRow(db);
 	if (!row) throw new Error("initial trust document insert did not persist");
-	const state = parseTrustDocument(row.doc);
-	assertActiveKeyInTrust(row, state, keys);
 	return row;
 }
 
-function assertActiveKeyInTrust(
-	row: TrustDocumentRow,
-	state: { ota_keys: string[]; key_id: string },
-	keys: OtaKeys,
-): void {
-	const activeBase64 = Buffer.from(keys.activeSpkiDer).toString("base64");
-	if (
-		!state.ota_keys.includes(activeBase64) ||
-		state.key_id !== keys.activeKeyId
-	) {
-		throw new Error(
-			`active OTA key ${keys.activeKeyId} is not in the latest trust document ` +
-				`(trust_seq ${row.trust_seq}); restore the matching .ota-signing-key from the ` +
-				`encrypted backup/standby, or rotate the trust document before serving.`,
-		);
+export class OtaUnavailableError extends Error {
+	readonly code = "ota_unavailable";
+
+	constructor(message: string) {
+		super(message);
+		this.name = "OtaUnavailableError";
 	}
+}
+
+export function trustKeyProblem(
+	row: TrustDocumentRow,
+	state: { ota_keys: string[] },
+	keys: OtaKeys,
+): string | null {
+	const activeBase64 = Buffer.from(keys.activeSpkiDer).toString("base64");
+	if (state.ota_keys.includes(activeBase64)) return null;
+	return (
+		`active OTA key ${keys.activeKeyId} is not in the latest trust document ` +
+		`(trust_seq ${row.trust_seq}). OTA signing/installation is disabled until you restore ` +
+		`the matching .ota-signing-key from the encrypted backup/standby, or publish a ` +
+		`trust_update that includes this key (rotation is a later phase).`
+	);
+}
+
+/** Returns a recovery message when OTA must be refused, or null when healthy. */
+export async function otaUnavailableReason(
+	db: Database,
+	dataDir: string,
+): Promise<string | null> {
+	const keys = await getOtaKeys(dataDir);
+	const row = latestTrustRow(db) ?? (await ensureInitialTrust(db, keys));
+	return trustKeyProblem(row, parseTrustDocument(row.doc), keys);
 }
 
 export function latestTrustRow(db: Database): TrustDocumentRow | null {
@@ -86,6 +96,8 @@ export async function currentTrustState(
 ): Promise<TrustState> {
 	const row = latestTrustRow(db) ?? (await ensureInitialTrust(db, keys));
 	const parsed = parseTrustDocument(row.doc);
+	const problem = trustKeyProblem(row, parsed, keys);
+	if (problem) throw new OtaUnavailableError(problem);
 	return {
 		trust_seq: row.trust_seq,
 		key_id: row.key_id,

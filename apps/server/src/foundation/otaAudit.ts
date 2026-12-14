@@ -3,6 +3,14 @@ import type { Database } from "bun:sqlite";
 export const OTA_AUDIT_RETENTION = 10_000;
 
 /** Append-only OTA audit trail (no private keys or token values). */
+let auditInserts = 0;
+
+export function pruneOtaAudit(db: Database): void {
+	db.query(
+		"DELETE FROM ota_audit_log WHERE id <= (SELECT id FROM ota_audit_log ORDER BY id DESC LIMIT 1 OFFSET ?1)",
+	).run(OTA_AUDIT_RETENTION);
+}
+
 export function recordOtaAudit(
 	db: Database,
 	action: string,
@@ -23,10 +31,10 @@ export function recordOtaAudit(
 		JSON.stringify(detail),
 		Date.now(),
 	);
-	// Keep the table bounded; documented in migration 0040.
-	db.query(
-		"DELETE FROM ota_audit_log WHERE id <= (SELECT id FROM ota_audit_log ORDER BY id DESC LIMIT 1 OFFSET ?1)",
-	).run(OTA_AUDIT_RETENTION);
+	// Keep the table bounded; documented in migration 0040. Prune every 100
+	// inserts instead of paying for a delete on every OTA action.
+	auditInserts++;
+	if (auditInserts % 100 === 0) pruneOtaAudit(db);
 }
 
 export function listOtaAudit(db: Database, limit = 50): unknown[] {

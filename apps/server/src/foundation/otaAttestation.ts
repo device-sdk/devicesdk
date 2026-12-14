@@ -45,11 +45,16 @@ export function attestationConfig(repo: string): {
 		testMode && process.env.DEVICESDK_OTA_ATTESTATION_TIMEOUT_MS
 			? Number(process.env.DEVICESDK_OTA_ATTESTATION_TIMEOUT_MS)
 			: DEFAULT_TIMEOUT_MS;
-	const signerWorkflow =
-		process.env.DEVICESDK_OTA_ATTESTATION_SIGNER_WORKFLOW ??
-		`${repo}/.github/workflows/firmware-esp32.yml`;
-	const sourceRef =
-		process.env.DEVICESDK_OTA_ATTESTATION_SOURCE_REF ?? "refs/heads/main";
+	// The attestation is produced by the build job on the default branch; the
+	// release tag is created later in the same run, so the real trusted ref is
+	// refs/heads/main. Overrides are test-only, like the command.
+	const signerWorkflow = testMode
+		? (process.env.DEVICESDK_OTA_ATTESTATION_SIGNER_WORKFLOW ??
+			`${repo}/.github/workflows/firmware-esp32.yml`)
+		: `${repo}/.github/workflows/firmware-esp32.yml`;
+	const sourceRef = testMode
+		? (process.env.DEVICESDK_OTA_ATTESTATION_SOURCE_REF ?? "refs/heads/main")
+		: "refs/heads/main";
 	return {
 		command,
 		args: [

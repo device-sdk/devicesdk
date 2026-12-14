@@ -67,7 +67,10 @@ const TEMP_PREFIX = ".tmp-";
 const EXTRA_SECRET_FILES = [
 	".api-token-secret",
 	".ota-signing-key",
+	".ota-signing-key.pub",
 	".ota-signing-key.standby",
+	".ota-signing-key.standby.pub",
+	".ota-signing-key.standby.exported",
 ];
 const TLS_DIR = "tls";
 

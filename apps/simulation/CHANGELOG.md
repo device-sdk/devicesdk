@@ -1,5 +1,24 @@
 # @devicesdk/simulation
 
+## 0.2.2
+
+### Patch Changes
+
+- Updated dependencies [3fd0f92]
+- Updated dependencies [16d48a3]
+- Updated dependencies [e95d153]
+- Updated dependencies [0743251]
+- Updated dependencies [146764d]
+- Updated dependencies [cd4f14d]
+- Updated dependencies [756bba5]
+- Updated dependencies [d4636bb]
+- Updated dependencies [8c4fcd9]
+- Updated dependencies [70aa974]
+- Updated dependencies [aeeab17]
+- Updated dependencies [baa4741]
+- Updated dependencies [554c74f]
+  - @devicesdk/core@1.7.0
+
 ## 0.2.1
 
 ### Patch Changes

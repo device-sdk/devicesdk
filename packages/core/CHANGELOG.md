@@ -1,5 +1,255 @@
 # @devicesdk/core
 
+## 1.7.0
+
+### Minor Changes
+
+- 3fd0f92: Add a headless device-script harness and `devicesdk test`, plus a typecheck
+  gate on `build`/`deploy`.
+  - `@devicesdk/core/harness` loads a `devicesdk build` bundle (or a class) with
+    fake `DEVICE`/`DEVICES`/`VARS`, in-memory KV with the `__internal:` rule,
+    programmable command responses and capability gating, emitted-state capture,
+    console capture with levels, a controllable UTC cron clock, and a shared RPC
+    registry with the server's depth limit. Works in both Bun and Node.
+  - `devicesdk test [device]` runs a smoke pass (connect + each cron once) or a
+    `tests/<device>.scenario.ts|json` scenario, with the standard `--json`
+    envelope and a new stable exit code `7` (`test_failed`).
+  - `build`, `deploy` and `test` typecheck the project with the project's own
+    `typescript` before bundling/uploading. Errors include
+    `file:line:column TSxxxx`, are exposed as `error.details.diagnostics` in JSON
+    mode, and fail before any upload. `--skip-typecheck` opts out when the
+    project has no TypeScript toolchain.
+  - `init` now generates a `typecheck`/`test` script, a DOM-enabled tsconfig, an
+    example scenario, and an updated `AGENTS.md`.
+
+- 0743251: Allow firmware to include optional boot `telemetry` (uptime, free heap, RSSI,
+  reset reason) in the `device_connected` handshake. The field is additive and
+  omitted when not supplied, so existing servers and emitters are unaffected.
+- 146764d: Add the shared device engine (`@devicesdk/core/engine`) and run the headless harness on it: FIFO dispatch, console capture, cron parsing, KV rules, inter-device RPC depth and validated command sending now have one implementation.
+- cd4f14d: Run the server device runtime on the shared engine: DeviceSession keeps the WebSocket handshake, watchers, SQLite persistence, state/last_error/usage and crash isolation; script loading, FIFO dispatch, crons, RPC depth and command semantics come from `@devicesdk/core/engine`.
+
+  Inter-device RPC now enforces `MAX_CALL_DEPTH=3` for real: a cycle (A -> B -> A) or a chain deeper than 3 hops fails with "Inter-device RPC call depth limit (3) exceeded" instead of recursing indefinitely. This is a behaviour change for scripts that relied on the old unbounded path.
+
+  The private `@devicesdk/device-engine` wrapper is removed; the server imports `@devicesdk/core/engine` directly. Server-adapter seams on the engine (`gateCommand`, `isConnectionAlive`, `setCapabilities`, `sendCommandAndWaitRaw`, `rejectPendingCommands`, sink `error`) are marked `@internal` and are not part of the user-facing script API.
+
+  A device script whose `onDeviceConnect` never resolves no longer hangs the server: handshakes and engine-ready waits are bounded at 5 seconds. REST/MCP commands and the deploy reboot then use the direct socket path while the handler is still pending; lifecycle hooks for that device remain queued in its FIFO until the handler settles.
+
+  While a `onDeviceConnect` is pending, crons stay unarmed until a new deploy or reconnect completes the connect; a second handshake is collapsed while a connect is already in flight.
+
+- d4636bb: Devices now negotiate capabilities in the connection handshake. The first frame
+  (`device_connected`) must announce `protocol`, `firmware_version`,
+  `device_type`, `capabilities` (the command types the firmware implements) and
+  `limits`; the server persists that matrix, exposes it through the device status
+  API and watcher events, and fails commands the firmware did not announce with a
+  `command_not_supported` error before they hit the 5 second timeout. Firmware
+  without the handshake is rejected on connect with close code 4400 and a
+  "firmware too old: reflash" log line; legacy compatibility is intentionally
+  dropped, so reflash ESP32/Pico devices once.
+- 8c4fcd9: Add backup and offline restore for the self-hosted server (plans/016 F6.1).
+  - **Archive format** (`@devicesdk/core/backup`): a single `tar.gz` with a versioned
+    `manifest.json` (format version, schema/migration point, timestamp, row counts,
+    per-file size and SHA-256, plus a checksum over the entry list). Optional
+    AES-256-GCM encryption with a scrypt-derived key. The reader is a strict
+    ustar subset: absolute paths, `..`, backslashes, NUL bytes, symlinks,
+    hardlinks and device/fifo entries are rejected, so an archive can never
+    write outside its staging directory.
+  - **`POST /v1/admin/backup`** (admin scope, rate limited, one at a time)
+    snapshots SQLite with `VACUUM INTO`, collects every deployed script and the
+    token HMAC secret (`.api-token-secret`, so restored tokens, sessions and
+    device credentials keep working) plus the future OTA/TLS secrets, and writes
+    a `0600` archive under `DATA_DIR/backups/`. The firmware cache is excluded.
+    `GET /v1/admin/backups` lists archives and `GET /v1/admin/backups/:id`
+    streams one. Retention is `BACKUP_KEEP` (default 10, `0` keeps all).
+  - **Offline restore** (`bun run restore -- <archive>` in `apps/server`):
+    refuses to run while a server owns `DATA_DIR`, refuses archives from a newer
+    server, verifies every byte into a staging directory, runs
+    `PRAGMA integrity_check`, takes an automatic pre-restore backup, swaps files
+    with renames (rolling back on failure) and forward-migrates an older
+    database. `--force` is required to overwrite existing state; `--dry-run`
+    verifies without writing. There is deliberately no REST/MCP restore.
+    The server writes `DATA_DIR/server.pid` and refuses to boot while a restore
+    lock is held.
+  - **CLI**: `devicesdk backup create|list|download|verify` with the standard
+    `--json` envelope; downloads stream and are checked against the server's
+    SHA-256. **MCP**: `devicesdk_backup_create` (admin, `confirm`/`dry_run`) and
+    `devicesdk_backup_list` (admin); the archive stays on the server and no tool
+    accepts a passphrase.
+  - Review hardening: the archive is only considered valid after the gzip stream is drained
+    to EOF (the GCM tag and CRC are verified even when the tar ends earlier), the container
+    header is authenticated as AAD, scrypt is asynchronous and rejects hostile parameters,
+    `verifyBackupArchive` always closes its streams, and manifest size/file limits are
+    enforced. Restore takes the lock atomically before checking the server pid (the server
+    mirrors the re-check), journals the swap and rolls back an interrupted restore, protects
+    pre-restore snapshots from `BACKUP_KEEP`, moves the old `-wal`/`-shm` into the undo copy,
+    reads counts/schema from the snapshot itself, copies+hashes scripts in one pass (recording
+    `missing_files`), and `--dry-run` no longer writes to `DATA_DIR`.
+  - Verification round: closing a large archive mid-stream can no longer hang (the
+    decompression pump wakes on destroy and `close()` has a hard time bound; regression tests
+    cover `readBackupManifest`, aborted verification and double close on 3 MiB archives);
+    a recycled pid or orphan lock is detected by comparing the process starttime recorded in
+    the pid/lock file (never by cmdline, so a compiled server is still recognised), and the boot/restore
+    errors spell out how to recover; `bun run restore -- --recover` rolls back an interrupted
+    restore (metadata and WAL/SHM included) and the boot message names it; pre-restore
+    snapshots get their own `BACKUP_KEEP_PRE_RESTORE` budget; scrypt is capped at 128 MiB and
+    hostile parameters are rejected before allocating. Note: the container header is now
+    authenticated as AAD, so encrypted archives written by earlier builds of this branch do
+    not open - there is no migration; take a new backup.
+  - Docs: a rewritten self-hosting backup/restore section (schema guard,
+    staging, pre-restore snapshot, scheduling with a systemd user timer, off-site
+    copies and file security) and a `devicesdk backup` CLI reference.
+
+- 70aa974: Trust store, `cfg_hash` seeding and monotonic `build_seq` (P1b of plans/017).
+  - Firmware: the ESP32 image now carries a fixed `TRUST_BLOCK` placeholder with
+    an invalid CRC, so booting an unpatched release/OTA image never overwrites
+    NVS. The server patches it on USB download to a neutral inactive record
+    (zero keys/CAs) with a valid CRC. The firmware loads the trust state from two
+    CRC-protected NVS blobs (`trust_a`/`trust_b`), writes rotations into the slot
+    with the lower `trust_seq` and commits before returning; a power cut leaves
+    one valid copy. Seeding from the patched block is gated by a SHA-256 config
+    hash and never lowers `trust_seq`; failed hash writes are capped at three
+    boots and an identical store is not rewritten.
+  - 4 MB boards use a reduced trust-store profile (1 OTA key, 2 CAs <=1 KB) to
+    fit the six NVS pages: the page/chunk model peaks at 3/6 pages including the
+    GC reserve, while the full 2-key/3-CA store needs 5/6 and leaves no margin
+    for chunk fragmentation. 8 MB boards keep the full profile. Boot uses
+    heap-allocated decode buffers and frees them before Wi-Fi; only the active
+    store stays resident (19,280 B less .bss on every target).
+  - `firmware/BUILD_SEQ` is appended to the firmware version as
+    `MAJOR.MINOR.PATCH+SSSSSSSSSS` (e.g. `0.3.3+0000000042`); pre-release
+    versions such as `0.3.3-rc.1` keep their package version without a build_seq
+    suffix. The firmware reads it from `esp_app_get_description()` and CI rejects
+    a value that did not advance past the last `firmware-esp32@v*` tag. The gate
+    is two-mode: an untagged package version must advance; a re-run for a version
+    whose tag already exists must match the BUILD_SEQ stored in that tag, so
+    completing a partial release is not blocked. The NVS build floor and
+    anti-downgrade policy are implemented and host-tested; they only advance on
+    an OTA commit in P3.
+  - The download patcher refuses to rewrite a TRUST_BLOCK unless there is
+    exactly one candidate and it is pristine (zero tail/CRC) or already the
+    neutral record with a valid CRC; unrelated `TRST` byte sequences are an
+    error, never an overwrite.
+  - Handshake: optional `build_seq`, `trust_seq`, `ota_key_ids[]` and `ca_ids[]`.
+    The server parses each field in isolation (like `flash_size`/telemetry),
+    exposes them in device status/diagnostics, and never rejects a handshake for
+    a malformed or hostile value. Older firmware and older servers remain
+    compatible.
+  - Tests/docs: host tests for CRC, A/B selection, equal/truncated sequences,
+    the version parser, the anti-downgrade policy and fingerprint ids; NVS budget
+    script; firmware and architecture notes.
+
+- 554c74f: Expose handshake telemetry in the device status API. Firmware may now include
+  `largest_free_block_bytes` next to `uptime_ms`, `free_heap_bytes`, `rssi_dbm`
+  and `reset_reason`, and `GET /v1/projects/:p/devices/:d/status` returns the
+  last handshake's `telemetry` object (live only, `null` until the device
+  reconnects; malformed telemetry is still dropped without rejecting the
+  handshake).
+
+### Patch Changes
+
+- 16d48a3: Add `devicesdk_simulate`: run a device script with no hardware, network or
+  database, and see what it would do.
+  - New MCP tool `devicesdk_simulate` (`write` scope, because it executes code)
+    simulates the deployed script or a new bundle against ordered
+    `connect`/`disconnect`/`message`/`tick`/`call` steps, with optional `vars`,
+    programmable `commandResponses`, `capabilities` and `timeoutMs`. It returns
+    the logs, commands the script would send, emitted state, final KV, per-step
+    errors and duration; every script-produced field is marked
+    `content_trust: "untrusted"`.
+  - Execution policy (`SIMULATE_SANDBOX`, `SIMULATE_INLINE`): `auto` (default)
+    allows inline scripts only when bubblewrap passes a startup self-test, and
+    then runs them under `--unshare-all` (pid/net/ipc/uts/mount), `--die-with-parent`,
+    a cleared environment, a size-capped `/tmp` tmpfs and read-only mounts of only
+    the bun binary, system libraries and the generated harness bundle; there is no
+    `/proc` of the server, no `DATA_DIR`/home/`/srv` and no network. The startup
+    self-test checks those isolation properties, not just startup. Without a
+    usable sandbox (the normal case in Docker), inline is disabled and only the
+    deployed script runs with full OS-user access, as in production. There is no
+    seccomp filter. `off` disables the tool; `unsafe` is an explicit opt-in
+    to run inline code without a sandbox. `SIMULATE_INLINE=false` keeps
+    deployed-only mode.
+  - Every mode uses a separate Bun child process as a session leader: hard
+    timeout (default 5 s, max 15 s), process-group/descendant kill, a cgroup
+    with MemoryMax/MemorySwapMax=0/TasksMax=64 when a user systemd is available
+    (RLIMIT_AS and a per-run `ulimit -u` = current uid tasks + 128 otherwise,
+    with a logged warning), CPU/file/socket limits, a per-run 0700 HOME/TMPDIR
+    removed afterwards, minimal environment, capped output and throwing stubs for
+    `fetch`/`WebSocket`/`XMLHttpRequest`/`EventSource`/`Bun.spawn`.
+  - Child reports are validated with zod and copied field by field; identity and
+    trust fields are set after the child result. stderr is path-redacted. One
+    simulation per credential and two per server; `simulation_disabled` and
+    `simulation_inline_disabled` errors explain the three modes.
+  - Two simulations run concurrently; further calls return `rate_limited`.
+    New error codes `simulation_timeout` and `simulation_failed` are documented.
+  - `@devicesdk/core/harness` exports `executeHarnessStep`, shared by the CLI
+    `devicesdk test` runner and the server tool. `init` AGENTS.md, MCP
+    instructions and the `deploy-script` prompt now point at simulate, and the
+    harness records the timestamp on every command.
+
+- e95d153: Align the public contract with the self-hosted server:
+  - `PROJECT_ID_REGEX`/`DEVICE_ID_REGEX` now match the server's slug schema
+    (`^[a-z][a-z0-9-]{0,35}$`, 1..36 chars) instead of the old cloud-era 3..64,
+    and `asProjectId`/`asDeviceId` throw a consistent, documented error (a
+    `TypeError` for non-strings).
+  - `RemoteDevices` is exported again so users can type inter-device RPC maps;
+    `onAlarm` remains a lifecycle method excluded from the remote interface
+    (the server blocks it from RPC).
+  - The docs no longer promise an offline command queue: the runtime does not
+    queue commands, so void sends throw and response-awaiting sends reject while
+    the device is disconnected. Remote RPC invocations are documented as running
+    outside the per-device serialized event queue.
+
+- 756bba5: Clean up the shared engine surface: one `assertRpcCallDepth` helper for the
+  server/harness/CLI bridges, test adapters moved to
+  `@devicesdk/core/engine/testing`, unused exports removed from the engine index,
+  and the duplicated server KV limits deleted. Documentation for the engine,
+  ports, internal seams and the `stripInternal` decision is in
+  `packages/core/docs/engine.md`.
+
+  Breaking internal surface: the public `@devicesdk/core/engine` index no longer re-exports `MemoryKv`, `MemoryStorage`, `MemorySink`, `FakeClock`, `createEngine`, `createWorker`, `makeDevicesProxy`, `currentRpcDepth`, `runWithRpcDepth`, `BLOCKED_METHODS` or `asLogSink`. Test adapters moved to `@devicesdk/core/engine/testing`; the other helpers remain available from their source modules to in-repo adapters. User scripts are unaffected (they import from `@devicesdk/core` / `@devicesdk/core/harness`).
+
+- aeeab17: Harden the ESP32 client against server restarts, malformed frames and
+  half-open links: reconnect after a server-initiated close, back off with
+  jitter, suspend a rejected token instead of hammering it, reject deeply nested
+  JSON before parsing, accept frames of exactly the announced 4608 bytes, handle
+  fragmented WebSocket messages, answer malformed commands with `command_error`,
+  never drive flash/console pins, and add an opt-in diagnostic heartbeat.
+
+  Behaviour changes worth noting: SPI/UART payloads with more than 1024 entries
+  are now rejected with `command_error` instead of being silently truncated, and
+  `uart_read.timeout_ms` above 10 s is rejected by both the firmware and the
+  core-side `uartRead()` helper (previously accepted up to 60 s), and SPI,
+  OneWire and DHT commands on a reserved flash/console pin now fail with
+  `command_error` instead of being configured. The REST command endpoint now
+  validates the body with the shared core validator and answers `400
+invalid_argument` (with a hint) instead of forwarding invalid fields to the
+  device, and hex byte arrays are capped at 1024 entries. The reassembly state
+  machine moved to `main/ws_rx_state.c` and the reconnect policy to
+  `main/ws_reconnect.c`, so both are host-tested.
+
+- baa4741: Post-review fixes for the harness, `devicesdk test` and the typecheck gate.
+  - Device command arguments are validated by one shared module
+    (`@devicesdk/core`) used by both the production sender and the fake harness
+    device: pins 0..99 (sensors 0..28), I2C bus/address/bytes, PWM duty/frequency,
+    WS2812 pixels, UART/SPI settings, ROM/model. A script that passes
+    `devicesdk test` can no longer fail only on real hardware; a parity test runs
+    the same valid/invalid cases through both.
+  - `devicesdk test` now runs every device (and its scenario module) in a separate
+    child process with a hard timeout (`--timeout`, default 20 s), process-group
+    kill and explicit `process.exit` after reporting. A synchronous infinite loop
+    no longer hangs the CLI/CI.
+  - `console.*` serialization is shared with the server (`JSON.stringify(args)`),
+    so harness logs match production.
+  - Harness handler errors are recorded in `h.errors` and do not abort other
+    crons or the connection; concurrent `message()` calls are serialized FIFO;
+    command timeouts use the server's message and default below the step timeout;
+    scenarios can set `commandTimeoutMs`.
+  - `build`/`deploy` generate `devicesdk-env.d.ts` before typechecking (and the
+    generated tsconfig includes it); tsconfig option errors are reported as
+    diagnostics.
+  - Added regression tests for typecheck failure before upload, init scaffolding
+    (scenario, scripts, TypeScript), `test --json` exit code 7, cron-parser
+    parity with the server, the shared log format and KV seed limits.
+
 ## 1.6.0
 
 ### Minor Changes

@@ -13,7 +13,6 @@
 #include "esp_log.h"
 #include "nvs_flash.h"
 #include "esp_websocket_client.h"
-#include "esp_crt_bundle.h"
 #include "esp_random.h"
 #include "esp_timer.h"
 #include "esp_heap_caps.h"
@@ -94,6 +93,10 @@ static const int WIFI_CONNECTED_BIT = BIT0;
 static const int WIFI_FAIL_BIT = BIT1;
 
 static esp_websocket_client_handle_t ws_client = NULL;
+// Pinned-CA TLS (plans/017 P4): PEM bundle built from the trust store in RAM.
+static char *s_ca_pem = NULL;
+static size_t s_ca_pem_len = 0;
+static bool s_use_tls = true;
 static volatile uint32_t last_ping_time = 0;
 static volatile bool ws_connected = false;
 static esp_timer_handle_t wifi_reconnect_timer = NULL;
@@ -733,9 +736,15 @@ static void websocket_event_handler(void *handler_args, esp_event_base_t base, i
             // A new attempt starts: a following down event is a new failure
             // even if the previous event was the other kind of down report.
             ws_reconnect_attempt_started(&s_reconnect);
+            ESP_LOGI("Heap", "before TLS/WS: free=%u largest=%u",
+                     (unsigned)esp_get_free_heap_size(),
+                     (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_DEFAULT));
             break;
         case WEBSOCKET_EVENT_CONNECTED:
             ESP_LOGI(TAG, "WEBSOCKET_EVENT_CONNECTED");
+            ESP_LOGI("Heap", "after TLS/WS: free=%u largest=%u",
+                     (unsigned)esp_get_free_heap_size(),
+                     (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_DEFAULT));
             ws_connected = true;
             ws_auth_failure_count = 0;
             ws_auth_suspended = false;
@@ -946,6 +955,10 @@ static void ws_client_stop(void) {
 
 static bool ws_client_start(void) {
     if (!ws_client) return false;
+    if (s_use_tls && !s_ca_pem) {
+        ESP_LOGE(TAG, "TLS required but the trust store has no CA; refusing ws:// fallback");
+        return false;
+    }
     esp_err_t err = esp_websocket_client_start(ws_client);
     if (err == ESP_OK) {
         ws_client_running = true;
@@ -970,13 +983,18 @@ static void websocket_task(void *pvParameters) {
 
     char uri[512];
     char auth_header[256];
-    // Local dev: api_host is `<lan-ip>:<port>` → plain WS. Production hostnames
-    // never include a port → TLS. Assumes DNS-form hostnames; an IPv6 literal
-    // (e.g. `[::1]:8787` or `2001:db8::1`) would also match the colon check
-    // and silently downgrade to plain WS — config.h is hand-edited and IPv6
-    // is not a supported transport here, so this is a documented assumption
-    // rather than a defensive parse.
-    const bool use_tls = (strchr(api_host, ':') == NULL);
+    // TLS is mandatory. The only plaintext path is a development build with
+    // CONFIG_DEVICESDK_ALLOW_PLAINTEXT and an explicit :port host; there is no
+    // automatic wss -> ws fallback.
+    bool allow_plaintext = false;
+#ifdef CONFIG_DEVICESDK_ALLOW_PLAINTEXT
+    allow_plaintext = true;
+#endif
+    const bool use_tls = !(allow_plaintext && strchr(api_host, ':') != NULL);
+    s_use_tls = use_tls;
+    if (!use_tls) {
+        ESP_LOGW(TAG, "PLAINTEXT ws:// enabled by explicit development flag");
+    }
     snprintf(uri, sizeof(uri), "%s://%s%s", use_tls ? "wss" : "ws", api_host, ws_path);
     ESP_LOGI(TAG, "connecting to %s", uri);
     snprintf(auth_header, sizeof(auth_header), "Authorization: Bearer %s\r\n", api_token);
@@ -988,7 +1006,9 @@ static void websocket_task(void *pvParameters) {
         .uri = uri,
         .headers = auth_header,
         .transport = use_tls ? WEBSOCKET_TRANSPORT_OVER_SSL : WEBSOCKET_TRANSPORT_OVER_TCP,
-        .crt_bundle_attach = use_tls ? esp_crt_bundle_attach : NULL,
+        .cert_pem = use_tls ? s_ca_pem : NULL,
+        .cert_len = use_tls ? s_ca_pem_len + 1 : 0,
+        .skip_cert_common_name_check = false,
         // Incoming server frames can exceed the 1024-byte default
         // (display_update framebuffers, script env blobs, etc.).
         .buffer_size = 2048,
@@ -1158,6 +1178,12 @@ void app_main(void) {
         ESP_LOGI(TAG, "Trust store: seq=%u keys=%u cas=%u",
                  (unsigned)trust->trust_seq, (unsigned)trust->n_keys,
                  (unsigned)trust->n_cas);
+        s_ca_pem = devicesdk_trust_build_ca_pem(trust, &s_ca_pem_len);
+        if (s_ca_pem) {
+            ESP_LOGI(TAG, "Pinned CA bundle: %u bytes", (unsigned)s_ca_pem_len);
+        } else {
+            ESP_LOGW(TAG, "No pinned CA in the trust store; TLS connections are refused");
+        }
     }
     ESP_LOGI(TAG, "Build sequence: %u (floor %u)",
              (unsigned)devicesdk_build_seq_running(),

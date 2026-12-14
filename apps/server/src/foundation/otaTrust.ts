@@ -25,6 +25,7 @@ export interface TrustState {
 export async function ensureInitialTrust(
 	db: Database,
 	keys: OtaKeys,
+	casDer: Uint8Array[] = [],
 ): Promise<TrustDocumentRow> {
 	const latest = latestTrustRow(db);
 	if (latest) return latest;
@@ -32,7 +33,7 @@ export async function ensureInitialTrust(
 		keyId: keys.activeKeyId,
 		trustSeq: 1,
 		otaKeysDer: [keys.activeSpkiDer, keys.standbySpkiDer],
-		casDer: [],
+		casDer,
 	});
 	const signature = Buffer.from(
 		await signWithActive(keys, new TextEncoder().encode(doc)),
@@ -78,6 +79,40 @@ export async function otaUnavailableReason(
 	const keys = await getOtaKeys(dataDir);
 	const row = latestTrustRow(db) ?? (await ensureInitialTrust(db, keys));
 	return trustKeyProblem(row, parseTrustDocument(row.doc), keys);
+}
+
+/**
+ * P2 servers started without CAs. When TLS material appears, append a signed
+ * trust_update (new trust_seq) carrying the active/standby CA DERs so USB
+ * downloads can provision CA slots without rewriting older history.
+ */
+export async function ensureTlsCasInTrust(
+	db: Database,
+	keys: OtaKeys,
+	casDer: Uint8Array[],
+): Promise<TrustDocumentRow> {
+	const latest =
+		latestTrustRow(db) ?? (await ensureInitialTrust(db, keys, casDer));
+	if (casDer.length === 0) return latest;
+	const parsed = parseTrustDocument(latest.doc);
+	const wanted = casDer.map((der) => Buffer.from(der).toString("base64"));
+	if (wanted.every((value) => parsed.cas.includes(value))) return latest;
+	const doc = canonicalTrustUpdate({
+		keyId: keys.activeKeyId,
+		trustSeq: latest.trust_seq + 1,
+		otaKeysDer: parsed.ota_keys.map(
+			(value) => new Uint8Array(Buffer.from(value, "base64")),
+		),
+		casDer,
+	});
+	const signature = Buffer.from(
+		await signWithActive(keys, new TextEncoder().encode(doc)),
+	).toString("hex");
+	const now = Date.now();
+	db.query(
+		"INSERT INTO ota_trust_documents (trust_seq, key_id, doc, signature, created_at) VALUES (?1, ?2, ?3, ?4, ?5) ON CONFLICT(trust_seq) DO NOTHING",
+	).run(latest.trust_seq + 1, keys.activeKeyId, doc, signature, now);
+	return latestTrustRow(db) ?? latest;
 }
 
 export function latestTrustRow(db: Database): TrustDocumentRow | null {

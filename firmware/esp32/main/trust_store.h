@@ -113,6 +113,10 @@ int devicesdk_trust_store_seed_slot(
 /** Reseeding may adopt newer keys but never lowers the monotonic trust_seq. */
 uint32_t devicesdk_trust_store_merged_seq(uint32_t block_seq, uint32_t current_seq);
 
+/** Builds a malloc'd PEM bundle of the active CA slots (caller frees). */
+char *devicesdk_trust_build_ca_pem(const devicesdk_trust_store_t *store,
+                                   size_t *out_len);
+
 /** First 8 bytes of SHA-256(DER) as 16 lowercase hex chars + NUL. */
 bool devicesdk_trust_store_key_id(
     const devicesdk_trust_store_t *store, uint8_t index, char out[17]);

@@ -75,6 +75,7 @@ describe("MCP tool contracts", () => {
 			"devicesdk_ota_keys",
 			"devicesdk_ota_releases",
 			"devicesdk_ota_trust",
+			"devicesdk_tls_status",
 			"devicesdk_whoami",
 		]);
 		for (const name of readOnly) {

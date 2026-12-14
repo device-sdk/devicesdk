@@ -28,4 +28,12 @@ menu "DeviceSDK Configuration"
             WebSocket and worker tasks. Useful for long reliability soaks; it
             is noisy, so it stays off in production builds.
 
+    config DEVICESDK_ALLOW_PLAINTEXT
+        bool "Allow plaintext ws:// to a host with an explicit :port"
+        default n
+        help
+            Development-only escape hatch. Production firmware refuses to
+            downgrade to ws://: TLS/WSS with the pinned CA is mandatory unless
+            this explicit flag is compiled in.
+
 endmenu

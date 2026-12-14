@@ -1,3 +1,4 @@
+import { hostname as osHostname } from "node:os";
 import { DEVICE_TYPES } from "@devicesdk/core";
 import { ApiException } from "chanfana";
 import { z } from "zod";
@@ -16,9 +17,14 @@ import { otaUnavailableResponse } from "../../foundation/otaAvailability";
 import { getOtaKeys } from "../../foundation/otaKeys";
 import {
 	currentTrustState,
+<<<<<<< HEAD
 	OtaUnavailableError,
+=======
+	ensureTlsCasInTrust,
+>>>>>>> c7245bd (feat(tls): pinned-CA WSS for server, ESP32 and Pico (P4))
 } from "../../foundation/otaTrust";
 import { validateUf2Structure } from "../../foundation/picoUf2Checksum";
+import { ensureTlsMaterial, trustCaDers } from "../../foundation/tlsCerts";
 import { buildTrustRecord, patchTrustBlock } from "../../foundation/trustBlock";
 import type { AppContext, tableProjects } from "../../types";
 
@@ -251,6 +257,12 @@ export class DownloadFirmware extends BaseRoute {
 				const blocked = await otaUnavailableResponse(c);
 				if (blocked) return blocked;
 				const keys = await getOtaKeys(c.env.config.dataDir);
+				const tlsMaterial = await ensureTlsMaterial(c.env.config.dataDir, {
+					hostname: osHostname(),
+					mdnsHostname: c.env.config.mdnsHostname,
+				});
+				const cas = await trustCaDers(c.env.config, tlsMaterial);
+				await ensureTlsCasInTrust(c.env.qb.db, keys, cas);
 				const trust = await currentTrustState(c.env.qb.db, keys);
 				patchTrustBlock(
 					bytes,

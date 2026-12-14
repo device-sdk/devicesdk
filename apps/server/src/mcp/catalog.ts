@@ -60,6 +60,7 @@ export const TOOL_SCOPES = {
 	devicesdk_ota_trust: "admin",
 	devicesdk_ota_sign: "admin",
 	devicesdk_device_ota: "hardware",
+	devicesdk_device_ota_status: "read",
 	devicesdk_tls_status: "admin",
 	// devicesdk_docs_search / devicesdk_docs_read (F2.5), both local and both
 	// requiring `read`. Their module owns the table; this merge is the single
@@ -197,6 +198,10 @@ export const TOOL_ROUTES = {
 	devicesdk_ota_sign: { method: "POST", path: "/v1/admin/ota/sign" },
 	devicesdk_device_ota: {
 		method: "POST",
+		path: "/v1/projects/:projectId/devices/:deviceId/ota",
+	},
+	devicesdk_device_ota_status: {
+		method: "GET",
 		path: "/v1/projects/:projectId/devices/:deviceId/ota",
 	},
 	devicesdk_tls_status: { method: "GET", path: "/v1/admin/tls" },

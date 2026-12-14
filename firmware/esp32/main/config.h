@@ -20,6 +20,14 @@
 #define DEVICESDK_PROJECT_ID "288f2d2493094af68ab37a96ef73a118"
 #define DEVICESDK_DEVICE_ID  "d09f91a7729141eb8911d7a0f1e1595f"
 
+/* Canonical placeholder values, used to detect an unpatched OTA image. */
+#define DEVICESDK_WIFI_SSID_PLACEHOLDER     DEVICESDK_WIFI_SSID
+#define DEVICESDK_WIFI_PASSWORD_PLACEHOLDER DEVICESDK_WIFI_PASSWORD
+#define DEVICESDK_API_TOKEN_PLACEHOLDER     DEVICESDK_API_TOKEN
+#define DEVICESDK_API_HOST_PLACEHOLDER      DEVICESDK_API_HOST
+#define DEVICESDK_PROJECT_ID_PLACEHOLDER    DEVICESDK_PROJECT_ID
+#define DEVICESDK_DEVICE_ID_PLACEHOLDER     DEVICESDK_DEVICE_ID
+
 // 5-minute keepalive. A short interval just keeps the idle WebSocket warm;
 // the server's idle-disconnect window is generous (single-digit minutes), so
 // there's no need to ping more aggressively.

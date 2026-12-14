@@ -401,4 +401,26 @@ export function registerAdminTools(
 			),
 		),
 	);
+	server.registerTool(
+		"devicesdk_device_ota_status",
+		{
+			title: TOOL_ANNOTATIONS.devicesdk_device_ota_status.title,
+			description: scopedDescription(
+				"devicesdk_device_ota_status",
+				"Return the latest OTA attempt for one device (build, status, bytes served, result code).",
+			),
+			inputSchema: { projectId: projectIdParam, deviceId: deviceIdParam },
+			outputSchema: TOOL_OUTPUT_SCHEMAS.devicesdk_device_ota_status,
+			annotations: TOOL_ANNOTATIONS.devicesdk_device_ota_status,
+		},
+		guarded("devicesdk_device_ota_status", async ({ projectId, deviceId }) =>
+			call(
+				"devicesdk_device_ota_status",
+				"GET",
+				["v1", "projects", projectId, "devices", deviceId, "ota"],
+				undefined,
+				(body) => body.result as Record<string, unknown>,
+			),
+		),
+	);
 }

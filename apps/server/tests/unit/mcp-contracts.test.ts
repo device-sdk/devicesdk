@@ -60,6 +60,7 @@ describe("MCP tool contracts", () => {
 		expect(readOnly).toEqual([
 			"devicesdk_backup_list",
 			"devicesdk_device_logs",
+			"devicesdk_device_ota_status",
 			"devicesdk_device_state",
 			"devicesdk_device_status",
 			"devicesdk_diagnostics",

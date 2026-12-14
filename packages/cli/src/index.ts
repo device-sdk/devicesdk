@@ -29,7 +29,9 @@ import {
 	otaPlanCommand,
 	otaReleasesCommand,
 	otaSignCommand,
+	otaStatusCommand,
 	otaTrustCommand,
+	otaUpdateCommand,
 } from "./commands/ota.js";
 import rollback from "./commands/rollback.js";
 import state from "./commands/state.js";
@@ -710,6 +712,23 @@ otaCmd
 	.requiredOption("--out <path>", "Encrypted key output (written mode 600)")
 	.option("--json", "Emit a machine-readable JSON document and exit")
 	.action((options) => otaExportCommand(options));
+
+otaCmd
+	.command("update <project> <device>")
+	.description("Install the newest signed release (confirm)")
+	.option("--build <n>", "Explicit build (admin)")
+	.option("--json", "Emit a machine-readable JSON document and exit")
+	.action((project, device, options) =>
+		otaUpdateCommand(project, device, options),
+	);
+
+otaCmd
+	.command("status <project> <device>")
+	.description("Show the latest OTA attempt")
+	.option("--json", "Emit a machine-readable JSON document and exit")
+	.action((project, device, options) =>
+		otaStatusCommand(project, device, options),
+	);
 
 otaCmd
 	.command("plan <project> <device>")

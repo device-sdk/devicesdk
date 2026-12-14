@@ -438,3 +438,25 @@ verification never mistakes the leaf for a CA.
   legacy asset.
 - Backups include `tls/`; they must be encrypted because private CA/leaf keys
   are present.
+
+## Over-the-air updates (P3)
+
+Only 8 MB boards with the `ota_0`/`ota_1` layout advertise the `ota`
+capability; 4 MB boards stay on USB updates. OTA images are the signed
+`<target>-app.bin` release artifacts, never credential-patched: Wi-Fi/token/
+host/IDs are read from NVS seeded by the previous USB image, and the pinned CA
+stays in the trust store.
+
+1. Sign the cached app with `devicesdk ota sign <target> --build N --file ...`
+   (attestation required).
+2. `devicesdk ota update <project> <device>` (hardware + confirm) sends an
+   offer; the device closes WS, downloads over HTTPS with its device token and
+   the one-time nonce, and reboots only after signature, SHA, image build and
+   anti-downgrade checks pass.
+3. On reconnect the server sends `ota_commit`; the device marks the image valid
+   and raises its build floor. Without a commit within ~5 minutes it rolls back.
+
+Limits: no POST progress (the server reports bytes served); cancel by closing
+the stream; one active attempt per device; no revoke-by-date (TLS dates are
+ignored); a device that never gets an IP remains `PENDING_VERIFY` until a UART
+recovery. Use `devicesdk flash` for 4 MB boards and recovery.

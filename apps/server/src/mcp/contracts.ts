@@ -318,6 +318,7 @@ export const TOOL_OUTPUT_SCHEMAS = {
 		z.object({ manifest: z.record(z.string(), z.unknown()) }).passthrough(),
 	),
 	devicesdk_device_ota: okOrPlan(z.object({}).passthrough()),
+	devicesdk_device_ota_status: ok(z.object({}).passthrough()),
 	devicesdk_tls_status: ok(z.object({}).passthrough()),
 	devicesdk_diagnostics: ok(
 		z
@@ -732,6 +733,7 @@ export const TOOL_ANNOTATIONS = {
 	devicesdk_ota_trust: readTool("List signed trust history"),
 	devicesdk_ota_sign: writeTool("Sign an OTA release", false, false),
 	devicesdk_device_ota: writeTool("Plan an OTA install", true, true),
+	devicesdk_device_ota_status: readTool("Show the latest OTA attempt"),
 	devicesdk_tls_status: readTool("Show TLS identity and CA fingerprint"),
 } as const satisfies Record<ToolName, ToolAnnotations>;
 

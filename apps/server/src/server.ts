@@ -26,7 +26,11 @@ import {
 	ensureTlsCasInTrust,
 	otaUnavailableReason,
 } from "./foundation/otaTrust";
-import { ensureTlsMaterial, trustCaDers } from "./foundation/tlsCerts";
+import {
+	ensureTlsMaterial,
+	readTlsMaterial,
+	trustCaDers,
+} from "./foundation/tlsCerts";
 import { app } from "./index";
 import { startJanitor } from "./janitor";
 import { installConsoleCapture } from "./runtime/consoleCapture";
@@ -237,6 +241,35 @@ const server = Bun.serve({
 });
 // hono's bun adapter resolves the server from c.env.server for WS upgrades.
 services.server = server;
+
+if (config.tlsEnabled) {
+	// Rotate the 90-day leaf / pick up SAN changes without a restart.
+	const timer = setInterval(
+		async () => {
+			try {
+				const before = await readTlsMaterial(config.dataDir);
+				const next = await ensureTlsMaterial(config.dataDir, {
+					hostname: osHostname(),
+					mdnsHostname: config.mdnsHostname,
+				});
+				if (next.leafPem !== before.leafPem) {
+					(
+						server as unknown as {
+							reload: (options: { tls: { cert: string; key: string } }) => void;
+						}
+					).reload({ tls: { cert: next.leafPem, key: next.leafKeyPem } });
+					logger.info("TLS leaf rotated without restart", {
+						not_after: next.leafNotAfter.toISOString(),
+					});
+				}
+			} catch (error) {
+				logger.error(error, "TLS rotation check failed");
+			}
+		},
+		12 * 60 * 60 * 1000,
+	);
+	timer.unref?.();
+}
 
 logger.info(`DeviceSDK server listening on http://localhost:${server.port}`, {
 	dataDir: config.dataDir,

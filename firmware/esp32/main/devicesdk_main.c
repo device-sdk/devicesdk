@@ -1049,6 +1049,19 @@ static void websocket_task(void *pvParameters) {
         .enable_close_reconnect = true,
     };
 
+    // Fail fast instead of attempting TLS in a fragmented heap: TLS needs
+    // ~25 KB free/largest on the C61 measurement. A reboot is safer than a
+    // half-initialised TLS session and a wedged reconnect loop.
+    {
+        uint32_t free_heap = esp_get_free_heap_size();
+        uint32_t largest = heap_caps_get_largest_free_block(MALLOC_CAP_DEFAULT);
+        if (free_heap < 24000 || largest < 16000) {
+            ESP_LOGE(TAG, "heap too low for TLS (free=%u largest=%u); rebooting",
+                     (unsigned)free_heap, (unsigned)largest);
+            vTaskDelay(pdMS_TO_TICKS(200));
+            esp_restart();
+        }
+    }
     ws_client = esp_websocket_client_init(&websocket_cfg);
     esp_websocket_register_events(ws_client, WEBSOCKET_EVENT_ANY, websocket_event_handler, NULL);
     // Show "Server" while the WebSocket connection is in progress; the

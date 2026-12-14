@@ -1,8 +1,93 @@
-import { hostname as osHostname } from "node:os";
+export class ExportStandbyCa extends BaseRoute {
+	public schema = {
+		tags: ["Admin"],
+		summary: "Export the standby CA private key once, encrypted",
+		operationId: "admin-tls-standby-export",
+		request: {
+			body: {
+				content: {
+					"application/json": {
+						schema: z.object({ passphrase: z.string().min(12).max(1024) }),
+					},
+				},
+			},
+		},
+		responses: { "200": { description: "Encrypted standby CA key" } },
+	};
+
+	public async handle(c: AppContext) {
+		const data = await this.getValidatedData<typeof this.schema>();
+		try {
+			const key = await exportStandbyCa(
+				c.env.config.dataDir,
+				data.body.passphrase,
+			);
+			return c.json({ success: true, result: { key } });
+		} catch (error) {
+			const code = (error as NodeJS.ErrnoException).code;
+			return c.json(
+				{
+					success: false,
+					error: (error as Error).message,
+					code: code ?? "standby_ca_export_failed",
+				},
+				code ? 500 : 409,
+			);
+		}
+	}
+}
+
+export class ConfirmStandbyCa extends BaseRoute {
+	public schema = {
+		tags: ["Admin"],
+		summary: "Confirm the standby CA was written and decrypted",
+		operationId: "admin-tls-standby-confirm",
+		request: {
+			body: {
+				content: {
+					"application/json": {
+						schema: z.object({
+							key_id: z.string().length(64),
+							plaintext_sha256: z.string().regex(/^[a-f0-9]{64}$/),
+						}),
+					},
+				},
+			},
+		},
+		responses: { "200": { description: "Standby CA marked exported" } },
+	};
+
+	public async handle(c: AppContext) {
+		const data = await this.getValidatedData<typeof this.schema>();
+		try {
+			await confirmStandbyCa(
+				c.env.config.dataDir,
+				data.body.key_id,
+				data.body.plaintext_sha256,
+			);
+			return c.json({ success: true, result: { exported: true } });
+		} catch (error) {
+			const code = (error as NodeJS.ErrnoException).code;
+			return c.json(
+				{
+					success: false,
+					error: (error as Error).message,
+					code: code ?? "standby_ca_confirm_failed",
+				},
+				code ? 500 : 409,
+			);
+		}
+	}
+}
+
 import { contentJson } from "chanfana";
 import { z } from "zod";
 import { BaseRoute } from "../../foundation/baseRoute";
-import { ensureTlsMaterial } from "../../foundation/tlsCerts";
+import {
+	confirmStandbyCa,
+	exportStandbyCa,
+	readTlsMaterial,
+} from "../../foundation/tlsCerts";
 import type { AppContext } from "../../types";
 
 export class TlsStatus extends BaseRoute {
@@ -20,6 +105,7 @@ export class TlsStatus extends BaseRoute {
 							enabled: z.boolean(),
 							allow_plaintext: z.boolean(),
 							fingerprint: z.string(),
+							leaf_fingerprint: z.string(),
 							ca_pem: z.string(),
 							standby_ca_pem: z.string(),
 							cross_ca_pem: z.string(),
@@ -29,7 +115,7 @@ export class TlsStatus extends BaseRoute {
 								dns: z.array(z.string()),
 								ips: z.array(z.string()),
 							}),
-							pinned_ca_file: z.string().nullable(),
+							pinned_ca: z.boolean(),
 						}),
 					}),
 				),
@@ -38,23 +124,21 @@ export class TlsStatus extends BaseRoute {
 	};
 
 	public async handle(c: AppContext) {
-		const material = await ensureTlsMaterial(c.env.config.dataDir, {
-			hostname: osHostname(),
-			mdnsHostname: c.env.config.mdnsHostname,
-		});
+		const material = await readTlsMaterial(c.env.config.dataDir);
 		return c.json({
 			success: true,
 			result: {
 				enabled: c.env.config.tlsEnabled,
 				allow_plaintext: c.env.config.tlsAllowPlaintext,
 				fingerprint: material.fingerprint,
+				leaf_fingerprint: material.leafFingerprint,
 				ca_pem: material.caPem,
 				standby_ca_pem: material.standbyCaPem,
 				cross_ca_pem: material.crossCaPem,
 				leaf_pem: material.leafPem,
 				not_after: material.leafNotAfter.toISOString(),
 				sans: material.sans,
-				pinned_ca_file: c.env.config.tlsPinnedCaFile || null,
+				pinned_ca: Boolean(c.env.config.tlsPinnedCaFile),
 			},
 		});
 	}

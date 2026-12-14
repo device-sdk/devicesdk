@@ -1,9 +1,11 @@
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, randomBytes, X509Certificate } from "node:crypto";
 import {
 	chmod,
 	mkdir,
+	open,
 	readFile,
 	rename,
+	rm,
 	stat,
 	writeFile,
 } from "node:fs/promises";
@@ -31,6 +33,7 @@ export interface TlsMaterial {
 	leafPem: string;
 	leafKeyPem: string;
 	fingerprint: string;
+	leafFingerprint: string;
 	sans: { dns: string[]; ips: string[] };
 	leafNotAfter: Date;
 }
@@ -137,7 +140,9 @@ function extension(oidValue: string, critical: boolean, value: Uint8Array) {
 }
 
 function keyIdentifier(spki: Uint8Array): Uint8Array {
-	return createHash("sha1").update(spki).digest();
+	return createHash("sha1")
+		.update(spki.subarray(spki.length - 65))
+		.digest();
 }
 
 function skiExtension(spki: Uint8Array): Uint8Array {
@@ -223,8 +228,8 @@ async function makeCert(input: CertInput): Promise<string> {
 	const serial = randomBytes(16);
 	serial[0] &= 0x7f;
 	if (serial[0] === 0) serial[0] = 1;
-	const now = new Date();
-	const notAfter = new Date(now.getTime() + input.days * 24 * 3600 * 1000);
+	const now = new Date(Date.now() - 24 * 3600 * 1000);
+	const notAfter = new Date(Date.now() + input.days * 24 * 3600 * 1000);
 	const alg = seq(oid(OID_ECDSA_SHA256));
 	const extensions: Uint8Array[] = [
 		extension(
@@ -265,7 +270,7 @@ async function makeCert(input: CertInput): Promise<string> {
 }
 
 function fingerprintPem(pem: string): string {
-	return createHash("sha256").update(pemToDer(pem)).digest("hex").slice(0, 16);
+	return createHash("sha256").update(pemToDer(pem)).digest("hex");
 }
 
 export function collectSans(config: TlsHostConfig): {
@@ -300,8 +305,14 @@ export function collectSans(config: TlsHostConfig): {
 }
 
 async function writeAtomic(path: string, content: string, mode: number) {
-	const temp = `${path}.tmp-${process.pid}`;
-	await writeFile(temp, content, { mode });
+	const temp = `${path}.tmp-${process.pid}-${randomBytes(4).toString("hex")}`;
+	const handle = await open(temp, "wx", mode);
+	try {
+		await handle.writeFile(content, "utf-8");
+		await handle.sync();
+	} finally {
+		await handle.close();
+	}
 	await chmod(temp, mode);
 	await rename(temp, path);
 }
@@ -311,8 +322,14 @@ async function writeAtomicBytes(
 	content: Uint8Array,
 	mode: number,
 ): Promise<void> {
-	const temp = `${path}.tmp-${process.pid}`;
-	await writeFile(temp, content, { mode });
+	const temp = `${path}.tmp-${process.pid}-${randomBytes(4).toString("hex")}`;
+	const handle = await open(temp, "wx", mode);
+	try {
+		await handle.writeFile(content);
+		await handle.sync();
+	} finally {
+		await handle.close();
+	}
 	await chmod(temp, mode);
 	await rename(temp, path);
 }
@@ -329,10 +346,22 @@ async function readOrCreateKeys(
 	created: boolean;
 }> {
 	// The key is authoritative: a cert without its matching key is useless.
+	let keyExists = false;
+	let certExists = false;
 	try {
 		await stat(keyPath);
+		keyExists = true;
+	} catch {}
+	try {
 		await stat(certPath);
-	} catch {
+		certExists = true;
+	} catch {}
+	if (keyExists !== certExists) {
+		throw new Error(
+			`TLS key/certificate pair is incomplete (${keyPath}, ${certPath}); restore the pair from the encrypted backup. Refusing to generate a replacement CA silently.`,
+		);
+	}
+	if (!keyExists) {
 		const generated = await generateKey();
 		const certPem = await makeCertFn(generated);
 		await writeAtomic(certPath, certPem, 0o644);
@@ -380,6 +409,7 @@ export async function ensureTlsMaterial(
 	const tlsDir = join(dataDir, "tls");
 	await mkdir(tlsDir, { recursive: true, mode: 0o700 });
 	await chmod(tlsDir, 0o700);
+	await reconcileStandbyCaExport(dataDir);
 	const caKeyPath = join(tlsDir, "ca-key.pem");
 	const caPath = join(tlsDir, "ca.pem");
 	const standbyKeyPath = join(tlsDir, "ca-standby-key.pem");
@@ -401,20 +431,43 @@ export async function ensureTlsMaterial(
 			days: 3650,
 		});
 	});
-	const standby = await readOrCreateKeys(
-		standbyKeyPath,
-		standbyPath,
-		async (generated) =>
-			makeCert({
-				subjectCn: "DeviceSDK Standby CA",
-				issuerCn: "DeviceSDK Standby CA",
-				spki: generated.spki,
-				issuerSpki: generated.spki,
-				key: generated.privateKey,
-				ca: true,
-				days: 3650,
-			}),
-	);
+	const standbyKeyExists = !(await fileMissing(standbyKeyPath));
+	const standbyCertExists = !(await fileMissing(standbyPath));
+	let standby: {
+		keyPem: string;
+		certPem: string;
+		key: CryptoKey;
+		spki?: Uint8Array;
+		created: boolean;
+	};
+	if (standbyCertExists && !standbyKeyExists) {
+		// Expected after a safe export: the public half and its SPKI remain.
+		const certPem = await readFile(standbyPath, "utf-8");
+		let spki: Uint8Array;
+		try {
+			spki = await readFile(`${standbyPath}.spki`);
+		} catch {
+			throw new Error(
+				"standby CA public key is missing after export; restore it from the encrypted backup",
+			);
+		}
+		standby = { keyPem: "", certPem, key: ca.key, spki, created: false };
+	} else {
+		standby = await readOrCreateKeys(
+			standbyKeyPath,
+			standbyPath,
+			async (generated) =>
+				makeCert({
+					subjectCn: "DeviceSDK Standby CA",
+					issuerCn: "DeviceSDK Standby CA",
+					spki: generated.spki,
+					issuerSpki: generated.spki,
+					key: generated.privateKey,
+					ca: true,
+					days: 3650,
+				}),
+		);
+	}
 	if (standby.created && standby.spki) {
 		const cross = await makeCert({
 			subjectCn: "DeviceSDK Standby CA",
@@ -492,8 +545,37 @@ export async function ensureTlsMaterial(
 		leafPem: leaf,
 		leafKeyPem: leafKey,
 		fingerprint: fingerprintPem(ca.certPem),
+		leafFingerprint: fingerprintPem(leaf),
 		sans,
 		leafNotAfter,
+	};
+}
+
+export async function readTlsMaterial(dataDir: string): Promise<TlsMaterial> {
+	const tlsDir = join(dataDir, "tls");
+	const read = async (name: string) => readFile(join(tlsDir, name), "utf-8");
+	const caPem = await read("ca.pem");
+	const leafPem = await read("server.pem");
+	const meta = JSON.parse(await read("server.json")) as {
+		not_after?: string;
+		sans?: { dns?: string[]; ips?: string[] };
+	};
+	return {
+		tlsDir,
+		caPem,
+		caKeyPem: "",
+		standbyCaPem: await read("ca-standby.pem"),
+		standbyKeyPem: "",
+		crossCaPem: await read("ca-standby-cross.pem"),
+		leafPem,
+		leafKeyPem: "",
+		fingerprint: fingerprintPem(caPem),
+		leafFingerprint: fingerprintPem(leafPem),
+		sans: {
+			dns: meta.sans?.dns ?? [],
+			ips: meta.sans?.ips ?? [],
+		},
+		leafNotAfter: new Date(meta.not_after ?? 0),
 	};
 }
 
@@ -507,12 +589,146 @@ async function fileMissing(path: string): Promise<boolean> {
 }
 
 /** CA DER slots for the trust block: pinned operator CA, or active+standby. */
+export function validatePinnedCa(pem: string): Uint8Array {
+	const blocks = pem.match(/-----BEGIN CERTIFICATE-----/g) ?? [];
+	if (blocks.length !== 1) {
+		throw new Error(
+			`TLS_PINNED_CA_FILE must contain exactly one CA certificate (found ${blocks.length})`,
+		);
+	}
+	let cert: X509Certificate;
+	try {
+		cert = new X509Certificate(pem);
+	} catch {
+		throw new Error("TLS_PINNED_CA_FILE is not a valid PEM certificate");
+	}
+	if (!cert.ca) throw new Error("TLS_PINNED_CA_FILE must be a CA certificate");
+	const key = cert.publicKey;
+	if (key.asymmetricKeyType !== "ec") {
+		throw new Error("TLS_PINNED_CA_FILE must use an EC P-256 key");
+	}
+	const details = key.asymmetricKeyDetails as
+		| { namedCurve?: string }
+		| undefined;
+	if (details?.namedCurve && details.namedCurve !== "prime256v1") {
+		throw new Error("TLS_PINNED_CA_FILE must use P-256");
+	}
+	if (cert.raw.length > 1536) {
+		throw new Error("TLS_PINNED_CA_FILE certificate exceeds 1536 bytes");
+	}
+	return new Uint8Array(cert.raw);
+}
+
 export async function trustCaDers(
 	config: { tlsPinnedCaFile: string },
 	material: TlsMaterial,
 ): Promise<Uint8Array[]> {
 	if (config.tlsPinnedCaFile) {
-		return [pemToDer(await readFile(config.tlsPinnedCaFile, "utf-8"))];
+		return [validatePinnedCa(await readFile(config.tlsPinnedCaFile, "utf-8"))];
 	}
 	return [pemToDer(material.caPem), pemToDer(material.standbyCaPem)];
+}
+
+export interface EncryptedStandbyCa {
+	format: 1;
+	type: "tls_standby_ca_key";
+	key_id: string;
+	kdf: "scrypt";
+	salt: string;
+	iv: string;
+	tag: string;
+	ciphertext: string;
+}
+
+interface PendingStandbyCa {
+	keyId: string;
+	plaintextSha256: string;
+	createdAt: number;
+	attempts: number;
+}
+
+const pendingStandbyCa = new Map<string, PendingStandbyCa>();
+const STANDBY_CA_TTL = 15 * 60 * 1000;
+const STANDBY_CA_ATTEMPTS = 5;
+
+export async function exportStandbyCa(
+	dataDir: string,
+	passphrase: string,
+): Promise<EncryptedStandbyCa> {
+	const keyPath = join(dataDir, "tls", "ca-standby-key.pem");
+	const certPath = join(dataDir, "tls", "ca-standby.pem");
+	const keyPem = await readFile(keyPath, "utf-8");
+	const certPem = await readFile(certPath, "utf-8");
+	const salt = randomBytes(16);
+	const iv = randomBytes(12);
+	const key = (await import("node:crypto")).scryptSync(passphrase, salt, 32);
+	const cipher = (await import("node:crypto")).createCipheriv(
+		"aes-256-gcm",
+		key,
+		iv,
+	);
+	const ciphertext = Buffer.concat([
+		cipher.update(Buffer.from(keyPem, "utf-8")),
+		cipher.final(),
+	]);
+	const keyId = createHash("sha256").update(pemToDer(certPem)).digest("hex");
+	const exported: EncryptedStandbyCa = {
+		format: 1,
+		type: "tls_standby_ca_key",
+		key_id: keyId,
+		kdf: "scrypt",
+		salt: salt.toString("base64"),
+		iv: iv.toString("base64"),
+		tag: cipher.getAuthTag().toString("base64"),
+		ciphertext: ciphertext.toString("base64"),
+	};
+	pendingStandbyCa.set(dataDir, {
+		keyId,
+		plaintextSha256: createHash("sha256").update(keyPem).digest("hex"),
+		createdAt: Date.now(),
+		attempts: 0,
+	});
+	return exported;
+}
+
+export async function confirmStandbyCa(
+	dataDir: string,
+	keyId: string,
+	plaintextSha256: string,
+): Promise<void> {
+	const pending = pendingStandbyCa.get(dataDir);
+	if (!pending) throw new Error("no pending standby CA export");
+	if (Date.now() - pending.createdAt > STANDBY_CA_TTL) {
+		pendingStandbyCa.delete(dataDir);
+		throw new Error("standby CA export expired");
+	}
+	if (pending.attempts >= STANDBY_CA_ATTEMPTS) {
+		pendingStandbyCa.delete(dataDir);
+		throw new Error("too many standby CA confirmation attempts");
+	}
+	if (pending.keyId !== keyId || pending.plaintextSha256 !== plaintextSha256) {
+		pending.attempts++;
+		throw new Error("standby CA confirmation proof mismatch");
+	}
+	const marker = join(dataDir, "tls", "ca-standby.exported");
+	await writeAtomic(
+		marker,
+		JSON.stringify({ key_id: keyId, exported_at: Date.now() }),
+		0o600,
+	);
+	await rm(join(dataDir, "tls", "ca-standby-key.pem"), { force: true });
+	pendingStandbyCa.delete(dataDir);
+}
+
+export async function reconcileStandbyCaExport(dataDir: string): Promise<void> {
+	const marker = join(dataDir, "tls", "ca-standby.exported");
+	const key = join(dataDir, "tls", "ca-standby-key.pem");
+	try {
+		await stat(marker);
+		await stat(key);
+		console.warn("[tls] completing interrupted standby CA export");
+		await rm(key, { force: true });
+	} catch {
+		/* no interrupted export */
+	}
 }

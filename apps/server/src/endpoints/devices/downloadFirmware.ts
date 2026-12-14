@@ -14,15 +14,14 @@ import {
 } from "../../foundation/esp32ImageChecksum";
 import { logger } from "../../foundation/logger";
 import { otaUnavailableResponse } from "../../foundation/otaAvailability";
+import { derToPem } from "../../foundation/otaCrypto";
 import { getOtaKeys } from "../../foundation/otaKeys";
 import {
 	currentTrustState,
-<<<<<<< HEAD
-	OtaUnavailableError,
-=======
 	ensureTlsCasInTrust,
->>>>>>> c7245bd (feat(tls): pinned-CA WSS for server, ESP32 and Pico (P4))
+	OtaUnavailableError,
 } from "../../foundation/otaTrust";
+import { patchPicoTrustBlock } from "../../foundation/picoTrustPatch";
 import { validateUf2Structure } from "../../foundation/picoUf2Checksum";
 import { ensureTlsMaterial, trustCaDers } from "../../foundation/tlsCerts";
 import { buildTrustRecord, patchTrustBlock } from "../../foundation/trustBlock";
@@ -279,6 +278,15 @@ export class DownloadFirmware extends BaseRoute {
 			// 3. RP2350 image definition hashes only apply to signed/secure-boot builds.
 			if (deviceType === "pico-w" || deviceType === "pico2-w") {
 				try {
+					const tlsMaterial = await ensureTlsMaterial(c.env.config.dataDir, {
+						hostname: osHostname(),
+						mdnsHostname: c.env.config.mdnsHostname,
+					});
+					const cas = await trustCaDers(c.env.config, tlsMaterial);
+					patchPicoTrustBlock(
+						bytes,
+						cas.map((der) => derToPem(der, "CERTIFICATE")),
+					);
 					validateUf2Structure(bytes);
 				} catch (uf2Err) {
 					logger.error(

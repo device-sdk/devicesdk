@@ -8,7 +8,7 @@ import { ListBackups } from "./listBackups";
 import { ListOtaKeys } from "./listOtaKeys";
 import { ListOtaReleases, ListOtaTrust } from "./listOtaReleases";
 import { SignOtaRelease } from "./signOtaRelease";
-import { TlsStatus } from "./tlsStatus";
+import { ConfirmStandbyCa, ExportStandbyCa, TlsStatus } from "./tlsStatus";
 
 /**
  * Server-wide administration (plans/016 F6.1). Mounted under /v1/admin with
@@ -31,3 +31,5 @@ adminRouter.post("/ota/sign", SignOtaRelease);
 adminRouter.get("/ota/releases", ListOtaReleases);
 adminRouter.get("/ota/trust", ListOtaTrust);
 adminRouter.get("/tls", TlsStatus);
+adminRouter.post("/tls/standby/export", ExportStandbyCa);
+adminRouter.post("/tls/standby/confirm", ConfirmStandbyCa);

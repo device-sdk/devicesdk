@@ -35,8 +35,8 @@
 - USB download patched trust_seq=1, two key slots and two CA slots; the device
   reported `ota_key_ids` 2 and `ca_ids` 2 and completed a `wss://` handshake
   with the IP-SAN certificate.
-- Heap around the TLS/WS connect: free 43,608 -> 18,992 bytes; largest block
-  40,960 -> 15,360 bytes (cost ~24.6 KB free, ~25.6 KB largest). The public
+- Heap around the TLS/WS connect: free 43,580 -> 19,016 bytes; largest block
+  40,960 -> 15,872 bytes (cost ~24.6 KB free, ~25.6 KB largest). The public
   certificate bundle was removed, reducing the app image by ~70 KB.
 - Soak: 3 x 10 min monitor segments, 3 reconnects, 0 disconnects/crashes/panics.
 - Wrong-CA image: TLS handshake refused with `Failed to verify peer certificate`.
@@ -48,3 +48,14 @@
   changes were not compiled or hardware-tested here (CI covers compilation).
 - Plaintext `ws://` was not used by the C61 even with `host:port`; the build has
   no `CONFIG_DEVICESDK_ALLOW_PLAINTEXT`.
+
+## Deliberate limits
+
+- The cross-signed standby CA is stored (`tls/ca-standby-cross.pem`) and tested,
+  but not sent in the current TLS chain; it exists for the P3 rotation window.
+- Bun's `Bun.serve` API exposes no explicit minimum TLS-version switch in this
+  version; no version pin is claimed.
+- No revocation: certificate dates are ignored by design and a compromised leaf
+  is replaced by rotation, not a CRL.
+- The Pico CA slots are patched by the server UF2 patcher; untested on Pico
+  hardware (no board/toolchain here), compile is CI-only.

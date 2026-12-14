@@ -97,13 +97,20 @@ export async function ensureTlsCasInTrust(
 	const parsed = parseTrustDocument(latest.doc);
 	const wanted = casDer.map((der) => Buffer.from(der).toString("base64"));
 	if (wanted.every((value) => parsed.cas.includes(value))) return latest;
+	// Never drop a CA that is already pinned: a rotation must be explicit.
+	const merged = [...new Set([...parsed.cas, ...wanted])];
+	if (merged.length > 3) {
+		throw new Error(
+			"trust store would exceed 3 CA slots; remove a CA through an explicit rotation first",
+		);
+	}
 	const doc = canonicalTrustUpdate({
 		keyId: keys.activeKeyId,
 		trustSeq: latest.trust_seq + 1,
 		otaKeysDer: parsed.ota_keys.map(
 			(value) => new Uint8Array(Buffer.from(value, "base64")),
 		),
-		casDer,
+		casDer: merged.map((value) => new Uint8Array(Buffer.from(value, "base64"))),
 	});
 	const signature = Buffer.from(
 		await signWithActive(keys, new TextEncoder().encode(doc)),

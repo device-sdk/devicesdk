@@ -106,6 +106,11 @@ target_compile_definitions(devicesdk-client PRIVATE
 )
 
 # LwIP configuration
+option(PICO_ALLOW_PLAINTEXT "Development-only plaintext ws://" OFF)
+if(PICO_ALLOW_PLAINTEXT)
+    target_compile_definitions(devicesdk-client PRIVATE PICO_ALLOW_PLAINTEXT=1)
+endif()
+
 target_compile_definitions(devicesdk-client PRIVATE
     NO_SYS=1
     LWIP_SOCKET=0

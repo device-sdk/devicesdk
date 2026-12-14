@@ -34,6 +34,7 @@ import {
 import state from "./commands/state.js";
 import status from "./commands/status.js";
 import testCommand from "./commands/test.js";
+import { tlsFingerprintCommand, tlsStatusCommand } from "./commands/tls.js";
 import whoami from "./commands/whoami.js";
 import { EXIT } from "./exitCodes.js";
 import { emitJsonError, isJsonMode, setCurrentCommand } from "./output.js";
@@ -684,5 +685,22 @@ otaCmd
 	.action((project, device, options) =>
 		otaPlanCommand(project, device, options),
 	);
+
+const tlsCmd = program
+	.command("tls")
+	.description("Inspect the server TLS identity and pin its CA (TOFU)");
+
+tlsCmd
+	.command("status")
+	.description("Show TLS status, SANs and fingerprint; pin/verify known_hosts")
+	.option("--insecure", "Do not compare/pin the CA fingerprint")
+	.option("--json", "Emit a machine-readable JSON document and exit")
+	.action((options) => tlsStatusCommand(options));
+
+tlsCmd
+	.command("fingerprint")
+	.description("Print the server CA fingerprint")
+	.option("--json", "Emit a machine-readable JSON document and exit")
+	.action((options) => tlsFingerprintCommand(options));
 
 program.parse(process.argv);

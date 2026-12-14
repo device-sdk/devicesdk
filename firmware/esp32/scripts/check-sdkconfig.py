@@ -38,6 +38,10 @@ for key in (
     "CONFIG_SECURE_FLASH_ENC_ENABLED",
     "CONFIG_SECURE_SIGNED_APPS_NO_SECURE_BOOT",
     "CONFIG_BOOTLOADER_APP_ANTI_ROLLBACK",
+    # Pinned CA from the trust store, not the public bundle.
+    "CONFIG_MBEDTLS_CERTIFICATE_BUNDLE",
+    # No RTC/SNTP: certificate dates must be ignored.
+    "CONFIG_MBEDTLS_HAVE_TIME_DATE",
 ):
     forbid_enabled(key)
 

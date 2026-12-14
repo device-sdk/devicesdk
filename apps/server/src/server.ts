@@ -1,5 +1,6 @@
 import { Database } from "bun:sqlite";
-import { existsSync, mkdirSync, rmSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, rmSync } from "node:fs";
+import { hostname as osHostname } from "node:os";
 import pkg from "../package.json" with { type: "json" };
 import {
 	createIdentityExclusiveSync,
@@ -22,9 +23,10 @@ import { pruneOtaAudit } from "./foundation/otaAudit";
 import { getOtaKeys } from "./foundation/otaKeys";
 import { cleanupOtaTempDirs } from "./foundation/otaSigning";
 import {
-	ensureInitialTrust,
+	ensureTlsCasInTrust,
 	otaUnavailableReason,
 } from "./foundation/otaTrust";
+import { ensureTlsMaterial, trustCaDers } from "./foundation/tlsCerts";
 import { app } from "./index";
 import { startJanitor } from "./janitor";
 import { installConsoleCapture } from "./runtime/consoleCapture";
@@ -37,7 +39,12 @@ import { websocket } from "./ws";
 const config = loadConfig();
 const logger: ServerLogger = createLogger(config);
 
-mkdirSync(config.dataDir, { recursive: true });
+mkdirSync(config.dataDir, { recursive: true, mode: 0o700 });
+try {
+	chmodSync(config.dataDir, 0o700);
+} catch {
+	/* already private or read-only mount */
+}
 
 // --- offline restore guard -------------------------------------------------
 // `bun run restore` owns DATA_DIR while it swaps files. The handshake is:
@@ -137,13 +144,22 @@ if (applied.length > 0) {
 	});
 }
 
+// TLS identity (plans/017 P4): CA active+standby + rotatable leaf. Generated
+// before the OTA trust document so the initial/updated trust_update carries the
+// CA slots used by USB provisioning.
+const tlsMaterial = await ensureTlsMaterial(config.dataDir, {
+	hostname: osHostname(),
+	mdnsHostname: config.mdnsHostname,
+});
+const tlsCAs = await trustCaDers(config, tlsMaterial);
+
 // OTA signing identity (plans/017 P2): generate the active + standby ECDSA
 // P-256 pair on first boot and persist the signed initial trust document. The
 // standby private key remains in DATA_DIR only until the admin exports it.
 await cleanupOtaTempDirs();
 pruneOtaAudit(db);
 const otaKeys = await getOtaKeys(config.dataDir);
-const initialTrust = await ensureInitialTrust(db, otaKeys);
+const trustWithCas = await ensureTlsCasInTrust(db, otaKeys, tlsCAs);
 const otaProblem = await otaUnavailableReason(db, config.dataDir);
 if (otaProblem) {
 	// Do not abort the whole server: devices/scripts keep working. OTA routes
@@ -153,7 +169,7 @@ if (otaProblem) {
 	logger.info("OTA signing keys ready", {
 		active_key_id: otaKeys.activeKeyId,
 		standby_key_id: otaKeys.standbyKeyId,
-		trust_seq: initialTrust.trust_seq,
+		trust_seq: trustWithCas.trust_seq,
 	});
 }
 const qb = new BunSqliteQB(db);
@@ -199,8 +215,23 @@ startJanitor(qb);
 // Bun spike result and why timers are wrapped as well.
 installCrashIsolation({ logger });
 
+if (config.tlsEnabled) {
+	logger.info("TLS enabled", {
+		fingerprint: tlsMaterial.fingerprint,
+		sans: tlsMaterial.sans,
+		not_after: tlsMaterial.leafNotAfter.toISOString(),
+	});
+} else if (!config.tlsAllowPlaintext) {
+	throw new Error(
+		"Plaintext server requires DEVICESDK_ALLOW_PLAINTEXT=1 in development",
+	);
+}
+
 const server = Bun.serve({
 	port: config.port,
+	...(config.tlsEnabled
+		? { tls: { cert: tlsMaterial.leafPem, key: tlsMaterial.leafKeyPem } }
+		: {}),
 	fetch: (req) => app.fetch(req, services),
 	websocket,
 });

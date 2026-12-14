@@ -60,6 +60,7 @@ export const TOOL_SCOPES = {
 	devicesdk_ota_trust: "admin",
 	devicesdk_ota_sign: "admin",
 	devicesdk_device_ota: "hardware",
+	devicesdk_tls_status: "admin",
 	// devicesdk_docs_search / devicesdk_docs_read (F2.5), both local and both
 	// requiring `read`. Their module owns the table; this merge is the single
 	// runtime import edge (docsTools never imports this module at runtime).
@@ -198,6 +199,7 @@ export const TOOL_ROUTES = {
 		method: "POST",
 		path: "/v1/projects/:projectId/devices/:deviceId/ota",
 	},
+	devicesdk_tls_status: { method: "GET", path: "/v1/admin/tls" },
 	// Docs tools read the local FTS index and never re-enter REST.
 	...DOCS_TOOL_ROUTES,
 } as const satisfies Record<ToolName, ToolRoute>;

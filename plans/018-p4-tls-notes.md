@@ -1,0 +1,50 @@
+# P4 TLS implementation notes
+
+- Server TLS is built without new dependencies: WebCrypto P-256 keys plus a
+  minimal DER/X.509 writer (`foundation/tlsCerts.ts`). Active CA (10 years),
+  standby CA (10 years, self-signed) and a cross-signed standby CA are written
+  under `DATA_DIR/tls/` (0700; private files 0600). A 90-day leaf is issued by
+  the active CA and regenerated when SANs change or <30 days remain.
+- SANs: configured hostname, `<MDNS_HOSTNAME>.local`, OS hostname and the real
+  non-internal interface IPs. Interface names matching lo/docker/br-/veth/
+  virbr are excluded. The C61 proved an IP-SAN `wss://` handshake against the
+  local server, so ESP-IDF 5.5.1 accepts our IP SAN.
+- Trust: P2's initial trust_update is extended with active+standby CA DERs at
+  trust_seq 1 (new installs) or a new signed trust_update (existing P2 data).
+  USB downloads patch both CA slots. CA rotation via trust_update remains P3.
+- Firmware: `esp_websocket_client` gets `cert_pem`/`cert_len` from the trust
+  store (PEM built in RAM), `skip_cert_common_name_check=false`, no public
+  crt bundle; plaintext requires `CONFIG_DEVICESDK_ALLOW_PLAINTEXT`. Dates are
+  ignored (`CONFIG_MBEDTLS_HAVE_TIME_DATE=n`); there is no revocation.
+- Proxy mode: `TLS_ENABLED=0` behind an operator TLS terminator requires the
+  explicit `DEVICESDK_ALLOW_PLAINTEXT=1`; `TLS_PINNED_CA_FILE` selects the
+  operator CA placed in the trust block and CLI TOFU.
+- Pico: two placeholder CA PEMs replace the Google GTS root; hostname/SNI is
+  set, plaintext needs `PICO_ALLOW_PLAINTEXT`. Not hardware-tested (no Pico
+  board on this host); compile is delegated to CI unless the Pico SDK is
+  present.
+- `devicesdk tls status|fingerprint` pins the CA fingerprint in
+  `~/.devicesdk/known_hosts.json` (TOFU; `--insecure` only for deliberate
+  rotation).
+- Pending: client-certificate revocation is out of scope; CA/leaf rotation
+  via `trust_update` is P3; Pico compile/hardware and a multi-CA cross-sign
+  spike on real pico-sdk mbedTLS remain for CI/hardware.
+
+## Measurements (C61 DevKitC, 8 MB)
+
+- USB download patched trust_seq=1, two key slots and two CA slots; the device
+  reported `ota_key_ids` 2 and `ca_ids` 2 and completed a `wss://` handshake
+  with the IP-SAN certificate.
+- Heap around the TLS/WS connect: free 43,608 -> 18,992 bytes; largest block
+  40,960 -> 15,360 bytes (cost ~24.6 KB free, ~25.6 KB largest). The public
+  certificate bundle was removed, reducing the app image by ~70 KB.
+- Soak: 3 x 10 min monitor segments, 3 reconnects, 0 disconnects/crashes/panics.
+- Wrong-CA image: TLS handshake refused with `Failed to verify peer certificate`.
+- ESP32/C3 heap: not measured (only the C61 is attached). They use the same
+  mbedTLS TLS stack and the same removed bundle; expect a similar ~25 KB
+  transient cost, within the existing ~90 KB minimum free heap budget. Recheck
+  on hardware before a fleet rollout.
+- Pico: no arm-none-eabi toolchain/pico-sdk on this host; CA bundle/hostname
+  changes were not compiled or hardware-tested here (CI covers compilation).
+- Plaintext `ws://` was not used by the C61 even with `host:port`; the build has
+  no `CONFIG_DEVICESDK_ALLOW_PLAINTEXT`.

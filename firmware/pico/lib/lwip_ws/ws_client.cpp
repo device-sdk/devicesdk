@@ -142,9 +142,9 @@ bool WebsocketClient::connect(const char* host, const char* path, const char* to
         return false;
     }
 
-    // Parse port from host if present (e.g. "192.168.1.10:8080").
-    // An explicit port means a self-hosted server on the LAN -> plain WS;
-    // a bare hostname means TLS on 443 (same heuristic as the ESP32 client).
+    // Parse port from host if present (e.g. "192.168.1.10:8080"). The port does
+    // NOT downgrade to plain WS: TLS is mandatory unless the development-only
+    // PICO_ALLOW_PLAINTEXT compile flag is set.
     std::string host_str(host);
     auto colon = host_str.find(':');
     bool port_ok = false;
@@ -174,7 +174,10 @@ bool WebsocketClient::connect(const char* host, const char* path, const char* to
     }
     if (port_ok) {
         this->host = host_str.substr(0, colon);
+#ifdef PICO_ALLOW_PLAINTEXT
+        // Development-only escape hatch. Production builds have no fallback.
         this->use_tls = false;
+#endif
     } else {
         this->host = host_str;
     }

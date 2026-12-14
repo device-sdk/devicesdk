@@ -379,4 +379,26 @@ export function registerAdminTools(
 			);
 		}),
 	);
+	server.registerTool(
+		"devicesdk_tls_status",
+		{
+			title: TOOL_ANNOTATIONS.devicesdk_tls_status.title,
+			description: scopedDescription(
+				"devicesdk_tls_status",
+				"Show the server CA fingerprint, leaf validity, SANs and pinned-CA mode. Private keys are never returned.",
+			),
+			inputSchema: {},
+			outputSchema: TOOL_OUTPUT_SCHEMAS.devicesdk_tls_status,
+			annotations: TOOL_ANNOTATIONS.devicesdk_tls_status,
+		},
+		guarded("devicesdk_tls_status", async () =>
+			call(
+				"devicesdk_tls_status",
+				"GET",
+				["v1", "admin", "tls"],
+				undefined,
+				(body) => body.result as Record<string, unknown>,
+			),
+		),
+	);
 }

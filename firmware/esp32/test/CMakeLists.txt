@@ -33,7 +33,7 @@ set(ENABLE_PROGRAMS OFF CACHE BOOL "" FORCE)
 set(ENABLE_TESTING OFF CACHE BOOL "" FORCE)
 FetchContent_Declare(
     mbedtls
-    URL https://github.com/Mbed-TLS/mbedtls/archive/refs/tags/v2.28.9.tar.gz
+    URL https://github.com/Mbed-TLS/mbedtls/releases/download/mbedtls-3.6.2/mbedtls-3.6.2.tar.bz2
     DOWNLOAD_EXTRACT_TIMESTAMP TRUE
 )
 FetchContent_MakeAvailable(mbedtls)
@@ -82,6 +82,7 @@ set(TEST_SOURCES
     unit/test_build_seq.cpp
     unit/test_trust_store.cpp
     unit/test_ota_canonical.cpp
+    unit/test_tls_certs.cpp
 )
 
 function(add_devicesdk_test_target target_name)
@@ -105,6 +106,7 @@ function(add_devicesdk_test_target target_name)
         UNIT_TEST=1
         DEVICESDK_HOST_MBEDTLS=1
         DEVICESDK_OTA_VECTORS="${CMAKE_CURRENT_SOURCE_DIR}/vectors/ota_signing_vectors.json"
+        DEVICESDK_TLS_VECTOR_DIR="${CMAKE_CURRENT_SOURCE_DIR}/vectors/tls"
         ${ARGN}
     )
 

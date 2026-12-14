@@ -440,6 +440,7 @@ Tokens page, or restart the OAuth flow and grant it on the consent screen
 | \`devicesdk_ota_trust\` | admin | List signed trust_update history |
 | \`devicesdk_ota_sign\` | admin | Sign a cached release after attestation/sha256 checks |
 | \`devicesdk_device_ota\` | hardware | Plan an OTA install (P3 sends it); explicit build needs admin |
+| \`devicesdk_tls_status\` | admin | TLS CA fingerprint, leaf SANs and pinned-CA mode |
 | \`devicesdk_docs_search\` | read | Search the server's offline docs index |
 | \`devicesdk_docs_read\` | read | Read a docs page or section (path + optional anchor) |
 

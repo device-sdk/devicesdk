@@ -2,8 +2,10 @@ CONFIG_IDF_TARGET="esp32"
 CONFIG_DEVICESDK_LED_PIN=2
 CONFIG_PARTITION_TABLE_CUSTOM=y
 CONFIG_ESP_TLS_USING_MBEDTLS=y
-CONFIG_MBEDTLS_CERTIFICATE_BUNDLE=y
-CONFIG_MBEDTLS_CERTIFICATE_BUNDLE_DEFAULT_FULL=y
+# Pinned CA from the trust store (plans/017 P4): no public crt bundle.
+# CONFIG_MBEDTLS_CERTIFICATE_BUNDLE is not set
+# Dates are ignored: devices have no RTC/SNTP (rotation, not revocation).
+# CONFIG_MBEDTLS_HAVE_TIME_DATE is not set
 CONFIG_WS_BUFFER_SIZE=2048
 # Resolve `<server>.local` over mDNS so devices flashed with e.g.
 # `devicesdk.local:8080` reach the self-hosted server without a static IP.

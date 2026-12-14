@@ -201,12 +201,18 @@ describe("firmware download endpoint", () => {
 			0x54, 0x52, 0x53, 0x54, 1, 0, 0, 0,
 		]);
 		expect(out[blockAt + 12]).toBe(2); // active + standby key slots
-		expect(out[blockAt + 13]).toBe(0); // CAs arrive in P4
+		expect(out[blockAt + 13]).toBe(2); // active + standby CA slots (P4)
 		const crcView = new DataView(out.buffer, out.byteOffset);
-		expect(crcView.getUint32(blockAt + 8, true)).toBe(1); // initial trust_seq
-		const recordLen = 16 + 2 * (2 + 91) + 4;
-		expect(crcView.getUint32(blockAt + recordLen - 4, true)).toBe(
-			trustCrc32(out.subarray(blockAt, blockAt + recordLen - 4)),
+		expect(crcView.getUint32(blockAt + 8, true)).toBeGreaterThanOrEqual(1);
+		let cursor = blockAt + 16;
+		const nKeys = out[blockAt + 12];
+		const nCas = out[blockAt + 13];
+		for (let i = 0; i < nKeys + nCas; i++) {
+			const len = out[cursor] | (out[cursor + 1] << 8);
+			cursor += 2 + len;
+		}
+		expect(crcView.getUint32(cursor, true)).toBe(
+			trustCrc32(out.subarray(blockAt, cursor)),
 		);
 
 		// Token rotation: exactly one managed token row for this device.

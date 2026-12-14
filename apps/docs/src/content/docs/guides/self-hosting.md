@@ -397,3 +397,27 @@ The server applies database migrations on startup automatically.
 | 5353 | UDP | mDNS device discovery | LAN only |
 
 Close port 8080 on the internet-facing interface if you use a reverse proxy on 443.
+
+## TLS with a pinned CA (P4)
+
+Production servers serve HTTPS/WSS directly with a self-signed DeviceSDK CA.
+On first boot `DATA_DIR/tls/` contains the active CA, a standby CA, a
+cross-signed standby and a 90-day server leaf (private files mode 0600). The
+leaf SANs include the configured hostname, `<MDNS_HOSTNAME>.local`, the OS
+hostname and the real interface IPs; Docker/bridge/loopback addresses are
+excluded. Devices pin the CA from the signed trust store, so a public CA bundle
+is not used.
+
+- `TLS_ENABLED` defaults to true in production. `TLS_ENABLED=0` is only accepted
+  with the explicit development flag `DEVICESDK_ALLOW_PLAINTEXT=1`; there is no
+  automatic WSS→WS fallback.
+- Behind an operator TLS terminator (proxy/Docker), set `TLS_ENABLED=0`,
+  `DEVICESDK_ALLOW_PLAINTEXT=1`, `TLS_PINNED_CA_FILE=/path/operator-ca.pem` and
+  the usual `TRUST_PROXY=1`. The pinned CA is what the server places in the
+  trust block and what `devicesdk tls status` pins.
+- The server has no RTC/SNTP trust in the device: certificate dates are
+  ignored and revoked leaves are not detectable. Rotate the leaf/CA instead.
+- `devicesdk tls status` performs TOFU into `~/.devicesdk/known_hosts.json`
+  (0600); `--insecure` is only for a deliberate CA rotation.
+- Backups include `tls/`; they must be encrypted because private CA/leaf keys
+  are present.

@@ -3,6 +3,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "base64.h"
 #include "sha256.h"
 
 #if defined(ESP_PLATFORM)
@@ -277,6 +278,47 @@ static bool fingerprint_hex(const uint8_t *der, size_t len, char out[17]) {
     }
     out[16] = '\0';
     return true;
+}
+
+char *devicesdk_trust_build_ca_pem(const devicesdk_trust_store_t *store,
+                                   size_t *out_len) {
+    if (!store || store->n_cas == 0) {
+        if (out_len) *out_len = 0;
+        return NULL;
+    }
+    size_t cap = 64;
+    for (uint8_t i = 0; i < store->n_cas; i++) cap += store->ca_len[i] * 2 + 128;
+    char *out = malloc(cap);
+    if (!out) return NULL;
+    size_t used = 0;
+    for (uint8_t i = 0; i < store->n_cas; i++) {
+        char *b64 = base64_encode(store->cas[i], store->ca_len[i]);
+        if (!b64) {
+            free(out);
+            return NULL;
+        }
+        const char *head = "-----BEGIN CERTIFICATE-----\n";
+        const char *tail = "-----END CERTIFICATE-----\n";
+        size_t head_len = strlen(head), tail_len = strlen(tail);
+        size_t b64_len = strlen(b64);
+        size_t lines = (b64_len + 63) / 64;
+        if (used + head_len + b64_len + lines + tail_len + 1 > cap) {
+            free(b64);
+            free(out);
+            return NULL;
+        }
+        memcpy(out + used, head, head_len); used += head_len;
+        for (size_t j = 0; j < b64_len; j += 64) {
+            size_t chunk = b64_len - j > 64 ? 64 : b64_len - j;
+            memcpy(out + used, b64 + j, chunk); used += chunk;
+            out[used++] = '\n';
+        }
+        memcpy(out + used, tail, tail_len); used += tail_len;
+        free(b64);
+    }
+    out[used] = '\0';
+    if (out_len) *out_len = used;
+    return out;
 }
 
 bool devicesdk_trust_store_key_id(

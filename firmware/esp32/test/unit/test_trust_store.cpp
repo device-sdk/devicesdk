@@ -241,6 +241,26 @@ TEST(TrustStore, CompiledBlockIsInactiveAndUnauthenticatedUntilPatched) {
         block, devicesdk_trust_compiled_block_size(), &decoded));
 }
 
+TEST(TrustStore, BuildsAPemBundleFromAllCaSlots) {
+    devicesdk_trust_store_t store;
+    std::memset(&store, 0, sizeof(store));
+    store.n_cas = 2;
+    store.ca_len[0] = 3;
+    std::memcpy(store.cas[0], "abc", 3);
+    store.ca_len[1] = 4;
+    std::memcpy(store.cas[1], "defg", 4);
+    size_t len = 0;
+    char *pem = devicesdk_trust_build_ca_pem(&store, &len);
+    ASSERT_NE(pem, nullptr);
+    EXPECT_GT(len, 0u);
+    const std::string text(pem, len);
+    EXPECT_EQ(text.find("-----BEGIN CERTIFICATE-----"), 0u);
+    EXPECT_NE(text.find("-----END CERTIFICATE-----"), std::string::npos);
+    EXPECT_NE(text.find("-----BEGIN CERTIFICATE-----", 1),
+              std::string::npos);
+    free(pem);
+}
+
 TEST(TrustStore, PaddedParserAcceptsZeroTailAndRejectsOtherTailBytes) {
     devicesdk_trust_store_t store;
     fill_store(store, 2, 0x33, 0x44);

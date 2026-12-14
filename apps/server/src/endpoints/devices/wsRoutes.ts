@@ -1,6 +1,7 @@
 import type { Hono } from "hono";
 import { deviceTokenDenied } from "../../foundation/auth";
 import { isDeviceTokenActive } from "../../foundation/deviceToken";
+import { requestUsesHttps } from "../../foundation/https";
 import { logger } from "../../foundation/logger";
 import { resolveProjectAndDevice } from "../../foundation/projectDeviceResolve";
 import type { DeviceMeta, RuntimeSocket } from "../../runtime/types";
@@ -68,6 +69,17 @@ export function registerDeviceWsRoutes(app: App): void {
 			if (upgradeHeader !== "websocket") {
 				return c.json(
 					{ success: false, error: "Expected Upgrade: websocket" },
+					426,
+				);
+			}
+			if (c.env.config.tlsEnabled && !requestUsesHttps(c as AppContext)) {
+				return c.json(
+					{
+						success: false,
+						error:
+							"This server requires WSS/TLS; plaintext device sockets are disabled.",
+						code: "tls_required",
+					},
 					426,
 				);
 			}
@@ -186,6 +198,17 @@ export function registerDeviceWsRoutes(app: App): void {
 			if (upgradeHeader !== "websocket") {
 				return c.json(
 					{ success: false, error: "Expected Upgrade: websocket" },
+					426,
+				);
+			}
+			if (c.env.config.tlsEnabled && !requestUsesHttps(c as AppContext)) {
+				return c.json(
+					{
+						success: false,
+						error:
+							"This server requires WSS/TLS; plaintext device sockets are disabled.",
+						code: "tls_required",
+					},
 					426,
 				);
 			}

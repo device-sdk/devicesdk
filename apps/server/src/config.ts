@@ -41,6 +41,12 @@ export interface ServerConfig {
 	publicDir: string;
 	/** GitHub repo publishing the firmware releases the server fetches at boot. */
 	firmwareRepo: string;
+	/** Serve TLS/WSS on the main listener (production default). */
+	tlsEnabled: boolean;
+	/** Development-only explicit permission for plaintext HTTP/WS. */
+	tlsAllowPlaintext: boolean;
+	/** Operator CA PEM for pinned-proxy/download/TOFU mode; empty uses the server CA. */
+	tlsPinnedCaFile: string;
 	/** Advertise this server over mDNS as `<mdnsHostname>.local` for device discovery. */
 	mdnsEnabled: boolean;
 	/** Short mDNS hostname (no `.local`); override to run multiple servers on one LAN. */
@@ -158,12 +164,28 @@ export function loadConfig(
 ): ServerConfig {
 	const dataDir = env.DATA_DIR || "./data";
 	const envName = env.ENV === "local" ? "local" : "production";
+	const tlsEnabled =
+		env.TLS_ENABLED === undefined
+			? envName === "production"
+			: parseBool(env.TLS_ENABLED, envName === "production");
+	const tlsAllowPlaintext = parseBool(env.DEVICESDK_ALLOW_PLAINTEXT, false);
+	if (envName === "production" && !tlsEnabled && !tlsAllowPlaintext) {
+		throw new Error(
+			"TLS_ENABLED=false is only allowed in development; set DEVICESDK_ALLOW_PLAINTEXT=1 explicitly for a lab server",
+		);
+	}
 	return {
 		port: parsePort(env.PORT),
 		dataDir,
 		env: envName,
+		tlsEnabled,
+		tlsAllowPlaintext,
+		tlsPinnedCaFile: env.TLS_PINNED_CA_FILE || "",
 		allowRegistration: parseBool(env.ALLOW_REGISTRATION, true),
-		secureCookies: parseBool(env.SECURE_COOKIES, false),
+		secureCookies: parseBool(
+			env.SECURE_COOKIES,
+			tlsEnabled || tlsAllowPlaintext,
+		),
 		publicDir: env.PUBLIC_DIR || "",
 		firmwareRepo: env.FIRMWARE_REPO || "device-sdk/devicesdk",
 		mdnsEnabled: parseBool(env.MDNS_ENABLED, true),

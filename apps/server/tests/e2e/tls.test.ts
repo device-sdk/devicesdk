@@ -101,6 +101,11 @@ describe("TLS admin surface", () => {
 		});
 		expect(confirm.status).toBe(200);
 		await expect(stat(keyPath)).rejects.toThrow();
+		const again = await srv.post("/v1/admin/tls/standby/export", {
+			token: authToken,
+			body: { passphrase: "long-enough-passphrase" },
+		});
+		expect(again.status).toBe(409);
 		await readFile(
 			join(srv.services.config.dataDir, "tls", "ca-standby.pem"),
 			"utf-8",

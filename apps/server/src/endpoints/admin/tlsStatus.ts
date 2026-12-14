@@ -17,10 +17,28 @@ export class ExportStandbyCa extends BaseRoute {
 
 	public async handle(c: AppContext) {
 		const data = await this.getValidatedData<typeof this.schema>();
+		const keyPath = `${c.env.config.dataDir}/tls/ca-standby-key.pem`;
+		if (!(await Bun.file(keyPath).exists())) {
+			return c.json(
+				{
+					success: false,
+					error:
+						"The standby CA private key was already exported; restore it from the offline blob if needed.",
+					code: "standby_ca_exported",
+				},
+				409,
+			);
+		}
 		try {
 			const key = await exportStandbyCa(
 				c.env.config.dataDir,
 				data.body.passphrase,
+			);
+			recordOtaAudit(
+				c.env.qb.db,
+				"standby_ca_export_prepare",
+				{ userId: c.get("user").id },
+				{ key_id: key.key_id },
 			);
 			return c.json({ success: true, result: { key } });
 		} catch (error) {
@@ -65,6 +83,12 @@ export class ConfirmStandbyCa extends BaseRoute {
 				data.body.key_id,
 				data.body.plaintext_sha256,
 			);
+			recordOtaAudit(
+				c.env.qb.db,
+				"standby_ca_export_confirm",
+				{ userId: c.get("user").id },
+				{ key_id: data.body.key_id },
+			);
 			return c.json({ success: true, result: { exported: true } });
 		} catch (error) {
 			const code = (error as NodeJS.ErrnoException).code;
@@ -83,6 +107,7 @@ export class ConfirmStandbyCa extends BaseRoute {
 import { contentJson } from "chanfana";
 import { z } from "zod";
 import { BaseRoute } from "../../foundation/baseRoute";
+import { recordOtaAudit } from "../../foundation/otaAudit";
 import {
 	confirmStandbyCa,
 	exportStandbyCa,

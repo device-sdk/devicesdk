@@ -70,7 +70,7 @@ export const ROUTE_SCOPES: readonly RouteScopeRule[] = [
 	{ method: "POST", path: "/v1/admin/ota/sign", policy: "admin" },
 	{ method: "GET", path: "/v1/admin/ota/releases", policy: "admin" },
 	{ method: "GET", path: "/v1/admin/ota/trust", policy: "admin" },
-	{ method: "GET", path: "/v1/admin/tls", policy: "read" },
+	{ method: "GET", path: "/v1/admin/tls", policy: "admin" },
 	{ method: "POST", path: "/v1/admin/tls/standby/export", policy: "admin" },
 	{ method: "POST", path: "/v1/admin/tls/standby/confirm", policy: "admin" },
 	{ method: "GET", path: "/v1/admin/backups", policy: "admin" },

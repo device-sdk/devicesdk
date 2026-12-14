@@ -1,4 +1,4 @@
-import { createHash, randomBytes, X509Certificate } from "node:crypto";
+import { createHash, randomBytes, scrypt, X509Certificate } from "node:crypto";
 import {
 	chmod,
 	mkdir,
@@ -11,6 +11,7 @@ import {
 } from "node:fs/promises";
 import { networkInterfaces, hostname as osHostname } from "node:os";
 import { join } from "node:path";
+import { promisify } from "node:util";
 import { derToPem, pemToDer, rawEcdsaToDer } from "./otaCrypto";
 
 /**
@@ -441,7 +442,13 @@ export async function ensureTlsMaterial(
 		created: boolean;
 	};
 	if (standbyCertExists && !standbyKeyExists) {
-		// Expected after a safe export: the public half and its SPKI remain.
+		// Expected only after a confirmed export: the public half and its SPKI
+		// remain. A missing key without the marker is a partial/corrupt state.
+		if (await fileMissing(join(tlsDir, "ca-standby.exported"))) {
+			throw new Error(
+				"standby CA private key is missing without an export marker; restore the key pair from the encrypted backup",
+			);
+		}
 		const certPem = await readFile(standbyPath, "utf-8");
 		let spki: Uint8Array;
 		try {

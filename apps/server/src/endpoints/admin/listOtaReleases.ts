@@ -1,6 +1,7 @@
 import { contentJson } from "chanfana";
 import { z } from "zod";
 import { BaseRoute } from "../../foundation/baseRoute";
+import { otaUnavailableResponse } from "../../foundation/otaAvailability";
 import { listSignedManifests } from "../../foundation/otaSigning";
 import { listTrustDocuments } from "../../foundation/otaTrust";
 import type { AppContext } from "../../types";
@@ -26,6 +27,8 @@ export class ListOtaReleases extends BaseRoute {
 	};
 
 	public async handle(c: AppContext) {
+		const blocked = await otaUnavailableResponse(c);
+		if (blocked) return blocked;
 		return c.json({
 			success: true,
 			result: { items: listSignedManifests(c.env.qb.db) },
@@ -54,6 +57,8 @@ export class ListOtaTrust extends BaseRoute {
 	};
 
 	public async handle(c: AppContext) {
+		const blocked = await otaUnavailableResponse(c);
+		if (blocked) return blocked;
 		return c.json({
 			success: true,
 			result: { items: listTrustDocuments(c.env.qb.db) },

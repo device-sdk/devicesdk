@@ -54,9 +54,15 @@ devicesdk ota trust
 
 Signing verifies the cached artifact's size and SHA-256, that `build` did not
 jump more than +1000 over the highest signed build, and the GitHub build
-attestation (`gh attestation verify`, overridable with
-`DEVICESDK_OTA_ATTESTATION_CMD`). It fails closed when the verifier is
-unavailable.
+attestation (`gh attestation verify` ≥ 2.49, pinned to
+`.github/workflows/firmware-esp32.yml` on `refs/heads/main` (the release tag
+`firmware-esp32@v*` is created by a later job in the same run), with a 60 s
+timeout). It fails closed when the verifier is unavailable. The test command
+override is ignored outside `NODE_ENV=test`.
+
+Attestations are produced by `actions/attest-build-provenance` in the firmware
+build job. **Releases published before that workflow change have no
+attestation and cannot be signed**; rebuild/publish the firmware first.
 
 ## Installing (P3)
 

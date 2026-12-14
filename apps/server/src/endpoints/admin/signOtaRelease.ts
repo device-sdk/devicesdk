@@ -2,6 +2,7 @@ import { contentJson } from "chanfana";
 import { z } from "zod";
 import { BaseRoute } from "../../foundation/baseRoute";
 import { recordOtaAudit } from "../../foundation/otaAudit";
+import { otaUnavailableResponse } from "../../foundation/otaAvailability";
 import { getOtaKeys } from "../../foundation/otaKeys";
 import {
 	OtaSigningError,
@@ -39,6 +40,8 @@ export class SignOtaRelease extends BaseRoute {
 	};
 
 	public async handle(c: AppContext) {
+		const blocked = await otaUnavailableResponse(c);
+		if (blocked) return blocked;
 		const data = await this.getValidatedData<typeof this.schema>();
 		const keys = await getOtaKeys(c.env.config.dataDir);
 		try {

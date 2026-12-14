@@ -105,6 +105,8 @@ jobs:
     timeout-minutes: 60
     permissions:
       contents: read
+      id-token: write
+      attestations: write
     env:
       IDF_VERSION: v5.5.1
 
@@ -171,6 +173,19 @@ jobs:
         run: |
           . "$IDF_PATH/export.sh"
           bash scripts/build-variants.sh
+
+      - name: Attest signable firmware artifacts
+        # The server's OTA signer requires a GitHub build attestation for the
+        # exact app/merged binary. Only main/workflow_dispatch builds are
+        # attested; PR builds are not release material.
+        if: github.event_name != 'pull_request'
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: |
+            firmware/esp32/dist/esp32-4mb-client.bin
+            firmware/esp32/dist/esp32c3-4mb-client.bin
+            firmware/esp32/dist/esp32c61-8mb-client.bin
+            firmware/esp32/dist/esp32c61-8mb-app.bin
 
       - name: Upload build artifacts
         uses: actions/upload-artifact@v7

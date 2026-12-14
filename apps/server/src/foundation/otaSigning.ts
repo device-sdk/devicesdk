@@ -1,5 +1,13 @@
 import type { Database } from "bun:sqlite";
-import { chmod, copyFile, mkdtemp, readFile, rm, stat } from "node:fs/promises";
+import {
+	chmod,
+	copyFile,
+	mkdtemp,
+	readdir,
+	readFile,
+	rm,
+	stat,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseFirmwareBuildSeq } from "@devicesdk/core";
@@ -34,6 +42,31 @@ export class OtaSigningError extends Error {
 const TARGET = /^[a-z0-9]+-(4mb|8mb)$/;
 
 const targetLocks = new Map<string, Promise<unknown>>();
+
+/** Remove stale private snapshots from an interrupted signing run. */
+export async function cleanupOtaTempDirs(
+	maxAgeMs = 60 * 60 * 1000,
+): Promise<void> {
+	let entries: string[] = [];
+	try {
+		entries = await readdir(tmpdir());
+	} catch {
+		return;
+	}
+	const now = Date.now();
+	for (const name of entries) {
+		if (!name.startsWith("devicesdk-ota-")) continue;
+		const path = join(tmpdir(), name);
+		try {
+			const info = await stat(path);
+			if (now - info.mtimeMs > maxAgeMs) {
+				await rm(path, { recursive: true, force: true });
+			}
+		} catch {
+			/* raced with another cleanup */
+		}
+	}
+}
 
 async function withTargetLock<T>(
 	target: string,

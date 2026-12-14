@@ -2,7 +2,10 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { createDecipheriv, createHash, scryptSync } from "node:crypto";
 import { chmod, stat, writeFile } from "node:fs/promises";
 import { attestationConfig } from "../../src/foundation/otaAttestation";
-import { canonicalOtaManifest } from "../../src/foundation/otaCanonical";
+import {
+	canonicalOtaManifest,
+	canonicalTrustUpdate,
+} from "../../src/foundation/otaCanonical";
 import { derEcdsaToRaw } from "../../src/foundation/otaCrypto";
 import { TestServer } from "../harness";
 
@@ -264,7 +267,6 @@ describe("OTA signing", () => {
 						iv: string;
 						tag: string;
 						ciphertext: string;
-						confirmation_sha256: string;
 					};
 				};
 			}
@@ -272,9 +274,12 @@ describe("OTA signing", () => {
 		const standbyPath = `${srv.services.config.dataDir}/.ota-signing-key.standby`;
 		expect(await Bun.file(standbyPath).exists()).toBe(true);
 
+		const ciphertextOnly = createHash("sha256")
+			.update(key.ciphertext)
+			.digest("hex");
 		const bad = await srv.post("/v1/admin/ota/keys/standby/confirm", {
 			token: auth.token,
-			body: { key_id: key.key_id, ciphertext_sha256: "0".repeat(64) },
+			body: { key_id: key.key_id, plaintext_sha256: ciphertextOnly },
 		});
 		expect(bad.status).toBe(409);
 		expect(await Bun.file(standbyPath).exists()).toBe(true);
@@ -291,12 +296,13 @@ describe("OTA signing", () => {
 			decipher.final(),
 		]).toString("utf-8");
 		expect(plain).toContain("PRIVATE KEY");
+		const plaintextSha256 = createHash("sha256").update(plain).digest("hex");
 
 		const confirmed = await srv.post("/v1/admin/ota/keys/standby/confirm", {
 			token: auth.token,
 			body: {
 				key_id: key.key_id,
-				ciphertext_sha256: key.confirmation_sha256,
+				plaintext_sha256: plaintextSha256,
 			},
 		});
 		expect(confirmed.status).toBe(200);
@@ -352,5 +358,70 @@ describe("OTA signing", () => {
 		process.env.NODE_ENV = previous;
 		process.env.DEVICESDK_OTA_ATTESTATION_CMD = "/bin/true";
 		expect(attestationConfig("device-sdk/devicesdk").command).toBe("/bin/true");
+	});
+	test("future rotation with a different signer does not disable OTA; missing active key does", async () => {
+		const local = await TestServer.start();
+		try {
+			const auth = await local.register();
+			await local.post("/v1/projects", {
+				token: auth.token,
+				body: { project_slug: "rotation", name: "Rotation" },
+			});
+			const keys = await local.get("/v1/admin/ota/keys", { token: auth.token });
+			const keyResult = (
+				keys.body as {
+					result: {
+						active: { key_id: string; public_pem: string };
+						standby: { public_pem: string };
+					};
+				}
+			).result;
+			const der = (pem: string) =>
+				Buffer.from(
+					pem.replace(/-----[^-]+-----/g, "").replace(/\s+/g, ""),
+					"base64",
+				);
+			const activeDer = der(keyResult.active.public_pem);
+			const standbyDer = der(keyResult.standby.public_pem);
+			const doc = canonicalTrustUpdate({
+				keyId: "1111111111111111",
+				trustSeq: 2,
+				otaKeysDer: [activeDer, standbyDer],
+				casDer: [],
+			});
+			local.db
+				.query(
+					"INSERT INTO ota_trust_documents (trust_seq, key_id, doc, signature, created_at) VALUES (2, '1111111111111111', ?, '00', ?)",
+				)
+				.run(doc, Date.now());
+			const rotated = await local.get("/v1/admin/ota/keys", {
+				token: auth.token,
+			});
+			expect(rotated.status).toBe(200);
+			expect(
+				(rotated.body as { result: { trust_seq: number } }).result.trust_seq,
+			).toBe(2);
+
+			const broken = canonicalTrustUpdate({
+				keyId: "1111111111111111",
+				trustSeq: 3,
+				otaKeysDer: [standbyDer],
+				casDer: [],
+			});
+			local.db
+				.query(
+					"INSERT INTO ota_trust_documents (trust_seq, key_id, doc, signature, created_at) VALUES (3, '1111111111111111', ?, '00', ?)",
+				)
+				.run(broken, Date.now());
+			const unavailable = await local.get("/v1/admin/ota/keys", {
+				token: auth.token,
+			});
+			expect(unavailable.status).toBe(503);
+			expect((unavailable.body as { code?: string }).code).toBe(
+				"ota_unavailable",
+			);
+		} finally {
+			local.stop();
+		}
 	});
 });

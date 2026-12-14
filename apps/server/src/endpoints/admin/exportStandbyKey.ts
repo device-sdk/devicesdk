@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { BaseRoute } from "../../foundation/baseRoute";
 import { recordOtaAudit } from "../../foundation/otaAudit";
+import { otaUnavailableResponse } from "../../foundation/otaAvailability";
 import {
 	confirmStandbyExport,
 	exportStandbyKey,
@@ -24,7 +25,7 @@ export class ConfirmStandbyExport extends BaseRoute {
 					"application/json": {
 						schema: z.object({
 							key_id: z.string().length(16),
-							ciphertext_sha256: z.string().regex(/^[a-f0-9]{64}$/),
+							plaintext_sha256: z.string().regex(/^[a-f0-9]{64}$/),
 						}),
 					},
 				},
@@ -37,12 +38,14 @@ export class ConfirmStandbyExport extends BaseRoute {
 	};
 
 	public async handle(c: AppContext) {
+		const blocked = await otaUnavailableResponse(c);
+		if (blocked) return blocked;
 		const data = await this.getValidatedData<typeof this.schema>();
 		try {
 			await confirmStandbyExport(
 				c.env.config.dataDir,
 				data.body.key_id,
-				data.body.ciphertext_sha256,
+				data.body.plaintext_sha256,
 			);
 			recordOtaAudit(
 				c.env.qb.db,
@@ -91,6 +94,8 @@ export class ExportStandbyKey extends BaseRoute {
 	};
 
 	public async handle(c: AppContext) {
+		const blocked = await otaUnavailableResponse(c);
+		if (blocked) return blocked;
 		const data = await this.getValidatedData<typeof this.schema>();
 		const { passphrase } = data.body;
 		try {
@@ -117,6 +122,17 @@ export class ExportStandbyKey extends BaseRoute {
 						code: "standby_key_not_present",
 					},
 					409,
+				);
+			}
+			const fsCode = (error as NodeJS.ErrnoException).code;
+			if (fsCode) {
+				return c.json(
+					{
+						success: false,
+						error: "Cannot read the standby key.",
+						code: fsCode,
+					},
+					500,
 				);
 			}
 			throw error;

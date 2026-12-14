@@ -3,6 +3,7 @@ import { z } from "zod";
 import { BaseRoute } from "../../foundation/baseRoute";
 import { getDeviceConnectionStatus } from "../../foundation/deviceStatus";
 import { recordOtaAudit } from "../../foundation/otaAudit";
+import { otaUnavailableResponse } from "../../foundation/otaAvailability";
 import { hasScope } from "../../foundation/scopes";
 import type { AppContext, tableDevices, tableProjects } from "../../types";
 
@@ -40,6 +41,8 @@ export class PlanDeviceOta extends BaseRoute {
 	};
 
 	public async handle(c: AppContext) {
+		const blocked = await otaUnavailableResponse(c);
+		if (blocked) return blocked;
 		const data = await this.getValidatedData<typeof this.schema>();
 		const { projectId, deviceId } = data.params;
 		const body = data.body ?? {};

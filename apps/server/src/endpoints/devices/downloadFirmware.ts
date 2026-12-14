@@ -12,6 +12,7 @@ import {
 	recalculateEsp32Checksum,
 } from "../../foundation/esp32ImageChecksum";
 import { logger } from "../../foundation/logger";
+import { otaUnavailableResponse } from "../../foundation/otaAvailability";
 import { getOtaKeys } from "../../foundation/otaKeys";
 import { currentTrustState } from "../../foundation/otaTrust";
 import { validateUf2Structure } from "../../foundation/picoUf2Checksum";
@@ -82,6 +83,8 @@ export class DownloadFirmware extends BaseRoute {
 	};
 
 	public async handle(c: AppContext) {
+		const blocked = await otaUnavailableResponse(c);
+		if (blocked) return blocked;
 		const user = c.get("user");
 		const qb = c.get("qb");
 		const data = await this.getValidatedData<typeof this.schema>();

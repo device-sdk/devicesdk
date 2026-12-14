@@ -18,8 +18,13 @@ import { applyMigrations } from "./db/migrate";
 import { syncFirmware } from "./foundation/firmwareSync";
 import { createLogger, type ServerLogger } from "./foundation/logger";
 import { startMdnsResponder } from "./foundation/mdns/responder";
+import { pruneOtaAudit } from "./foundation/otaAudit";
 import { getOtaKeys } from "./foundation/otaKeys";
-import { ensureInitialTrust } from "./foundation/otaTrust";
+import { cleanupOtaTempDirs } from "./foundation/otaSigning";
+import {
+	ensureInitialTrust,
+	otaUnavailableReason,
+} from "./foundation/otaTrust";
 import { app } from "./index";
 import { startJanitor } from "./janitor";
 import { installConsoleCapture } from "./runtime/consoleCapture";
@@ -135,13 +140,22 @@ if (applied.length > 0) {
 // OTA signing identity (plans/017 P2): generate the active + standby ECDSA
 // P-256 pair on first boot and persist the signed initial trust document. The
 // standby private key remains in DATA_DIR only until the admin exports it.
+await cleanupOtaTempDirs();
+pruneOtaAudit(db);
 const otaKeys = await getOtaKeys(config.dataDir);
 const initialTrust = await ensureInitialTrust(db, otaKeys);
-logger.info("OTA signing keys ready", {
-	active_key_id: otaKeys.activeKeyId,
-	standby_key_id: otaKeys.standbyKeyId,
-	trust_seq: initialTrust.trust_seq,
-});
+const otaProblem = await otaUnavailableReason(db, config.dataDir);
+if (otaProblem) {
+	// Do not abort the whole server: devices/scripts keep working. OTA routes
+	// return 503 ota_unavailable with this recovery message.
+	logger.error(null, `OTA disabled: ${otaProblem}`);
+} else {
+	logger.info("OTA signing keys ready", {
+		active_key_id: otaKeys.activeKeyId,
+		standby_key_id: otaKeys.standbyKeyId,
+		trust_seq: initialTrust.trust_seq,
+	});
+}
 const qb = new BunSqliteQB(db);
 
 // --- blob stores ---

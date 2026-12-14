@@ -304,6 +304,7 @@ void devicesdk_trust_set_current_for_test(const devicesdk_trust_store_t *store) 
 #if defined(ESP_PLATFORM)
 
 #define DEVICESDK_TRUST_NVS_KEY_TRIES "seed_tries"
+#define DEVICESDK_TRUST_NVS_KEY_TRIES_HASH "seed_hash"
 #define DEVICESDK_TRUST_SEED_MAX_TRIES 3
 
 static bool load_slot(nvs_handle_t handle, const char *key,
@@ -383,7 +384,11 @@ void devicesdk_trust_boot_init(void) {
         load_slot(handle, DEVICESDK_TRUST_NVS_KEY_B, slot_b, scratch,
                   DEVICESDK_TRUST_BLOCK_BYTES);
     if (a_valid && b_valid) {
-        s_current = (slot_a->trust_seq >= slot_b->trust_seq) ? *slot_a : *slot_b;
+        if (slot_a->trust_seq >= slot_b->trust_seq) {
+            s_current = *slot_a;
+        } else {
+            s_current = *slot_b;
+        }
     } else if (a_valid) {
         s_current = *slot_a;
     } else if (b_valid) {
@@ -412,9 +417,23 @@ void devicesdk_trust_boot_init(void) {
 
     uint8_t tries = 0;
     (void)nvs_get_u8(handle, DEVICESDK_TRUST_NVS_KEY_TRIES, &tries);
+    uint8_t tries_hash[32];
+    size_t tries_hash_len = sizeof(tries_hash);
+    bool has_tries_hash =
+        nvs_get_blob(handle, DEVICESDK_TRUST_NVS_KEY_TRIES_HASH, tries_hash,
+                     &tries_hash_len) == ESP_OK &&
+        tries_hash_len == sizeof(tries_hash);
+    bool tries_for_this_block =
+        has_tries_hash && memcmp(tries_hash, block_hash, sizeof(block_hash)) == 0;
+    if (!tries_for_this_block) {
+        /* A new TRUST_BLOCK (new USB image or rotation) gets a fresh budget. */
+        tries = 0;
+    }
     if (hash_matches) {
-        if (tries != 0) {
+        if (tries != 0 || !tries_for_this_block) {
             (void)nvs_set_u8(handle, DEVICESDK_TRUST_NVS_KEY_TRIES, 0);
+            (void)nvs_set_blob(handle, DEVICESDK_TRUST_NVS_KEY_TRIES_HASH,
+                               block_hash, sizeof(block_hash));
             (void)nvs_commit(handle);
         }
         goto cleanup;
@@ -472,6 +491,8 @@ void devicesdk_trust_boot_init(void) {
     if (err == ESP_OK) err = nvs_commit(handle);
     if (err == ESP_OK) {
         (void)nvs_set_u8(handle, DEVICESDK_TRUST_NVS_KEY_TRIES, 0);
+        (void)nvs_set_blob(handle, DEVICESDK_TRUST_NVS_KEY_TRIES_HASH, block_hash,
+                           sizeof(block_hash));
         (void)nvs_commit(handle);
         if (wrote_trust) {
             ESP_LOGI(TAG,
@@ -490,6 +511,8 @@ seed_failed:
                  (unsigned)DEVICESDK_TRUST_SEED_MAX_TRIES);
         if (tries < UINT8_MAX) tries++;
         (void)nvs_set_u8(handle, DEVICESDK_TRUST_NVS_KEY_TRIES, tries);
+        (void)nvs_set_blob(handle, DEVICESDK_TRUST_NVS_KEY_TRIES_HASH, block_hash,
+                           sizeof(block_hash));
         (void)nvs_commit(handle);
     }
 

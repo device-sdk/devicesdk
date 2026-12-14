@@ -26,6 +26,16 @@ build_variant() {
 
   local app_bytes limit table_sha
   app_bytes=$(stat -c %s build/devicesdk-client.bin)
+  # TRUST_BLOCK must occur exactly once: the download patcher refuses duplicate
+  # candidates, and a missing block means USB provisioning silently stops.
+  python3 - build/devicesdk-client.bin <<'PY'
+import sys
+from pathlib import Path
+data = Path(sys.argv[1]).read_bytes()
+count = data.count(b"TRST\x01\x00\x00\x00")
+if count != 1:
+    sys.exit(f"expected exactly one TRUST_BLOCK, found {count}")
+PY
   limit=$(( slot_bytes * 90 / 100 ))
   if [ "$app_bytes" -gt "$limit" ]; then
     echo "$label: app $app_bytes B exceeds 90% of slot $slot_bytes B ($limit B)" >&2

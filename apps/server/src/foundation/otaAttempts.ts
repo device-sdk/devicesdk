@@ -15,10 +15,15 @@ export interface OtaAttemptRow {
 	updated_at: number;
 }
 
+const ATTEMPT_TTL_MS = 15 * 60 * 1000;
+
 export function activeOtaAttempt(
 	db: Database,
 	deviceId: string,
 ): OtaAttemptRow | null {
+	db.query(
+		"UPDATE ota_attempts SET status = 'failed', result_code = 'timeout', updated_at = ?1 WHERE device_id = ?2 AND status IN ('offered','downloading','verifying') AND created_at < ?3",
+	).run(Date.now(), deviceId, Date.now() - ATTEMPT_TTL_MS);
 	return (
 		(db
 			.query(

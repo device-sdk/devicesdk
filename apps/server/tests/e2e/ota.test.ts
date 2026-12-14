@@ -254,6 +254,20 @@ describe("OTA signing", () => {
 		const offer = await device.nextCommand();
 		expect(offer.type).toBe("ota_begin");
 		expect((offer.payload as { build: number }).build).toBe(50);
+		const duplicate = await srv.post(`/v1/projects/${slug}/devices/c61/ota`, {
+			token: auth.token,
+			body: { confirm: true },
+		});
+		expect(duplicate.status).toBe(409);
+		expect((duplicate.body as { code?: string }).code).toBe("ota_in_progress");
+		const statusRes = await srv.get(`/v1/projects/${slug}/devices/c61/ota`, {
+			token: auth.token,
+		});
+		expect(statusRes.status).toBe(200);
+		const attempt = (
+			statusRes.body as { result: { attempt: Record<string, unknown> } }
+		).result.attempt;
+		expect(attempt.nonce).toBeUndefined();
 		await device.close();
 	});
 	test("standby confirm distinguishes its error codes from disk errors", async () => {

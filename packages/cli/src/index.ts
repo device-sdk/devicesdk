@@ -685,8 +685,10 @@ otaCmd
 
 otaCmd
 	.command("update <project> <device>")
-	.description("Install the newest signed release (confirm)")
+	.description("Install the newest signed release (dry run unless --yes)")
 	.option("--build <n>", "Explicit build (admin)")
+	.option("--dry-run", "Only show the plan")
+	.option("--yes", "Send the OTA offer (required)")
 	.option("--json", "Emit a machine-readable JSON document and exit")
 	.action((project, device, options) =>
 		otaUpdateCommand(project, device, options),

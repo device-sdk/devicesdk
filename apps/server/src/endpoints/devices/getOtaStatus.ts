@@ -49,7 +49,7 @@ export class GetOtaStatus extends BaseRoute {
 			return c.json({ success: false, error: "Device not found" }, 404);
 		const attempt = c.env.qb.db
 			.query(
-				"SELECT id, target, build, nonce, status, bytes_served, result_code, created_at, updated_at FROM ota_attempts WHERE device_id = ?1 ORDER BY id DESC LIMIT 1",
+				"SELECT id, target, build, status, bytes_served, result_code, created_at, updated_at FROM ota_attempts WHERE device_id = ?1 ORDER BY id DESC LIMIT 1",
 			)
 			.get(device.id);
 		return c.json({ success: true, result: { attempt: attempt ?? null } });

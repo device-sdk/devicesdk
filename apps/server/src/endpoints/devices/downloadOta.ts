@@ -115,6 +115,7 @@ export class DownloadOta extends BaseRoute {
 			headers: {
 				"Content-Type": "application/octet-stream",
 				"Content-Length": String(bytes.length),
+				"Cache-Control": "no-store",
 			},
 		});
 	}

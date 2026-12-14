@@ -35,7 +35,17 @@ string(LENGTH "${DEVICESDK_BUILD_SEQ_PADDED}" _seq_padded_len)
 if(NOT _seq_padded_len EQUAL 10)
     message(FATAL_ERROR "build_seq does not fit ten digits")
 endif()
-set(PROJECT_VER "${DEVICESDK_PACKAGE_VERSION}+${DEVICESDK_BUILD_SEQ_PADDED}")
+
+# Only plain release versions get the +build_seq suffix. A pre-release
+# (0.3.3-rc.1) keeps its package version: the canonical parser deliberately
+# rejects versions with both a pre-release and a build suffix.
+if(DEVICESDK_PACKAGE_VERSION MATCHES "^[0-9]+\\.[0-9]+\\.[0-9]+$")
+    set(PROJECT_VER "${DEVICESDK_PACKAGE_VERSION}+${DEVICESDK_BUILD_SEQ_PADDED}")
+else()
+    set(PROJECT_VER "${DEVICESDK_PACKAGE_VERSION}")
+    message(WARNING
+        "Pre-release firmware version '${PROJECT_VER}' has no build_seq suffix")
+endif()
 string(LENGTH "${PROJECT_VER}" _version_len)
 if(_version_len GREATER 31)
     message(FATAL_ERROR

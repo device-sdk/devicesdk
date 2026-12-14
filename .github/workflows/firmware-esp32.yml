@@ -27,14 +27,10 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: BUILD_SEQ must advance past the last release tag
+      - name: BUILD_SEQ gate (untagged version must advance; rerun must match)
         run: |
-          last_tag=$(git tag --list 'firmware-esp32@v*' --sort=-v:refname | head -n1)
-          previous=0
-          if [ -n "$last_tag" ]; then
-            previous=$(git show "$last_tag:firmware/BUILD_SEQ" 2>/dev/null || echo 0)
-          fi
-          python3 firmware/scripts/check_build_seq.py firmware/BUILD_SEQ "$previous"
+          python3 firmware/scripts/check_build_seq.py \
+            . firmware/BUILD_SEQ firmware/esp32/package.json
 
   unit-tests:
     name: Host unit tests
@@ -91,7 +87,7 @@ jobs:
 
       - name: Run protocol tests
         working-directory: firmware/esp32
-        run: ../../.venv/bin/python -m pytest test_websocket_mock.py test_message_handler.py test_integration.py test_rtos_config.py test/test_flash_guard.py -v
+        run: ../../.venv/bin/python -m pytest test_websocket_mock.py test_message_handler.py test_integration.py test_rtos_config.py test/test_flash_guard.py ../../firmware/scripts/test_check_build_seq.py -v
 
       - name: Check the trust-store NVS budget
         working-directory: firmware/esp32

@@ -1,5 +1,6 @@
 #include "trust_store.h"
 
+#include <stdlib.h>
 #include <string.h>
 
 #include "sha256.h"
@@ -49,18 +50,10 @@ const uint8_t devicesdk_trust_block[DEVICESDK_TRUST_BLOCK_BYTES]
         [4] = (uint8_t)DEVICESDK_TRUST_VERSION,
 };
 
+/* Only the active store is resident. Boot decodes into heap buffers that are
+ * released before Wi-Fi starts (a full store is ~4.8 KB and the main task
+ * stack is only ~3.5 KB, so neither .bss nor the stack can hold several). */
 static devicesdk_trust_store_t s_current;
-#if defined(ESP_PLATFORM)
-static devicesdk_trust_store_t s_slot_a;
-static devicesdk_trust_store_t s_slot_b;
-/* Boot-only scratch lives in .bss: the main task stack is only ~3.5 KB and a
- * full decoded store is ~4.8 KB. */
-static devicesdk_trust_store_t s_block;
-static uint8_t s_scratch[DEVICESDK_TRUST_BLOCK_BYTES];
-#endif
-/* Second decode target for select(); trust handling is single-task, so the
- * shared scratch cannot race in the firmware. */
-static devicesdk_trust_store_t s_select_other;
 
 static uint16_t read_le16(const uint8_t *p) {
     return (uint16_t)(p[0] | ((uint16_t)p[1] << 8));
@@ -108,6 +101,8 @@ static bool parse_internal(
     if (read_le32(buf) != DEVICESDK_TRUST_MAGIC) return false;
     if (buf[4] != DEVICESDK_TRUST_VERSION) return false;
     if (buf[5] != 0) return false;
+    if (read_le16(buf + 6) != 0) return false;
+    if (read_le16(buf + 14) != 0) return false;
 
     /* Decode directly into the caller's storage: a store is ~4.8 KB and the
      * ESP main task stack is only ~3.5 KB. Callers on the firmware side pass
@@ -243,14 +238,20 @@ bool devicesdk_trust_store_select(
     size_t b_len,
     devicesdk_trust_store_t *out) {
     if (!out) return false;
+    devicesdk_trust_store_t *other = malloc(sizeof(*other));
+    if (!other) return false;
     bool a_valid = a && devicesdk_trust_store_parse(a, a_len, out);
-    bool b_valid =
-        b && devicesdk_trust_store_parse(b, b_len, &s_select_other);
-    if (!a_valid && !b_valid) return false;
-    if (a_valid && (!b_valid || out->trust_seq >= s_select_other.trust_seq)) {
+    bool b_valid = b && devicesdk_trust_store_parse(b, b_len, other);
+    if (!a_valid && !b_valid) {
+        free(other);
+        return false;
+    }
+    if (a_valid && (!b_valid || out->trust_seq >= other->trust_seq)) {
+        free(other);
         return true;
     }
-    *out = s_select_other;
+    *out = *other;
+    free(other);
     return true;
 }
 
@@ -302,20 +303,26 @@ void devicesdk_trust_set_current_for_test(const devicesdk_trust_store_t *store) 
 
 #if defined(ESP_PLATFORM)
 
-static bool load_slot(nvs_handle_t handle, const char *key, devicesdk_trust_store_t *out) {
+#define DEVICESDK_TRUST_NVS_KEY_TRIES "seed_tries"
+#define DEVICESDK_TRUST_SEED_MAX_TRIES 3
+
+static bool load_slot(nvs_handle_t handle, const char *key,
+                      devicesdk_trust_store_t *out, uint8_t *scratch,
+                      size_t scratch_len) {
     size_t len = 0;
     esp_err_t err = nvs_get_blob(handle, key, NULL, &len);
-    if (err != ESP_OK || len == 0 || len > sizeof(s_scratch)) return false;
-    err = nvs_get_blob(handle, key, s_scratch, &len);
+    if (err != ESP_OK || len == 0 || len > scratch_len) return false;
+    err = nvs_get_blob(handle, key, scratch, &len);
     if (err != ESP_OK) return false;
-    return devicesdk_trust_store_parse(s_scratch, len, out);
+    return devicesdk_trust_store_parse(scratch, len, out);
 }
 
 static bool write_slot(nvs_handle_t handle, const char *key,
-                       const devicesdk_trust_store_t *store) {
-    size_t len = devicesdk_trust_store_serialize(store, s_scratch, sizeof(s_scratch));
+                       const devicesdk_trust_store_t *store, uint8_t *scratch,
+                       size_t scratch_len) {
+    size_t len = devicesdk_trust_store_serialize(store, scratch, scratch_len);
     if (len == 0) return false;
-    esp_err_t err = nvs_set_blob(handle, key, s_scratch, len);
+    esp_err_t err = nvs_set_blob(handle, key, scratch, len);
     if (err != ESP_OK) {
         ESP_LOGW(TAG, "nvs_set_blob(%s) failed: %s", key, esp_err_to_name(err));
         return false;
@@ -323,38 +330,74 @@ static bool write_slot(nvs_handle_t handle, const char *key,
     return true;
 }
 
+static bool same_state(const devicesdk_trust_store_t *a,
+                       const devicesdk_trust_store_t *b) {
+    if (a->trust_seq != b->trust_seq || a->n_keys != b->n_keys ||
+        a->n_cas != b->n_cas) {
+        return false;
+    }
+    for (uint8_t i = 0; i < a->n_keys; i++) {
+        if (a->key_len[i] != b->key_len[i] ||
+            memcmp(a->keys[i], b->keys[i], a->key_len[i]) != 0) {
+            return false;
+        }
+    }
+    for (uint8_t i = 0; i < a->n_cas; i++) {
+        if (a->ca_len[i] != b->ca_len[i] ||
+            memcmp(a->cas[i], b->cas[i], a->ca_len[i]) != 0) {
+            return false;
+        }
+    }
+    return true;
+}
+
 void devicesdk_trust_boot_init(void) {
     memset(&s_current, 0, sizeof(s_current));
-    memset(&s_slot_a, 0, sizeof(s_slot_a));
-    memset(&s_slot_b, 0, sizeof(s_slot_b));
 
-    nvs_handle_t handle;
-    esp_err_t err = nvs_open(DEVICESDK_TRUST_NVS_NAMESPACE, NVS_READWRITE, &handle);
-    if (err != ESP_OK) {
-        ESP_LOGW(TAG, "nvs_open failed: %s; empty trust store", esp_err_to_name(err));
+    devicesdk_trust_store_t *slot_a = calloc(1, sizeof(*slot_a));
+    devicesdk_trust_store_t *slot_b = calloc(1, sizeof(*slot_b));
+    devicesdk_trust_store_t *block = calloc(1, sizeof(*block));
+    uint8_t *scratch = malloc(DEVICESDK_TRUST_BLOCK_BYTES);
+    if (!slot_a || !slot_b || !block || !scratch) {
+        ESP_LOGW(TAG, "trust store boot buffers unavailable; empty trust store");
+        free(slot_a);
+        free(slot_b);
+        free(block);
+        free(scratch);
         return;
     }
 
-    bool a_valid = load_slot(handle, DEVICESDK_TRUST_NVS_KEY_A, &s_slot_a);
-    bool b_valid = load_slot(handle, DEVICESDK_TRUST_NVS_KEY_B, &s_slot_b);
+    nvs_handle_t handle;
+    bool opened = false;
+    esp_err_t err = nvs_open(DEVICESDK_TRUST_NVS_NAMESPACE, NVS_READWRITE, &handle);
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "nvs_open failed: %s; empty trust store", esp_err_to_name(err));
+        goto cleanup;
+    }
+    opened = true;
+
+    bool a_valid =
+        load_slot(handle, DEVICESDK_TRUST_NVS_KEY_A, slot_a, scratch,
+                  DEVICESDK_TRUST_BLOCK_BYTES);
+    bool b_valid =
+        load_slot(handle, DEVICESDK_TRUST_NVS_KEY_B, slot_b, scratch,
+                  DEVICESDK_TRUST_BLOCK_BYTES);
     if (a_valid && b_valid) {
-        s_current = (s_slot_a.trust_seq >= s_slot_b.trust_seq) ? s_slot_a : s_slot_b;
+        s_current = (slot_a->trust_seq >= slot_b->trust_seq) ? *slot_a : *slot_b;
     } else if (a_valid) {
-        s_current = s_slot_a;
+        s_current = *slot_a;
     } else if (b_valid) {
-        s_current = s_slot_b;
+        s_current = *slot_b;
     }
 
-    memset(&s_block, 0, sizeof(s_block));
     bool block_valid = devicesdk_trust_store_parse_padded(
-        devicesdk_trust_block, sizeof(devicesdk_trust_block), &s_block);
+        devicesdk_trust_block, sizeof(devicesdk_trust_block), block);
     if (!block_valid) {
         ESP_LOGW(TAG,
                  "configuration missing: TRUST_BLOCK is not provisioned; keeping NVS "
                  "trust_seq=%u",
                  (unsigned)s_current.trust_seq);
-        nvs_close(handle);
-        return;
+        goto cleanup;
     }
 
     uint8_t block_hash[32];
@@ -364,64 +407,98 @@ void devicesdk_trust_boot_init(void) {
                                  &stored_len) == ESP_OK &&
                     stored_len == sizeof(stored_hash);
     devicesdk_sha256(devicesdk_trust_block, sizeof(devicesdk_trust_block), block_hash);
-    bool hash_matches = has_hash && memcmp(block_hash, stored_hash, sizeof(block_hash)) == 0;
+    bool hash_matches =
+        has_hash && memcmp(block_hash, stored_hash, sizeof(block_hash)) == 0;
 
-    if (!hash_matches) {
-        if (s_current.trust_seq == 0 || s_block.trust_seq >= s_current.trust_seq) {
-            if (!devicesdk_trust_store_fits(&s_block, DEVICESDK_TRUST_NVS_MAX_KEYS,
-                                            DEVICESDK_TRUST_NVS_MAX_CAS,
-                                            DEVICESDK_TRUST_NVS_MAX_CA_BYTES)) {
-                ESP_LOGW(TAG,
-                         "TRUST_BLOCK does not fit the NVS profile (keys=%u cas=%u); "
-                         "keeping NVS trust_seq=%u",
-                         (unsigned)s_block.n_keys, (unsigned)s_block.n_cas,
-                         (unsigned)s_current.trust_seq);
-                nvs_close(handle);
-                return;
-            }
-            s_block.trust_seq =
-                devicesdk_trust_store_merged_seq(s_block.trust_seq, s_current.trust_seq);
+    uint8_t tries = 0;
+    (void)nvs_get_u8(handle, DEVICESDK_TRUST_NVS_KEY_TRIES, &tries);
+    if (hash_matches) {
+        if (tries != 0) {
+            (void)nvs_set_u8(handle, DEVICESDK_TRUST_NVS_KEY_TRIES, 0);
+            (void)nvs_commit(handle);
+        }
+        goto cleanup;
+    }
+    if (tries >= DEVICESDK_TRUST_SEED_MAX_TRIES) {
+        ESP_LOGW(TAG,
+                 "TRUST_BLOCK seeding disabled after %u failed cfg_hash writes; "
+                 "keeping NVS trust_seq=%u",
+                 (unsigned)tries, (unsigned)s_current.trust_seq);
+        goto cleanup;
+    }
+
+    bool wrote_trust = false;
+    if (s_current.trust_seq == 0 || block->trust_seq >= s_current.trust_seq) {
+        if (!devicesdk_trust_store_fits(block, DEVICESDK_TRUST_NVS_MAX_KEYS,
+                                        DEVICESDK_TRUST_NVS_MAX_CAS,
+                                        DEVICESDK_TRUST_NVS_MAX_CA_BYTES)) {
+            ESP_LOGW(TAG,
+                     "TRUST_BLOCK does not fit the NVS profile (keys=%u cas=%u); "
+                     "keeping NVS trust_seq=%u",
+                     (unsigned)block->n_keys, (unsigned)block->n_cas,
+                     (unsigned)s_current.trust_seq);
+            goto cleanup;
+        }
+        block->trust_seq =
+            devicesdk_trust_store_merged_seq(block->trust_seq, s_current.trust_seq);
+        /* If NVS already holds the same state, only (re)write cfg_hash: a
+         * failing hash write must not wear the trust blobs on every boot. */
+        if (!same_state(block, &s_current)) {
             int slot = devicesdk_trust_store_seed_slot(
-                a_valid, a_valid ? s_slot_a.trust_seq : 0, b_valid,
-                b_valid ? s_slot_b.trust_seq : 0);
+                a_valid, a_valid ? slot_a->trust_seq : 0, b_valid,
+                b_valid ? slot_b->trust_seq : 0);
             const char *key =
                 slot == 0 ? DEVICESDK_TRUST_NVS_KEY_A : DEVICESDK_TRUST_NVS_KEY_B;
-            if (write_slot(handle, key, &s_block)) {
-                /* Commit the trust blob before the config hash: a power cut
-                 * between the two leaves a valid store and only re-runs the
-                 * idempotent seed on the next boot. */
-                err = nvs_commit(handle);
-                if (err != ESP_OK) {
-                    ESP_LOGW(TAG, "trust seed commit failed: %s", esp_err_to_name(err));
-                } else {
-                    s_current = s_block;
-                    ESP_LOGI(TAG,
-                             "seeded trust store from TRUST_BLOCK (slot %d, seq=%u, "
-                             "keys=%u, cas=%u)",
-                             slot, (unsigned)s_block.trust_seq, (unsigned)s_block.n_keys,
-                             (unsigned)s_block.n_cas);
-                    err = nvs_set_blob(handle, DEVICESDK_TRUST_NVS_KEY_HASH, block_hash,
-                                       sizeof(block_hash));
-                    if (err == ESP_OK) err = nvs_commit(handle);
-                    if (err != ESP_OK) {
-                        ESP_LOGW(TAG, "cfg_hash commit failed: %s",
-                                 esp_err_to_name(err));
-                    }
-                }
+            if (!write_slot(handle, key, block, scratch, DEVICESDK_TRUST_BLOCK_BYTES)) {
+                goto cleanup;
             }
-        } else {
-            /* NVS carries a newer rotation than this USB image: adopt the
-             * newer state and only remember the hash. */
-            err = nvs_set_blob(handle, DEVICESDK_TRUST_NVS_KEY_HASH, block_hash,
-                               sizeof(block_hash));
-            if (err == ESP_OK) err = nvs_commit(handle);
-            ESP_LOGI(TAG,
-                     "NVS trust_seq=%u is newer than TRUST_BLOCK seq=%u; keeping NVS",
-                     (unsigned)s_current.trust_seq, (unsigned)s_block.trust_seq);
+            wrote_trust = true;
         }
     }
 
-    nvs_close(handle);
+    if (wrote_trust) {
+        /* Commit the trust blob before cfg_hash: a cut between the two leaves
+         * a valid store and only re-runs the idempotent hash write. */
+        err = nvs_commit(handle);
+        if (err != ESP_OK) {
+            ESP_LOGW(TAG, "trust seed commit failed: %s", esp_err_to_name(err));
+            goto seed_failed;
+        }
+        s_current = *block;
+    }
+
+    err = nvs_set_blob(handle, DEVICESDK_TRUST_NVS_KEY_HASH, block_hash,
+                       sizeof(block_hash));
+    if (err == ESP_OK) err = nvs_commit(handle);
+    if (err == ESP_OK) {
+        (void)nvs_set_u8(handle, DEVICESDK_TRUST_NVS_KEY_TRIES, 0);
+        (void)nvs_commit(handle);
+        if (wrote_trust) {
+            ESP_LOGI(TAG,
+                     "seeded trust store from TRUST_BLOCK (seq=%u, keys=%u, cas=%u)",
+                     (unsigned)block->trust_seq, (unsigned)block->n_keys,
+                     (unsigned)block->n_cas);
+        } else if (block->trust_seq < s_current.trust_seq) {
+            ESP_LOGI(TAG,
+                     "NVS trust_seq=%u is newer than TRUST_BLOCK seq=%u; keeping NVS",
+                     (unsigned)s_current.trust_seq, (unsigned)block->trust_seq);
+        }
+    } else {
+seed_failed:
+        ESP_LOGW(TAG, "cfg_hash write failed (%s); seed attempt %u/%u",
+                 esp_err_to_name(err), (unsigned)(tries + 1),
+                 (unsigned)DEVICESDK_TRUST_SEED_MAX_TRIES);
+        if (tries < UINT8_MAX) tries++;
+        (void)nvs_set_u8(handle, DEVICESDK_TRUST_NVS_KEY_TRIES, tries);
+        (void)nvs_commit(handle);
+    }
+
+cleanup:
+    if (opened) nvs_close(handle);
+    free(slot_a);
+    free(slot_b);
+    free(block);
+    free(scratch);
 }
 
 #endif /* ESP_PLATFORM */

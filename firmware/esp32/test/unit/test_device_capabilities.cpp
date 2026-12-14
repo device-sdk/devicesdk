@@ -201,6 +201,48 @@ TEST(DeviceCapabilities, ConnectedMessageOmitsTelemetryWhenNotSupplied) {
     cJSON_Delete(root);
 }
 
+TEST(DeviceCapabilities, WorstCaseHandshakeFitsTheBuffer) {
+    // Two OTA keys, three 1.5 KB CAs, full telemetry and a 31-byte version:
+    // the handshake carries only fingerprints, so this is the largest JSON the
+    // firmware can emit today.
+    devicesdk_trust_store_t store;
+    std::memset(&store, 0, sizeof(store));
+    store.trust_seq = 0xFFFFFFFFu;
+    store.n_keys = 2;
+    for (uint8_t i = 0; i < store.n_keys; i++) {
+        store.key_len[i] = DEVICESDK_TRUST_KEY_MAX_BYTES;
+        std::memset(store.keys[i], 0x40 + i, store.key_len[i]);
+    }
+    store.n_cas = 3;
+    for (uint8_t i = 0; i < store.n_cas; i++) {
+        store.ca_len[i] = DEVICESDK_TRUST_CA_MAX_BYTES;
+        std::memset(store.cas[i], 0x50 + i, store.ca_len[i]);
+    }
+    devicesdk_trust_set_current_for_test(&store);
+
+    devicesdk_telemetry_t telemetry = {
+        .uptime_ms = 0xFFFFFFFFu,
+        .free_heap_bytes = 0xFFFFFFFFu,
+        .largest_free_block_bytes = 0xFFFFFFFFu,
+        .has_rssi = true,
+        .rssi_dbm = -127,
+        .reset_reason = "command_reboot",
+    };
+    char buf[DEVICESDK_CONNECTED_MESSAGE_MAX_LEN];
+    ASSERT_TRUE(devicesdk_build_connected_message("123.456.789+4294967295",
+                                                  "esp32c61", &telemetry, buf,
+                                                  sizeof(buf)));
+    EXPECT_LT(strlen(buf), sizeof(buf));
+    cJSON *root = cJSON_Parse(buf);
+    ASSERT_NE(root, nullptr);
+    cJSON *payload = cJSON_GetObjectItem(root, "payload");
+    ASSERT_TRUE(cJSON_IsObject(payload));
+    EXPECT_EQ(cJSON_GetArraySize(cJSON_GetObjectItem(payload, "ota_key_ids")), 2);
+    EXPECT_EQ(cJSON_GetArraySize(cJSON_GetObjectItem(payload, "ca_ids")), 3);
+    cJSON_Delete(root);
+    devicesdk_trust_set_current_for_test(nullptr);
+}
+
 TEST(DeviceCapabilities, ConnectedMessageRefusesASmallBuffer) {
     char small[64];
     EXPECT_FALSE(devicesdk_build_connected_message("9.9.9", "esp32c61", nullptr, small,

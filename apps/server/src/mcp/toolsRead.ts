@@ -117,8 +117,9 @@ export function registerReadTools(
 					"last_connected_at, the currently deployed script version, firmware_version, " +
 					"the capabilities the firmware announced in its handshake, the optional handshake " +
 					"telemetry (uptime/heap/largest block/RSSI/reset reason; device-supplied and " +
-					"untrusted) and last_error (the last script error: kind, sanitized message, " +
-					"timestamp).",
+					"untrusted), the trust_seq/fingerprint ids the firmware reported (also " +
+					"device-supplied) and last_error (the last script error: kind, sanitized " +
+					"message, timestamp).",
 			),
 			inputSchema: { projectId: projectIdParam, deviceId: deviceIdParam },
 			outputSchema: TOOL_OUTPUT_SCHEMAS.devicesdk_device_status,
@@ -138,13 +139,20 @@ export function registerReadTools(
 					"GET",
 					["v1", "projects", projectId, "devices", deviceId, "status"],
 					undefined,
-					// Telemetry and the last script error are device-supplied.
+					// Telemetry, trust state and the last script error are
+					// device-supplied.
 					(body) => ({
 						...body,
 						result: {
 							...(body.result as Record<string, unknown>),
 							content_trust: "untrusted",
-							untrusted_fields: ["telemetry", "last_error.message"],
+							untrusted_fields: [
+								"telemetry",
+								"trust_seq",
+								"ota_key_ids",
+								"ca_ids",
+								"last_error.message",
+							],
 						},
 					}),
 				),

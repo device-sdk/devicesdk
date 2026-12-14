@@ -50,6 +50,30 @@ TEST(TrustStore, Sha256MatchesKnownVectors) {
     EXPECT_EQ(std::memcmp(digest, expected, sizeof(expected)), 0);
 }
 
+TEST(TrustStore, Sha256HandlesTwoBlocksAndTheWholeTrustBlock) {
+    uint8_t digest[32];
+    const std::string two_blocks(56, 'a');
+    devicesdk_sha256(two_blocks.data(), two_blocks.size(), digest);
+    static const uint8_t expected_two[32] = {
+        0xb3, 0x54, 0x39, 0xa4, 0xac, 0x6f, 0x09, 0x48,
+        0xb6, 0xd6, 0xf9, 0xe3, 0xc6, 0xaf, 0x0f, 0x5f,
+        0x59, 0x0c, 0xe2, 0x0f, 0x1b, 0xde, 0x70, 0x90,
+        0xef, 0x79, 0x70, 0x68, 0x6e, 0xc6, 0x73, 0x8a,
+    };
+    EXPECT_EQ(std::memcmp(digest, expected_two, 32), 0);
+
+    std::vector<uint8_t> block(DEVICESDK_TRUST_BLOCK_BYTES);
+    for (size_t i = 0; i < block.size(); i++) block[i] = (uint8_t)(i & 0xff);
+    devicesdk_sha256(block.data(), block.size(), digest);
+    static const uint8_t expected_block[32] = {
+        0x25, 0xc9, 0xdb, 0x06, 0x41, 0x1c, 0x47, 0x0a,
+        0x76, 0xdb, 0x3d, 0x22, 0xcf, 0xf1, 0x68, 0x7f,
+        0x2e, 0xe2, 0x49, 0xd7, 0xec, 0x65, 0xd7, 0xb7,
+        0x9f, 0x0e, 0xc7, 0x87, 0xe2, 0x14, 0x1e, 0xaf,
+    };
+    EXPECT_EQ(std::memcmp(digest, expected_block, 32), 0);
+}
+
 TEST(TrustStore, RoundTripsTheCanonicalRecord) {
     devicesdk_trust_store_t store;
     fill_store(store, 7, 0xA5, 0x5A);
@@ -87,6 +111,15 @@ TEST(TrustStore, RejectsCorruptedCrcAndInvalidMagic) {
     bad_version[4] = 2;
     EXPECT_FALSE(
         devicesdk_trust_store_parse(bad_version.data(), bad_version.size(), &decoded));
+
+    // Reserved fields must stay zero even when the CRC is recomputed: they are
+    // part of the on-flash contract, not padding we silently accept.
+    auto bad_reserved = bytes;
+    bad_reserved[6] = 1;
+    uint32_t crc = devicesdk_trust_crc32(bad_reserved.data(), bad_reserved.size() - 4);
+    std::memcpy(bad_reserved.data() + bad_reserved.size() - 4, &crc, sizeof(crc));
+    EXPECT_FALSE(devicesdk_trust_store_parse(bad_reserved.data(), bad_reserved.size(),
+                                             &decoded));
 }
 
 TEST(TrustStore, RejectsTruncatedRecordsAtEveryCut) {

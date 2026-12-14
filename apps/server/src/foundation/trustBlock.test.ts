@@ -17,15 +17,10 @@ const PREFIX = new Uint8Array([
 	0,
 ]);
 
-function imageWithBlock(offset = 64, size = 256): Uint8Array {
-	const bytes = new Uint8Array(offset + TRUST_BLOCK_SIZE + size);
+function pristineImage(offset = 128): { bytes: Uint8Array; offset: number } {
+	const bytes = new Uint8Array(offset + TRUST_BLOCK_SIZE + 256);
 	bytes.set(PREFIX, offset);
-	// A stale nonzero trust state and CRC must be overwritten.
-	bytes[offset + 8] = 9; // trust_seq
-	bytes[offset + 12] = 2; // n_keys
-	bytes[offset + 13] = 3; // n_cas
-	bytes.fill(0xaa, offset + 16, offset + 32);
-	return bytes;
+	return { bytes, offset };
 }
 
 function record(bytes: Uint8Array, offset: number) {
@@ -47,20 +42,29 @@ describe("TRUST_BLOCK patching", () => {
 	});
 
 	test("writes a neutral inactive block with a valid CRC", () => {
-		const bytes = imageWithBlock(128);
+		const { bytes, offset } = pristineImage();
 		expect(patchInactiveTrustBlock(bytes)).toBe(true);
-		const r = record(bytes, 128);
+		const r = record(bytes, offset);
 		expect([...r.magic]).toEqual([0x54, 0x52, 0x53, 0x54]);
 		expect(r.version).toBe(1);
 		expect(r.flags).toBe(0);
 		expect(r.trustSeq).toBe(0);
 		expect(r.nKeys).toBe(0);
 		expect(r.nCas).toBe(0);
-		expect(r.crc).toBe(trustCrc32(bytes.subarray(128, 128 + 16)));
-		// The rest of the fixed array is zeroed so no stale DER survives.
+		expect(r.crc).toBe(trustCrc32(bytes.subarray(offset, offset + 16)));
 		expect(
-			bytes.subarray(128 + 20, 128 + TRUST_BLOCK_SIZE).every((b) => b === 0),
+			bytes
+				.subarray(offset + 20, offset + TRUST_BLOCK_SIZE)
+				.every((b) => b === 0),
 		).toBe(true);
+	});
+
+	test("is idempotent for an already neutralised block", () => {
+		const { bytes, offset } = pristineImage();
+		expect(patchInactiveTrustBlock(bytes)).toBe(true);
+		const first = record(bytes, offset).crc;
+		expect(patchInactiveTrustBlock(bytes)).toBe(true);
+		expect(record(bytes, offset).crc).toBe(first);
 	});
 
 	test("leaves legacy images without a block untouched", () => {
@@ -77,14 +81,23 @@ describe("TRUST_BLOCK patching", () => {
 		);
 	});
 
-	test("patches every block in the image", () => {
-		const first = imageWithBlock(0);
-		const secondOffset = first.length + 16;
-		const bytes = new Uint8Array(secondOffset + TRUST_BLOCK_SIZE);
-		bytes.set(first, 0);
-		bytes.set(PREFIX, secondOffset);
-		expect(patchInactiveTrustBlock(bytes)).toBe(true);
-		expect(record(bytes, 0).trustSeq).toBe(0);
-		expect(record(bytes, secondOffset).trustSeq).toBe(0);
+	test("rejects a false positive: prefix followed by non-zero unknown data", () => {
+		const { bytes, offset } = pristineImage();
+		bytes[offset + 100] = 0xaa;
+		expect(() => patchInactiveTrustBlock(bytes)).toThrow(
+			/refusing to overwrite/,
+		);
+		expect(bytes[offset + 100]).toBe(0xaa);
+	});
+
+	test("rejects two candidate blocks instead of guessing", () => {
+		const { bytes, offset } = pristineImage();
+		const second = offset + TRUST_BLOCK_SIZE + 32;
+		const withTwo = new Uint8Array(second + TRUST_BLOCK_SIZE);
+		withTwo.set(bytes, 0);
+		withTwo.set(PREFIX, second);
+		expect(() => patchInactiveTrustBlock(withTwo)).toThrow(
+			/exactly one TRUST_BLOCK/,
+		);
 	});
 });

@@ -7,8 +7,14 @@
  * USB download rewrites the block with a neutral, inactive trust state
  * (trust_seq 0, zero keys, zero CAs) and a valid CRC.
  *
- * When P2/P4 start generating real keys/CAs, only the contents written here
- * change; the CRC and the firmware contract stay the same.
+ * Safety: the 8-byte prefix alone is not enough to identify a block (a random
+ * image could contain it). Patching requires exactly one occurrence, a zero
+ * sequence/count header and an all-zero tail, or the same neutral record with
+ * a valid CRC (idempotent re-patch). Anything else is an error, never a
+ * silent overwrite of unknown data.
+ *
+ * When P2/P4 start generating real keys/CAs, the contents written here change;
+ * the firmware contract and CRC stay the same.
  */
 
 export const TRUST_BLOCK_MAGIC = new Uint8Array([0x54, 0x52, 0x53, 0x54]);
@@ -47,7 +53,8 @@ export function trustCrc32(bytes: Uint8Array, length = bytes.length): number {
 	return (crc ^ 0xffffffff) >>> 0;
 }
 
-function findPrefix(bytes: Uint8Array): number {
+function findPrefixes(bytes: Uint8Array): number[] {
+	const offsets: number[] = [];
 	const first = TRUST_BLOCK_PREFIX[0];
 	for (let i = 0; i <= bytes.length - TRUST_BLOCK_PREFIX.length; i++) {
 		if (bytes[i] !== first) continue;
@@ -58,40 +65,72 @@ function findPrefix(bytes: Uint8Array): number {
 				break;
 			}
 		}
-		if (match) return i;
+		if (match) offsets.push(i);
 	}
-	return -1;
+	return offsets;
+}
+
+function isAllZero(bytes: Uint8Array, start: number, end: number): boolean {
+	for (let i = start; i < end; i++) {
+		if (bytes[i] !== 0) return false;
+	}
+	return true;
 }
 
 /**
- * Rewrites every TRUST_BLOCK in the image to the neutral inactive state and
- * fixes its CRC. Returns false when the image has no block (legacy firmware),
- * in which case the image is left untouched.
+ * Accepts only the pristine placeholder or the neutral record this function
+ * writes. The CRC field may be zero (pristine) or a valid CRC over the header
+ * (already neutralised). Every other byte of the reserved array must be zero.
+ */
+function isPatchableNeutralBlock(bytes: Uint8Array, offset: number): boolean {
+	const view = new DataView(bytes.buffer, bytes.byteOffset);
+	const reservedHeaderZero = isAllZero(bytes, offset + 8, offset + HEADER_SIZE);
+	const tailZero = isAllZero(
+		bytes,
+		offset + NEUTRAL_RECORD_SIZE,
+		offset + TRUST_BLOCK_SIZE,
+	);
+	if (!reservedHeaderZero || !tailZero) return false;
+	const storedCrc = view.getUint32(offset + NEUTRAL_RECORD_SIZE - 4, true);
+	if (storedCrc === 0) return true;
+	return storedCrc === trustCrc32(bytes.subarray(offset, offset + HEADER_SIZE));
+}
+
+/**
+ * Rewrites the single TRUST_BLOCK in the image to the neutral inactive state
+ * and fixes its CRC. Returns false when the image has no block (legacy
+ * firmware).
  *
- * Throws when a block prefix is present but the image is truncated before the
- * reserved array ends: serving a half-block image would brick provisioning.
+ * Throws when the image has more than one candidate prefix, when the prefix is
+ * truncated, or when the bytes around the prefix are not a pristine/neutral
+ * block: serving a half-block or overwriting unrelated data would brick
+ * provisioning.
  */
 export function patchInactiveTrustBlock(bytes: Uint8Array): boolean {
-	let searchFrom = 0;
-	let patched = false;
-	for (;;) {
-		const relative = findPrefix(bytes.subarray(searchFrom));
-		if (relative === -1) break;
-		const offset = searchFrom + relative;
-		if (offset + TRUST_BLOCK_SIZE > bytes.length) {
-			throw new Error(
-				`TRUST_BLOCK at 0x${offset.toString(16)} extends past the image (${bytes.length} bytes)`,
-			);
-		}
-		const block = new Uint8Array(TRUST_BLOCK_SIZE);
-		block.set(TRUST_BLOCK_PREFIX, 0);
-		// trust_seq (offset 8), n_keys (12), n_cas (13) stay zero: inactive.
-		const crc = trustCrc32(block, NEUTRAL_RECORD_SIZE - 4);
-		new DataView(block.buffer).setUint32(NEUTRAL_RECORD_SIZE - 4, crc, true);
-		bytes.set(block, offset);
-		patched = true;
-		searchFrom = offset + TRUST_BLOCK_SIZE;
-		if (searchFrom >= bytes.length) break;
+	const offsets = findPrefixes(bytes);
+	if (offsets.length === 0) return false;
+	if (offsets.length > 1) {
+		throw new Error(
+			`expected exactly one TRUST_BLOCK, found ${offsets.length} candidates`,
+		);
 	}
-	return patched;
+	const offset = offsets[0];
+	if (offset + TRUST_BLOCK_SIZE > bytes.length) {
+		throw new Error(
+			`TRUST_BLOCK at 0x${offset.toString(16)} extends past the image (${bytes.length} bytes)`,
+		);
+	}
+	if (!isPatchableNeutralBlock(bytes, offset)) {
+		throw new Error(
+			`TRUST_BLOCK at 0x${offset.toString(16)} is not a pristine or neutral block; refusing to overwrite it`,
+		);
+	}
+
+	const block = new Uint8Array(TRUST_BLOCK_SIZE);
+	block.set(TRUST_BLOCK_PREFIX, 0);
+	// trust_seq (offset 8), n_keys (12), n_cas (13) stay zero: inactive.
+	const crc = trustCrc32(block, NEUTRAL_RECORD_SIZE - 4);
+	new DataView(block.buffer).setUint32(NEUTRAL_RECORD_SIZE - 4, crc, true);
+	bytes.set(block, offset);
+	return true;
 }

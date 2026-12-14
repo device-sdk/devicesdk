@@ -39,11 +39,14 @@ capability in the handshake; the server refuses OTA on boards without it.
 
 - `firmware/BUILD_SEQ` is a monotonic release counter. The build appends it to
   the package version as `MAJOR.MINOR.PATCH+SSSSSSSSSS` (ten digits, e.g.
-  `0.3.3+0000000042`), and the server parses `build_seq` from that suffix. CI
-  rejects a PR whose `BUILD_SEQ` did not advance past the last
-  `firmware-esp32@v*` tag. The firmware reads the running image's description
-  via `esp_app_get_description()`; an OTA image is inspected with
-  `esp_ota_get_partition_description()` in the next phase.
+  `0.3.3+0000000042`), and the server parses `build_seq` from that suffix.
+  Pre-release versions (`-rc.1`, `-beta.2`) keep package.json's version without
+  the suffix, so they are not build_seq-versioned. The CI gate has two modes:
+  while package.json's version has no release tag, `BUILD_SEQ` must be greater
+  than the newest `firmware-esp32@v*` tag (a missing file in that tag counts as
+  0); once the tag exists, a re-run must match the value stored in the tag, so
+  completing a partial release is not blocked. Tags that predate `BUILD_SEQ`
+  are ignored. `firmware/scripts/test_check_build_seq.py` covers both modes.
 - `main/trust_store.c` owns the declarative OTA-key/pinned-CA state. The
   in-image `TRUST_BLOCK` is a fixed 4,830-byte placeholder with an **invalid
   CRC** (only magic/version non-zero), so booting an unpatched release/OTA image
@@ -55,11 +58,19 @@ capability in the handshake; the server refuses OTA on boards without it.
   and writes the next rotation into the slot with the lower sequence before
   `nvs_commit`, so a power cut always leaves one valid copy. Reseeding from
   `TRUST_BLOCK` keeps the hash of the compiled block (`cfg_hash`) and never
-  lowers `trust_seq`; an image whose block is older than NVS is ignored.
+  lowers `trust_seq`; an image whose block is older than NVS is ignored. If the
+  hash write keeps failing, seeding stops after three boots; when NVS already
+  holds the same state only the hash is retried, not the trust blobs.
 - 4 MB boards use a reduced profile (1 OTA key, 2 CAs of at most 1 KB) because
-  the 4 MB NVS is only 24 KB; 8 MB boards keep the full 2-key/3-CA profile.
-  `scripts/nvs_budget.py` prints the measured budget (4 MB peak 27.3%, full
-  store on 4 MB would be 59.7%).
+  the 4 MB NVS is only six 4 KB pages; 8 MB boards keep the full 2-key/3-CA
+  profile. `scripts/nvs_budget.py` models NVS pages, blob chunks and the
+  one-page GC reserve: the reduced 4 MB store peaks at 3/6 pages, while the
+  full store needs 5/6 (only one spare page; chunk tails/fragmentation are not
+  guaranteed). `nvs_partition_gen` also accepts three max-size blobs in 0x6000,
+  but that only proves a one-shot image, not the runtime log/GC cycle. The
+  trust store's boot buffers are heap-allocated and freed before Wi-Fi starts;
+  only the active ~4.7 KB store remains resident (`.bss` drops by 19,280 B on
+  all three targets).
 - The handshake adds optional `build_seq`, `trust_seq`, `ota_key_ids[]` and
   `ca_ids[]`. The server treats them as advisory, parses each in isolation and
   never rejects a handshake because of them; the version suffix remains the

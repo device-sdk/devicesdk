@@ -1,58 +1,78 @@
 #!/usr/bin/env python3
-"""NVS budget for the two-slot trust store (plans/017 §10, P1b).
+"""NVS page budget for the two-slot trust store (plans/017 §10, P1b).
 
-The 4 MB layout keeps `nvs 0x6000` (24 KB) and the 8 MB layout has 0x8000
-(32 KB). The trust store needs two A/B blobs; an update temporarily holds the
-old and new copy. This script computes the worst case for the full store
-(2 OTA keys, 3 CAs of <=1536 B) and the 4 MB profile (1 key, 2 CAs of <=1024 B)
-and fails when a profile exceeds 50% of the partition.
+NVS is log-structured and page based: a 4 KB page holds 32-byte header, a
+32-byte entry bitmap and 126 entries. A blob costs one BLOB_IDX entry plus one
+entry per chunk plus one entry per 32 data bytes (a chunk is at most
+126-1 entries = 4000 B because it cannot span pages). NVS keeps one free page
+for garbage collection, which is why `used pages + 1` is compared with the
+partition.
+
+The peak is three blobs: trust_a, trust_b and the copy being written before
+the old index is retired. Small keys (namespace, cfg_hash, build floor, seed
+attempts) add a few entries.
+
+The 4 MB layout uses one key and two CAs of at most 1 KB; the full store
+(2 keys + 3 x 1536 B CAs) leaves only one spare page on 4 MB and cannot be
+guaranteed once chunk tails/fragmentation are taken into account.
 """
+import math
 import sys
 
-HEADER = 16
-KEY_SLOT = 96
-KEY_PAD = 2
-CA_PAD = 2
-CRC = 4
-NVS_4MB = 0x6000
-NVS_8MB = 0x8000
-
-# Conservative NVS framing overhead per blob: one blob-index entry plus up to
-# 64 bytes of chunk/header alignment. Real usage is lower.
-BLOB_OVERHEAD = 64
+PAGE = 4096
+ENTRY = 32
+ENTRIES_PER_PAGE = 126
+CHUNK_MAX = ENTRY * (ENTRIES_PER_PAGE - 1)  # 4000 bytes
+SMALL_KEYS_ENTRIES = 5  # namespace + cfg_hash + build_floor + seed_tries
+NVS_4MB_PAGES = 0x6000 // PAGE
+NVS_8MB_PAGES = 0x8000 // PAGE
 
 
 def record_size(keys, ca_bytes, cas):
-    body = keys * (KEY_PAD + KEY_SLOT) + cas * (CA_PAD + ca_bytes)
-    return HEADER + body + CRC
+    return 16 + keys * (2 + 96) + cas * (2 + ca_bytes) + 4
 
 
-def peak_bytes(record):
-    # Two live blobs plus the copy being written while the old slot is still
-    # in the log (three blob-sized allocations).
-    return 3 * (record + BLOB_OVERHEAD)
+def blob_entries(size):
+    chunks = max(1, math.ceil(size / CHUNK_MAX))
+    data_entries = math.ceil(size / ENTRY)
+    return 1 + chunks + data_entries
 
 
-def check(label, partition, record):
-    peak = peak_bytes(record)
-    pct = 100.0 * peak / partition
-    status = "OK" if pct <= 50.0 else "TOO TIGHT"
+def peak(record):
+    entries = 3 * blob_entries(record) + SMALL_KEYS_ENTRIES
+    used = math.ceil(entries / ENTRIES_PER_PAGE)
+    return entries, used + 1  # + one free page for GC
+
+
+def check(label, pages, record):
+    entries, required = peak(record)
     print(
-        f"{label}: record={record} B, two blobs={2 * (record + BLOB_OVERHEAD)} B, "
-        f"rewrite peak={peak} B ({pct:.1f}% of {partition} B) [{status}]"
+        f"{label}: record={record} B, peak entries={entries}, "
+        f"pages={required}/{pages} (incl. 1 GC page)"
     )
-    return pct <= 50.0
+    return required <= pages
 
 
 ok = True
-ok &= check("4mb profile (1 key, 2 CAs x 1024)", NVS_4MB, record_size(1, 1024, 2))
-ok &= check("8mb profile (2 keys, 3 CAs x 1536)", NVS_8MB, record_size(2, 1536, 3))
+minimal_4mb = check(
+    "4mb profile (1 key, 2 CAs x 1024)", NVS_4MB_PAGES, record_size(1, 1024, 2)
+)
+full_4mb = check(
+    "4mb with the full store (2 keys, 3 CAs x 1536)",
+    NVS_4MB_PAGES,
+    record_size(2, 1536, 3),
+)
+full_8mb = check(
+    "8mb profile (2 keys, 3 CAs x 1536)", NVS_8MB_PAGES, record_size(2, 1536, 3)
+)
+ok = ok and minimal_4mb and full_8mb
 
-# Evidence for the decision: the full store does not fit the 4 MB budget.
-full_4mb = 100.0 * peak_bytes(record_size(2, 1536, 3)) / NVS_4MB
-print(f"full store on 4 MB would use {full_4mb:.1f}% (rejected)")
-if full_4mb <= 50.0:
-    print("unexpected: full store now fits the 4 MB budget; revisit the profile")
-    ok = False
+if full_4mb:
+    print(
+        "full store on 4 MB fits only with one spare page in the dense model; "
+        "chunk tails/fragmentation are not guaranteed -> keep the reduced profile"
+    )
+else:
+    print("full store on 4 MB does not fit -> keep the reduced profile")
 
 sys.exit(0 if ok else 1)

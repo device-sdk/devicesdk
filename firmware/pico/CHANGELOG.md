@@ -1,5 +1,47 @@
 # @devicesdk/firmware-pico
 
+## 0.4.0
+
+### Minor Changes
+
+- b750b10: Announce capabilities in the `device_connected` handshake: protocol version,
+  firmware/device identity, the command types the firmware implements and its
+  frame limits. Each firmware derives the list from its own dispatch table and
+  refuses commands outside it, so the server can gate unsupported commands
+  before the 5 second timeout. Requires a server that speaks protocol 1;
+  firmware older than this handshake is rejected.
+- f7c377d: Harden the Pico W / Pico 2 W client after the F1.3 capability handshake work:
+  - Verify the TLS server hostname/SNI (fail closed) and the WebSocket upgrade
+    (random `Sec-WebSocket-Key`, strict 101 + `Sec-WebSocket-Accept` check).
+  - Parse WebSocket frames with FIN/fragmentation/continuation support, reject
+    binary/oversized/unknown opcodes, cap reassembled messages at the announced
+    4608 bytes (`max_frame_bytes`, matching the command-frame limit), reply to
+    PING with PONG, send protocol PINGs and close a dead socket after 180 s
+    without traffic.
+  - Hand whole frames from the lwIP callback to the main loop through a fixed
+    ring (no allocation, no exceptions, no PCB teardown in interrupt context);
+    assemble fragments and parse/dispatch on the main loop; reject deep or
+    truncated JSON with a pre-scan (max depth 16) and answer oversize,
+    queue-full or unparseable commands with `command_error`.
+  - Reconnect with exponential backoff + jitter (1 s..30 s), time out stuck
+    DNS/TCP/TLS handshakes after 15 s, retry a failed boot Wi-Fi association
+    instead of halting, and suspend probes for 30 min..6 h after repeated HTTP
+    401 token rejections.
+  - Validate command bounds: reserved board pins (GP23-25 WiFi, GP29 VSYS),
+    integer-only pins, PWM/I2C/SPI frequency and UART baud ranges, UART read
+    timeout, display segment count, I2C batch write size and strict hex
+    addresses/bytes (no silent truncation).
+  - Enable the hardware watchdog by default (8 s) and report optional
+    `telemetry` (uptime, free heap, RSSI, reset reason) in the handshake.
+
+### Patch Changes
+
+- c07a5ca: Validate firmware command inputs at the boundary: display_update segment offsets
+  and lengths are checked before any cast (rejecting negative, NaN, infinite and
+  out-of-range doubles and preventing the `offset + length` overflow), and PWM/GPIO
+  calls reject pins outside the hardware range. PWM also rejects a zero frequency
+  and clamps the duty cycle.
+
 ## 0.3.2
 
 ### Patch Changes

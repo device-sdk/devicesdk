@@ -9,6 +9,7 @@ CREATE TABLE IF NOT EXISTS ota_attempts (
     signature TEXT NOT NULL,
     status TEXT NOT NULL DEFAULT 'offered' CHECK(status IN ('offered','downloading','verifying','committed','failed','rolled_back')),
     bytes_served INTEGER NOT NULL DEFAULT 0,
+    requests INTEGER NOT NULL DEFAULT 0,
     result_code TEXT,
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL

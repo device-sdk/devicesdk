@@ -43,6 +43,7 @@ const OLD_PASS =
 const OLD_HOST = "3ed66c2c3ed1474382278f70ba01dc4c";
 const OLD_PROJECT_ID = "288f2d2493094af68ab37a96ef73a118";
 const OLD_DEVICE_ID = "d09f91a7729141eb8911d7a0f1e1595f";
+const OLD_CFG_MARKER = "DEVICESDK_UNPATCHED_IMG";
 
 const TOKEN_LENGTH = OLD_TOKEN.length;
 const SSID_LENGTH = OLD_SSID.length; // 32 bytes
@@ -249,6 +250,12 @@ export class DownloadFirmware extends BaseRoute {
 			replacePossiblySplitAscii(bytes, OLD_HOST, hostBytes, "Hostname");
 			replacePossiblySplitAscii(bytes, OLD_PROJECT_ID, projectBytes, "Project");
 			replacePossiblySplitAscii(bytes, OLD_DEVICE_ID, deviceBytes, "Device");
+			replacePossiblySplitAscii(
+				bytes,
+				OLD_CFG_MARKER,
+				new Uint8Array(encoder.encode(OLD_CFG_MARKER).length),
+				"Config marker",
+			);
 			// ESP32 only: rewrite the TRUST_BLOCK placeholder to a neutral,
 			// inactive trust state (no OTA key, no CA yet in P1b) with a valid
 			// CRC. The block is deliberately invalid in release/OTA images so

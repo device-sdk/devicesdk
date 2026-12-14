@@ -37,6 +37,20 @@ uint32_t devicesdk_build_seq_floor_load(void);
 /** Raises the floor to max(floor, build_seq); commit only from an OTA commit. */
 bool devicesdk_build_seq_floor_commit(uint32_t build_seq);
 
+/** True when the signed manifest target matches "<device_type>-8mb". */
+bool devicesdk_ota_target_supported(const char *manifest_target,
+                                    const char *device_type);
+
+/** True when the unsigned offer fields exactly match the signed manifest. */
+bool devicesdk_ota_offer_fields_match(const char *offer_target,
+                                      uint32_t offer_build,
+                                      uint32_t offer_size,
+                                      const char *offer_sha256,
+                                      const char *manifest_target,
+                                      uint32_t manifest_build,
+                                      uint32_t manifest_size,
+                                      const char *manifest_sha256);
+
 /** Build the OTA download path from trusted NVS identifiers. */
 bool devicesdk_ota_build_path(const char *project_id, const char *device_id,
                               uint32_t build, char *out, size_t cap);

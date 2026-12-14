@@ -1,8 +1,10 @@
 import { createHash } from "node:crypto";
+import { existsSync } from "node:fs";
 import { z } from "zod";
+import { deviceTokenDenied } from "../../foundation/auth";
 import { BaseRoute } from "../../foundation/baseRoute";
 import { logger } from "../../foundation/logger";
-import { attemptByNonce, markOtaAttempt } from "../../foundation/otaAttempts";
+import { attemptByNonce, beginOtaDownload } from "../../foundation/otaAttempts";
 import type { AppContext, tableDevices, tableProjects } from "../../types";
 
 /** Signed OTA app image; the device authenticates with its device token. */
@@ -65,12 +67,21 @@ export class DownloadOta extends BaseRoute {
 			.then((d) => d.results);
 		if (!device)
 			return c.json({ success: false, error: "Device not found" }, 404);
+		// A device token may only fetch its own image, not a sibling's.
+		const auth = c.get("auth");
+		if (
+			auth?.kind === "device" &&
+			(auth.device?.projectId !== project.id ||
+				auth.device?.deviceId !== device.id)
+		) {
+			return deviceTokenDenied(c);
+		}
 
 		const attempt = attemptByNonce(c.env.qb.db, device.id, nonce);
 		if (!attempt || attempt.build !== build) {
 			return c.json({ success: false, error: "OTA attempt not found" }, 404);
 		}
-		if (!["offered", "downloading", "verifying"].includes(attempt.status)) {
+		if (attempt.status !== "offered" && attempt.status !== "downloading") {
 			return c.json(
 				{
 					success: false,
@@ -108,9 +119,28 @@ export class DownloadOta extends BaseRoute {
 				409,
 			);
 		}
-		markOtaAttempt(c.env.qb.db, attempt.id, "downloading", {
-			bytes: bytes.length,
-		});
+		// Hardware-test hook: after the integrity check, optionally corrupt one
+		// byte so a real board can prove the streamed SHA-256 rejects it. Only
+		// active in test mode and when the flag file exists.
+		const corruptFlag = process.env.DEVICESDK_OTA_CORRUPT_DOWNLOAD_FILE;
+		if (
+			process.env.NODE_ENV === "test" &&
+			corruptFlag &&
+			existsSync(corruptFlag)
+		) {
+			bytes[bytes.length - 1] ^= 0xff;
+		}
+		const claimed = beginOtaDownload(c.env.qb.db, attempt.id);
+		if (!claimed) {
+			return c.json(
+				{
+					success: false,
+					error: "Download retry limit reached for this nonce.",
+					code: "ota_download_limit",
+				},
+				409,
+			);
+		}
 		return new Response(bytes, {
 			headers: {
 				"Content-Type": "application/octet-stream",

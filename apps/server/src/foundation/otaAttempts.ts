@@ -10,12 +10,14 @@ export interface OtaAttemptRow {
 	signature: string;
 	status: string;
 	bytes_served: number;
+	requests: number;
 	result_code: string | null;
 	created_at: number;
 	updated_at: number;
 }
 
 const ATTEMPT_TTL_MS = 15 * 60 * 1000;
+export const MAX_DOWNLOAD_REQUESTS = 5;
 
 export function activeOtaAttempt(
 	db: Database,
@@ -43,6 +45,26 @@ export function attemptByNonce(
 			.query("SELECT * FROM ota_attempts WHERE device_id = ?1 AND nonce = ?2")
 			.get(deviceId, nonce) as OtaAttemptRow | null) ?? null
 	);
+}
+
+/**
+ * Claims a download slot for an attempt. A device may retry after a dropped
+ * connection while the attempt is still within its TTL, up to a small cap;
+ * there is no second attempt while one is active.
+ */
+export function beginOtaDownload(
+	db: Database,
+	id: number,
+): OtaAttemptRow | null {
+	const result = db
+		.query(
+			"UPDATE ota_attempts SET status = 'downloading', requests = requests + 1, updated_at = ?1 WHERE id = ?2 AND status IN ('offered','downloading') AND requests < ?3",
+		)
+		.run(Date.now(), id, MAX_DOWNLOAD_REQUESTS);
+	if (result.changes !== 1) return null;
+	return db
+		.query("SELECT * FROM ota_attempts WHERE id = ?1")
+		.get(id) as OtaAttemptRow;
 }
 
 export function createOtaAttempt(

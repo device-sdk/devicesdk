@@ -14,14 +14,18 @@ OTA client and signed install (P3 of plans/017).
   after all checks. WS is closed during download; failures leave the running
   image untouched.
 - Config now lives in NVS (seeded by the patched USB image) so unpatched OTA
-  images recover Wi-Fi/token/URL/IDs; trust stays in NVS.
+  images recover Wi-Fi/token/URL/IDs; a single unpatched-image marker lets the
+  same binary tell a USB-patched boot from an OTA boot. Trust stays in NVS;
+  NVS is unencrypted and needs physical-access protection.
 - `PENDING_VERIFY`: `ota_commit` from the server after a successful handshake
   enables `mark_app_valid_cancel_rollback` and raises the build floor; a
-  5-minute timeout rolls back. Bootloader rollback covers WDT/panic; devices
+  10-minute timeout from boot rolls back. OTA attempts expire after 15
+  minutes, and a dropped download may be retried up to five times with the
+  same nonce while the attempt stays active. Bootloader rollback covers WDT/panic; devices
   without IP stay PENDING_VERIFY (documented).
-- Server: signed app image endpoint with nonce/single active attempt, attempt
-  state/results, commit on reconnect, rollback detection, rate limit and
-  audit; `POST /ota` sends the offer (`hardware`+confirm, `admin` for build).
-- CLI `devicesdk ota update|status`; MCP honors the existing dry-run/one-device
+- Server: signed app image endpoint with nonce/one active attempt, bounded
+  download retries, attempt state/results, commit on reconnect, rollback
+  detection, rate limit and audit; `POST /ota` sends the offer (`hardware`+confirm, `admin` for build).
+- CLI `devicesdk ota update|status` (`update` is a dry run unless `--yes`); MCP honors the existing dry-run/one-device
   contract. Docs cover 4 MB/no-OTA, USB vs OTA, rollback/no-IP limitation and
   recovery.

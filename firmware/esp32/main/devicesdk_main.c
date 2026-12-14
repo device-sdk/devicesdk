@@ -24,6 +24,7 @@
 
 #include "hal.h"
 #include "config.h"
+#include "config_seed.h"
 #include "display.h"
 #include "ws_frame_tail.h"
 #include "ws_rx_frame.h"
@@ -85,6 +86,7 @@ static const char RAW_TOKEN[] = DEVICESDK_API_TOKEN;
 static const char RAW_HOST[] = DEVICESDK_API_HOST;
 static const char RAW_PROJECT_ID[] = DEVICESDK_PROJECT_ID;
 static const char RAW_DEVICE_ID[] = DEVICESDK_DEVICE_ID;
+static const char CFG_MARKER[] = DEVICESDK_CFG_MARKER;
 
 // Sanitized credential buffers
 static char wifi_ssid[sizeof(RAW_SSID)];
@@ -1123,6 +1125,14 @@ static void ota_load_pending(void) {
 static void ota_handle_begin(cJSON *payload) {
     if (s_ota_pending_verify || s_ota_begin_pending) {
         ESP_LOGW(TAG, "ota_begin ignored: another OTA is pending");
+        const cJSON *nonce = payload ? cJSON_GetObjectItem(payload, "nonce") : NULL;
+        if (cJSON_IsString(nonce)) {
+            char result[192];
+            snprintf(result, sizeof(result),
+                     "{\"type\":\"ota_result\",\"payload\":{\"ok\":false,\"code\":\"busy\",\"nonce\":\"%s\"}}",
+                     nonce->valuestring);
+            ws_send_text(result);
+        }
         return;
     }
     if (!payload || !cJSON_IsObject(payload)) return;
@@ -1176,15 +1186,16 @@ static bool ota_verify_offer(void) {
         ESP_LOGE(TAG, "OTA manifest is not canonical");
         return false;
     }
-    if (strcmp(manifest.target, s_ota_target) != 0 ||
-        manifest.build != s_ota_build || manifest.size != s_ota_size ||
-        strcmp(manifest.sha256, s_ota_sha) != 0) {
+    if (!devicesdk_ota_offer_fields_match(
+            s_ota_target, s_ota_build, s_ota_size, s_ota_sha, manifest.target,
+            manifest.build, manifest.size, manifest.sha256)) {
         ESP_LOGE(TAG, "OTA offer fields disagree with the manifest");
         return false;
     }
-    char expected_target[32];
-    snprintf(expected_target, sizeof(expected_target), "%s-8mb", DEVICESDK_DEVICE_TYPE);
-    if (strcmp(manifest.target, expected_target) != 0) return false;
+    if (!devicesdk_ota_target_supported(manifest.target, DEVICESDK_DEVICE_TYPE)) {
+        ESP_LOGE(TAG, "OTA manifest targets another board");
+        return false;
+    }
     const devicesdk_trust_store_t *trust = devicesdk_trust_current();
     int slot = -1;
     for (uint8_t i = 0; i < trust->n_keys; i++) {
@@ -1319,6 +1330,9 @@ static void ota_run_pending(void) {
         snprintf(s_ota_result_code, sizeof(s_ota_result_code), "manifest_invalid");
         snprintf(s_ota_result_nonce, sizeof(s_ota_result_nonce), "%s", s_ota_nonce);
         s_ota_result_pending = true;
+        // The WS is still up on an offer-only rejection: close it so the
+        // pending ota_result is flushed by the next handshake.
+        ws_client_stop();
         ws_restart_at_ms = xTaskGetTickCount() * portTICK_PERIOD_MS + 2000;
         return;
     }
@@ -1475,7 +1489,7 @@ static void websocket_task(void *pvParameters) {
                 }
             }
             if (s_ota_pending_since != 0 &&
-                (int32_t)(now - s_ota_pending_since) > 5 * 60 * 1000) {
+                (int32_t)(now - s_ota_pending_since) > 10 * 60 * 1000) {
                 ESP_LOGE(TAG, "OTA commit timeout; rolling back");
                 esp_ota_mark_app_invalid_rollback_and_reboot();
             }
@@ -1560,71 +1574,90 @@ static bool nvs_read_str(nvs_handle_t h, const char *key, char *out, size_t cap)
 // Config lives in NVS after the first patched USB boot. OTA images are
 // unpatched, so they must recover Wi-Fi/token/host/IDs from NVS (plans/017 D1).
 static void config_load_or_seed(void) {
-    nvs_handle_t h;
-    if (nvs_open("devcfg", NVS_READWRITE, &h) != ESP_OK) {
-        ESP_LOGW(TAG, "config: nvs_open failed; using compiled values");
-        return;
-    }
-    bool seeded = nvs_read_str(h, "wifi_ssid", wifi_ssid, sizeof(wifi_ssid)) &&
-                  nvs_read_str(h, "wifi_pass", wifi_password, sizeof(wifi_password)) &&
-                  nvs_read_str(h, "api_token", api_token, sizeof(api_token)) &&
-                  nvs_read_str(h, "api_host", api_host, sizeof(api_host)) &&
-                  nvs_read_str(h, "project_id", project_id, sizeof(project_id)) &&
-                  nvs_read_str(h, "device_id", device_id, sizeof(device_id));
-    // Volatile copies stop the compiler from constant-folding the comparison
-    // between RAW_* and the canonical placeholder literals.
-    volatile char probe_ssid[sizeof(wifi_ssid)];
-    volatile char probe_token[sizeof(api_token)];
-    for (size_t i = 0; i < sizeof(wifi_ssid); i++) probe_ssid[i] = RAW_SSID[i];
-    for (size_t i = 0; i < sizeof(api_token); i++) probe_token[i] = RAW_TOKEN[i];
-    const bool looks_unpatched =
-        strcmp((const char *)probe_ssid, DEVICESDK_WIFI_SSID_PLACEHOLDER) == 0 &&
-        strcmp((const char *)probe_token, DEVICESDK_API_TOKEN_PLACEHOLDER) == 0;
+    // Snapshot the compiled (possibly patched) values before touching NVS.
+    char compiled_ssid[sizeof(wifi_ssid)];
+    char compiled_pass[sizeof(wifi_password)];
+    char compiled_token[sizeof(api_token)];
+    char compiled_host[sizeof(api_host)];
+    char compiled_project[sizeof(project_id)];
+    char compiled_device[sizeof(device_id)];
+    snprintf(compiled_ssid, sizeof(compiled_ssid), "%s", wifi_ssid);
+    snprintf(compiled_pass, sizeof(compiled_pass), "%s", wifi_password);
+    snprintf(compiled_token, sizeof(compiled_token), "%s", api_token);
+    snprintf(compiled_host, sizeof(compiled_host), "%s", api_host);
+    snprintf(compiled_project, sizeof(compiled_project), "%s", project_id);
+    snprintf(compiled_device, sizeof(compiled_device), "%s", device_id);
+
+    volatile const char *marker = CFG_MARKER;
+    const bool looks_unpatched = *marker != '\0';
 
     uint8_t compiled_hash[32];
     char hash_input[512];
     snprintf(hash_input, sizeof(hash_input), "%s|%s|%s|%s|%s|%s",
-             wifi_ssid, wifi_password, api_token, api_host, project_id, device_id);
+             compiled_ssid, compiled_pass, compiled_token, compiled_host,
+             compiled_project, compiled_device);
     devicesdk_sha256(hash_input, strlen(hash_input), compiled_hash);
-    uint8_t stored_hash[32];
-    size_t stored_len = sizeof(stored_hash);
-    bool has_hash =
-        nvs_get_blob(h, "cfg_hash_usb", stored_hash, &stored_len) == ESP_OK &&
-        stored_len == sizeof(stored_hash);
 
-    if (!seeded) {
-        if (looks_unpatched) {
-            ESP_LOGE(TAG, "config missing: unpatched image; not seeding placeholders");
-            nvs_close(h);
-            return;
-        }
-        (void)nvs_set_str(h, "wifi_ssid", wifi_ssid);
-        (void)nvs_set_str(h, "wifi_pass", wifi_password);
-        (void)nvs_set_str(h, "api_token", api_token);
-        (void)nvs_set_str(h, "api_host", api_host);
-        (void)nvs_set_str(h, "project_id", project_id);
-        (void)nvs_set_str(h, "device_id", device_id);
-        (void)nvs_set_blob(h, "cfg_hash_usb", compiled_hash, sizeof(compiled_hash));
-        (void)nvs_commit(h);
-        ESP_LOGI(TAG, "config seeded from the compiled USB image");
-    } else if (!looks_unpatched &&
-               (!has_hash || memcmp(stored_hash, compiled_hash, sizeof(compiled_hash)) != 0)) {
-        // A new USB flash with any changed field wins over the old NVS copy.
-        (void)nvs_set_str(h, "wifi_ssid", wifi_ssid);
-        (void)nvs_set_str(h, "wifi_pass", wifi_password);
-        (void)nvs_set_str(h, "api_token", api_token);
-        (void)nvs_set_str(h, "api_host", api_host);
-        (void)nvs_set_str(h, "project_id", project_id);
-        (void)nvs_set_str(h, "device_id", device_id);
-        (void)nvs_set_blob(h, "cfg_hash_usb", compiled_hash, sizeof(compiled_hash));
-        (void)nvs_commit(h);
-        ESP_LOGI(TAG, "config refreshed from a new patched USB image");
-    } else {
+    char nvs_ssid[sizeof(wifi_ssid)];
+    char nvs_pass[sizeof(wifi_password)];
+    char nvs_token[sizeof(api_token)];
+    char nvs_host[sizeof(api_host)];
+    char nvs_project[sizeof(project_id)];
+    char nvs_device[sizeof(device_id)];
+    bool nvs_complete = false;
+    bool has_hash = false;
+    bool hash_matches = false;
+
+    nvs_handle_t h = 0;
+    const bool opened = nvs_open("devcfg", NVS_READWRITE, &h) == ESP_OK;
+    if (!opened) {
+        ESP_LOGW(TAG, "config: nvs_open failed; using compiled values");
+        return;
+    }
+    {
+        nvs_complete = nvs_read_str(h, "wifi_ssid", nvs_ssid, sizeof(nvs_ssid)) &&
+                       nvs_read_str(h, "wifi_pass", nvs_pass, sizeof(nvs_pass)) &&
+                       nvs_read_str(h, "api_token", nvs_token, sizeof(nvs_token)) &&
+                       nvs_read_str(h, "api_host", nvs_host, sizeof(nvs_host)) &&
+                       nvs_read_str(h, "project_id", nvs_project, sizeof(nvs_project)) &&
+                       nvs_read_str(h, "device_id", nvs_device, sizeof(nvs_device));
+        uint8_t stored_hash[32];
+        size_t stored_len = sizeof(stored_hash);
+        has_hash = nvs_get_blob(h, "cfg_hash_usb", stored_hash, &stored_len) == ESP_OK &&
+                   stored_len == sizeof(stored_hash);
+        hash_matches = has_hash &&
+                       memcmp(stored_hash, compiled_hash, sizeof(compiled_hash)) == 0;
+    }
+
+    const config_seed_action_t action = devicesdk_config_seed_decide(
+        nvs_complete, looks_unpatched, has_hash, hash_matches);
+    if (action == CONFIG_USE_NVS) {
+        snprintf(wifi_ssid, sizeof(wifi_ssid), "%s", nvs_ssid);
+        snprintf(wifi_password, sizeof(wifi_password), "%s", nvs_pass);
+        snprintf(api_token, sizeof(api_token), "%s", nvs_token);
+        snprintf(api_host, sizeof(api_host), "%s", nvs_host);
+        snprintf(project_id, sizeof(project_id), "%s", nvs_project);
+        snprintf(device_id, sizeof(device_id), "%s", nvs_device);
         ESP_LOGI(TAG, "config loaded from NVS");
+    } else if (action == CONFIG_USE_COMPILED_UNPATCHED) {
+        ESP_LOGE(TAG, "config missing: unpatched image; refusing to seed placeholders");
+    } else {
+        if (action == CONFIG_REFRESH_FROM_COMPILED) {
+            ESP_LOGI(TAG, "config refreshed from a new patched USB image");
+        } else {
+            ESP_LOGI(TAG, "config seeded from the compiled USB image");
+        }
+        (void)nvs_set_str(h, "wifi_ssid", compiled_ssid);
+        (void)nvs_set_str(h, "wifi_pass", compiled_pass);
+        (void)nvs_set_str(h, "api_token", compiled_token);
+        (void)nvs_set_str(h, "api_host", compiled_host);
+        (void)nvs_set_str(h, "project_id", compiled_project);
+        (void)nvs_set_str(h, "device_id", compiled_device);
+        (void)nvs_set_blob(h, "cfg_hash_usb", compiled_hash, sizeof(compiled_hash));
+        (void)nvs_commit(h);
     }
     nvs_close(h);
 }
-
 void app_main(void) {
     ESP_LOGI(TAG, "Starting DeviceSDK Client");
 

@@ -60,6 +60,27 @@ TEST(BuildSeq, OtaPathRejectsInjectionAndUsesSignedBuild) {
     EXPECT_FALSE(devicesdk_ota_build_path("proj", "dev\r\nX: y", 1, out, sizeof(out)));
 }
 
+TEST(BuildSeq, OtaOfferMatchesTheSignedManifest) {
+    EXPECT_TRUE(devicesdk_ota_offer_fields_match(
+        "esp32c61-8mb", 7, 1234, "abc", "esp32c61-8mb", 7, 1234, "abc"));
+    EXPECT_FALSE(devicesdk_ota_offer_fields_match(
+        "esp32c61-8mb", 8, 1234, "abc", "esp32c61-8mb", 7, 1234, "abc"));
+    EXPECT_FALSE(devicesdk_ota_offer_fields_match(
+        "esp32c61-8mb", 7, 1235, "abc", "esp32c61-8mb", 7, 1234, "abc"));
+    EXPECT_FALSE(devicesdk_ota_offer_fields_match(
+        "esp32c61-8mb", 7, 1234, "abd", "esp32c61-8mb", 7, 1234, "abc"));
+    EXPECT_FALSE(devicesdk_ota_offer_fields_match(
+        "esp32-8mb", 7, 1234, "abc", "esp32c61-8mb", 7, 1234, "abc"));
+}
+
+TEST(BuildSeq, OtaTargetMustMatchTheCompiledDeviceType) {
+    EXPECT_TRUE(devicesdk_ota_target_supported("esp32c61-8mb", "esp32c61"));
+    EXPECT_TRUE(devicesdk_ota_target_supported("esp32-8mb", "esp32"));
+    EXPECT_FALSE(devicesdk_ota_target_supported("esp32-8mb", "esp32c61"));
+    EXPECT_FALSE(devicesdk_ota_target_supported("esp32c61", "esp32c61"));
+    EXPECT_FALSE(devicesdk_ota_target_supported("", "esp32c61"));
+}
+
 TEST(BuildSeq, FloorOnlyRises) {
     EXPECT_EQ(devicesdk_build_seq_floor_next(0, 7), 7u);
     EXPECT_EQ(devicesdk_build_seq_floor_next(7, 7), 7u);

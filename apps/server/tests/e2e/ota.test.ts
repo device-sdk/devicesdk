@@ -481,3 +481,368 @@ describe("OTA signing", () => {
 		}
 	});
 });
+
+describe("OTA attempts: download, results and recovery", () => {
+	async function offerOta(slug: string, build: number, runningBuild: number) {
+		const scaf = await setup(slug);
+		const target = "esp32c61-8mb";
+		const artifact = await seedArtifact(target, `bytes-${slug}`);
+		const signed = await srv.post("/v1/admin/ota/sign", {
+			token: scaf.auth.token,
+			body: {
+				target,
+				build,
+				sha256: artifact.sha256,
+				size: artifact.size,
+			},
+		});
+		expect(signed.status).toBe(201);
+		const deployed = await srv.put(`/v1/projects/${slug}/devices/c61/script`, {
+			token: scaf.auth.token,
+			body: {
+				script: "export class Entry { async onDeviceConnect() {} }",
+				entrypoint: "Entry",
+			},
+		});
+		expect(deployed.status).toBe(201);
+		const device = await srv.connectDevice(scaf.auth.token, slug, "c61");
+		device.sendConnected({
+			capabilities: ["ota"],
+			flashSize: 8_388_608,
+			buildSeq: runningBuild,
+			firmwareVersion: `0.3.3+${String(runningBuild).padStart(10, "0")}`,
+			deviceType: "esp32c61",
+		});
+		await Bun.sleep(100);
+		const plan = await srv.post(`/v1/projects/${slug}/devices/c61/ota`, {
+			token: scaf.auth.token,
+			body: { confirm: true },
+		});
+		expect(plan.status).toBe(200);
+		await device.nextCommand();
+		const row = srv.db
+			.query(
+				"SELECT a.* FROM ota_attempts a JOIN devices d ON d.id = a.device_id JOIN projects p ON p.id = d.project_id WHERE p.project_slug = ?1 ORDER BY a.id DESC LIMIT 1",
+			)
+			.get(slug) as {
+			id: number;
+			build: number;
+			nonce: string;
+			status: string;
+			requests: number;
+		};
+		return { setup: scaf, device, row, slug };
+	}
+
+	async function deviceToken(slug: string, token: string, device = "c61") {
+		const res = await srv.post(`/v1/projects/${slug}/devices/${device}/token`, {
+			token,
+		});
+		expect(res.status).toBe(200);
+		return (res.body as { result: { token: string } }).result.token;
+	}
+
+	test("download needs the device token, a matching nonce and its retry cap", async () => {
+		const { setup, row } = await offerOta("ota-dl", 70, 69);
+		const token = await deviceToken("ota-dl", setup.auth.token);
+		const path = "/v1/projects/ota-dl/devices/c61/ota/70";
+		const missing = await srv.get(path, { token });
+		expect(missing.status).toBe(400);
+		expect((missing.body as { code?: string }).code).toBe("ota_nonce");
+		const wrong = await srv.get(path, {
+			token,
+			headers: { "x-ota-nonce": "a".repeat(32) },
+		});
+		expect(wrong.status).toBe(404);
+		const other = await srv.post("/v1/projects/ota-dl/devices", {
+			token: setup.auth.token,
+			body: { device_id: "c3" },
+		});
+		expect(other.status).toBe(201);
+		const otherToken = await deviceToken("ota-dl", setup.auth.token, "c3");
+		const mismatched = await srv.get(path, {
+			token: otherToken,
+			headers: { "x-ota-nonce": row.nonce },
+		});
+		expect(mismatched.status).toBe(403);
+		expect((mismatched.body as { code?: string }).code).toBe(
+			"device_token_scope",
+		);
+
+		for (let i = 0; i < 5; i++) {
+			const res = await srv.get(path, {
+				token,
+				headers: { "x-ota-nonce": row.nonce },
+			});
+			expect(res.status).toBe(200);
+			expect(res.headers.get("cache-control")).toBe("no-store");
+		}
+		const capped = await srv.get(path, {
+			token,
+			headers: { "x-ota-nonce": row.nonce },
+		});
+		expect(capped.status).toBe(409);
+		expect((capped.body as { code?: string }).code).toBe("ota_download_limit");
+		const status = srv.db
+			.query("SELECT status, requests FROM ota_attempts WHERE id = ?1")
+			.get(row.id) as { status: string; requests: number };
+		expect(status).toEqual({ status: "downloading", requests: 5 });
+
+		srv.db
+			.query("UPDATE ota_attempts SET status = 'failed' WHERE id = ?1")
+			.run(row.id);
+		const closed = await srv.get(path, {
+			token,
+			headers: { "x-ota-nonce": row.nonce },
+		});
+		expect(closed.status).toBe(409);
+		expect((closed.body as { code?: string }).code).toBe(
+			"ota_not_downloadable",
+		);
+	});
+
+	test("ota_result must match the nonce and failure codes are truncated", async () => {
+		const { device, row } = await offerOta("ota-result", 80, 79);
+		device.send({
+			type: "ota_result",
+			payload: { ok: false, code: "wrong", build: 79, nonce: "b".repeat(32) },
+		});
+		await Bun.sleep(80);
+		const status = srv.db
+			.query("SELECT status FROM ota_attempts WHERE id = ?1")
+			.get(row.id) as { status: string };
+		expect(status.status).toBe("offered");
+
+		device.send({
+			type: "ota_result",
+			payload: {
+				ok: false,
+				code: "f".repeat(100),
+				build: 80,
+				nonce: row.nonce,
+			},
+		});
+		await Bun.sleep(80);
+		const failed = srv.db
+			.query("SELECT status, result_code FROM ota_attempts WHERE id = ?1")
+			.get(row.id) as { status: string; result_code: string };
+		expect(failed.status).toBe("failed");
+		expect(failed.result_code).toBe("f".repeat(64));
+	});
+
+	test("rollback is inferred only after the download started", async () => {
+		const { setup, device, row, slug } = await offerOta("ota-rb", 90, 89);
+		const token = await deviceToken(slug, setup.auth.token);
+		const downloaded = await srv.get(
+			`/v1/projects/${slug}/devices/c61/ota/90`,
+			{ token, headers: { "x-ota-nonce": row.nonce } },
+		);
+		expect(downloaded.status).toBe(200);
+		srv.db
+			.query("UPDATE ota_attempts SET updated_at = ?1 WHERE id = ?2")
+			.run(Date.now() - 120_000, row.id);
+		await device.close();
+		const reconnected = await srv.connectDevice(token, slug, "c61");
+		reconnected.sendConnected({
+			capabilities: ["ota"],
+			flashSize: 8_388_608,
+			buildSeq: 89,
+			deviceType: "esp32c61",
+		});
+		await Bun.sleep(120);
+		const status = srv.db
+			.query("SELECT status, result_code FROM ota_attempts WHERE id = ?1")
+			.get(row.id) as { status: string; result_code: string };
+		expect(status.status).toBe("rolled_back");
+		expect(status.result_code).toBe("rollback_detected");
+		await reconnected.close();
+	});
+
+	test("expired attempts are failed by the TTL and the partial index is unique", async () => {
+		const { setup, row, slug } = await offerOta("ota-ttl", 100, 99);
+		srv.db
+			.query("UPDATE ota_attempts SET created_at = ?1 WHERE id = ?2")
+			.run(Date.now() - 16 * 60 * 1000, row.id);
+		const again = await srv.post(`/v1/projects/${slug}/devices/c61/ota`, {
+			token: setup.auth.token,
+			body: { confirm: true },
+		});
+		expect(again.status).toBe(200);
+		const expired = srv.db
+			.query("SELECT status, result_code FROM ota_attempts WHERE id = ?1")
+			.get(row.id) as { status: string; result_code: string };
+		expect(expired).toEqual({ status: "failed", result_code: "timeout" });
+
+		const active = srv.db
+			.query(
+				"SELECT id, device_id, target, build, nonce, manifest, signature FROM ota_attempts WHERE id != ?1 AND status IN ('offered','downloading','verifying') ORDER BY id DESC LIMIT 1",
+			)
+			.get(row.id) as Record<string, string | number>;
+		expect(() =>
+			srv.db
+				.query(
+					"INSERT INTO ota_attempts (device_id, target, build, nonce, manifest, signature, status, bytes_served, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'offered', 0, ?7, ?7)",
+				)
+				.run(
+					active.device_id,
+					active.target,
+					active.build,
+					"c".repeat(32),
+					active.manifest,
+					active.signature,
+					Date.now(),
+				),
+		).toThrow();
+	});
+
+	test("OTA routes are rate limited per client and path", async () => {
+		const { setup } = await offerOta("ota-rate", 110, 109);
+		const token = await deviceToken("ota-rate", setup.auth.token);
+		const path = "/v1/projects/ota-rate/devices/c61/ota/110";
+		const ip = "203.0.113.77";
+		let last = 0;
+		for (let i = 0; i < 21; i++) {
+			const res = await srv.get(path, {
+				token,
+				headers: { "x-ota-nonce": "d".repeat(32), "X-Forwarded-For": ip },
+			});
+			last = res.status;
+		}
+		expect(last).toBe(429);
+	});
+});
+
+describe("OTA integrity and result ordering", () => {
+	test("a post-integrity corruption is test-only and caught by the device SHA", async () => {
+		const scaf = await setup("ota-corrupt");
+		const target = "esp32c61-8mb";
+		const artifact = await seedArtifact(target, "corrupt bytes");
+		expect(
+			(
+				await srv.post("/v1/admin/ota/sign", {
+					token: scaf.auth.token,
+					body: {
+						target,
+						build: 130,
+						sha256: artifact.sha256,
+						size: artifact.size,
+					},
+				})
+			).status,
+		).toBe(201);
+		const deployed = await srv.put(
+			"/v1/projects/ota-corrupt/devices/c61/script",
+			{
+				token: scaf.auth.token,
+				body: {
+					script: "export class Entry { async onDeviceConnect() {} }",
+					entrypoint: "Entry",
+				},
+			},
+		);
+		expect(deployed.status).toBe(201);
+		const device = await srv.connectDevice(
+			scaf.auth.token,
+			"ota-corrupt",
+			"c61",
+		);
+		device.sendConnected({
+			capabilities: ["ota"],
+			flashSize: 8_388_608,
+			buildSeq: 129,
+			deviceType: "esp32c61",
+		});
+		await Bun.sleep(100);
+		const plan = await srv.post("/v1/projects/ota-corrupt/devices/c61/ota", {
+			token: scaf.auth.token,
+			body: { confirm: true },
+		});
+		expect(plan.status).toBe(200);
+		await device.nextCommand();
+		const row = srv.db
+			.query(
+				"SELECT a.* FROM ota_attempts a JOIN devices d ON d.id = a.device_id JOIN projects p ON p.id = d.project_id WHERE p.project_slug = 'ota-corrupt' ORDER BY a.id DESC LIMIT 1",
+			)
+			.get() as { nonce: string };
+		const token = (
+			await srv.post("/v1/projects/ota-corrupt/devices/c61/token", {
+				token: scaf.auth.token,
+			})
+		).body as { result: { token: string } };
+		const flag = `${srv.services.config.dataDir}/corrupt.flag`;
+		await writeFile(flag, "1");
+		const previous = process.env.NODE_ENV;
+		process.env.DEVICESDK_OTA_CORRUPT_DOWNLOAD_FILE = flag;
+		process.env.NODE_ENV = "test";
+		const path = `${srv.baseUrl}/v1/projects/ota-corrupt/devices/c61/ota/130`;
+		const res = await srv.server.fetch(
+			new Request(path, {
+				headers: {
+					Authorization: `Bearer ${token.result.token}`,
+					"x-ota-nonce": row.nonce,
+				},
+			}),
+		);
+		expect(res.status).toBe(200);
+		const served = new Uint8Array(await res.arrayBuffer());
+		const original = new TextEncoder().encode("corrupt bytes");
+		expect(served.length).toBe(original.length);
+		expect(served[served.length - 1]).not.toBe(original[original.length - 1]);
+		process.env.NODE_ENV = previous;
+		delete process.env.DEVICESDK_OTA_CORRUPT_DOWNLOAD_FILE;
+		await device.close();
+	});
+
+	test("a stale failure does not downgrade a committed attempt", async () => {
+		const scaf = await setup("ota-stale");
+		const target = "esp32c61-8mb";
+		const artifact = await seedArtifact(target, "stale bytes");
+		await srv.post("/v1/admin/ota/sign", {
+			token: scaf.auth.token,
+			body: {
+				target,
+				build: 140,
+				sha256: artifact.sha256,
+				size: artifact.size,
+			},
+		});
+		await srv.put("/v1/projects/ota-stale/devices/c61/script", {
+			token: scaf.auth.token,
+			body: {
+				script: "export class Entry { async onDeviceConnect() {} }",
+				entrypoint: "Entry",
+			},
+		});
+		const device = await srv.connectDevice(scaf.auth.token, "ota-stale", "c61");
+		device.sendConnected({
+			capabilities: ["ota"],
+			flashSize: 8_388_608,
+			buildSeq: 139,
+			deviceType: "esp32c61",
+		});
+		await Bun.sleep(100);
+		await srv.post("/v1/projects/ota-stale/devices/c61/ota", {
+			token: scaf.auth.token,
+			body: { confirm: true },
+		});
+		await device.nextCommand();
+		const row = srv.db
+			.query(
+				"SELECT a.* FROM ota_attempts a JOIN devices d ON d.id = a.device_id JOIN projects p ON p.id = d.project_id WHERE p.project_slug = 'ota-stale' ORDER BY a.id DESC LIMIT 1",
+			)
+			.get() as { id: number; nonce: string };
+		srv.db
+			.query("UPDATE ota_attempts SET status = 'committed' WHERE id = ?1")
+			.run(row.id);
+		device.send({
+			type: "ota_result",
+			payload: { ok: false, code: "late", build: 139, nonce: row.nonce },
+		});
+		await Bun.sleep(100);
+		const state = srv.db
+			.query("SELECT status FROM ota_attempts WHERE id = ?1")
+			.get(row.id) as { status: string };
+		expect(state.status).toBe("committed");
+		await device.close();
+	});
+});

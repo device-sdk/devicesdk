@@ -449,14 +449,19 @@ stays in the trust store.
 
 1. Sign the cached app with `devicesdk ota sign <target> --build N --file ...`
    (attestation required).
-2. `devicesdk ota update <project> <device>` (hardware + confirm) sends an
-   offer; the device closes WS, downloads over HTTPS with its device token and
-   the one-time nonce, and reboots only after signature, SHA, image build and
-   anti-downgrade checks pass.
+2. `devicesdk ota update <project> <device>` is a dry run; repeat with
+   `--yes` (hardware + confirm) to send the offer. The device closes WS,
+   downloads over HTTPS with its device token and the nonce, and reboots only
+   after signature, SHA, image build and anti-downgrade checks pass. A dropped
+   download can retry with the same nonce (up to 5 requests, 15-minute TTL).
 3. On reconnect the server sends `ota_commit`; the device marks the image valid
-   and raises its build floor. Without a commit within ~5 minutes it rolls back.
+   and raises its build floor. Without a commit within ~10 minutes of boot it
+   rolls back, even if the image never reaches Wi-Fi or the server (a server
+   outage shorter than that is tolerated).
 
 Limits: no POST progress (the server reports bytes served); cancel by closing
 the stream; one active attempt per device; no revoke-by-date (TLS dates are
-ignored); a device that never gets an IP remains `PENDING_VERIFY` until a UART
-recovery. Use `devicesdk flash` for 4 MB boards and recovery.
+ignored); a device that never gets an IP rolls back after ~10 minutes and
+returns to the previous image (no UART recovery needed). NVS values (Wi-Fi
+password, device token) are stored unencrypted, as on any ESP32 NVS without
+flash encryption; protect physical/UART access. Use `devicesdk flash` for 4 MB boards and recovery.

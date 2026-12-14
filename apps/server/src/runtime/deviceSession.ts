@@ -41,7 +41,11 @@ import {
 	unknownCapabilities,
 } from "../foundation/firmwareCapabilities";
 import type { ServerLogger } from "../foundation/logger";
-import { activeOtaAttempt, markOtaAttempt } from "../foundation/otaAttempts";
+import {
+	activeOtaAttempt,
+	attemptByNonce,
+	markOtaAttempt,
+} from "../foundation/otaAttempts";
 import { recordDeviceUsage } from "../foundation/usageMetrics";
 import type { FsBlobStore } from "../storage/fsBlobStore";
 import { runOutsideScriptContext } from "./consoleCapture";
@@ -525,24 +529,34 @@ export class DeviceSession {
 			return;
 		}
 		if (parsed.data.type === "ota_result") {
-			const attempt = activeOtaAttempt(this.deps.db, this.deviceId);
 			const resultNonce = parsed.data.payload.nonce;
-			if (
-				attempt &&
-				typeof resultNonce === "string" &&
-				resultNonce === attempt.nonce
-			) {
+			const attempt =
+				typeof resultNonce === "string"
+					? attemptByNonce(this.deps.db, this.deviceId, resultNonce)
+					: null;
+			if (attempt) {
 				const ok = parsed.data.payload.ok === true;
 				const code =
 					typeof parsed.data.payload.code === "string"
 						? parsed.data.payload.code.slice(0, 64)
 						: null;
-				markOtaAttempt(this.deps.db, attempt.id, ok ? "committed" : "failed", {
+				// A bootloader/timeout rollback never sends ota_result; it is
+				// inferred on reconnect. An explicit failure result therefore
+				// always means the running image was kept.
+				const status = ok ? "committed" : "failed";
+				if (attempt.status === "committed" && !ok) {
+					this.persistLog(
+						"warn",
+						`Ignoring stale OTA failure after commit${code ? `: ${code}` : ""}`,
+					);
+					return;
+				}
+				markOtaAttempt(this.deps.db, attempt.id, status, {
 					resultCode: code,
 				});
 				this.persistLog(
 					ok ? "info" : "error",
-					`OTA ${ok ? "committed" : "failed"}${code ? `: ${code}` : ""}`,
+					`OTA ${status}${code ? `: ${code}` : ""}`,
 				);
 			}
 			return;
@@ -1084,7 +1098,15 @@ export class DeviceSession {
 			}
 			return;
 		}
-		if (attempt.status !== "offered" && (buildSeq ?? 0) < attempt.build) {
+		// Infer a rollback only when the download actually started and the
+		// attempt has been quiet for a while, so a queued ota_result is applied
+		// first instead of being overwritten by this inference.
+		const quietSince = Date.now() - attempt.updated_at;
+		if (
+			(attempt.status === "downloading" || attempt.status === "verifying") &&
+			quietSince > 60_000 &&
+			(buildSeq ?? 0) < attempt.build
+		) {
 			markOtaAttempt(this.deps.db, attempt.id, "rolled_back", {
 				resultCode: "rollback_detected",
 			});

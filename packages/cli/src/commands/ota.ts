@@ -5,6 +5,7 @@ import {
 	otaPlan,
 	otaReleases,
 	otaSign,
+	otaStatus,
 	otaTrust,
 } from "../api/ota.js";
 import { requireAuth } from "../credentials.js";
@@ -136,4 +137,38 @@ export async function otaPlanCommand(
 		return;
 	}
 	print(result);
+}
+
+export async function otaUpdateCommand(
+	projectId: string,
+	deviceId: string,
+	options: OtaOptions & { build?: string },
+): Promise<void> {
+	const token = await requireAuth();
+	const result = await otaPlan(token, projectId, deviceId, {
+		build: options.build ? Number(options.build) : undefined,
+		confirm: true,
+	});
+	if (isJsonMode(options)) {
+		emitJsonSuccess(result);
+		return;
+	}
+	print(result);
+	console.log(
+		"OTA offer sent; the device will reboot twice (download + verify).",
+	);
+}
+
+export async function otaStatusCommand(
+	projectId: string,
+	deviceId: string,
+	options: OtaOptions = {},
+): Promise<void> {
+	const token = await requireAuth();
+	const status = await otaStatus(token, projectId, deviceId);
+	if (isJsonMode(options)) {
+		emitJsonSuccess(status);
+		return;
+	}
+	print(status.attempt);
 }

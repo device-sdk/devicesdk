@@ -149,3 +149,15 @@ export async function otaPlan(
 		false,
 	);
 }
+
+export async function otaStatus(
+	token: string,
+	projectId: string,
+	deviceId: string,
+): Promise<{ attempt: unknown }> {
+	return request<{ attempt: unknown }>(
+		`/v1/projects/${projectId}/devices/${deviceId}/ota`,
+		{},
+		token,
+	);
+}

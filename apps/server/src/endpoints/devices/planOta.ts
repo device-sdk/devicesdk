@@ -1,7 +1,12 @@
+import { randomBytes } from "node:crypto";
 import { contentJson } from "chanfana";
 import { z } from "zod";
 import { BaseRoute } from "../../foundation/baseRoute";
 import { getDeviceConnectionStatus } from "../../foundation/deviceStatus";
+import {
+	activeOtaAttempt,
+	createOtaAttempt,
+} from "../../foundation/otaAttempts";
 import { recordOtaAudit } from "../../foundation/otaAudit";
 import { otaUnavailableResponse } from "../../foundation/otaAvailability";
 import { hasScope } from "../../foundation/scopes";
@@ -165,26 +170,73 @@ export class PlanDeviceOta extends BaseRoute {
 				409,
 			);
 		}
+		if (activeOtaAttempt(c.env.qb.db, device.id)) {
+			return c.json(
+				{
+					success: false,
+					error: "This device already has an OTA attempt in progress.",
+					code: "ota_in_progress",
+				},
+				409,
+			);
+		}
+		const row = manifest as {
+			build: number;
+			manifest: string;
+			signature: string;
+			sha256: string;
+			size: number;
+		};
+		const nonce = randomBytes(16).toString("hex");
+		const path = `/v1/projects/${projectId}/devices/${deviceId}/ota/${row.build}`;
+		createOtaAttempt(c.env.qb.db, {
+			deviceId: device.id,
+			target,
+			build: row.build,
+			nonce,
+			manifest: row.manifest,
+			signature: row.signature,
+		});
+		const sent = c.env.DEVICE.get(project.id, device.id).sendOtaBegin({
+			manifest: row.manifest,
+			signature: row.signature,
+			build: row.build,
+			sha256: row.sha256,
+			size: row.size,
+			target,
+			path,
+			nonce,
+		});
+		if (!sent) {
+			return c.json(
+				{
+					success: false,
+					error: "Device disconnected before the OTA offer could be sent.",
+					code: "device_offline",
+				},
+				409,
+			);
+		}
 		recordOtaAudit(
 			c.env.qb.db,
-			"plan_ota",
+			"ota_begin",
 			{ userId: user.id, projectId: project.id, deviceId: device.id },
 			{
 				target,
 				current_build: currentBuild,
-				build: (manifest as { build: number }).build,
+				build: row.build,
+				nonce: nonce.slice(0, 8),
 			},
 		);
 		return c.json({
 			success: true,
 			result: {
 				dry_run: false,
-				would_send: false,
-				sent: false,
-				note: "Attempt prepared; P3 performs the WebSocket transfer and rollback.",
+				sent: true,
 				target,
 				current_build: currentBuild,
-				manifest,
+				build: row.build,
+				nonce,
 			},
 		});
 	}

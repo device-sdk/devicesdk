@@ -172,6 +172,17 @@ export const ROUTE_SCOPES: readonly RouteScopeRule[] = [
 		path: "/v1/projects/:projectId/devices/:deviceId/ota",
 		policy: "hardware",
 	},
+	// Signed OTA image download: the device token is bound to this device.
+	{
+		method: "GET",
+		path: "/v1/projects/:projectId/devices/:deviceId/ota",
+		policy: "read",
+	},
+	{
+		method: "GET",
+		path: "/v1/projects/:projectId/devices/:deviceId/ota/:build",
+		policy: "device",
+	},
 	// Device firmware credentials are bound to exactly this device: the route
 	// only admits a `device` token whose (project, device) matches.
 	{

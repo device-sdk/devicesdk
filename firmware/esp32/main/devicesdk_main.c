@@ -14,6 +14,10 @@
 #include "nvs_flash.h"
 #include "esp_websocket_client.h"
 #include "esp_random.h"
+#include "esp_http_client.h"
+#include "esp_ota_ops.h"
+#include "esp_app_desc.h"
+#include "mbedtls/sha256.h"
 #include "esp_timer.h"
 #include "esp_heap_caps.h"
 #include "cJSON.h"
@@ -30,6 +34,7 @@
 #include "websocket_handler.h"
 #include "device_capabilities.h"
 #include "build_seq.h"
+#include "ota_canonical.h"
 #include "trust_store.h"
 #include "boot_reason.h"
 #include "command_queue.h"
@@ -92,6 +97,8 @@ static EventGroupHandle_t wifi_event_group;
 static const int WIFI_CONNECTED_BIT = BIT0;
 static const int WIFI_FAIL_BIT = BIT1;
 
+static void ota_handle_begin(cJSON *payload);
+static void ota_handle_commit(cJSON *payload);
 static bool heap_guard(const char *stage);
 static void heap_guard_reset(void);
 static esp_websocket_client_handle_t ws_client = NULL;
@@ -890,6 +897,12 @@ static void websocket_event_handler(void *handler_args, esp_event_base_t base, i
             } else {
                 cJSON *type_field = cJSON_GetObjectItem(json, "type");
                 if (type_field && cJSON_IsString(type_field) &&
+                    strcmp(type_field->valuestring, "ota_begin") == 0) {
+                    ota_handle_begin(cJSON_GetObjectItem(json, "payload"));
+                } else if (type_field && cJSON_IsString(type_field) &&
+                           strcmp(type_field->valuestring, "ota_commit") == 0) {
+                    ota_handle_commit(cJSON_GetObjectItem(json, "payload"));
+                } else if (type_field && cJSON_IsString(type_field) &&
                     strcmp(type_field->valuestring, "rate_limit") == 0) {
                     cJSON *payload_field = cJSON_GetObjectItem(json, "payload");
                     cJSON *retry_after = payload_field
@@ -1029,6 +1042,268 @@ static bool ws_client_start(void) {
     return false;
 }
 
+
+// ---------------------------------------------------------------- OTA client
+// The OTA image is unpatched; config/trust come from NVS. All validation
+// happens before set_boot_partition, so a failed download leaves the running
+// image untouched.
+#define OTA_MAX_MANIFEST 512
+#define OTA_MAX_SIG 160
+#define OTA_MAX_PATH 192
+#define OTA_MAX_NONCE 40
+#define OTA_MAX_TARGET 32
+#define OTA_MAX_SHA 65
+
+static char s_ota_manifest[OTA_MAX_MANIFEST];
+static char s_ota_sig[OTA_MAX_SIG];
+static char s_ota_path[OTA_MAX_PATH];
+static char s_ota_nonce[OTA_MAX_NONCE];
+static char s_ota_target[OTA_MAX_TARGET];
+static char s_ota_sha[OTA_MAX_SHA];
+static uint32_t s_ota_build = 0;
+static uint32_t s_ota_size = 0;
+static volatile bool s_ota_begin_pending = false;
+static volatile bool s_ota_commit_pending = false;
+static bool s_ota_pending_verify = false;
+static uint32_t s_ota_pending_since = 0;
+static char s_ota_pending_nonce[OTA_MAX_NONCE];
+
+static int hex_nibble(char c) {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return -1;
+}
+
+static bool hex_decode(const char *hex, uint8_t *out, size_t cap, size_t *out_len) {
+    size_t len = strlen(hex);
+    if (len == 0 || (len % 2) != 0 || len / 2 > cap) return false;
+    for (size_t i = 0; i < len / 2; i++) {
+        int hi = hex_nibble(hex[i * 2]), lo = hex_nibble(hex[i * 2 + 1]);
+        if (hi < 0 || lo < 0) return false;
+        out[i] = (uint8_t)((hi << 4) | lo);
+    }
+    *out_len = len / 2;
+    return true;
+}
+
+static void ota_load_pending(void) {
+    const esp_partition_t *running = esp_ota_get_running_partition();
+    esp_ota_img_states_t state;
+    if (running && esp_ota_get_state_partition(running, &state) == ESP_OK &&
+        state == ESP_OTA_IMG_PENDING_VERIFY) {
+        nvs_handle_t h;
+        if (nvs_open("devcfg", NVS_READONLY, &h) == ESP_OK) {
+            size_t len = sizeof(s_ota_pending_nonce);
+            if (nvs_get_str(h, "ota_nonce", s_ota_pending_nonce, &len) == ESP_OK) {
+                s_ota_pending_verify = true;
+                ESP_LOGI(TAG, "OTA image is PENDING_VERIFY (nonce %s)", s_ota_pending_nonce);
+            }
+            nvs_close(h);
+        }
+    }
+}
+
+static void ota_handle_begin(cJSON *payload) {
+    if (!payload || !cJSON_IsObject(payload)) return;
+    const cJSON *manifest = cJSON_GetObjectItem(payload, "manifest");
+    const cJSON *sig = cJSON_GetObjectItem(payload, "signature");
+    const cJSON *path = cJSON_GetObjectItem(payload, "path");
+    const cJSON *nonce = cJSON_GetObjectItem(payload, "nonce");
+    const cJSON *target = cJSON_GetObjectItem(payload, "target");
+    const cJSON *sha = cJSON_GetObjectItem(payload, "sha256");
+    const cJSON *build = cJSON_GetObjectItem(payload, "build");
+    const cJSON *size = cJSON_GetObjectItem(payload, "size");
+    if (!cJSON_IsString(manifest) || !cJSON_IsString(sig) || !cJSON_IsString(path) ||
+        !cJSON_IsString(nonce) || !cJSON_IsString(target) || !cJSON_IsString(sha) ||
+        !cJSON_IsNumber(build) || !cJSON_IsNumber(size)) {
+        ESP_LOGE(TAG, "ota_begin: malformed payload");
+        return;
+    }
+    if (strlen(manifest->valuestring) >= sizeof(s_ota_manifest) ||
+        strlen(sig->valuestring) >= sizeof(s_ota_sig) ||
+        strlen(path->valuestring) >= sizeof(s_ota_path) ||
+        strlen(nonce->valuestring) >= sizeof(s_ota_nonce) ||
+        strlen(target->valuestring) >= sizeof(s_ota_target) ||
+        strlen(sha->valuestring) >= sizeof(s_ota_sha)) {
+        ESP_LOGE(TAG, "ota_begin: field too large");
+        return;
+    }
+    snprintf(s_ota_manifest, sizeof(s_ota_manifest), "%s", manifest->valuestring);
+    snprintf(s_ota_sig, sizeof(s_ota_sig), "%s", sig->valuestring);
+    snprintf(s_ota_path, sizeof(s_ota_path), "%s", path->valuestring);
+    snprintf(s_ota_nonce, sizeof(s_ota_nonce), "%s", nonce->valuestring);
+    snprintf(s_ota_target, sizeof(s_ota_target), "%s", target->valuestring);
+    snprintf(s_ota_sha, sizeof(s_ota_sha), "%s", sha->valuestring);
+    s_ota_build = (uint32_t)build->valuedouble;
+    s_ota_size = (uint32_t)size->valuedouble;
+    s_ota_begin_pending = true;
+    ESP_LOGI(TAG, "ota_begin: build=%u size=%u; closing WS for HTTPS download",
+             (unsigned)s_ota_build, (unsigned)s_ota_size);
+}
+
+static void ota_handle_commit(cJSON *payload) {
+    const cJSON *nonce = payload ? cJSON_GetObjectItem(payload, "nonce") : NULL;
+    if (!cJSON_IsString(nonce) || !s_ota_pending_verify) return;
+    if (strcmp(nonce->valuestring, s_ota_pending_nonce) != 0) {
+        ESP_LOGW(TAG, "ota_commit: nonce mismatch");
+        return;
+    }
+    s_ota_commit_pending = true;
+}
+
+static bool ota_verify_offer(void) {
+    devicesdk_ota_manifest_t manifest;
+    if (!devicesdk_ota_manifest_parse(s_ota_manifest, strlen(s_ota_manifest), &manifest)) {
+        ESP_LOGE(TAG, "OTA manifest is not canonical");
+        return false;
+    }
+    if (strcmp(manifest.target, s_ota_target) != 0 ||
+        manifest.build != s_ota_build || manifest.size != s_ota_size ||
+        strcmp(manifest.sha256, s_ota_sha) != 0) {
+        ESP_LOGE(TAG, "OTA offer fields disagree with the manifest");
+        return false;
+    }
+#ifdef CONFIG_IDF_TARGET_ESP32C61
+    if (strcmp(manifest.target, "esp32c61-8mb") != 0) return false;
+#endif
+    const devicesdk_trust_store_t *trust = devicesdk_trust_current();
+    int slot = -1;
+    for (uint8_t i = 0; i < trust->n_keys; i++) {
+        char id[17];
+        if (devicesdk_trust_store_key_id(trust, i, id) && strcmp(id, manifest.key_id) == 0) {
+            slot = i;
+            break;
+        }
+    }
+    if (slot < 0) {
+        ESP_LOGE(TAG, "OTA manifest key_id is not in a trust slot");
+        return false;
+    }
+    uint8_t sig[OTA_MAX_SIG / 2];
+    size_t sig_len = 0;
+    if (!hex_decode(s_ota_sig, sig, sizeof(sig), &sig_len)) return false;
+    if (!devicesdk_ota_manifest_verify(&manifest, trust->keys[slot],
+                                       trust->key_len[slot], sig, sig_len)) {
+        ESP_LOGE(TAG, "OTA manifest signature invalid");
+        return false;
+    }
+    uint32_t running = devicesdk_build_seq_running();
+    uint32_t floor = devicesdk_build_seq_floor_load();
+    if (devicesdk_build_seq_check(running, manifest.build, floor, manifest.min_build) !=
+        DEVICESDK_BUILD_SEQ_ACCEPT) {
+        ESP_LOGE(TAG, "OTA anti-downgrade refused build %u (running %u floor %u min %u)",
+                 (unsigned)manifest.build, (unsigned)running, (unsigned)floor,
+                 (unsigned)manifest.min_build);
+        return false;
+    }
+    return true;
+}
+
+static bool ota_download_and_install(void) {
+    const esp_partition_t *update = esp_ota_get_next_update_partition(NULL);
+    if (!update || !s_ca_pem) {
+        ESP_LOGE(TAG, "OTA: no OTA partition or no pinned CA");
+        return false;
+    }
+    char url[320];
+    snprintf(url, sizeof(url), "https://%s%s", api_host, s_ota_path);
+    esp_http_client_config_t cfg = {
+        .url = url,
+        .cert_pem = s_ca_pem,
+        .cert_len = s_ca_pem_len + 1,
+        .timeout_ms = 60000,
+        .disable_auto_redirect = true,
+    };
+    esp_http_client_handle_t client = esp_http_client_init(&cfg);
+    if (!client) return false;
+    char auth[256];
+    snprintf(auth, sizeof(auth), "Bearer %s", api_token);
+    esp_http_client_set_header(client, "Authorization", auth);
+    esp_http_client_set_header(client, "X-OTA-Nonce", s_ota_nonce);
+    esp_ota_handle_t ota = 0;
+    bool ok = false;
+    mbedtls_sha256_context sha;
+    mbedtls_sha256_init(&sha);
+    uint8_t digest[32];
+    uint32_t total = 0;
+    if (esp_ota_begin(update, s_ota_size, &ota) != ESP_OK) goto done;
+    if (mbedtls_sha256_starts(&sha, 0) != 0) goto abort;
+    if (esp_http_client_open(client, 0) != ESP_OK) goto abort;
+    int content_len = esp_http_client_fetch_headers(client);
+    if (esp_http_client_get_status_code(client) != 200 || content_len != (int)s_ota_size) {
+        ESP_LOGE(TAG, "OTA HTTP status/length invalid (%d/%d)",
+                 esp_http_client_get_status_code(client), content_len);
+        goto abort;
+    }
+    uint8_t buf[1024];
+    while (true) {
+        int n = esp_http_client_read(client, (char *)buf, sizeof(buf));
+        if (n < 0) goto abort;
+        if (n == 0) break;
+        if (total + (uint32_t)n > s_ota_size) goto abort;
+        if (mbedtls_sha256_update(&sha, buf, (size_t)n) != 0) goto abort;
+        if (esp_ota_write(ota, buf, (size_t)n) != ESP_OK) goto abort;
+        total += (uint32_t)n;
+    }
+    if (total != s_ota_size) goto abort;
+    if (mbedtls_sha256_finish(&sha, digest) != 0) goto abort;
+    char hex[65];
+    for (unsigned i = 0; i < 32; i++) snprintf(hex + i * 2, 3, "%02x", digest[i]);
+    if (strcmp(hex, s_ota_sha) != 0) {
+        ESP_LOGE(TAG, "OTA sha256 mismatch");
+        goto abort;
+    }
+    if (esp_ota_end(ota) != ESP_OK) { ota = 0; goto done; }
+    ota = 0;
+    esp_app_desc_t desc;
+    uint32_t image_build = 0;
+    if (esp_ota_get_partition_description(update, &desc) != ESP_OK ||
+        !devicesdk_build_version_parse(desc.version, &image_build) ||
+        image_build != s_ota_build ||
+        devicesdk_build_seq_check(devicesdk_build_seq_running(), image_build,
+                                  devicesdk_build_seq_floor_load(), 0) !=
+            DEVICESDK_BUILD_SEQ_ACCEPT) {
+        ESP_LOGE(TAG, "OTA image description/build validation failed");
+        goto done;
+    }
+    nvs_handle_t h;
+    if (nvs_open("devcfg", NVS_READWRITE, &h) != ESP_OK) goto done;
+    (void)nvs_set_str(h, "ota_nonce", s_ota_nonce);
+    (void)nvs_commit(h);
+    nvs_close(h);
+    if (esp_ota_set_boot_partition(update) != ESP_OK) goto done;
+    ok = true;
+    goto done;
+abort:
+    if (ota) esp_ota_abort(ota);
+done:
+    mbedtls_sha256_free(&sha);
+    esp_http_client_close(client);
+    esp_http_client_cleanup(client);
+    return ok;
+}
+
+static void ota_run_pending(void) {
+    if (!s_ota_begin_pending) return;
+    s_ota_begin_pending = false;
+    if (!ota_verify_offer()) {
+        ESP_LOGE(TAG, "OTA offer refused");
+        ws_restart_at_ms = xTaskGetTickCount() * portTICK_PERIOD_MS + 2000;
+        return;
+    }
+    ws_client_stop();
+    vTaskDelay(pdMS_TO_TICKS(100));
+    bool ok = ota_download_and_install();
+    if (ok) {
+        ESP_LOGI(TAG, "OTA installed; rebooting");
+        vTaskDelay(pdMS_TO_TICKS(200));
+        esp_restart();
+    }
+    ESP_LOGE(TAG, "OTA failed; staying on the current image");
+    ws_restart_at_ms = xTaskGetTickCount() * portTICK_PERIOD_MS + 2000;
+}
+
 static void websocket_task(void *pvParameters) {
     ESP_LOGI(TAG, "WebSocket task started");
 
@@ -1134,6 +1409,41 @@ static void websocket_task(void *pvParameters) {
             }
         }
 
+        if (s_ota_begin_pending) {
+            ota_run_pending();
+        }
+        if (s_ota_pending_verify) {
+            if (ws_connected && s_ota_pending_since == 0) {
+                s_ota_pending_since = now;
+            }
+            if (s_ota_commit_pending) {
+                s_ota_commit_pending = false;
+                if (esp_ota_mark_app_valid_cancel_rollback() == ESP_OK) {
+                    (void)devicesdk_build_seq_floor_commit(devicesdk_build_seq_running());
+                    nvs_handle_t h;
+                    if (nvs_open("devcfg", NVS_READWRITE, &h) == ESP_OK) {
+                        (void)nvs_erase_key(h, "ota_nonce");
+                        (void)nvs_commit(h);
+                        nvs_close(h);
+                    }
+                    char result[160];
+                    snprintf(result, sizeof(result),
+                             "{\"type\":\"ota_result\",\"payload\":{\"ok\":true,\"version\":\"%s\",\"build\":%u,\"nonce\":\"%s\"}}",
+                             DEVICESDK_FIRMWARE_VERSION,
+                             (unsigned)devicesdk_build_seq_running(),
+                             s_ota_pending_nonce);
+                    ws_send_text(result);
+                    s_ota_pending_verify = false;
+                    ESP_LOGI(TAG, "OTA commit accepted; build floor=%u",
+                             (unsigned)devicesdk_build_seq_floor_load());
+                }
+            }
+            if (s_ota_pending_since != 0 &&
+                (int32_t)(now - s_ota_pending_since) > 5 * 60 * 1000) {
+                ESP_LOGE(TAG, "OTA commit timeout; rolling back");
+                esp_ota_mark_app_invalid_rollback_and_reboot();
+            }
+        }
         if (ws_connected) {
             // Process responses from worker task and send via WebSocket
             process_worker_responses();
@@ -1205,6 +1515,61 @@ static void websocket_task(void *pvParameters) {
     }
 }
 
+static bool nvs_read_str(nvs_handle_t h, const char *key, char *out, size_t cap) {
+    size_t len = 0;
+    if (nvs_get_str(h, key, NULL, &len) != ESP_OK || len == 0 || len > cap) return false;
+    return nvs_get_str(h, key, out, &len) == ESP_OK;
+}
+
+// Config lives in NVS after the first patched USB boot. OTA images are
+// unpatched, so they must recover Wi-Fi/token/host/IDs from NVS (plans/017 D1).
+static void config_load_or_seed(void) {
+    nvs_handle_t h;
+    if (nvs_open("devcfg", NVS_READWRITE, &h) != ESP_OK) {
+        ESP_LOGW(TAG, "config: nvs_open failed; using compiled values");
+        return;
+    }
+    bool seeded = nvs_read_str(h, "wifi_ssid", wifi_ssid, sizeof(wifi_ssid)) &&
+                  nvs_read_str(h, "wifi_pass", wifi_password, sizeof(wifi_password)) &&
+                  nvs_read_str(h, "api_token", api_token, sizeof(api_token)) &&
+                  nvs_read_str(h, "api_host", api_host, sizeof(api_host)) &&
+                  nvs_read_str(h, "project_id", project_id, sizeof(project_id)) &&
+                  nvs_read_str(h, "device_id", device_id, sizeof(device_id));
+    if (!seeded) {
+        // The compiled strings may still be the canonical placeholders (an
+        // unpatched USB image). Seeding them is harmless: the device cannot
+        // associate/authenticate, and a later patched USB boot refreshes NVS.
+        const bool looks_unpatched =
+            strcmp(RAW_SSID, DEVICESDK_WIFI_SSID_PLACEHOLDER) == 0 &&
+            strcmp(RAW_TOKEN, DEVICESDK_API_TOKEN_PLACEHOLDER) == 0;
+        if (looks_unpatched) {
+            ESP_LOGE(TAG, "config missing: unpatched image (placeholder credentials)");
+        }
+        (void)nvs_set_str(h, "wifi_ssid", wifi_ssid);
+        (void)nvs_set_str(h, "wifi_pass", wifi_password);
+        (void)nvs_set_str(h, "api_token", api_token);
+        (void)nvs_set_str(h, "api_host", api_host);
+        (void)nvs_set_str(h, "project_id", project_id);
+        (void)nvs_set_str(h, "device_id", device_id);
+        (void)nvs_commit(h);
+        ESP_LOGI(TAG, "config seeded from the compiled USB image");
+    } else if (strcmp(RAW_TOKEN, DEVICESDK_API_TOKEN_PLACEHOLDER) != 0 &&
+               strcmp(RAW_TOKEN, api_token) != 0) {
+        // A new USB flash with a rotated token wins over the old NVS copy.
+        (void)nvs_set_str(h, "wifi_ssid", wifi_ssid);
+        (void)nvs_set_str(h, "wifi_pass", wifi_password);
+        (void)nvs_set_str(h, "api_token", api_token);
+        (void)nvs_set_str(h, "api_host", api_host);
+        (void)nvs_set_str(h, "project_id", project_id);
+        (void)nvs_set_str(h, "device_id", device_id);
+        (void)nvs_commit(h);
+        ESP_LOGI(TAG, "config refreshed from a new patched USB image");
+    } else {
+        ESP_LOGI(TAG, "config loaded from NVS");
+    }
+    nvs_close(h);
+}
+
 void app_main(void) {
     ESP_LOGI(TAG, "Starting DeviceSDK Client");
 
@@ -1222,6 +1587,7 @@ void app_main(void) {
         ret = nvs_flash_init();
     }
     ESP_ERROR_CHECK(ret);
+    config_load_or_seed();
 
     // Declarative trust store (plans/017 D3c): load the A/B NVS blobs and seed
     // from the patched TRUST_BLOCK when needed. A missing/unpatched block is
@@ -1239,6 +1605,7 @@ void app_main(void) {
             ESP_LOGW(TAG, "No pinned CA in the trust store; TLS connections are refused");
         }
     }
+    ota_load_pending();
     ESP_LOGI(TAG, "Build sequence: %u (floor %u)",
              (unsigned)devicesdk_build_seq_running(),
              (unsigned)devicesdk_build_seq_floor_load());

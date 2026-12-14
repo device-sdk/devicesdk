@@ -248,9 +248,12 @@ describe("OTA signing", () => {
 				};
 			}
 		).result;
-		expect(result.sent).toBe(false);
+		expect(result.sent).toBe(true);
 		expect(result.current_build).toBe(49);
-		expect(result.manifest.build).toBe(50);
+		expect(result.build).toBe(50);
+		const offer = await device.nextCommand();
+		expect(offer.type).toBe("ota_begin");
+		expect((offer.payload as { build: number }).build).toBe(50);
 		await device.close();
 	});
 	test("standby confirm distinguishes its error codes from disk errors", async () => {

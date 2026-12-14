@@ -41,6 +41,7 @@ import {
 	unknownCapabilities,
 } from "../foundation/firmwareCapabilities";
 import type { ServerLogger } from "../foundation/logger";
+import { activeOtaAttempt, markOtaAttempt } from "../foundation/otaAttempts";
 import { recordDeviceUsage } from "../foundation/usageMetrics";
 import type { FsBlobStore } from "../storage/fsBlobStore";
 import { runOutsideScriptContext } from "./consoleCapture";
@@ -406,6 +407,7 @@ export class DeviceSession {
 		this.capabilities = matrix;
 		this.firmwareInfo.firmwareVersion = matrix.firmwareVersion;
 		this.firmwareInfo.deviceType = matrix.deviceType;
+		this.maybeSendOtaCommit(ws, matrix.buildSeq);
 		this.engine?.setCapabilities(
 			new Set(matrix.capabilities as DeviceCommandType[]),
 		);
@@ -520,6 +522,24 @@ export class DeviceSession {
 			this.deps.logger.warn("Invalid device message", {
 				error: parsed.error.message,
 			});
+			return;
+		}
+		if (parsed.data.type === "ota_result") {
+			const attempt = activeOtaAttempt(this.deps.db, this.deviceId);
+			if (attempt) {
+				const ok = parsed.data.payload.ok === true;
+				const code =
+					typeof parsed.data.payload.code === "string"
+						? parsed.data.payload.code
+						: null;
+				markOtaAttempt(this.deps.db, attempt.id, ok ? "committed" : "failed", {
+					resultCode: code,
+				});
+				this.persistLog(
+					ok ? "info" : "error",
+					`OTA ${ok ? "committed" : "failed"}${code ? `: ${code}` : ""}`,
+				);
+			}
 			return;
 		}
 		// Keepalive - never wakes user code (and never counts as usage).
@@ -1024,6 +1044,51 @@ export class DeviceSession {
 		error.hint = details.hint;
 		error.docs = details.docs;
 		throw error;
+	}
+
+	/** Sends a server-initiated OTA offer; false when no device is connected. */
+	sendOtaBegin(payload: Record<string, unknown>): boolean {
+		const ws = this.deviceWs;
+		if (!ws) return false;
+		try {
+			ws.send(JSON.stringify({ type: "ota_begin", payload }));
+			return true;
+		} catch (error) {
+			this.deps.logger.warn("Failed to send ota_begin", { error });
+			return false;
+		}
+	}
+
+	private maybeSendOtaCommit(
+		ws: RuntimeSocket,
+		buildSeq: number | undefined,
+	): void {
+		const attempt = activeOtaAttempt(this.deps.db, this.deviceId);
+		if (!attempt) return;
+		if (buildSeq === attempt.build) {
+			markOtaAttempt(this.deps.db, attempt.id, "verifying");
+			try {
+				ws.send(
+					JSON.stringify({
+						type: "ota_commit",
+						payload: { build: attempt.build, nonce: attempt.nonce },
+					}),
+				);
+			} catch (error) {
+				this.deps.logger.warn("Failed to send ota_commit", { error });
+			}
+			return;
+		}
+		if ((buildSeq ?? 0) < attempt.build) {
+			markOtaAttempt(this.deps.db, attempt.id, "rolled_back", {
+				resultCode: "rollback_detected",
+			});
+			this.deps.logger.warn("OTA rolled back after boot", {
+				deviceId: this.deviceId,
+				from: attempt.build,
+				to: buildSeq ?? 0,
+			});
+		}
 	}
 
 	async handleCommand(

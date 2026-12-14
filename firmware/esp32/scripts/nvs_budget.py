@@ -12,9 +12,8 @@ The peak is three blobs: trust_a, trust_b and the copy being written before
 the old index is retired. Small keys (namespace, cfg_hash, build floor, seed
 attempts) add a few entries.
 
-The 4 MB layout uses one key and two CAs of at most 1 KB; the full store
-(2 keys + 3 x 1536 B CAs) leaves only one spare page on 4 MB and cannot be
-guaranteed once chunk tails/fragmentation are taken into account.
+The 4 MB layout uses one key and two CAs of at most 1 KB: three blob pages
+plus one GC page = 4/6. The full store needs 7/6 pages and does not fit.
 """
 import math
 import sys
@@ -39,9 +38,12 @@ def blob_entries(size):
 
 
 def peak(record):
+    # Each of the three blobs (trust_a, trust_b and the copy being written)
+    # starts at a page boundary for budgeting: NVS cannot prove that their
+    # chunk tails interleave perfectly, so reserve one page per blob.
     entries = 3 * blob_entries(record) + SMALL_KEYS_ENTRIES
-    used = math.ceil(entries / ENTRIES_PER_PAGE)
-    return entries, used + 1  # + one free page for GC
+    blob_pages = 3 * math.ceil(blob_entries(record) / ENTRIES_PER_PAGE)
+    return entries, blob_pages + 1  # + one free page for GC
 
 
 def check(label, pages, record):

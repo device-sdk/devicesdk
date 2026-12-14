@@ -47,6 +47,9 @@ capability in the handshake; the server refuses OTA on boards without it.
   0); once the tag exists, a re-run must match the value stored in the tag, so
   completing a partial release is not blocked. Tags that predate `BUILD_SEQ`
   are ignored. `firmware/scripts/test_check_build_seq.py` covers both modes.
+  The automated **Version Packages** PR must include the `firmware/BUILD_SEQ`
+  increment together with the package version bump: the release tag records
+  the value and a re-run must match it.
 - `main/trust_store.c` owns the declarative OTA-key/pinned-CA state. The
   in-image `TRUST_BLOCK` is a fixed 4,830-byte placeholder with an **invalid
   CRC** (only magic/version non-zero), so booting an unpatched release/OTA image
@@ -64,9 +67,8 @@ capability in the handshake; the server refuses OTA on boards without it.
 - 4 MB boards use a reduced profile (1 OTA key, 2 CAs of at most 1 KB) because
   the 4 MB NVS is only six 4 KB pages; 8 MB boards keep the full 2-key/3-CA
   profile. `scripts/nvs_budget.py` models NVS pages, blob chunks and the
-  one-page GC reserve: the reduced 4 MB store peaks at 3/6 pages, while the
-  full store needs 5/6 (only one spare page; chunk tails/fragmentation are not
-  guaranteed). `nvs_partition_gen` also accepts three max-size blobs in 0x6000,
+  one-page GC reserve: the reduced 4 MB store needs three blob pages plus one
+  GC page (4/6), while the full store needs 7/6 and does not fit. `nvs_partition_gen` also accepts three max-size blobs in 0x6000,
   but that only proves a one-shot image, not the runtime log/GC cycle. The
   trust store's boot buffers are heap-allocated and freed before Wi-Fi starts;
   only the active ~4.7 KB store remains resident (`.bss` drops by 19,280 B on

@@ -18,9 +18,8 @@ Trust store, `cfg_hash` seeding and monotonic `build_seq` (P1b of plans/017).
   hash and never lowers `trust_seq`; failed hash writes are capped at three
   boots and an identical store is not rewritten.
 - 4 MB boards use a reduced trust-store profile (1 OTA key, 2 CAs <=1 KB) to
-  fit the six NVS pages: the page/chunk model peaks at 3/6 pages including the
-  GC reserve, while the full 2-key/3-CA store needs 5/6 and leaves no margin
-  for chunk fragmentation. 8 MB boards keep the full profile. Boot uses
+  fit the six NVS pages: the page/chunk model needs three blob pages plus the GC
+  page (4/6), while the full 2-key/3-CA store needs 7/6. 8 MB boards keep the full profile. Boot uses
   heap-allocated decode buffers and frees them before Wi-Fi; only the active
   store stays resident (19,280 B less .bss on every target).
 - `firmware/BUILD_SEQ` is appended to the firmware version as

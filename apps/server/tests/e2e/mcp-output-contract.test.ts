@@ -141,6 +141,16 @@ describe("outputSchema against real tool responses", () => {
 			projectId: "contracts",
 			deviceId: "dev",
 		});
+		const deviceStatus = await callAndValidate("devicesdk_device_status", {
+			projectId: "contracts",
+			deviceId: "dev",
+		});
+		const statusResult = deviceStatus.result as {
+			untrusted_fields?: string[];
+		};
+		expect(statusResult.untrusted_fields).toContain("trust_seq");
+		expect(statusResult.untrusted_fields).toContain("ota_key_ids");
+		expect(statusResult.untrusted_fields).toContain("ca_ids");
 		await callAndValidate("devicesdk_device_logs", {
 			projectId: "contracts",
 			deviceId: "dev",

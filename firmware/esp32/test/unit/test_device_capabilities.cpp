@@ -232,7 +232,9 @@ TEST(DeviceCapabilities, WorstCaseHandshakeFitsTheBuffer) {
     ASSERT_TRUE(devicesdk_build_connected_message("123.456.789+4294967295",
                                                   "esp32c61", &telemetry, buf,
                                                   sizeof(buf)));
-    EXPECT_LT(strlen(buf), sizeof(buf));
+    // ESP builds also add flash_size (~25 more bytes); leave explicit margin so
+    // the host test still represents the worst real frame.
+    EXPECT_LT(strlen(buf) + 32, sizeof(buf));
     cJSON *root = cJSON_Parse(buf);
     ASSERT_NE(root, nullptr);
     cJSON *payload = cJSON_GetObjectItem(root, "payload");

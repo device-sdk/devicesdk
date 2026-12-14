@@ -1,4 +1,5 @@
 import { readFileSync, statSync } from "node:fs";
+import { getDeviceStatus } from "../api/devices.js";
 import {
 	otaExportStandby,
 	otaKeys,
@@ -14,6 +15,14 @@ import { emitJsonSuccess, isJsonMode } from "../output.js";
 
 interface OtaOptions {
 	json?: boolean;
+}
+
+/** OTA only moves forward: refuse an explicit build at or below the current one. */
+export function isOtaDowngrade(
+	targetBuild: number,
+	currentBuild: number,
+): boolean {
+	return targetBuild <= currentBuild;
 }
 
 function print(value: unknown): void {
@@ -145,14 +154,28 @@ export async function otaUpdateCommand(
 	options: OtaOptions & { build?: string; dryRun?: boolean; yes?: boolean },
 ): Promise<void> {
 	const token = await requireAuth();
+	if (options.build) {
+		const target = Number(options.build);
+		const status = await getDeviceStatus(token, projectId, deviceId);
+		const current = status.build_seq ?? 0;
+		if (isOtaDowngrade(target, current)) {
+			console.error(
+				`Refusing build ${target}: the device is on build ${current}; OTA only moves forward.`,
+			);
+			process.exit(EXIT.CONFIG_INVALID);
+		}
+	}
 	const confirm = options.yes === true && options.dryRun !== true;
 	const result = await otaPlan(token, projectId, deviceId, {
 		build: options.build ? Number(options.build) : undefined,
 		confirm,
 	});
 	if (!confirm) {
-		print(result);
-		console.log("Dry run. Re-run with --yes to send the signed OTA offer.");
+		if (isJsonMode(options)) emitJsonSuccess(result);
+		else {
+			print(result);
+			console.log("Dry run. Re-run with --yes to send the signed OTA offer.");
+		}
 		return;
 	}
 	if (isJsonMode(options)) {

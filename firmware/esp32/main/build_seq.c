@@ -56,6 +56,29 @@ static bool safe_id(const char *value) {
     return strlen(value) <= 64;
 }
 
+bool devicesdk_ota_target_supported(const char *manifest_target,
+                                    const char *device_type) {
+    if (!manifest_target || !device_type) return false;
+    char expected[48];
+    int n = snprintf(expected, sizeof(expected), "%s-8mb", device_type);
+    return n > 0 && (size_t)n < sizeof(expected) &&
+           strcmp(manifest_target, expected) == 0;
+}
+
+bool devicesdk_ota_offer_fields_match(const char *offer_target,
+                                      uint32_t offer_build,
+                                      uint32_t offer_size,
+                                      const char *offer_sha256,
+                                      const char *manifest_target,
+                                      uint32_t manifest_build,
+                                      uint32_t manifest_size,
+                                      const char *manifest_sha256) {
+    return offer_target && offer_sha256 && manifest_target && manifest_sha256 &&
+           offer_build == manifest_build && offer_size == manifest_size &&
+           strcmp(offer_target, manifest_target) == 0 &&
+           strcmp(offer_sha256, manifest_sha256) == 0;
+}
+
 bool devicesdk_ota_build_path(const char *project_id, const char *device_id,
                               uint32_t build, char *out, size_t cap) {
     if (!safe_id(project_id) || !safe_id(device_id) || !out || cap == 0) return false;

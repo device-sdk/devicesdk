@@ -13,7 +13,9 @@
   `esp_ota_set_boot_partition` -> reboot. A dropped download never writes the
   otadata.
 - Post-boot: `PENDING_VERIFY` + `ota_commit` nonce -> `mark_app_valid` and
-  floor commit. No commit within 5 min -> `mark_app_invalid_rollback_and_reboot`.
+  floor commit. No commit within 10 min -> `mark_app_invalid_rollback_and_reboot`; the
+  clock starts at boot, so an image with no Wi-Fi/TLS still reverts. Ten
+  minutes leaves room for a short server outage while bounding a bad image.
   WDT/panic rollback is the bootloader's. No IP means PENDING_VERIFY until
   recovery; accepted limitation.
 - Server keeps one active attempt per device, serves only an authenticated
@@ -24,6 +26,45 @@
   vectors; server OTA e2e with a simulator; hardware C61: signed build N -> N+1
   end-to-end, mark_valid/floor, wrong-CA/anti-downgrade/tamper host checks, and
   a forced no-commit rollback (result recorded below). 4 MB boards stay USB-only.
+
+## Round 3 corrections
+
+- `config_load_or_seed` snapshots the sanitized compiled values into local
+  buffers before any NVS read, hashes all six fields, and decides through the
+  pure `devicesdk_config_seed_decide` (host gtest matrix: empty/complete/partial
+  NVS, hash equal/different/missing, unpatched OTA image). A patched USB image
+  refreshes NVS when any field changes; an unpatched OTA image never writes.
+- Download retries are documented and enforced: same nonce while the attempt is
+  active, 5 requests maximum, then 409 `ota_download_limit`; a new offer while
+  an attempt is active still returns `ota_in_progress`.
+- `ota_result` is matched by nonce (not "the active attempt"), a stale failure
+  after commit is ignored, and a lower reported build marks `rolled_back`.
+  Rollback inference on reconnect only runs for `downloading`/`verifying`
+  attempts quiet for more than 60 s, so a queued `ota_result` wins.
+- Rollback timeout is 10 minutes from boot (documented trade-off: tolerates a
+  short server outage, still bounds a bad image).
+- `0041_ota_attempts.sql` exists only on this stacked branch (main has up to
+  0039), so it was amended with the status CHECK, the partial unique active
+  index and the `requests` counter instead of adding 0042.
+- New server tests cover nonce/device binding, retry cap, `ota_result`
+  matching/truncation, TTL expiry, the partial index and the route rate limit.
+- gtest covers the pure offer/manifest field match, target/device-type match,
+  and the config-seed decision matrix.
+
+## Round 4 corrections (second verification pass)
+
+- Config patching used duplicate copies of the credential literals (the runtime
+  placeholder comparison), so the USB download patched only one and the board
+  seeded NVS with a corrupted value. A single `DEVICESDK_UNPATCHED_IMG` marker
+  now distinguishes compiled (USB-patched marker zeroed) from OTA images;
+  `downloadFirmware` zeroes it. Credentials are used only once each.
+- The compiled config is snapshotted into local buffers before any NVS read and
+  the hash covers all six fields; refresh on a new USB token is confirmed on
+  hardware.
+- An offer rejected before download (signature/build) now closes the WS so the
+  pending `ota_result` is flushed by the next handshake; `ota_result` never
+  infers a rollback (only reconnect inference after a started download does).
+- NVS is unencrypted; documented with the physical-access caveat.
 
 ## Hardware results (C61 8 MB)
 
@@ -39,9 +80,20 @@
 - TLS/WS heap on the same image: 43.6 KB free / 41.0 KB largest before,
   19.0 KB / 17.4 KB after. OTA download heap was not separately instrumented;
   the download runs with WS closed and the same 1 KB buffer.
-- Anti-downgrade, manifest type/signature/sha corruption and wrong CA are
-  covered by the host mbedTLS/server tests; a lower build cannot be signed by
-  the server after a higher one.
+- Round 4 (all on the C61): build1 -> build2 signed OTA committed (floor 2);
+  a flipped signature was refused (`OTA manifest signature invalid`, attempt
+  `failed`/`manifest_invalid`); a corrupted stream was refused after the HTTPS
+  download (`OTA sha256 mismatch`, `failed`/`download_failed`); an explicit
+  build 1 offer was refused (`OTA anti-downgrade refused build 1 (running 2
+  floor 2)`, `failed`/`manifest_invalid`). All left build 2 running.
+- Config refresh: a patched app with a rotated token refreshed NVS on boot
+  (decision complete/unpatched/hash flags, then `config refreshed`), connected
+  with the new token; an unpatched OTA image then logged `config loaded from
+  NVS` and connected with the same token, proving it does not overwrite NVS.
+- No-network/no-WS rollback: a signed app with a bad API host booted,
+  refreshed config, logged `PENDING_VERIFY` at 0.66 s and `OTA commit timeout;
+  rolling back` at 600.66 s, then booted build 2 (no `mark_valid`, zero WS
+  connections while pending). Board was then recovered over USB.
 
 ## Review corrections
 
@@ -60,5 +112,8 @@
   for 8 MB.
 - NVS config seeding refuses placeholder images and refreshes on a change of
   any field via a SHA-256 hash; OTA images never overwrite config.
-- Download is single-use (`offered` -> downloading; second request 409),
-  `Cache-Control: no-store`, status does not expose the nonce.
+- Download is single-attempt: the first request moves `offered` to
+  `downloading`, retries of the same nonce are allowed while the attempt is
+  active (up to 5 requests, within the 15-minute TTL) so a dropped TLS
+  connection can resume, and any later/new request is rejected. Responses use
+  `Cache-Control: no-store` and the status endpoint never exposes the nonce.

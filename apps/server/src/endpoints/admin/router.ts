@@ -1,8 +1,13 @@
 import { fromHono } from "chanfana";
 import { Hono } from "hono";
+import { rateLimitMiddleware } from "../../foundation/rateLimit";
 import { CreateBackup } from "./createBackup";
 import { DownloadBackup } from "./downloadBackup";
+import { ExportStandbyKey } from "./exportStandbyKey";
 import { ListBackups } from "./listBackups";
+import { ListOtaKeys } from "./listOtaKeys";
+import { ListOtaReleases, ListOtaTrust } from "./listOtaReleases";
+import { SignOtaRelease } from "./signOtaRelease";
 
 /**
  * Server-wide administration (plans/016 F6.1). Mounted under /v1/admin with
@@ -13,3 +18,13 @@ export const adminRouter = fromHono(new Hono());
 adminRouter.post("/backup", CreateBackup);
 adminRouter.get("/backups", ListBackups);
 adminRouter.get("/backups/:id", DownloadBackup);
+
+// OTA signing surface (plans/017 P2). Sensitive mutations share a small
+// per-IP bucket; the private key is never returned (standby export is
+// encrypted with a caller passphrase and destroys the DATA_DIR copy).
+adminRouter.use("/ota/*", rateLimitMiddleware(20, 60_000));
+adminRouter.get("/ota/keys", ListOtaKeys);
+adminRouter.post("/ota/keys/standby/export", ExportStandbyKey);
+adminRouter.post("/ota/sign", SignOtaRelease);
+adminRouter.get("/ota/releases", ListOtaReleases);
+adminRouter.get("/ota/trust", ListOtaTrust);

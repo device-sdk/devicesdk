@@ -18,6 +18,8 @@ import { applyMigrations } from "./db/migrate";
 import { syncFirmware } from "./foundation/firmwareSync";
 import { createLogger, type ServerLogger } from "./foundation/logger";
 import { startMdnsResponder } from "./foundation/mdns/responder";
+import { getOtaKeys } from "./foundation/otaKeys";
+import { ensureInitialTrust } from "./foundation/otaTrust";
 import { app } from "./index";
 import { startJanitor } from "./janitor";
 import { installConsoleCapture } from "./runtime/consoleCapture";
@@ -129,6 +131,17 @@ if (applied.length > 0) {
 		migrations: applied,
 	});
 }
+
+// OTA signing identity (plans/017 P2): generate the active + standby ECDSA
+// P-256 pair on first boot and persist the signed initial trust document. The
+// standby private key remains in DATA_DIR only until the admin exports it.
+const otaKeys = await getOtaKeys(config.dataDir);
+const initialTrust = await ensureInitialTrust(db, otaKeys);
+logger.info("OTA signing keys ready", {
+	active_key_id: otaKeys.activeKeyId,
+	standby_key_id: otaKeys.standbyKeyId,
+	trust_seq: initialTrust.trust_seq,
+});
 const qb = new BunSqliteQB(db);
 
 // --- blob stores ---

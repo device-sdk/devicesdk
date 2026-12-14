@@ -72,6 +72,9 @@ describe("MCP tool contracts", () => {
 			"devicesdk_list_projects",
 			"devicesdk_list_versions",
 			"devicesdk_metrics",
+			"devicesdk_ota_keys",
+			"devicesdk_ota_releases",
+			"devicesdk_ota_trust",
 			"devicesdk_whoami",
 		]);
 		for (const name of readOnly) {
@@ -99,6 +102,7 @@ describe("MCP tool contracts", () => {
 		expect(destructive).toEqual([
 			"devicesdk_deploy_batch",
 			"devicesdk_deploy_version",
+			"devicesdk_device_ota",
 			"devicesdk_device_token_rotate",
 			"devicesdk_env_delete",
 			"devicesdk_send_command",

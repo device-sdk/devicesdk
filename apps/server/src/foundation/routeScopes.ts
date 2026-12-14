@@ -56,6 +56,15 @@ export const ROUTE_SCOPES: readonly RouteScopeRule[] = [
 	// A backup contains every account's data, password/token hashes and the
 	// HMAC secret: admin only. Restore is offline-only and has no route.
 	{ method: "POST", path: "/v1/admin/backup", policy: "admin" },
+	{ method: "GET", path: "/v1/admin/ota/keys", policy: "admin" },
+	{
+		method: "POST",
+		path: "/v1/admin/ota/keys/standby/export",
+		policy: "admin",
+	},
+	{ method: "POST", path: "/v1/admin/ota/sign", policy: "admin" },
+	{ method: "GET", path: "/v1/admin/ota/releases", policy: "admin" },
+	{ method: "GET", path: "/v1/admin/ota/trust", policy: "admin" },
 	{ method: "GET", path: "/v1/admin/backups", policy: "admin" },
 	{ method: "GET", path: "/v1/admin/backups/:id", policy: "admin" },
 
@@ -146,6 +155,13 @@ export const ROUTE_SCOPES: readonly RouteScopeRule[] = [
 	{
 		method: "POST",
 		path: "/v1/projects/:projectId/devices/:deviceId/command",
+		policy: "hardware",
+	},
+	// Prepares an OTA install; explicit build selection additionally requires
+	// admin inside the handler. P3 performs the actual transfer.
+	{
+		method: "POST",
+		path: "/v1/projects/:projectId/devices/:deviceId/ota",
 		policy: "hardware",
 	},
 	// Device firmware credentials are bound to exactly this device: the route

@@ -9,6 +9,8 @@ export interface DeviceStatusResult {
 	firmwareVersion: string | null;
 	deviceType: string | null;
 	protocol: number | null;
+	/** Physical flash size from the handshake (advisory, live only). */
+	flashSize: number | null;
 	capabilities: string[];
 	limits: FirmwareLimits | null;
 	/** Optional boot diagnostics from the last handshake. */
@@ -51,6 +53,7 @@ export async function getDeviceConnectionStatus(
 			firmwareVersion: null,
 			deviceType: null,
 			protocol: null,
+			flashSize: null,
 			capabilities: [],
 			limits: null,
 			telemetry: null,

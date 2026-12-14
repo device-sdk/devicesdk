@@ -77,6 +77,11 @@ capability in the handshake; the server refuses OTA on boards without it.
   `ca_ids[]`. The server treats them as advisory, parses each in isolation and
   never rejects a handshake because of them; the version suffix remains the
   authoritative `build_seq`.
+- P2 adds `main/ota_canonical.c` and the shared
+  `test/vectors/ota_signing_vectors.json`: canonical `ota_manifest` and
+  `trust_update` documents are verified with mbedTLS in the firmware and in the
+  host gtest. OTA transfer/rollback remains off until P3; USB downloads patch
+  the TRUST_BLOCK with the server's active+standby public keys.
 
 
 The rest of this document is for **firmware contributors** building from source. See

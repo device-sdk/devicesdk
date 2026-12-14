@@ -55,6 +55,11 @@ export const TOOL_SCOPES = {
 	// hashes and counts, but the sidecars sit on the server's state too.
 	devicesdk_backup_create: "admin",
 	devicesdk_backup_list: "admin",
+	devicesdk_ota_keys: "admin",
+	devicesdk_ota_releases: "admin",
+	devicesdk_ota_trust: "admin",
+	devicesdk_ota_sign: "admin",
+	devicesdk_device_ota: "hardware",
 	// devicesdk_docs_search / devicesdk_docs_read (F2.5), both local and both
 	// requiring `read`. Their module owns the table; this merge is the single
 	// runtime import edge (docsTools never imports this module at runtime).
@@ -185,6 +190,14 @@ export const TOOL_ROUTES = {
 	},
 	devicesdk_backup_create: { method: "POST", path: "/v1/admin/backup" },
 	devicesdk_backup_list: { method: "GET", path: "/v1/admin/backups" },
+	devicesdk_ota_keys: { method: "GET", path: "/v1/admin/ota/keys" },
+	devicesdk_ota_releases: { method: "GET", path: "/v1/admin/ota/releases" },
+	devicesdk_ota_trust: { method: "GET", path: "/v1/admin/ota/trust" },
+	devicesdk_ota_sign: { method: "POST", path: "/v1/admin/ota/sign" },
+	devicesdk_device_ota: {
+		method: "POST",
+		path: "/v1/projects/:projectId/devices/:deviceId/ota",
+	},
 	// Docs tools read the local FTS index and never re-enter REST.
 	...DOCS_TOOL_ROUTES,
 } as const satisfies Record<ToolName, ToolRoute>;

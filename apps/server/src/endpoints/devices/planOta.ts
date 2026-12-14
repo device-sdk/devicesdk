@@ -1,0 +1,178 @@
+import { contentJson } from "chanfana";
+import { z } from "zod";
+import { BaseRoute } from "../../foundation/baseRoute";
+import { getDeviceConnectionStatus } from "../../foundation/deviceStatus";
+import { recordOtaAudit } from "../../foundation/otaAudit";
+import { hasScope } from "../../foundation/scopes";
+import type { AppContext, tableDevices, tableProjects } from "../../types";
+
+export class PlanDeviceOta extends BaseRoute {
+	public schema = {
+		tags: ["Devices"],
+		summary: "Plan an OTA install (P3 sends it)",
+		description:
+			"Validates the device's ota capability/flash size and selects a signed " +
+			"manifest newer than build_seq. `confirm:true` is required for a hardware " +
+			"action; `build` requires admin. This phase only prepares the attempt: the " +
+			"WebSocket transfer/set_boot_partition arrives in P3.",
+		operationId: "devices-ota-plan",
+		request: {
+			params: z.object({
+				projectId: z.string().min(1).max(36),
+				deviceId: z.string().min(1).max(36),
+			}),
+			body: {
+				content: {
+					"application/json": {
+						schema: z.object({
+							confirm: z.boolean().optional(),
+							build: z.number().int().positive().optional(),
+						}),
+					},
+				},
+				required: false,
+			},
+		},
+		responses: {
+			"200": { description: "OTA plan (not sent)" },
+			"409": { description: "Device is not eligible for OTA" },
+		},
+	};
+
+	public async handle(c: AppContext) {
+		const data = await this.getValidatedData<typeof this.schema>();
+		const { projectId, deviceId } = data.params;
+		const body = data.body ?? {};
+		const user = c.get("user");
+		const qb = c.env.qb;
+
+		const project = await qb
+			.fetchOne<tableProjects>({
+				tableName: "projects",
+				where: {
+					conditions: ["user_id = ?1", "project_slug = ?2"],
+					params: [user.id, projectId],
+				},
+			})
+			.execute()
+			.then((p) => p.results);
+		if (!project)
+			return c.json({ success: false, error: "Project not found" }, 404);
+		const device = await qb
+			.fetchOne<tableDevices>({
+				tableName: "devices",
+				where: {
+					conditions: ["project_id = ?1", "device_slug = ?2"],
+					params: [project.id, deviceId],
+				},
+			})
+			.execute()
+			.then((d) => d.results);
+		if (!device)
+			return c.json({ success: false, error: "Device not found" }, 404);
+
+		if (body.build !== undefined) {
+			const scopes = c.get("auth").scopes;
+			if (!hasScope(scopes, "admin")) {
+				return c.json(
+					{
+						success: false,
+						error: "Selecting an explicit --build needs the admin scope.",
+						code: "insufficient_scope",
+					},
+					403,
+				);
+			}
+		}
+		if (body.confirm !== true) {
+			return c.json({
+				success: true,
+				result: {
+					dry_run: true,
+					would_send: false,
+					hint: "Pass confirm:true to prepare the OTA attempt; P3 performs the transfer.",
+				},
+			});
+		}
+
+		const status = await getDeviceConnectionStatus(
+			c.env,
+			project.id,
+			device.id,
+		);
+		if (!status.connected) {
+			return c.json(
+				{
+					success: false,
+					error: "Device is not connected.",
+					code: "device_offline",
+				},
+				409,
+			);
+		}
+		if (!status.capabilities.includes("ota")) {
+			return c.json(
+				{
+					success: false,
+					error: "This board has no OTA capability; use USB.",
+					code: "ota_not_supported",
+				},
+				409,
+			);
+		}
+		const flashSize = status.flashSize ?? 0;
+		if (flashSize < 8 * 1024 * 1024) {
+			return c.json(
+				{
+					success: false,
+					error: `OTA requires an 8 MB layout (device reports ${flashSize} bytes).`,
+					code: "ota_not_supported",
+				},
+				409,
+			);
+		}
+		const target = `${status.deviceType}-${flashSize >= 8 * 1024 * 1024 ? "8mb" : "4mb"}`;
+		const currentBuild = status.buildSeq ?? 0;
+		const manifest = body.build
+			? c.env.qb.db
+					.query("SELECT * FROM ota_manifests WHERE target = ?1 AND build = ?2")
+					.get(target, body.build)
+			: c.env.qb.db
+					.query(
+						"SELECT * FROM ota_manifests WHERE target = ?1 AND build > ?2 ORDER BY build DESC LIMIT 1",
+					)
+					.get(target, currentBuild);
+		if (!manifest) {
+			return c.json(
+				{
+					success: false,
+					error: "No signed release is newer than the running build.",
+					code: "no_release",
+				},
+				409,
+			);
+		}
+		recordOtaAudit(
+			c.env.qb.db,
+			"plan_ota",
+			{ userId: user.id, projectId: project.id, deviceId: device.id },
+			{
+				target,
+				current_build: currentBuild,
+				build: (manifest as { build: number }).build,
+			},
+		);
+		return c.json({
+			success: true,
+			result: {
+				dry_run: false,
+				would_send: false,
+				sent: false,
+				note: "Attempt prepared; P3 performs the WebSocket transfer and rollback.",
+				target,
+				current_build: currentBuild,
+				manifest,
+			},
+		});
+	}
+}

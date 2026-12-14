@@ -34,6 +34,7 @@ export class GetDeviceStatus extends BaseRoute {
 							firmware_version: z.string().nullable(),
 							device_type: z.string().nullable(),
 							protocol: z.number().nullable(),
+							flash_size: z.number().nullable(),
 							capabilities: z.array(z.string()),
 							limits: z
 								.object({
@@ -142,6 +143,7 @@ export class GetDeviceStatus extends BaseRoute {
 					? (liveStatus.deviceType ?? device.device_type ?? null)
 					: (device.device_type ?? null),
 				protocol: liveStatus.protocol ?? device.protocol ?? null,
+				flash_size: liveStatus.flashSize ?? null,
 				capabilities:
 					liveStatus.capabilities.length > 0
 						? liveStatus.capabilities

@@ -1,0 +1,10 @@
+{
+  "public_spki_der_b64": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEJt+TsbqQk8kMbhKHVwTye6O+NVzxKn6+aUbyXqipjG8XJzyCVUNM9xObb9uz4nBX0ICOOTTnLSZcL9AeyffIWg==",
+  "public_pem": "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEJt+TsbqQk8kMbhKHVwTye6O+NVzx\nKn6+aUbyXqipjG8XJzyCVUNM9xObb9uz4nBX0ICOOTTnLSZcL9AeyffIWg==\n-----END PUBLIC KEY-----\n",
+  "key_id": "213a78d2c00388e9",
+  "manifest": "{\"format\":1,\"type\":\"ota_manifest\",\"key_id\":\"213a78d2c00388e9\",\"target\":\"esp32c61-8mb\",\"build\":42,\"min_build\":40,\"sha256\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"size\":1266080}",
+  "manifest_signature": "304502203d7a04e4c4536b226d7c06a637761f63b1009aa3105651849094af5b70851035022100d50652be45c5e22def8267de0366dc51bda0be026260d0da669d662b0cf8c935",
+  "trust_update": "{\"format\":1,\"type\":\"trust_update\",\"key_id\":\"213a78d2c00388e9\",\"trust_seq\":1,\"ota_keys\":[\"MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEJt+TsbqQk8kMbhKHVwTye6O+NVzxKn6+aUbyXqipjG8XJzyCVUNM9xObb9uz4nBX0ICOOTTnLSZcL9AeyffIWg==\"],\"cas\":[]}",
+  "trust_signature": "3046022100f1471ec02ac17429a8bf5b4e22dacc38d2edb6330aea440342ca85b3efc8cfc702210090843e25f3f8423aef97592e762bf672ffcc36fa62fb2b7da7dd16b745493a72",
+  "other_public_spki_der_b64": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE+P9gO+7V6nwh0gl4gkR7TEPNix7TFT50t3McdMpD2qo2VxNyUMM9m8hZXOP1q+D6iLHZ613qVs0NMWClze3L0w=="
+}

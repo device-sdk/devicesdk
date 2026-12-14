@@ -51,6 +51,15 @@ TEST(BuildSeq, AntiDowngradePolicy) {
               DEVICESDK_BUILD_SEQ_ACCEPT);
 }
 
+TEST(BuildSeq, OtaPathRejectsInjectionAndUsesSignedBuild) {
+    char out[128];
+    ASSERT_TRUE(devicesdk_ota_build_path("proj-1", "dev_2", 42, out, sizeof(out)));
+    EXPECT_STREQ(out, "/v1/projects/proj-1/devices/dev_2/ota/42");
+    EXPECT_FALSE(devicesdk_ota_build_path("proj/../x", "dev", 1, out, sizeof(out)));
+    EXPECT_FALSE(devicesdk_ota_build_path("proj", "dev@evil", 1, out, sizeof(out)));
+    EXPECT_FALSE(devicesdk_ota_build_path("proj", "dev\r\nX: y", 1, out, sizeof(out)));
+}
+
 TEST(BuildSeq, FloorOnlyRises) {
     EXPECT_EQ(devicesdk_build_seq_floor_next(0, 7), 7u);
     EXPECT_EQ(devicesdk_build_seq_floor_next(7, 7), 7u);

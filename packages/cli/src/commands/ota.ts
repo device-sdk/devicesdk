@@ -142,13 +142,19 @@ export async function otaPlanCommand(
 export async function otaUpdateCommand(
 	projectId: string,
 	deviceId: string,
-	options: OtaOptions & { build?: string },
+	options: OtaOptions & { build?: string; dryRun?: boolean; yes?: boolean },
 ): Promise<void> {
 	const token = await requireAuth();
+	const confirm = options.yes === true && options.dryRun !== true;
 	const result = await otaPlan(token, projectId, deviceId, {
 		build: options.build ? Number(options.build) : undefined,
-		confirm: true,
+		confirm,
 	});
+	if (!confirm) {
+		print(result);
+		console.log("Dry run. Re-run with --yes to send the signed OTA offer.");
+		return;
+	}
 	if (isJsonMode(options)) {
 		emitJsonSuccess(result);
 		return;

@@ -42,3 +42,23 @@
 - Anti-downgrade, manifest type/signature/sha corruption and wrong CA are
   covered by the host mbedTLS/server tests; a lower build cannot be signed by
   the server after a higher one.
+
+## Review corrections
+
+- Download path is no longer taken from `ota_begin`: it is rebuilt from NVS
+  `project_id`/`device_id` + the signed manifest build, with a strict
+  alphanumeric/-_ charset (host gtest covers `../`, `@`, CR/LF).
+- Server attempts have a 15-minute TTL, a partial unique index for one active
+  attempt per device and a status CHECK; `sendOtaBegin` failure marks the
+  attempt failed; rollback is inferred only after download starts. Firmware
+  sends `ota_result` on manifest/download failure and the server matches/truncates
+  the nonce/code.
+- Nonce and build-floor commits are checked before/after boot partition writes;
+  offers are refused while PENDING_VERIFY or another OTA is queued.
+- PENDING_VERIFY timeout runs from boot (not WS connect), so an image that never
+  connects rolls back; `CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y` remains checked
+  for 8 MB.
+- NVS config seeding refuses placeholder images and refreshes on a change of
+  any field via a SHA-256 hash; OTA images never overwrite config.
+- Download is single-use (`offered` -> downloading; second request 409),
+  `Cache-Control: no-store`, status does not expose the nonce.

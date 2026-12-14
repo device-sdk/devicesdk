@@ -1,5 +1,6 @@
 import { fromHono } from "chanfana";
 import { Hono } from "hono";
+import { rateLimitMiddleware } from "../../foundation/rateLimit";
 import { GetDeviceMetrics } from "../metrics/getDeviceMetrics";
 import { CreateDevice } from "./createDevice";
 import { DeleteDevice } from "./deleteDevice";
@@ -20,6 +21,10 @@ import { UpdateDevice } from "./updateDevice";
 import { UpsertDeviceEntities } from "./upsertDeviceEntities";
 
 export const devicesRouter = fromHono(new Hono());
+
+// One OTA offer/download per device; this is an additional IP-level guard.
+devicesRouter.use("/:deviceId/ota", rateLimitMiddleware(20, 60_000));
+devicesRouter.use("/:deviceId/ota/*", rateLimitMiddleware(20, 60_000));
 
 devicesRouter.get("/", ListDevices);
 devicesRouter.post("/", CreateDevice);

@@ -526,11 +526,16 @@ export class DeviceSession {
 		}
 		if (parsed.data.type === "ota_result") {
 			const attempt = activeOtaAttempt(this.deps.db, this.deviceId);
-			if (attempt) {
+			const resultNonce = parsed.data.payload.nonce;
+			if (
+				attempt &&
+				typeof resultNonce === "string" &&
+				resultNonce === attempt.nonce
+			) {
 				const ok = parsed.data.payload.ok === true;
 				const code =
 					typeof parsed.data.payload.code === "string"
-						? parsed.data.payload.code
+						? parsed.data.payload.code.slice(0, 64)
 						: null;
 				markOtaAttempt(this.deps.db, attempt.id, ok ? "committed" : "failed", {
 					resultCode: code,
@@ -1079,7 +1084,7 @@ export class DeviceSession {
 			}
 			return;
 		}
-		if ((buildSeq ?? 0) < attempt.build) {
+		if (attempt.status !== "offered" && (buildSeq ?? 0) < attempt.build) {
 			markOtaAttempt(this.deps.db, attempt.id, "rolled_back", {
 				resultCode: "rollback_detected",
 			});

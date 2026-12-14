@@ -1,5 +1,6 @@
 #include "build_seq.h"
 
+#include <stdio.h>
 #include <string.h>
 
 #if defined(ESP_PLATFORM)
@@ -42,6 +43,25 @@ bool devicesdk_build_version_parse(const char *version, uint32_t *build_seq) {
 
     if (strlen(plus + 1) != DEVICESDK_BUILD_SEQ_DIGITS) return false;
     return parse_decimal(plus + 1, DEVICESDK_BUILD_SEQ_DIGITS, build_seq);
+}
+
+static bool safe_id(const char *value) {
+    if (!value || *value == '\0') return false;
+    for (const char *p = value; *p; p++) {
+        if (!((*p >= 'a' && *p <= 'z') || (*p >= 'A' && *p <= 'Z') ||
+              (*p >= '0' && *p <= '9') || *p == '-' || *p == '_')) {
+            return false;
+        }
+    }
+    return strlen(value) <= 64;
+}
+
+bool devicesdk_ota_build_path(const char *project_id, const char *device_id,
+                              uint32_t build, char *out, size_t cap) {
+    if (!safe_id(project_id) || !safe_id(device_id) || !out || cap == 0) return false;
+    int n = snprintf(out, cap, "/v1/projects/%s/devices/%s/ota/%lu",
+                     project_id, device_id, (unsigned long)build);
+    return n > 0 && (size_t)n < cap;
 }
 
 uint32_t devicesdk_build_seq_floor_next(uint32_t floor, uint32_t build_seq) {

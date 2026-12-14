@@ -6,6 +6,7 @@ import { getDeviceConnectionStatus } from "../../foundation/deviceStatus";
 import {
 	activeOtaAttempt,
 	createOtaAttempt,
+	markOtaAttempt,
 } from "../../foundation/otaAttempts";
 import { recordOtaAudit } from "../../foundation/otaAudit";
 import { otaUnavailableResponse } from "../../foundation/otaAvailability";
@@ -189,7 +190,7 @@ export class PlanDeviceOta extends BaseRoute {
 		};
 		const nonce = randomBytes(16).toString("hex");
 		const path = `/v1/projects/${projectId}/devices/${deviceId}/ota/${row.build}`;
-		createOtaAttempt(c.env.qb.db, {
+		const attempt = createOtaAttempt(c.env.qb.db, {
 			deviceId: device.id,
 			target,
 			build: row.build,
@@ -208,6 +209,9 @@ export class PlanDeviceOta extends BaseRoute {
 			nonce,
 		});
 		if (!sent) {
+			markOtaAttempt(c.env.qb.db, attempt.id, "failed", {
+				resultCode: "send_failed",
+			});
 			return c.json(
 				{
 					success: false,

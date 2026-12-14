@@ -1,6 +1,7 @@
 #pragma once
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #if defined(ESP_PLATFORM)
@@ -35,6 +36,10 @@ bool devicesdk_build_seq_partition(const esp_partition_t *partition,
 uint32_t devicesdk_build_seq_floor_load(void);
 /** Raises the floor to max(floor, build_seq); commit only from an OTA commit. */
 bool devicesdk_build_seq_floor_commit(uint32_t build_seq);
+
+/** Build the OTA download path from trusted NVS identifiers. */
+bool devicesdk_ota_build_path(const char *project_id, const char *device_id,
+                              uint32_t build, char *out, size_t cap);
 
 /** Pure policy helpers (host-tested, used by the OTA client in P3). */
 uint32_t devicesdk_build_seq_floor_next(uint32_t floor, uint32_t build_seq);

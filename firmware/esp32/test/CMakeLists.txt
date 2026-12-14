@@ -27,6 +27,17 @@ FetchContent_Declare(
 )
 FetchContent_MakeAvailable(cjson)
 
+# Host-side mbedTLS so the shared signature vectors are verified with the same
+# library the firmware uses (the IDF build links its own copy).
+set(ENABLE_PROGRAMS OFF CACHE BOOL "" FORCE)
+set(ENABLE_TESTING OFF CACHE BOOL "" FORCE)
+FetchContent_Declare(
+    mbedtls
+    URL https://github.com/Mbed-TLS/mbedtls/archive/refs/tags/v2.28.9.tar.gz
+    DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+)
+FetchContent_MakeAvailable(mbedtls)
+
 enable_testing()
 
 # Source files to test
@@ -44,6 +55,7 @@ set(TESTABLE_SOURCES
     ../main/build_seq.c
     ../main/trust_store.c
     ../main/sha256.c
+    ../main/ota_canonical.c
 )
 
 # Mock sources
@@ -69,6 +81,7 @@ set(TEST_SOURCES
     unit/test_sensor_utils.cpp
     unit/test_build_seq.cpp
     unit/test_trust_store.cpp
+    unit/test_ota_canonical.cpp
 )
 
 function(add_devicesdk_test_target target_name)
@@ -82,6 +95,7 @@ function(add_devicesdk_test_target target_name)
         ${CMAKE_CURRENT_SOURCE_DIR}/../main
         ${CMAKE_CURRENT_SOURCE_DIR}/mocks
         ${cjson_SOURCE_DIR}
+        ${mbedtls_SOURCE_DIR}/include
     )
 
     # Define UNIT_TEST to enable mock implementations. The second target also
@@ -89,6 +103,8 @@ function(add_devicesdk_test_target target_name)
     # command dispatch are exercised with CONFIG_DEVICESDK_LED_IS_ADDRESSABLE.
     target_compile_definitions(${target_name} PRIVATE
         UNIT_TEST=1
+        DEVICESDK_HOST_MBEDTLS=1
+        DEVICESDK_OTA_VECTORS="${CMAKE_CURRENT_SOURCE_DIR}/vectors/ota_signing_vectors.json"
         ${ARGN}
     )
 
@@ -96,6 +112,9 @@ function(add_devicesdk_test_target target_name)
         gtest_main
         gmock
         cjson
+        mbedtls
+        mbedx509
+        mbedcrypto
     )
 endfunction()
 

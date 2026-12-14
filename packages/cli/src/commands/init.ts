@@ -436,6 +436,11 @@ Tokens page, or restart the OAuth flow and grant it on the consent screen
 | \`devicesdk_device_token_rotate\` | admin | Rotate a device credential (reflash required) |
 | \`devicesdk_backup_create\` | admin | Create a server backup archive (stays on the server; restore is offline-only) |
 | \`devicesdk_backup_list\` | admin | List server backup archives |
+| \`devicesdk_ota_keys\` | admin | List OTA signing public keys (private keys never returned) |
+| \`devicesdk_ota_releases\` | admin | List signed OTA manifests |
+| \`devicesdk_ota_trust\` | admin | List signed trust_update history |
+| \`devicesdk_ota_sign\` | admin | Sign a cached release after attestation/sha256 checks |
+| \`devicesdk_device_ota\` | hardware | Plan an OTA install (P3 sends it); explicit build needs admin |
 | \`devicesdk_docs_search\` | read | Search the server's offline docs index |
 | \`devicesdk_docs_read\` | read | Read a docs page or section (path + optional anchor) |
 

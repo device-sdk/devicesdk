@@ -53,6 +53,42 @@ export function trustCrc32(bytes: Uint8Array, length = bytes.length): number {
 	return (crc ^ 0xffffffff) >>> 0;
 }
 
+/** Canonical trust record (same layout as firmware/main/trust_store.h). */
+export function buildTrustRecord(
+	trustSeq: number,
+	keyDers: Uint8Array[],
+	caDers: Uint8Array[],
+): Uint8Array {
+	if (keyDers.length > 2 || caDers.length > 3) {
+		throw new Error("trust store supports at most 2 keys and 3 CAs");
+	}
+	let len = 16 + 4;
+	for (const der of [...keyDers, ...caDers]) {
+		if (der.length === 0 || der.length > 1536) {
+			throw new Error("trust DER entry has an invalid length");
+		}
+		if (der.length + 2 > 65535) throw new Error("trust DER entry is too large");
+		len += 2 + der.length;
+	}
+	if (len > TRUST_BLOCK_SIZE)
+		throw new Error("trust record does not fit the block");
+	const out = new Uint8Array(len);
+	const view = new DataView(out.buffer);
+	out.set(TRUST_BLOCK_PREFIX, 0);
+	view.setUint32(8, trustSeq >>> 0, true);
+	out[12] = keyDers.length;
+	out[13] = caDers.length;
+	let off = 16;
+	for (const der of [...keyDers, ...caDers]) {
+		view.setUint16(off, der.length, true);
+		off += 2;
+		out.set(der, off);
+		off += der.length;
+	}
+	view.setUint32(off, trustCrc32(out.subarray(0, off)), true);
+	return out;
+}
+
 function findPrefixes(bytes: Uint8Array): number[] {
 	const offsets: number[] = [];
 	const first = TRUST_BLOCK_PREFIX[0];
@@ -106,7 +142,10 @@ function isPatchableNeutralBlock(bytes: Uint8Array, offset: number): boolean {
  * block: serving a half-block or overwriting unrelated data would brick
  * provisioning.
  */
-export function patchInactiveTrustBlock(bytes: Uint8Array): boolean {
+export function patchTrustBlock(
+	bytes: Uint8Array,
+	record: Uint8Array,
+): boolean {
 	const offsets = findPrefixes(bytes);
 	if (offsets.length === 0) return false;
 	if (offsets.length > 1) {
@@ -125,12 +164,14 @@ export function patchInactiveTrustBlock(bytes: Uint8Array): boolean {
 			`TRUST_BLOCK at 0x${offset.toString(16)} is not a pristine or neutral block; refusing to overwrite it`,
 		);
 	}
-
+	if (record.length > TRUST_BLOCK_SIZE)
+		throw new Error("trust record too large");
 	const block = new Uint8Array(TRUST_BLOCK_SIZE);
-	block.set(TRUST_BLOCK_PREFIX, 0);
-	// trust_seq (offset 8), n_keys (12), n_cas (13) stay zero: inactive.
-	const crc = trustCrc32(block, NEUTRAL_RECORD_SIZE - 4);
-	new DataView(block.buffer).setUint32(NEUTRAL_RECORD_SIZE - 4, crc, true);
+	block.set(record, 0);
 	bytes.set(block, offset);
 	return true;
+}
+
+export function patchInactiveTrustBlock(bytes: Uint8Array): boolean {
+	return patchTrustBlock(bytes, buildTrustRecord(0, [], []));
 }

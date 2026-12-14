@@ -1,0 +1,112 @@
+import { createHash } from "node:crypto";
+import { chmod, readFile, stat, writeFile } from "node:fs/promises";
+import { request } from "./shared.js";
+
+export interface OtaKeyInfo {
+	active: { key_id: string; public_pem: string };
+	standby: { key_id: string; public_pem: string; private_in_data_dir: boolean };
+	trust_seq: number;
+}
+
+export interface SignedOtaManifest {
+	target: string;
+	build: number;
+	min_build: number;
+	key_id: string;
+	manifest: string;
+	signature: string;
+	sha256: string;
+	size: number;
+	created_at: number;
+}
+
+export async function otaKeys(token: string): Promise<OtaKeyInfo> {
+	return request<OtaKeyInfo>("/v1/admin/ota/keys", {}, token);
+}
+
+export async function otaTrust(token: string): Promise<{ items: unknown[] }> {
+	return request<{ items: unknown[] }>("/v1/admin/ota/trust", {}, token);
+}
+
+export async function otaReleases(
+	token: string,
+): Promise<{ items: SignedOtaManifest[] }> {
+	return request<{ items: SignedOtaManifest[] }>(
+		"/v1/admin/ota/releases",
+		{},
+		token,
+	);
+}
+
+export async function otaSign(
+	token: string,
+	input: {
+		target: string;
+		build: number;
+		minBuild?: number;
+		file: string;
+		version?: string;
+	},
+): Promise<SignedOtaManifest> {
+	const bytes = await readFile(input.file);
+	const info = await stat(input.file);
+	const sha256 = createHash("sha256").update(bytes).digest("hex");
+	const result = await request<{ manifest: SignedOtaManifest }>(
+		"/v1/admin/ota/sign",
+		{
+			method: "POST",
+			body: JSON.stringify({
+				target: input.target,
+				build: input.build,
+				...(input.minBuild !== undefined ? { min_build: input.minBuild } : {}),
+				sha256,
+				size: info.size,
+				...(input.version ? { version: input.version } : {}),
+			}),
+		},
+		token,
+	);
+	return result.manifest;
+}
+
+export async function otaExportStandby(
+	token: string,
+	passphrase: string,
+	out: string,
+): Promise<{ key_id: string }> {
+	const result = await request<{
+		key: { key_id: string; [key: string]: unknown };
+	}>(
+		"/v1/admin/ota/keys/standby/export",
+		{
+			method: "POST",
+			body: JSON.stringify({ passphrase }),
+		},
+		token,
+	);
+	await writeFile(out, `${JSON.stringify(result.key, null, 2)}\n`, {
+		mode: 0o600,
+	});
+	await chmod(out, 0o600);
+	return { key_id: result.key.key_id };
+}
+
+export async function otaPlan(
+	token: string,
+	projectId: string,
+	deviceId: string,
+	options: { build?: number; confirm?: boolean },
+): Promise<unknown> {
+	return request(
+		`/v1/projects/${projectId}/devices/${deviceId}/ota`,
+		{
+			method: "POST",
+			body: JSON.stringify({
+				...(options.build !== undefined ? { build: options.build } : {}),
+				...(options.confirm ? { confirm: true } : {}),
+			}),
+		},
+		token,
+		false,
+	);
+}

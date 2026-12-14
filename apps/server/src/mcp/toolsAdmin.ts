@@ -221,4 +221,162 @@ export function registerAdminTools(
 			},
 		),
 	);
+	server.registerTool(
+		"devicesdk_ota_keys",
+		{
+			title: TOOL_ANNOTATIONS.devicesdk_ota_keys.title,
+			description: scopedDescription(
+				"devicesdk_ota_keys",
+				"List the active and standby OTA signing public keys and the current trust_seq. Private keys are never returned.",
+			),
+			inputSchema: {},
+			outputSchema: TOOL_OUTPUT_SCHEMAS.devicesdk_ota_keys,
+			annotations: TOOL_ANNOTATIONS.devicesdk_ota_keys,
+		},
+		guarded("devicesdk_ota_keys", async () =>
+			call(
+				"devicesdk_ota_keys",
+				"GET",
+				["v1", "admin", "ota", "keys"],
+				undefined,
+				(body) => body.result as Record<string, unknown>,
+			),
+		),
+	);
+
+	server.registerTool(
+		"devicesdk_ota_releases",
+		{
+			title: TOOL_ANNOTATIONS.devicesdk_ota_releases.title,
+			description: scopedDescription(
+				"devicesdk_ota_releases",
+				"List signed OTA manifests (target, build, sha256, key_id, signature).",
+			),
+			inputSchema: {},
+			outputSchema: TOOL_OUTPUT_SCHEMAS.devicesdk_ota_releases,
+			annotations: TOOL_ANNOTATIONS.devicesdk_ota_releases,
+		},
+		guarded("devicesdk_ota_releases", async () =>
+			call(
+				"devicesdk_ota_releases",
+				"GET",
+				["v1", "admin", "ota", "releases"],
+				undefined,
+				(body) => body.result as Record<string, unknown>,
+			),
+		),
+	);
+
+	server.registerTool(
+		"devicesdk_ota_trust",
+		{
+			title: TOOL_ANNOTATIONS.devicesdk_ota_trust.title,
+			description: scopedDescription(
+				"devicesdk_ota_trust",
+				"List the signed trust_update history (exact doc bytes and DER signature).",
+			),
+			inputSchema: {},
+			outputSchema: TOOL_OUTPUT_SCHEMAS.devicesdk_ota_trust,
+			annotations: TOOL_ANNOTATIONS.devicesdk_ota_trust,
+		},
+		guarded("devicesdk_ota_trust", async () =>
+			call(
+				"devicesdk_ota_trust",
+				"GET",
+				["v1", "admin", "ota", "trust"],
+				undefined,
+				(body) => body.result as Record<string, unknown>,
+			),
+		),
+	);
+
+	server.registerTool(
+		"devicesdk_ota_sign",
+		{
+			title: TOOL_ANNOTATIONS.devicesdk_ota_sign.title,
+			description: scopedDescription(
+				"devicesdk_ota_sign",
+				"Sign a cached app image after verifying its sha256/size and GitHub build attestation. Needs admin and confirm:true; dry_run/missing confirm returns a plan. Uses the server's active ECDSA key; the private key is never exposed.",
+			),
+			inputSchema: {
+				target: z.string(),
+				build: z.number().int().positive(),
+				min_build: z.number().int().nonnegative().optional(),
+				sha256: z.string().regex(/^[a-f0-9]{64}$/),
+				size: z.number().int().positive(),
+				version: z.string().optional(),
+				dry_run: z.boolean().optional(),
+				confirm: z.boolean().optional(),
+			},
+			outputSchema: TOOL_OUTPUT_SCHEMAS.devicesdk_ota_sign,
+			annotations: TOOL_ANNOTATIONS.devicesdk_ota_sign,
+		},
+		guarded("devicesdk_ota_sign", async (args) => {
+			if (args.dry_run === true || args.confirm !== true) {
+				return confirmationPlan({
+					tool: "devicesdk_ota_sign",
+					plan: { ...args, dry_run: undefined, confirm: undefined },
+					validation: { artifact: "not checked in dry-run" },
+					dryRun: args.dry_run === true,
+					howToConfirm:
+						"Call again with confirm:true after reviewing the plan.",
+				});
+			}
+			return call(
+				"devicesdk_ota_sign",
+				"POST",
+				["v1", "admin", "ota", "sign"],
+				{ body: args },
+				(body) => body.result as Record<string, unknown>,
+			);
+		}),
+	);
+
+	server.registerTool(
+		"devicesdk_device_ota",
+		{
+			title: TOOL_ANNOTATIONS.devicesdk_device_ota.title,
+			description: scopedDescription(
+				"devicesdk_device_ota",
+				"Validate an OTA install for one connected 8 MB device and prepare the signed manifest. P3 performs the transfer; this tool never sends it. Needs hardware and confirm:true; an explicit build needs admin.",
+			),
+			inputSchema: {
+				projectId: projectIdParam,
+				deviceId: deviceIdParam,
+				build: z.number().int().positive().optional(),
+				dry_run: z.boolean().optional(),
+				confirm: z.boolean().optional(),
+			},
+			outputSchema: TOOL_OUTPUT_SCHEMAS.devicesdk_device_ota,
+			annotations: TOOL_ANNOTATIONS.devicesdk_device_ota,
+		},
+		guarded("devicesdk_device_ota", async (args) => {
+			if (args.dry_run === true || args.confirm !== true) {
+				return confirmationPlan({
+					tool: "devicesdk_device_ota",
+					plan: {
+						projectId: args.projectId,
+						deviceId: args.deviceId,
+						build: args.build ?? null,
+					},
+					validation: { sent: false },
+					dryRun: args.dry_run === true,
+					howToConfirm:
+						"Call again with confirm:true; P3 still performs the physical transfer separately.",
+				});
+			}
+			return call(
+				"devicesdk_device_ota",
+				"POST",
+				["v1", "projects", args.projectId, "devices", args.deviceId, "ota"],
+				{
+					body: {
+						confirm: true,
+						...(args.build !== undefined ? { build: args.build } : {}),
+					},
+				},
+				(body) => body.result as Record<string, unknown>,
+			);
+		}),
+	);
 }

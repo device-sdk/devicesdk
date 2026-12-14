@@ -23,6 +23,14 @@ import inspect from "./commands/inspect.js";
 import login from "./commands/login.js";
 import logout from "./commands/logout.js";
 import logs from "./commands/logs.js";
+import {
+	otaExportCommand,
+	otaKeysCommand,
+	otaPlanCommand,
+	otaReleasesCommand,
+	otaSignCommand,
+	otaTrustCommand,
+} from "./commands/ota.js";
 import rollback from "./commands/rollback.js";
 import state from "./commands/state.js";
 import status from "./commands/status.js";
@@ -656,5 +664,55 @@ Restore is offline: on the server host, with the server stopped,
 \`bun run restore -- <archive> --force\`.`,
 	)
 	.action((file, options) => backupVerify(file, options));
+
+const otaCmd = program
+	.command("ota")
+	.description("Sign releases and plan OTA installs (plans/017)");
+
+otaCmd
+	.command("keys")
+	.description("List the server's OTA public keys")
+	.option("--json", "Emit a machine-readable JSON document and exit")
+	.action((options) => otaKeysCommand(options));
+
+otaCmd
+	.command("trust")
+	.description("List signed trust_update history")
+	.option("--json", "Emit a machine-readable JSON document and exit")
+	.action((options) => otaTrustCommand(options));
+
+otaCmd
+	.command("releases")
+	.description("List signed OTA manifests")
+	.option("--json", "Emit a machine-readable JSON document and exit")
+	.action((options) => otaReleasesCommand(options));
+
+otaCmd
+	.command("sign <target>")
+	.description("Sign a cached app image (admin)")
+	.requiredOption("--build <n>", "build_seq to sign")
+	.requiredOption("--file <path>", "Cached <target>-app.bin")
+	.option("--min-build <n>", "Minimum build accepted by the device")
+	.option("--version <version>", "MAJOR.MINOR.PATCH+SSSSSSSSSS")
+	.option("--json", "Emit a machine-readable JSON document and exit")
+	.action((target, options) => otaSignCommand(target, options));
+
+otaCmd
+	.command("export-standby")
+	.description("Export the standby private key once, encrypted")
+	.requiredOption("--passphrase-file <path>", "Passphrase file (mode 600)")
+	.requiredOption("--out <path>", "Encrypted key output (written mode 600)")
+	.option("--json", "Emit a machine-readable JSON document and exit")
+	.action((options) => otaExportCommand(options));
+
+otaCmd
+	.command("plan <project> <device>")
+	.description("Validate and prepare an OTA install (P3 sends it)")
+	.option("--build <n>", "Explicit build (admin)")
+	.option("--confirm", "Prepare the attempt; without it this is a dry run")
+	.option("--json", "Emit a machine-readable JSON document and exit")
+	.action((project, device, options) =>
+		otaPlanCommand(project, device, options),
+	);
 
 program.parse(process.argv);

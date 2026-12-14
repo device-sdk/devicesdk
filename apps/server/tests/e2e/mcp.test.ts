@@ -51,6 +51,11 @@ const EXPECTED_TOOLS = [
 	"devicesdk_device_token_rotate",
 	"devicesdk_backup_create",
 	"devicesdk_backup_list",
+	"devicesdk_ota_keys",
+	"devicesdk_ota_releases",
+	"devicesdk_ota_sign",
+	"devicesdk_ota_trust",
+	"devicesdk_device_ota",
 	"devicesdk_docs_search",
 	"devicesdk_docs_read",
 ].sort();
@@ -206,7 +211,7 @@ describe("POST /mcp: tools/list", () => {
 		});
 	});
 
-	test("returns exactly the 28 devicesdk_* tools", async () => {
+	test("returns exactly the 33 devicesdk_* tools", async () => {
 		const res = await srv.post("/mcp", {
 			token: owner.token,
 			body: rpc("tools/list", {}),

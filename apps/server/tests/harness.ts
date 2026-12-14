@@ -131,6 +131,7 @@ export class DeviceSim {
 				reset_reason?: string;
 			};
 			buildSeq?: number;
+			flashSize?: number;
 			trustSeq?: number;
 			otaKeyIds?: string[];
 			caIds?: string[];
@@ -149,6 +150,9 @@ export class DeviceSim {
 				},
 				...(options.buildSeq !== undefined
 					? { build_seq: options.buildSeq }
+					: {}),
+				...(options.flashSize !== undefined
+					? { flash_size: options.flashSize }
 					: {}),
 				...(options.trustSeq !== undefined
 					? { trust_seq: options.trustSeq }

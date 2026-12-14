@@ -295,6 +295,29 @@ export const TOOL_OUTPUT_SCHEMAS = {
 			.passthrough(),
 	),
 	// Aggregated view; telemetry fields are null until F4 adds them.
+	devicesdk_ota_keys: ok(
+		z
+			.object({
+				active: z.record(z.string(), z.unknown()),
+				standby: z.record(z.string(), z.unknown()),
+				trust_seq: z.number(),
+			})
+			.passthrough(),
+	),
+	devicesdk_ota_releases: ok(
+		z
+			.object({ items: z.array(z.record(z.string(), z.unknown())) })
+			.passthrough(),
+	),
+	devicesdk_ota_trust: ok(
+		z
+			.object({ items: z.array(z.record(z.string(), z.unknown())) })
+			.passthrough(),
+	),
+	devicesdk_ota_sign: okOrPlan(
+		z.object({ manifest: z.record(z.string(), z.unknown()) }).passthrough(),
+	),
+	devicesdk_device_ota: okOrPlan(z.object({}).passthrough()),
 	devicesdk_diagnostics: ok(
 		z
 			.object({
@@ -703,6 +726,11 @@ export const TOOL_ANNOTATIONS = {
 	// (never idempotent) and produces a secret-bearing artefact.
 	devicesdk_backup_create: writeTool("Create a server backup", false, false),
 	devicesdk_backup_list: readTool("List server backups"),
+	devicesdk_ota_keys: readTool("List OTA signing public keys"),
+	devicesdk_ota_releases: readTool("List signed OTA releases"),
+	devicesdk_ota_trust: readTool("List signed trust history"),
+	devicesdk_ota_sign: writeTool("Sign an OTA release", false, false),
+	devicesdk_device_ota: writeTool("Plan an OTA install", true, true),
 } as const satisfies Record<ToolName, ToolAnnotations>;
 
 function readTool(title: string): ToolAnnotations {

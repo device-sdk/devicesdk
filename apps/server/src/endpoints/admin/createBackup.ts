@@ -137,7 +137,10 @@ export class CreateBackup extends BaseRoute {
 				logger.error(error, "Backup failed");
 				return c.json(
 					{ success: false, error: error.message, code: error.code },
-					error.code === "invalid_format" ? 400 : 500,
+					error.code === "invalid_format" ||
+						error.code === "passphrase_required"
+						? 400
+						: 500,
 				);
 			}
 			throw error;

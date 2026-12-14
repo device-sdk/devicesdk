@@ -64,7 +64,11 @@ const BACKUP_META_SUFFIX = ".json";
 const TEMP_PREFIX = ".tmp-";
 
 /** Extra DATA_DIR files carried into the archive when they exist (F6.2/F6.3). */
-const EXTRA_SECRET_FILES = [".api-token-secret", ".ota-signing-key"];
+const EXTRA_SECRET_FILES = [
+	".api-token-secret",
+	".ota-signing-key",
+	".ota-signing-key.standby",
+];
 const TLS_DIR = "tls";
 
 export interface BackupMetadata {
@@ -344,6 +348,18 @@ async function createBackupExclusive(
 	options: CreateBackupOptions,
 ): Promise<BackupMetadata> {
 	const now = options.now ?? Date.now();
+	if (!options.passphrase) {
+		try {
+			await stat(join(service.dataDir, ".ota-signing-key"));
+			throw new BackupError(
+				"passphrase_required",
+				"This server has OTA signing keys. A backup that copies them must be encrypted: pass a passphrase (min 12 chars).",
+			);
+		} catch (error) {
+			if (error instanceof BackupError) throw error;
+			// No signing key: an unencrypted archive is allowed as before.
+		}
+	}
 	const id = backupId(now, options.idPrefix);
 	await mkdir(service.backupsDir, { recursive: true, mode: 0o700 });
 

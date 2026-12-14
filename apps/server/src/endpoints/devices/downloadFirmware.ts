@@ -12,8 +12,10 @@ import {
 	recalculateEsp32Checksum,
 } from "../../foundation/esp32ImageChecksum";
 import { logger } from "../../foundation/logger";
+import { getOtaKeys } from "../../foundation/otaKeys";
+import { currentTrustState } from "../../foundation/otaTrust";
 import { validateUf2Structure } from "../../foundation/picoUf2Checksum";
-import { patchInactiveTrustBlock } from "../../foundation/trustBlock";
+import { buildTrustRecord, patchTrustBlock } from "../../foundation/trustBlock";
 import type { AppContext, tableProjects } from "../../types";
 
 // These are the build-time patch placeholder strings baked into firmware binaries
@@ -240,7 +242,12 @@ export class DownloadFirmware extends BaseRoute {
 			// booting one never overwrites NVS. Then recalculate the image
 			// checksum over the patched bytes.
 			if (deviceType.startsWith("esp32")) {
-				patchInactiveTrustBlock(bytes);
+				const keys = await getOtaKeys(c.env.config.dataDir);
+				const trust = await currentTrustState(c.env.qb.db, keys);
+				patchTrustBlock(
+					bytes,
+					buildTrustRecord(trust.trust_seq, trust.otaKeysDer, trust.casDer),
+				);
 				await recalculateEsp32Checksum(bytes, appOffset);
 			}
 

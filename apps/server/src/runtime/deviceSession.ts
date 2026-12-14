@@ -479,6 +479,7 @@ export class DeviceSession {
 		firmwareVersion: string | null;
 		deviceType: string | null;
 		protocol: number | null;
+		flashSize: number | null;
 		capabilities: string[];
 		limits: FirmwareLimits | null;
 		lastError: { message: string; kind: string; at: number } | null;
@@ -489,6 +490,7 @@ export class DeviceSession {
 			firmwareVersion: this.firmwareInfo.firmwareVersion,
 			deviceType: this.firmwareInfo.deviceType,
 			protocol: this.capabilities?.protocol ?? null,
+			flashSize: this.deviceWs ? (this.capabilities?.flashSize ?? null) : null,
 			capabilities: this.capabilities?.capabilities ?? [],
 			limits: this.capabilities?.limits ?? null,
 			lastError: this.lastError,
@@ -964,6 +966,7 @@ export class DeviceSession {
 		firmwareVersion: string | null;
 		deviceType: string | null;
 		protocol: number | null;
+		flashSize: number | null;
 		capabilities: string[];
 		limits: FirmwareLimits | null;
 		telemetry: FirmwareTelemetry | null;
@@ -979,6 +982,7 @@ export class DeviceSession {
 			firmwareVersion: this.firmwareInfo.firmwareVersion,
 			deviceType: this.firmwareInfo.deviceType,
 			protocol: this.capabilities?.protocol ?? null,
+			flashSize: this.deviceWs ? (this.capabilities?.flashSize ?? null) : null,
 			capabilities: this.capabilities?.capabilities ?? [],
 			limits: this.capabilities?.limits ?? null,
 			// Live-only: telemetry is null when disconnected (the last handshake

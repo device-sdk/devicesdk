@@ -20,6 +20,7 @@ export interface DeviceHandle {
 		firmwareVersion: string | null;
 		deviceType: string | null;
 		protocol: number | null;
+		flashSize: number | null;
 		capabilities: string[];
 		limits: FirmwareLimits | null;
 		telemetry: FirmwareTelemetry | null;

@@ -1,84 +1,119 @@
 /**
  * Pico UF2 pinned-CA patch (plans/017 P4).
  *
- * The Pico image carries two inert 2 KiB slots marked `PICO-CA0`/`PICO-CA1`.
- * UF2 data bytes are split across 512-byte blocks (256-byte payloads with
- * headers), so the patch maps each target address back to its file offset and
- * writes the two CA PEMs there. An unpatched image keeps the inert marker and
- * fails the TLS handshake instead of trusting a public root.
+ * Fixed 2 KiB inert slots `PICO-CA0`/`PICO-CA1`. UF2 blocks carry at most 476
+ * data bytes after their headers; addresses are mapped per block, not byte.
+ * All offsets are validated before any write. One CA (operator pin) is
+ * accepted; the second slot is zero-filled.
  */
 
 const UF2_MAGIC0 = 0x0a324655;
 const UF2_MAGIC1 = 0x9e5d5157;
 const UF2_BLOCK = 512;
-const UF2_PAYLOAD = 256;
+const UF2_MAX_PAYLOAD = 476;
 const SLOT = 2048;
 const MARKERS = [Buffer.from("PICO-CA0\n"), Buffer.from("PICO-CA1\n")];
 
-interface Uf2Map {
-	offsetFor: Map<number, number>;
+interface Block {
+	target: number;
+	payloadSize: number;
+	offset: number;
 }
 
-function addressMap(bytes: Uint8Array): Uf2Map | null {
+function blocks(bytes: Uint8Array): Block[] {
 	const view = new DataView(bytes.buffer, bytes.byteOffset);
-	const offsetFor = new Map<number, number>();
+	const out: Block[] = [];
 	for (let base = 0; base + UF2_BLOCK <= bytes.length; base += UF2_BLOCK) {
 		if (
 			view.getUint32(base, true) !== UF2_MAGIC0 ||
 			view.getUint32(base + 4, true) !== UF2_MAGIC1
 		) {
-			return null;
+			throw new Error("not a UF2 image");
 		}
 		const payloadSize = view.getUint32(base + 16, true);
-		const target = view.getUint32(base + 12, true);
-		if (payloadSize > UF2_PAYLOAD) return null;
-		for (let i = 0; i < payloadSize; i++) {
-			offsetFor.set(target + i, base + 32 + i);
+		if (payloadSize > UF2_MAX_PAYLOAD) {
+			throw new Error(`UF2 payload ${payloadSize} exceeds ${UF2_MAX_PAYLOAD}`);
 		}
+		out.push({
+			target: view.getUint32(base + 12, true),
+			payloadSize,
+			offset: base + 32,
+		});
 	}
-	return { offsetFor };
+	return out;
+}
+
+function offsetFor(block: Block, address: number): number | null {
+	if (address < block.target || address >= block.target + block.payloadSize) {
+		return null;
+	}
+	return block.offset + (address - block.target);
 }
 
 function findMarker(
 	bytes: Uint8Array,
-	map: Uf2Map,
+	list: Block[],
 	marker: Buffer,
 ): number | null {
-	const addresses = [...map.offsetFor.keys()].sort((a, b) => a - b);
-	return (
-		addresses.find((address) => {
-			for (let i = 0; i < marker.length; i++) {
-				const offset = map.offsetFor.get(address + i);
-				if (offset === undefined || bytes[offset] !== marker[i]) return false;
+	for (const block of list) {
+		for (let i = 0; i + marker.length <= block.payloadSize; i++) {
+			let match = true;
+			for (let j = 0; j < marker.length; j++) {
+				if (bytes[block.offset + i + j] !== marker[j]) {
+					match = false;
+					break;
+				}
 			}
-			return true;
-		}) ?? null
-	);
+			if (match) return block.target + i;
+		}
+	}
+	return null;
 }
 
 export function patchPicoTrustBlock(
 	bytes: Uint8Array,
 	pems: string[],
 ): boolean {
-	if (pems.length !== 2) throw new Error("Pico needs exactly two CA PEMs");
-	const map = addressMap(bytes);
-	if (!map) return false;
+	if (pems.length < 1 || pems.length > 2) {
+		throw new Error("Pico needs one or two CA PEMs");
+	}
+	const list = blocks(bytes);
 	const starts: number[] = [];
 	for (const marker of MARKERS) {
-		const found = findMarker(bytes, map, marker);
-		if (found === null) return false;
+		const found = findMarker(bytes, list, marker);
+		if (found === null) {
+			throw new Error(
+				"Pico CA marker not found; refusing to serve an inert image",
+			);
+		}
 		starts.push(found);
 	}
-	for (let i = 0; i < 2; i++) {
-		const pem = new TextEncoder().encode(
-			pems[i].endsWith("\n") ? pems[i] : `${pems[i]}\n`,
-		);
-		if (pem.length + 1 > SLOT)
+	// Validate every target offset before writing anything.
+	for (let slot = 0; slot < 2; slot++) {
+		for (let i = 0; i < SLOT; i++) {
+			if (list.some((block) => offsetFor(block, starts[slot] + i) !== null)) {
+				continue;
+			}
+			throw new Error(
+				`Pico CA slot ${slot} is not fully mapped at offset ${i}`,
+			);
+		}
+	}
+	for (let slot = 0; slot < 2; slot++) {
+		const encoded =
+			slot < pems.length
+				? new TextEncoder().encode(
+						pems[slot].endsWith("\n") ? pems[slot] : `${pems[slot]}\n`,
+					)
+				: new Uint8Array(0);
+		if (encoded.length + 1 > SLOT) {
 			throw new Error("CA PEM does not fit the Pico slot");
-		for (let j = 0; j < SLOT; j++) {
-			const offset = map.offsetFor.get(starts[i] + j);
-			if (offset === undefined) throw new Error("Pico CA slot is not mapped");
-			bytes[offset] = j < pem.length ? pem[j] : 0;
+		}
+		for (let i = 0; i < SLOT; i++) {
+			const address = starts[slot] + i;
+			const block = list.find((b) => offsetFor(b, address) !== null) as Block;
+			bytes[offsetFor(block, address) as number] =
+				i < encoded.length ? encoded[i] : 0;
 		}
 	}
 	return true;

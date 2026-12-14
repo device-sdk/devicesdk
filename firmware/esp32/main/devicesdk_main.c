@@ -92,6 +92,8 @@ static EventGroupHandle_t wifi_event_group;
 static const int WIFI_CONNECTED_BIT = BIT0;
 static const int WIFI_FAIL_BIT = BIT1;
 
+static bool heap_guard(const char *stage);
+static void heap_guard_reset(void);
 static esp_websocket_client_handle_t ws_client = NULL;
 // Pinned-CA TLS (plans/017 P4): PEM bundle built from the trust store in RAM.
 static char *s_ca_pem = NULL;
@@ -745,6 +747,7 @@ static void websocket_event_handler(void *handler_args, esp_event_base_t base, i
             ESP_LOGI("Heap", "after TLS/WS: free=%u largest=%u",
                      (unsigned)esp_get_free_heap_size(),
                      (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_DEFAULT));
+            heap_guard_reset();
             ws_connected = true;
             ws_auth_failure_count = 0;
             ws_auth_suspended = false;
@@ -953,12 +956,47 @@ static void ws_client_stop(void) {
     }
 }
 
+static bool heap_guard(const char *stage) {
+    uint32_t free_heap = esp_get_free_heap_size();
+    uint32_t largest = heap_caps_get_largest_free_block(MALLOC_CAP_DEFAULT);
+    if (free_heap >= 32000 && largest >= 28000) return true;
+
+    uint8_t count = 0;
+    nvs_handle_t handle;
+    if (nvs_open("devcfg", NVS_READWRITE, &handle) == ESP_OK) {
+        (void)nvs_get_u8(handle, "heap_low", &count);
+        if (count < UINT8_MAX) count++;
+        (void)nvs_set_u8(handle, "heap_low", count);
+        (void)nvs_commit(handle);
+        nvs_close(handle);
+    }
+    ESP_LOGE(TAG, "heap too low before %s (free=%u largest=%u, tries=%u)",
+             stage, (unsigned)free_heap, (unsigned)largest, (unsigned)count);
+    if (count <= 3) {
+        vTaskDelay(pdMS_TO_TICKS(500));
+        esp_restart();
+    }
+    // After repeated low-heap boots, stop restarting and let the main loop
+    // retry; a boot loop is worse than an offline device.
+    return false;
+}
+
+static void heap_guard_reset(void) {
+    nvs_handle_t handle;
+    if (nvs_open("devcfg", NVS_READWRITE, &handle) == ESP_OK) {
+        (void)nvs_set_u8(handle, "heap_low", 0);
+        (void)nvs_commit(handle);
+        nvs_close(handle);
+    }
+}
+
 static bool ws_client_start(void) {
     if (!ws_client) return false;
     if (s_use_tls && !s_ca_pem) {
         ESP_LOGE(TAG, "TLS required but the trust store has no CA; refusing ws:// fallback");
         return false;
     }
+    if (s_use_tls && !heap_guard("TLS connect")) return false;
     esp_err_t err = esp_websocket_client_start(ws_client);
     if (err == ESP_OK) {
         ws_client_running = true;
@@ -1049,19 +1087,6 @@ static void websocket_task(void *pvParameters) {
         .enable_close_reconnect = true,
     };
 
-    // Fail fast instead of attempting TLS in a fragmented heap: TLS needs
-    // ~25 KB free/largest on the C61 measurement. A reboot is safer than a
-    // half-initialised TLS session and a wedged reconnect loop.
-    {
-        uint32_t free_heap = esp_get_free_heap_size();
-        uint32_t largest = heap_caps_get_largest_free_block(MALLOC_CAP_DEFAULT);
-        if (free_heap < 24000 || largest < 16000) {
-            ESP_LOGE(TAG, "heap too low for TLS (free=%u largest=%u); rebooting",
-                     (unsigned)free_heap, (unsigned)largest);
-            vTaskDelay(pdMS_TO_TICKS(200));
-            esp_restart();
-        }
-    }
     ws_client = esp_websocket_client_init(&websocket_cfg);
     esp_websocket_register_events(ws_client, WEBSOCKET_EVENT_ANY, websocket_event_handler, NULL);
     // Show "Server" while the WebSocket connection is in progress; the

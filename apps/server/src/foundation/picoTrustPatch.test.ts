@@ -34,9 +34,30 @@ describe("Pico UF2 CA patch", () => {
 		expect(new TextDecoder().decode(slot1)).toContain("BEGIN CERTIFICATE");
 	});
 
-	test("leaves an already-patched image/legacy image untouched", () => {
+	test("accepts one CA and zero-fills the standby slot", () => {
 		const data = new Uint8Array(4096);
+		data.set(new TextEncoder().encode("PICO-CA0\n"), 0);
+		data.set(new TextEncoder().encode("PICO-CA1\n"), 2048);
 		const uf2 = uf2For(data);
-		expect(patchPicoTrustBlock(uf2, ["A", "B"])).toBe(false);
+		expect(
+			patchPicoTrustBlock(uf2, [
+				"-----BEGIN CERTIFICATE-----\nA\n-----END CERTIFICATE-----\n",
+			]),
+		).toBe(true);
+		const slot1 = uf2.subarray(8 * 512 + 32, 8 * 512 + 32 + 8);
+		expect(slot1.every((b) => b === 0)).toBe(true);
+	});
+
+	test("refuses an image without markers instead of serving it inert", () => {
+		const uf2 = uf2For(new Uint8Array(4096));
+		expect(() => patchPicoTrustBlock(uf2, ["A"])).toThrow(/marker not found/);
+	});
+
+	test("patches slots spanning block boundaries", () => {
+		const data = new Uint8Array(8192);
+		data.set(new TextEncoder().encode("PICO-CA0\n"), 200);
+		data.set(new TextEncoder().encode("PICO-CA1\n"), 4096);
+		const uf2 = uf2For(data);
+		expect(patchPicoTrustBlock(uf2, ["PEM-A", "PEM-B"])).toBe(true);
 	});
 });

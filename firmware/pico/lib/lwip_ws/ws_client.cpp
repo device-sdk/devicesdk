@@ -10,6 +10,7 @@
 #include "mbedtls/ssl.h"
 #include "websocket_handler.h"
 #include "ca_cert.h"
+#include "ca_bundle.h"
 
 #define WEBSOCKET_OPCODE_TEXT WS_OPCODE_TEXT
 // Big enough to hold a fully-masked text frame for the largest response we
@@ -419,8 +420,19 @@ void WebsocketClient::start_connection() {
     if (!dns_complete || connected_state != 1 || tls_pcb) return;
 
     if (use_tls) {
-        // Create TLS config with embedded root CA for server certificate verification
-        tls_config = altcp_tls_create_config_client(ca_cert_pem, strlen(ca_cert_pem));
+        // Mount both slots into one PEM bundle; mbedTLS only treats a PEM
+        // buffer as PEM when its length includes the terminating NUL.
+        static char ca_bundle[PICO_CA_SLOT_SIZE * PICO_CA_SLOT_COUNT + 1];
+        size_t ca_len = pico_build_ca_bundle(
+            pico_ca_slot0, sizeof(pico_ca_slot0), pico_ca_slot1,
+            sizeof(pico_ca_slot1), ca_bundle, sizeof(ca_bundle));
+        if (ca_len == 0) {
+            printf("[WS] Failed to mount the pinned CA slots\n");
+            close_connection();
+            return;
+        }
+        tls_config = altcp_tls_create_config_client(
+            (const unsigned char *)ca_bundle, ca_len);
         if (!tls_config) {
             printf("[WS] Failed to create the TLS config\n");
             close_connection();

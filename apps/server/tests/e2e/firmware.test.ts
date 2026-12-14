@@ -82,21 +82,28 @@ function buildEsp32BlobAt(appOffset: number): Uint8Array {
 
 const UF2_BLOCK_SIZE = 512;
 
-/** A single valid UF2 block whose payload region carries the placeholders. */
+/** UF2 with two CA slots and credential placeholders in a later block. */
 function buildUf2Blob(): Uint8Array {
-	const bytes = new Uint8Array(UF2_BLOCK_SIZE);
+	const data = new Uint8Array(4608);
+	data.set(new TextEncoder().encode("PICO-CA0\n"), 0);
+	data.set(new TextEncoder().encode("PICO-CA1\n"), 2048);
+	data.set(enc.encode(PLACEHOLDERS), 4096);
+	const blocks = Math.ceil(data.length / 256);
+	const bytes = new Uint8Array(blocks * UF2_BLOCK_SIZE);
 	const view = new DataView(bytes.buffer);
-	view.setUint32(0, 0x0a324655, true); // start magic 0
-	view.setUint32(4, 0x9e5d5157, true); // start magic 1
-	view.setUint32(8, 0x00002000, true); // flags: familyID present
-	view.setUint32(12, 0x10000000, true); // target addr
-	view.setUint32(16, 256, true); // payload size
-	view.setUint32(20, 0, true); // block number
-	view.setUint32(24, 1, true); // total blocks
-	view.setUint32(28, 0xe48bff56, true); // RP2040 familyID
-	view.setUint32(UF2_BLOCK_SIZE - 4, 0x0ab16f30, true); // end magic
-	// Placeholders live in the payload region (offset 32 onward, < 508).
-	bytes.set(enc.encode(PLACEHOLDERS), 32);
+	for (let b = 0; b < blocks; b++) {
+		const base = b * UF2_BLOCK_SIZE;
+		view.setUint32(base, 0x0a324655, true);
+		view.setUint32(base + 4, 0x9e5d5157, true);
+		view.setUint32(base + 8, 0x00002000, true);
+		view.setUint32(base + 12, b * 256, true);
+		view.setUint32(base + 16, Math.min(256, data.length - b * 256), true);
+		view.setUint32(base + 20, b, true);
+		view.setUint32(base + 24, blocks, true);
+		view.setUint32(base + 28, 0xe48bff56, true);
+		view.setUint32(base + UF2_BLOCK_SIZE - 4, 0x0ab16f30, true);
+		bytes.set(data.subarray(b * 256, b * 256 + 256), base + 32);
+	}
 	return bytes;
 }
 
@@ -426,12 +433,15 @@ describe("firmware download endpoint", () => {
 			'attachment; filename="devicesdk-client.uf2"',
 		);
 		const out = new Uint8Array(await res.arrayBuffer());
-		expect(out.length).toBe(UF2_BLOCK_SIZE);
+		expect(out.length).toBe(seed.length);
 		expect([...out]).not.toEqual([...seed]);
 		// UF2 magics must be intact (patch only touched the payload region).
 		const view = new DataView(out.buffer);
 		expect(view.getUint32(0, true)).toBe(0x0a324655);
-		expect(view.getUint32(UF2_BLOCK_SIZE - 4, true)).toBe(0x0ab16f30);
+		expect(view.getUint32(seed.length - 4, true)).toBe(0x0ab16f30);
+		expect(new TextDecoder("latin1").decode(out)).toContain(
+			"BEGIN CERTIFICATE",
+		);
 	});
 
 	test("400 (Zod) when the ssid override exceeds the schema's 32-byte cap", async () => {

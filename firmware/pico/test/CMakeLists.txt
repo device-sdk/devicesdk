@@ -21,6 +21,7 @@ enable_testing()
 # Source files to test (non-HAL dependencies)
 set(TESTABLE_SOURCES
     ../src/backoff.cpp
+    ../src/ca_bundle.cpp
     ../src/utils/base64.cpp
     ../src/utils/hex.cpp
     ../src/utils/json_guard.cpp
@@ -58,6 +59,7 @@ set(TEST_SOURCES
     unit/test_ws_client.cpp
     unit/test_sensor_commands.cpp
     unit/test_backoff.cpp
+    unit/test_ca_bundle.cpp
 )
 
 add_executable(run_tests

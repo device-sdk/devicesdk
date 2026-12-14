@@ -231,14 +231,20 @@ if (config.tlsEnabled) {
 	);
 }
 
-const server = Bun.serve({
-	port: config.port,
-	...(config.tlsEnabled
-		? { tls: { cert: tlsMaterial.leafPem, key: tlsMaterial.leafKeyPem } }
-		: {}),
-	fetch: (req) => app.fetch(req, services),
-	websocket,
-});
+function serve(tls: { cert: string; key: string } | null) {
+	return Bun.serve({
+		port: config.port,
+		...(tls ? { tls } : {}),
+		fetch: (req) => app.fetch(req, services),
+		websocket,
+	});
+}
+
+let server = serve(
+	config.tlsEnabled
+		? { cert: tlsMaterial.leafPem, key: tlsMaterial.leafKeyPem }
+		: null,
+);
 // hono's bun adapter resolves the server from c.env.server for WS upgrades.
 services.server = server;
 
@@ -253,12 +259,13 @@ if (config.tlsEnabled) {
 					mdnsHostname: config.mdnsHostname,
 				});
 				if (next.leafPem !== before.leafPem) {
-					(
-						server as unknown as {
-							reload: (options: { tls: { cert: string; key: string } }) => void;
-						}
-					).reload({ tls: { cert: next.leafPem, key: next.leafKeyPem } });
-					logger.info("TLS leaf rotated without restart", {
+					// Bun.serve.reload() does NOT replace TLS material (measured).
+					// Restart the listener on the same port and accept a short
+					// reconnect window.
+					server.stop(false);
+					server = serve({ cert: next.leafPem, key: next.leafKeyPem });
+					services.server = server;
+					logger.info("TLS leaf rotated (listener restarted)", {
 						not_after: next.leafNotAfter.toISOString(),
 					});
 				}

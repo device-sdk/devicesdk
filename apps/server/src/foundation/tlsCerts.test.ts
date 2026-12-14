@@ -108,3 +108,56 @@ describe("TLS material", () => {
 		);
 	});
 });
+
+async function servedLeafFingerprint(port: number): Promise<string> {
+	const { connect } = await import("node:tls");
+	const { createHash } = await import("node:crypto");
+	return new Promise((resolve, reject) => {
+		const socket = connect(
+			{ host: "127.0.0.1", port, rejectUnauthorized: false },
+			() => {
+				const cert = socket.getPeerCertificate();
+				socket.end();
+				resolve(
+					createHash("sha256")
+						.update(cert.raw as Buffer)
+						.digest("hex"),
+				);
+			},
+		);
+		socket.on("error", reject);
+	});
+}
+
+test("listener restart serves the rotated leaf (Bun reload TLS is insufficient)", async () => {
+	const one = await ensureTlsMaterial(
+		await mkdtemp(join(tmpdir(), "tls-r1-")),
+		{
+			hostname: "one",
+			mdnsHostname: "one",
+		},
+	);
+	const two = await ensureTlsMaterial(
+		await mkdtemp(join(tmpdir(), "tls-r2-")),
+		{
+			hostname: "two",
+			mdnsHostname: "two",
+		},
+	);
+	let server = Bun.serve({
+		port: 0,
+		tls: { cert: one.leafPem, key: one.leafKeyPem },
+		fetch: () => new Response("ok"),
+	});
+	const port = server.port as number;
+	const first = await servedLeafFingerprint(port);
+	server.stop(false);
+	server = Bun.serve({
+		port,
+		tls: { cert: two.leafPem, key: two.leafKeyPem },
+		fetch: () => new Response("ok"),
+	});
+	const second = await servedLeafFingerprint(port);
+	server.stop();
+	expect(second).not.toBe(first);
+});

@@ -24,6 +24,7 @@ adminRouter.get("/backups/:id", DownloadBackup);
 // per-IP bucket; the private key is never returned (standby export is
 // encrypted with a caller passphrase and destroys the DATA_DIR copy).
 adminRouter.use("/ota/*", rateLimitMiddleware(20, 60_000));
+adminRouter.use("/tls/standby/*", rateLimitMiddleware(10, 60_000));
 adminRouter.get("/ota/keys", ListOtaKeys);
 adminRouter.post("/ota/keys/standby/export", ExportStandbyKey);
 adminRouter.post("/ota/keys/standby/confirm", ConfirmStandbyExport);

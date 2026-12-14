@@ -59,3 +59,30 @@
   is replaced by rotation, not a CRL.
 - The Pico CA slots are patched by the server UF2 patcher; untested on Pico
   hardware (no board/toolchain here), compile is CI-only.
+
+## Rotation and shared code
+
+- CA validity is 10 years (expires around 2036), leaf 90 days. Rotate the CA
+  with an explicit trust_update before expiry; there is no revocation.
+- The TLS standby export/confirm duplicates the P2 OTA standby state machine
+  on purpose: the P2 branch is frozen and must not be edited. TODO when P2 is
+  unfrozen: extract `foundation/standbyExport.ts` and switch both callers.
+- The P2 download 503 guard was moved inside the ESP32 branch in this P4
+  branch (Pico/legacy downloads keep working); the P2 branch itself is untouched.
+
+## Verification additions (review round 2)
+
+- Pico C++: `ca_cert.h` uses separate C/C++ arrays; `ca_bundle.cpp` mounts
+  both slots with a trailing NUL and len+1; `g++ -fsyntax-only` passed and the
+  Pico host gtest (199 tests, incl. CaBundle) passed. Full Pico SDK build was
+  not possible here (no arm-none-eabi toolchain/pico-sdk; no sudo installs).
+- TLS listener rotation: Bun's `server.reload({tls})` was measured NOT to
+  change the served certificate; the server now stops and restarts the
+  listener on the same port. A test starts a listener, swaps certs and proves
+  the served certificate fingerprint changes.
+- HEAP guard thresholds are 32 KB free / 28 KB largest (above the measured
+  ~24.6/25.6 KB TLS cost); a NVS counter caps reboots at three and the socket
+  start is refused/retried after that. It also runs on reconnects.
+- CA standby: two-step export with decrypted-PEM proof, TTL/attempts, marker
+  before deletion, 409 when already exported; CA validity is 10 years (rotate
+  before ~2036), leaf 90 days.

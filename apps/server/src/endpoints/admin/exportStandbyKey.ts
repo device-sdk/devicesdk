@@ -1,10 +1,68 @@
 import { z } from "zod";
 import { BaseRoute } from "../../foundation/baseRoute";
 import { recordOtaAudit } from "../../foundation/otaAudit";
-import { exportStandbyKey } from "../../foundation/otaKeys";
+import {
+	confirmStandbyExport,
+	exportStandbyKey,
+} from "../../foundation/otaKeys";
 import type { AppContext } from "../../types";
 
 const MIN_PASSPHRASE_LENGTH = 12;
+
+export class ConfirmStandbyExport extends BaseRoute {
+	public schema = {
+		tags: ["Admin"],
+		summary: "Confirm the standby key was written and decrypted",
+		description:
+			"Second export step: after the client stores the encrypted blob (0600) and " +
+			"proves it decrypts, the server writes the exported marker and only then " +
+			"deletes the private key from DATA_DIR.",
+		operationId: "admin-ota-standby-confirm",
+		request: {
+			body: {
+				content: {
+					"application/json": {
+						schema: z.object({
+							key_id: z.string().length(16),
+							ciphertext_sha256: z.string().regex(/^[a-f0-9]{64}$/),
+						}),
+					},
+				},
+			},
+		},
+		responses: {
+			"200": { description: "Standby key marked exported and removed" },
+			"409": { description: "No matching pending export" },
+		},
+	};
+
+	public async handle(c: AppContext) {
+		const data = await this.getValidatedData<typeof this.schema>();
+		try {
+			await confirmStandbyExport(
+				c.env.config.dataDir,
+				data.body.key_id,
+				data.body.ciphertext_sha256,
+			);
+			recordOtaAudit(
+				c.env.qb.db,
+				"standby_export_confirm",
+				{ userId: c.get("user").id },
+				{ key_id: data.body.key_id },
+			);
+			return c.json({ success: true, result: { exported: true } });
+		} catch (error) {
+			return c.json(
+				{
+					success: false,
+					error: (error as Error).message,
+					code: "standby_confirm_mismatch",
+				},
+				409,
+			);
+		}
+	}
+}
 
 export class ExportStandbyKey extends BaseRoute {
 	public schema = {
@@ -39,7 +97,7 @@ export class ExportStandbyKey extends BaseRoute {
 			const exported = await exportStandbyKey(c.env.config.dataDir, passphrase);
 			recordOtaAudit(
 				c.env.qb.db,
-				"standby_export",
+				"standby_export_prepare",
 				{ userId: c.get("user").id },
 				{ key_id: exported.key_id },
 			);

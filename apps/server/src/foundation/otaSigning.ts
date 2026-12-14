@@ -1,5 +1,6 @@
 import type { Database } from "bun:sqlite";
-import { readFile, stat } from "node:fs/promises";
+import { chmod, copyFile, mkdtemp, readFile, rm, stat } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseFirmwareBuildSeq } from "@devicesdk/core";
 import { verifyFirmwareAttestation } from "./otaAttestation";
@@ -32,6 +33,28 @@ export class OtaSigningError extends Error {
 
 const TARGET = /^[a-z0-9]+-(4mb|8mb)$/;
 
+const targetLocks = new Map<string, Promise<unknown>>();
+
+async function withTargetLock<T>(
+	target: string,
+	fn: () => Promise<T>,
+): Promise<T> {
+	const previous = targetLocks.get(target) ?? Promise.resolve();
+	let release!: () => void;
+	const current = new Promise<void>((resolve) => {
+		release = resolve;
+	});
+	const chained = previous.then(() => current);
+	targetLocks.set(target, chained);
+	await previous;
+	try {
+		return await fn();
+	} finally {
+		release();
+		if (targetLocks.get(target) === chained) targetLocks.delete(target);
+	}
+}
+
 export async function signReleaseManifest(opts: {
 	db: Database;
 	keys: OtaKeys;
@@ -43,7 +66,6 @@ export async function signReleaseManifest(opts: {
 	sha256: string;
 	size: number;
 	version?: string;
-	allowExisting?: boolean;
 }): Promise<SignedManifestRow> {
 	if (!TARGET.test(opts.target)) {
 		throw new OtaSigningError(
@@ -87,105 +109,131 @@ export async function signReleaseManifest(opts: {
 		}
 	}
 
-	const existing = opts.db
-		.query(
-			"SELECT id, target, build, min_build, key_id, manifest, signature, sha256, size, created_at FROM ota_manifests WHERE target = ?1 AND build = ?2",
-		)
-		.get(opts.target, opts.build) as SignedManifestRow | null;
-	if (existing) {
-		if (
-			existing.sha256 === opts.sha256 &&
-			existing.size === opts.size &&
-			existing.min_build === minBuild
-		) {
-			return existing;
+	return withTargetLock(opts.target, async () => {
+		const existing = opts.db
+			.query(
+				"SELECT id, target, build, min_build, key_id, manifest, signature, sha256, size, created_at FROM ota_manifests WHERE target = ?1 AND build = ?2",
+			)
+			.get(opts.target, opts.build) as SignedManifestRow | null;
+		if (existing) {
+			if (
+				existing.sha256 === opts.sha256 &&
+				existing.size === opts.size &&
+				existing.min_build === minBuild
+			) {
+				return existing;
+			}
+			throw new OtaSigningError(
+				"build_exists",
+				`${opts.target} build ${opts.build} is already signed with different bytes`,
+			);
 		}
-		throw new OtaSigningError(
-			"build_exists",
-			`${opts.target} build ${opts.build} is already signed with different bytes`,
-		);
-	}
 
-	const latest = opts.db
-		.query("SELECT MAX(build) AS build FROM ota_manifests WHERE target = ?1")
-		.get(opts.target) as { build: number | null };
-	const maxBuild = latest.build ?? 0;
-	if (opts.build > maxBuild + 1000) {
-		throw new OtaSigningError(
-			"build_jump_too_large",
-			`build ${opts.build} is more than +1000 over the highest signed build (${maxBuild})`,
-		);
-	}
+		const latest = opts.db
+			.query("SELECT MAX(build) AS build FROM ota_manifests WHERE target = ?1")
+			.get(opts.target) as { build: number | null };
+		const maxBuild = latest.build ?? 0;
+		if (opts.build < maxBuild) {
+			throw new OtaSigningError(
+				"build_downgrade",
+				`build ${opts.build} is older than the highest signed build (${maxBuild}); use a new roll-forward sequence`,
+			);
+		}
+		if (opts.build > maxBuild + 1000) {
+			throw new OtaSigningError(
+				"build_jump_too_large",
+				`build ${opts.build} is more than +1000 over the highest signed build (${maxBuild})`,
+			);
+		}
 
-	const artifact = join(opts.firmwaresDir, `${opts.target}-app.bin`);
-	let info: Awaited<ReturnType<typeof stat>>;
-	try {
-		info = await stat(artifact);
-	} catch {
-		throw new OtaSigningError(
-			"artifact_missing",
-			`${opts.target}-app.bin is not in the firmware cache`,
-		);
-	}
-	if (info.size !== opts.size) {
-		throw new OtaSigningError(
-			"size_mismatch",
-			`artifact is ${info.size} bytes, manifest says ${opts.size}`,
-		);
-	}
-	const bytes = new Uint8Array(await readFile(artifact));
-	if (sha256Hex(bytes) !== opts.sha256) {
-		throw new OtaSigningError(
-			"sha256_mismatch",
-			"artifact sha256 does not match",
-		);
-	}
+		const artifact = join(opts.firmwaresDir, `${opts.target}-app.bin`);
+		const tempDir = await mkdtemp(join(tmpdir(), "devicesdk-ota-"));
+		const snapshot = join(tempDir, "app.bin");
+		try {
+			await chmod(tempDir, 0o700);
+			try {
+				await copyFile(artifact, snapshot);
+			} catch {
+				throw new OtaSigningError(
+					"artifact_missing",
+					`${opts.target}-app.bin is not in the firmware cache`,
+				);
+			}
+			await chmod(snapshot, 0o600);
+			const info = await stat(snapshot);
+			if (info.size !== opts.size) {
+				throw new OtaSigningError(
+					"size_mismatch",
+					`artifact is ${info.size} bytes, manifest says ${opts.size}`,
+				);
+			}
+			const bytes = new Uint8Array(await readFile(snapshot));
+			const snapshotSha = sha256Hex(bytes);
+			if (snapshotSha !== opts.sha256) {
+				throw new OtaSigningError(
+					"sha256_mismatch",
+					"artifact sha256 does not match",
+				);
+			}
+			await verifyFirmwareAttestation({
+				file: snapshot,
+				repo: opts.firmwareRepo,
+				sha256: snapshotSha,
+			});
 
-	await verifyFirmwareAttestation({
-		file: artifact,
-		repo: opts.firmwareRepo,
-		sha256: opts.sha256,
+			const manifest = canonicalOtaManifest({
+				keyId: opts.keys.activeKeyId,
+				target: opts.target,
+				build: opts.build,
+				minBuild,
+				sha256: snapshotSha,
+				size: opts.size,
+			});
+			const signature = Buffer.from(
+				await signWithActive(opts.keys, new TextEncoder().encode(manifest)),
+			).toString("hex");
+			const now = Date.now();
+			try {
+				const inserted = opts.db
+					.query(
+						"INSERT INTO ota_manifests (target, build, min_build, key_id, manifest, signature, sha256, size, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9) RETURNING id",
+					)
+					.get(
+						opts.target,
+						opts.build,
+						minBuild,
+						opts.keys.activeKeyId,
+						manifest,
+						signature,
+						snapshotSha,
+						opts.size,
+						now,
+					) as { id: number };
+				return {
+					id: inserted.id,
+					target: opts.target,
+					build: opts.build,
+					min_build: minBuild,
+					key_id: opts.keys.activeKeyId,
+					manifest,
+					signature,
+					sha256: snapshotSha,
+					size: opts.size,
+					created_at: now,
+				};
+			} catch (error) {
+				if ((error as { code?: string }).code === "SQLITE_CONSTRAINT_UNIQUE") {
+					throw new OtaSigningError(
+						"build_exists",
+						`${opts.target} build ${opts.build} was signed concurrently`,
+					);
+				}
+				throw error;
+			}
+		} finally {
+			await rm(tempDir, { recursive: true, force: true });
+		}
 	});
-
-	const manifest = canonicalOtaManifest({
-		keyId: opts.keys.activeKeyId,
-		target: opts.target,
-		build: opts.build,
-		minBuild,
-		sha256: opts.sha256,
-		size: opts.size,
-	});
-	const signature = Buffer.from(
-		await signWithActive(opts.keys, new TextEncoder().encode(manifest)),
-	).toString("hex");
-	const now = Date.now();
-	const inserted = opts.db
-		.query(
-			"INSERT INTO ota_manifests (target, build, min_build, key_id, manifest, signature, sha256, size, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9) RETURNING id",
-		)
-		.get(
-			opts.target,
-			opts.build,
-			minBuild,
-			opts.keys.activeKeyId,
-			manifest,
-			signature,
-			opts.sha256,
-			opts.size,
-			now,
-		) as { id: number };
-	return {
-		id: inserted.id,
-		target: opts.target,
-		build: opts.build,
-		min_build: minBuild,
-		key_id: opts.keys.activeKeyId,
-		manifest,
-		signature,
-		sha256: opts.sha256,
-		size: opts.size,
-		created_at: now,
-	};
 }
 
 export function listSignedManifests(

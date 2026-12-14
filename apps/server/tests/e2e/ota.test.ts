@@ -1,5 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { createHash } from "node:crypto";
+import { createDecipheriv, createHash, scryptSync } from "node:crypto";
+import { chmod, stat, writeFile } from "node:fs/promises";
+import { attestationConfig } from "../../src/foundation/otaAttestation";
 import { canonicalOtaManifest } from "../../src/foundation/otaCanonical";
 import { derEcdsaToRaw } from "../../src/foundation/otaCrypto";
 import { TestServer } from "../harness";
@@ -60,6 +62,11 @@ describe("OTA signing", () => {
 		expect(result.trust_seq).toBe(1);
 		expect(result.active.public_pem).toContain("BEGIN PUBLIC KEY");
 		expect(JSON.stringify(result)).not.toContain("PRIVATE KEY");
+		const active = await stat(
+			`${srv.services.config.dataDir}/.ota-signing-key`,
+		);
+		expect(active.mode & 0o777).toBe(0o600);
+		expect(active.uid).toBe(process.getuid?.());
 
 		const backup = await srv.post("/v1/admin/backup", {
 			token: auth.token,
@@ -152,6 +159,25 @@ describe("OTA signing", () => {
 		expect(failed.status).toBe(400);
 		process.env.DEVICESDK_OTA_ATTESTATION_CMD = "/bin/true";
 
+		const slow = `${srv.services.config.dataDir}/slow-attestation.sh`;
+		await writeFile(slow, "#!/bin/sh\nsleep 2\n", { mode: 0o700 });
+		await chmod(slow, 0o700);
+		process.env.DEVICESDK_OTA_ATTESTATION_CMD = slow;
+		process.env.DEVICESDK_OTA_ATTESTATION_TIMEOUT_MS = "100";
+		const timedOut = await srv.post("/v1/admin/ota/sign", {
+			token: auth.token,
+			body: {
+				...body,
+				build: 45,
+				sha256: artifact.sha256,
+				size: artifact.size,
+				version: "0.3.3+0000000045",
+			},
+		});
+		expect(timedOut.status).toBe(400);
+		delete process.env.DEVICESDK_OTA_ATTESTATION_TIMEOUT_MS;
+		process.env.DEVICESDK_OTA_ATTESTATION_CMD = "/bin/true";
+
 		const listed = await srv.get("/v1/admin/ota/releases", {
 			token: auth.token,
 		});
@@ -216,5 +242,115 @@ describe("OTA signing", () => {
 		expect(result.current_build).toBe(49);
 		expect(result.manifest.build).toBe(50);
 		await device.close();
+	});
+	test("standby export is repeatable until the client confirms", async () => {
+		const { auth } = await setup("ota-export");
+		const export1 = await srv.post("/v1/admin/ota/keys/standby/export", {
+			token: auth.token,
+			body: { passphrase: "long-enough-passphrase" },
+		});
+		const export2 = await srv.post("/v1/admin/ota/keys/standby/export", {
+			token: auth.token,
+			body: { passphrase: "long-enough-passphrase" },
+		});
+		expect(export1.status).toBe(200);
+		expect(export2.status).toBe(200);
+		const key = (
+			export2.body as {
+				result: {
+					key: {
+						key_id: string;
+						salt: string;
+						iv: string;
+						tag: string;
+						ciphertext: string;
+						confirmation_sha256: string;
+					};
+				};
+			}
+		).result.key;
+		const standbyPath = `${srv.services.config.dataDir}/.ota-signing-key.standby`;
+		expect(await Bun.file(standbyPath).exists()).toBe(true);
+
+		const bad = await srv.post("/v1/admin/ota/keys/standby/confirm", {
+			token: auth.token,
+			body: { key_id: key.key_id, ciphertext_sha256: "0".repeat(64) },
+		});
+		expect(bad.status).toBe(409);
+		expect(await Bun.file(standbyPath).exists()).toBe(true);
+
+		// Simulate the CLI's local write + decrypt proof.
+		const decipher = createDecipheriv(
+			"aes-256-gcm",
+			scryptSync("long-enough-passphrase", Buffer.from(key.salt, "base64"), 32),
+			Buffer.from(key.iv, "base64"),
+		);
+		decipher.setAuthTag(Buffer.from(key.tag, "base64"));
+		const plain = Buffer.concat([
+			decipher.update(Buffer.from(key.ciphertext, "base64")),
+			decipher.final(),
+		]).toString("utf-8");
+		expect(plain).toContain("PRIVATE KEY");
+
+		const confirmed = await srv.post("/v1/admin/ota/keys/standby/confirm", {
+			token: auth.token,
+			body: {
+				key_id: key.key_id,
+				ciphertext_sha256: key.confirmation_sha256,
+			},
+		});
+		expect(confirmed.status).toBe(200);
+		expect(await Bun.file(standbyPath).exists()).toBe(false);
+		const again = await srv.post("/v1/admin/ota/keys/standby/export", {
+			token: auth.token,
+			body: { passphrase: "long-enough-passphrase" },
+		});
+		expect(again.status).toBe(409);
+	});
+
+	test("concurrent signs of the same target/build return one row", async () => {
+		const { auth } = await setup("ota-race");
+		const target = "esp32c61-8mb";
+		const artifact = await seedArtifact(target, "race bytes");
+		const body = {
+			target,
+			build: 60,
+			sha256: artifact.sha256,
+			size: artifact.size,
+		};
+		const [a, b] = await Promise.all([
+			srv.post("/v1/admin/ota/sign", { token: auth.token, body }),
+			srv.post("/v1/admin/ota/sign", { token: auth.token, body }),
+		]);
+		expect(a.status).toBe(201);
+		expect(b.status).toBe(201);
+		expect(
+			(a.body as { result: { manifest: { id: number } } }).result.manifest.id,
+		).toBe(
+			(b.body as { result: { manifest: { id: number } } }).result.manifest.id,
+		);
+		const rows = srv.db
+			.query(
+				"SELECT COUNT(*) AS count FROM ota_manifests WHERE target = ?1 AND build = 60",
+			)
+			.get(target) as { count: number };
+		expect(rows.count).toBe(1);
+
+		const downgrade = await srv.post("/v1/admin/ota/sign", {
+			token: auth.token,
+			body: { ...body, build: 59 },
+		});
+		expect(downgrade.status).toBe(400);
+		expect((downgrade.body as { code?: string }).code).toBe("build_downgrade");
+	});
+
+	test("attestation hook is ignored outside test mode and can time out", () => {
+		const previous = process.env.NODE_ENV;
+		process.env.NODE_ENV = "production";
+		process.env.DEVICESDK_OTA_ATTESTATION_CMD = "/bin/true";
+		expect(attestationConfig("device-sdk/devicesdk").command).toBe("gh");
+		process.env.NODE_ENV = previous;
+		process.env.DEVICESDK_OTA_ATTESTATION_CMD = "/bin/true";
+		expect(attestationConfig("device-sdk/devicesdk").command).toBe("/bin/true");
 	});
 });

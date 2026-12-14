@@ -352,15 +352,18 @@ async function createBackupExclusive(
 ): Promise<BackupMetadata> {
 	const now = options.now ?? Date.now();
 	if (!options.passphrase) {
+		let hasSigningKey = true;
 		try {
 			await stat(join(service.dataDir, ".ota-signing-key"));
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+			hasSigningKey = false;
+		}
+		if (hasSigningKey) {
 			throw new BackupError(
 				"passphrase_required",
 				"This server has OTA signing keys. A backup that copies them must be encrypted: pass a passphrase (min 12 chars).",
 			);
-		} catch (error) {
-			if (error instanceof BackupError) throw error;
-			// No signing key: an unencrypted archive is allowed as before.
 		}
 	}
 	const id = backupId(now, options.idPrefix);

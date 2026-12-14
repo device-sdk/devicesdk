@@ -1,5 +1,7 @@
 import type { Database } from "bun:sqlite";
 
+export const OTA_AUDIT_RETENTION = 10_000;
+
 /** Append-only OTA audit trail (no private keys or token values). */
 export function recordOtaAudit(
 	db: Database,
@@ -21,6 +23,10 @@ export function recordOtaAudit(
 		JSON.stringify(detail),
 		Date.now(),
 	);
+	// Keep the table bounded; documented in migration 0040.
+	db.query(
+		"DELETE FROM ota_audit_log WHERE id <= (SELECT id FROM ota_audit_log ORDER BY id DESC LIMIT 1 OFFSET ?1)",
+	).run(OTA_AUDIT_RETENTION);
 }
 
 export function listOtaAudit(db: Database, limit = 50): unknown[] {

@@ -26,13 +26,12 @@ export async function ensureInitialTrust(
 	db: Database,
 	keys: OtaKeys,
 ): Promise<TrustDocumentRow> {
-	const latest = db
-		.query(
-			"SELECT id, trust_seq, key_id, doc, signature, created_at FROM ota_trust_documents ORDER BY trust_seq DESC LIMIT 1",
-		)
-		.get() as TrustDocumentRow | null;
-	if (latest) return latest;
-
+	const latest = latestTrustRow(db);
+	if (latest) {
+		const state = parseTrustDocument(latest.doc);
+		assertActiveKeyInTrust(latest, state, keys);
+		return latest;
+	}
 	const doc = canonicalTrustUpdate({
 		keyId: keys.activeKeyId,
 		trustSeq: 1,
@@ -44,16 +43,31 @@ export async function ensureInitialTrust(
 	).toString("hex");
 	const now = Date.now();
 	db.query(
-		"INSERT INTO ota_trust_documents (trust_seq, key_id, doc, signature, created_at) VALUES (?1, ?2, ?3, ?4, ?5)",
+		"INSERT INTO ota_trust_documents (trust_seq, key_id, doc, signature, created_at) VALUES (?1, ?2, ?3, ?4, ?5) ON CONFLICT(trust_seq) DO NOTHING",
 	).run(1, keys.activeKeyId, doc, signature, now);
-	return {
-		id: 1,
-		trust_seq: 1,
-		key_id: keys.activeKeyId,
-		doc,
-		signature,
-		created_at: now,
-	};
+	const row = latestTrustRow(db);
+	if (!row) throw new Error("initial trust document insert did not persist");
+	const state = parseTrustDocument(row.doc);
+	assertActiveKeyInTrust(row, state, keys);
+	return row;
+}
+
+function assertActiveKeyInTrust(
+	row: TrustDocumentRow,
+	state: { ota_keys: string[]; key_id: string },
+	keys: OtaKeys,
+): void {
+	const activeBase64 = Buffer.from(keys.activeSpkiDer).toString("base64");
+	if (
+		!state.ota_keys.includes(activeBase64) ||
+		state.key_id !== keys.activeKeyId
+	) {
+		throw new Error(
+			`active OTA key ${keys.activeKeyId} is not in the latest trust document ` +
+				`(trust_seq ${row.trust_seq}); restore the matching .ota-signing-key from the ` +
+				`encrypted backup/standby, or rotate the trust document before serving.`,
+		);
+	}
 }
 
 export function latestTrustRow(db: Database): TrustDocumentRow | null {

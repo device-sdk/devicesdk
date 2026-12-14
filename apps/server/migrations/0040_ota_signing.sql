@@ -14,9 +14,6 @@ CREATE TABLE IF NOT EXISTS ota_trust_documents (
     created_at INTEGER NOT NULL
 );
 
-CREATE INDEX IF NOT EXISTS idx_ota_trust_documents_seq
-    ON ota_trust_documents(trust_seq);
-
 CREATE TABLE IF NOT EXISTS ota_manifests (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     target TEXT NOT NULL,
@@ -46,3 +43,5 @@ CREATE TABLE IF NOT EXISTS ota_audit_log (
 
 CREATE INDEX IF NOT EXISTS idx_ota_audit_log_created
     ON ota_audit_log(created_at DESC);
+-- Retention: recordOtaAudit prunes to the newest 10,000 rows. The index is
+-- also used by the prune query.

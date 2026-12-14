@@ -21,7 +21,7 @@ describe("TLS material", () => {
 			hostname: "test-host",
 			mdnsHostname: "devicesdk",
 		});
-		expect(material.fingerprint).toMatch(/^[a-f0-9]{16}$/);
+		expect(material.fingerprint).toMatch(/^[a-f0-9]{64}$/);
 		expect(material.sans.dns).toContain("test-host");
 		expect(material.sans.dns).toContain("devicesdk.local");
 		expect(material.sans.ips.length).toBeGreaterThan(0);
@@ -37,6 +37,33 @@ describe("TLS material", () => {
 			{ encoding: "utf-8" },
 		);
 		expect(verify.status).toBe(0);
+		const wrongHost = spawnSync(
+			"openssl",
+			[
+				"verify",
+				"-verify_hostname",
+				"wrong.example",
+				"-CAfile",
+				join(dir, "tls", "ca.pem"),
+				join(dir, "tls", "server.pem"),
+			],
+			{ encoding: "utf-8" },
+		);
+		expect(wrongHost.status).not.toBe(0);
+		const ip = material.sans.ips[0];
+		const rightHost = spawnSync(
+			"openssl",
+			[
+				"verify",
+				"-verify_ip",
+				ip,
+				"-CAfile",
+				join(dir, "tls", "ca.pem"),
+				join(dir, "tls", "server.pem"),
+			],
+			{ encoding: "utf-8" },
+		);
+		expect(rightHost.status).toBe(0);
 		const cross = spawnSync(
 			"openssl",
 			[
@@ -48,6 +75,22 @@ describe("TLS material", () => {
 			{ encoding: "utf-8" },
 		);
 		expect(cross.status).toBe(0);
+	});
+
+	test("refuses a partial CA key/cert pair instead of generating a new CA", async () => {
+		const partial = await mkdtemp(join(tmpdir(), "tls-partial-"));
+		await import("node:fs/promises").then(({ mkdir, writeFile }) =>
+			mkdir(join(partial, "tls"), { recursive: true }).then(() =>
+				writeFile(join(partial, "tls", "ca.pem"), "not a pair"),
+			),
+		);
+		await expect(
+			ensureTlsMaterial(partial, {
+				hostname: "test-host",
+				mdnsHostname: "devicesdk",
+			}),
+		).rejects.toThrow(/incomplete/);
+		await rm(partial, { recursive: true, force: true });
 	});
 
 	test("is idempotent and keeps the leaf while SANs do not change", async () => {

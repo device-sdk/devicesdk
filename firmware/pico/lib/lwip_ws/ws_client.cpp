@@ -420,7 +420,7 @@ void WebsocketClient::start_connection() {
 
     if (use_tls) {
         // Create TLS config with embedded root CA for server certificate verification
-        tls_config = altcp_tls_create_config_client(ca_cert_pem, ca_cert_pem_len);
+        tls_config = altcp_tls_create_config_client(ca_cert_pem, strlen(ca_cert_pem));
         if (!tls_config) {
             printf("[WS] Failed to create the TLS config\n");
             close_connection();

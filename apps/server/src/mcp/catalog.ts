@@ -60,7 +60,7 @@ export const TOOL_SCOPES = {
 	devicesdk_ota_trust: "admin",
 	devicesdk_ota_sign: "admin",
 	devicesdk_device_ota: "hardware",
-	devicesdk_tls_status: "admin",
+	devicesdk_tls_status: "read",
 	// devicesdk_docs_search / devicesdk_docs_read (F2.5), both local and both
 	// requiring `read`. Their module owns the table; this merge is the single
 	// runtime import edge (docsTools never imports this module at runtime).

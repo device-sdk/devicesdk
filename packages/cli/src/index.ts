@@ -34,7 +34,12 @@ import {
 import state from "./commands/state.js";
 import status from "./commands/status.js";
 import testCommand from "./commands/test.js";
-import { tlsFingerprintCommand, tlsStatusCommand } from "./commands/tls.js";
+import {
+	tlsConfirmStandbyCommand,
+	tlsExportStandbyCommand,
+	tlsFingerprintCommand,
+	tlsStatusCommand,
+} from "./commands/tls.js";
 import whoami from "./commands/whoami.js";
 import { EXIT } from "./exitCodes.js";
 import { emitJsonError, isJsonMode, setCurrentCommand } from "./output.js";
@@ -696,6 +701,22 @@ tlsCmd
 	.option("--insecure", "Do not compare/pin the CA fingerprint")
 	.option("--json", "Emit a machine-readable JSON document and exit")
 	.action((options) => tlsStatusCommand(options));
+
+tlsCmd
+	.command("export-standby")
+	.description("Export the standby CA private key once (encrypted)")
+	.requiredOption("--passphrase-file <path>", "Passphrase file (mode 600)")
+	.requiredOption("--out <path>", "Encrypted key output")
+	.option("--json", "Emit a machine-readable JSON document and exit")
+	.action((options) => tlsExportStandbyCommand(options));
+
+tlsCmd
+	.command("confirm-standby")
+	.description("Confirm a previously written standby CA export")
+	.requiredOption("--file <path>", "Encrypted key file")
+	.requiredOption("--passphrase-file <path>", "Passphrase file")
+	.option("--json", "Emit a machine-readable JSON document and exit")
+	.action((options) => tlsConfirmStandbyCommand(options));
 
 tlsCmd
 	.command("fingerprint")

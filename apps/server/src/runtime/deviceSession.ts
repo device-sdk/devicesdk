@@ -1085,6 +1085,18 @@ export class DeviceSession {
 		const attempt = activeOtaAttempt(this.deps.db, this.deviceId);
 		if (!attempt) return;
 		if (buildSeq === attempt.build) {
+			// Already verifying/offered with the target build means the device
+			// booted it without our ota_commit being pending (manual USB flash,
+			// or a commit that was already delivered): treat it as committed
+			// instead of leaving the attempt stuck until the TTL.
+			if (attempt.status === "verifying" || attempt.status === "offered") {
+				markOtaAttempt(this.deps.db, attempt.id, "committed");
+				this.deps.logger.info("OTA attempt committed on reconnect", {
+					deviceId: this.deviceId,
+					build: attempt.build,
+				});
+				return;
+			}
 			markOtaAttempt(this.deps.db, attempt.id, "verifying");
 			try {
 				ws.send(

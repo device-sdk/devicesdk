@@ -16,8 +16,10 @@
   floor commit. No commit within 10 min -> `mark_app_invalid_rollback_and_reboot`; the
   clock starts at boot, so an image with no Wi-Fi/TLS still reverts. Ten
   minutes leaves room for a short server outage while bounding a bad image.
-  WDT/panic rollback is the bootloader's. No IP means PENDING_VERIFY until
-  recovery; accepted limitation.
+  WDT/panic rollback is the bootloader's. An image with no IP, or one that
+  connects but never gets a commit, also reverts at the 10-minute boundary. If
+  the server keeps offering the same bad build, install/rollback can repeat;
+  stop the offer (the floor stays at the previous committed build).
 - Server keeps one active attempt per device, serves only an authenticated
   signed artifact with the nonce header, updates state on `ota_result`, sends
   `ota_commit` when the new build reconnects and detects a lower build as a
@@ -45,7 +47,9 @@
   short server outage, still bounds a bad image).
 - `0041_ota_attempts.sql` exists only on this stacked branch (main has up to
   0039), so it was amended with the status CHECK, the partial unique active
-  index and the `requests` counter instead of adding 0042.
+  index and the `requests` counter instead of adding 0042. Development
+  databases created with an earlier draft of 0041 must be recreated (drop the
+  DB or the `ota_attempts` table); there is no 0042 migration.
 - New server tests cover nonce/device binding, retry cap, `ota_result`
   matching/truncation, TTL expiry, the partial index and the route rate limit.
 - gtest covers the pure offer/manifest field match, target/device-type match,
@@ -112,6 +116,9 @@
   for 8 MB.
 - NVS config seeding refuses placeholder images and refreshes on a change of
   any field via a SHA-256 hash; OTA images never overwrite config.
+- The hardware-only sha test uses `DEVICESDK_OTA_CORRUPT_DOWNLOAD_FILE`; the
+  hook is gated on `NODE_ENV=test` and a second download with production
+  `NODE_ENV` is asserted intact in the server tests.
 - Download is single-attempt: the first request moves `offered` to
   `downloading`, retries of the same nonce are allowed while the attempt is
   active (up to 5 requests, within the 15-minute TTL) so a dropped TLS

@@ -250,12 +250,29 @@ export class DownloadFirmware extends BaseRoute {
 			replacePossiblySplitAscii(bytes, OLD_HOST, hostBytes, "Hostname");
 			replacePossiblySplitAscii(bytes, OLD_PROJECT_ID, projectBytes, "Project");
 			replacePossiblySplitAscii(bytes, OLD_DEVICE_ID, deviceBytes, "Device");
-			replacePossiblySplitAscii(
-				bytes,
-				OLD_CFG_MARKER,
-				new Uint8Array(encoder.encode(OLD_CFG_MARKER).length),
-				"Config marker",
-			);
+			// ESP32 only: clear the unpatched-image marker so an OTA boot loads
+			// config from NVS. Old ESP32 releases without the marker are refused
+			// (no legacy path: an unmarked image cannot tell patched from OTA).
+			if (deviceType.startsWith("esp32")) {
+				const marker = encoder.encode(OLD_CFG_MARKER);
+				if (findSequence(bytes, marker) === -1) {
+					return c.json(
+						{
+							success: false,
+							error:
+								"Firmware image predates the DEVICESDK_UNPATCHED_IMG config marker; rebuild and republish the current release instead of serving a legacy asset.",
+							code: "firmware_predates_config_marker",
+						},
+						400,
+					);
+				}
+				replacePossiblySplitAscii(
+					bytes,
+					OLD_CFG_MARKER,
+					new Uint8Array(marker.length),
+					"Config marker",
+				);
+			}
 			// ESP32 only: rewrite the TRUST_BLOCK placeholder to a neutral,
 			// inactive trust state (no OTA key, no CA yet in P1b) with a valid
 			// CRC. The block is deliberately invalid in release/OTA images so

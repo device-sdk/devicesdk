@@ -426,6 +426,26 @@ describe("firmware download endpoint", () => {
 		}
 	});
 
+	test("ESP32 image without the config marker is refused (no legacy path)", async () => {
+		const s = await srv.scaffold({
+			projectSlug: "fw-no-marker",
+			deviceSlug: "d1",
+		});
+		const blob = buildEsp32Blob();
+		const markerBytes = enc.encode("DEVICESDK_UNPATCHED_IMG");
+		const index = Buffer.from(blob).indexOf(Buffer.from(markerBytes));
+		expect(index).toBeGreaterThan(-1);
+		blob.fill(0, index, index + markerBytes.length);
+		await srv.services.FIRMWARES.put("esp32-4mb-client.bin", blob);
+		const res = await downloadRaw("fw-no-marker", "d1", s.auth.token, {
+			device_type: "esp32",
+		});
+		expect(res.status).toBe(400);
+		const body = (await res.json()) as { code?: string; error?: string };
+		expect(body.code).toBe("firmware_predates_config_marker");
+		expect(body.error).toMatch(/predates/);
+	});
+
 	test("legacy Pico UF2 without CA slots is refused with an actionable error", async () => {
 		const s = await srv.scaffold({
 			projectSlug: "fw-pico-legacy",

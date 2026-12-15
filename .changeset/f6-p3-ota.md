@@ -19,10 +19,12 @@ OTA client and signed install (P3 of plans/017).
   NVS is unencrypted and needs physical-access protection.
 - `PENDING_VERIFY`: `ota_commit` from the server after a successful handshake
   enables `mark_app_valid_cancel_rollback` and raises the build floor; a
-  10-minute timeout from boot rolls back. OTA attempts expire after 15
-  minutes, and a dropped download may be retried up to five times with the
-  same nonce while the attempt stays active. Bootloader rollback covers WDT/panic; devices
-  without IP stay PENDING_VERIFY (documented).
+  10-minute timeout **from boot** rolls back, including an image that never
+  gets an IP or one that connects but never receives a commit. A panicking
+  image is reverted by the bootloader; if the server keeps offering the same
+  bad build the device can repeat install/rollback until the offer is stopped.
+  OTA attempts expire after 15 minutes, and a dropped download may be retried
+  up to five times with the same nonce while the attempt stays active.
 - Server: signed app image endpoint with nonce/one active attempt, bounded
   download retries, attempt state/results, commit on reconnect, rollback
   detection, rate limit and audit; `POST /ota` sends the offer (`hardware`+confirm, `admin` for build).

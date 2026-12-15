@@ -25,6 +25,7 @@
 #include "hal.h"
 #include "config.h"
 #include "config_seed.h"
+#include "config_store.h"
 #include "display.h"
 #include "ws_frame_tail.h"
 #include "ws_rx_frame.h"
@@ -1573,6 +1574,25 @@ static bool nvs_read_str(nvs_handle_t h, const char *key, char *out, size_t cap)
 
 // Config lives in NVS after the first patched USB boot. OTA images are
 // unpatched, so they must recover Wi-Fi/token/host/IDs from NVS (plans/017 D1).
+static int cfg_nvs_set_str(void *ctx, const char *key, const char *value) {
+    return nvs_set_str(*(nvs_handle_t *)ctx, key, value) == ESP_OK ? 0 : 1;
+}
+
+static int cfg_nvs_set_blob(void *ctx, const char *key, const void *data, size_t len) {
+    return nvs_set_blob(*(nvs_handle_t *)ctx, key, data, len) == ESP_OK ? 0 : 1;
+}
+
+static int cfg_nvs_erase(void *ctx, const char *key) {
+    return nvs_erase_key(*(nvs_handle_t *)ctx, key) == ESP_OK ? 0 : 1;
+}
+
+static int cfg_nvs_commit(void *ctx) {
+    return nvs_commit(*(nvs_handle_t *)ctx) == ESP_OK ? 0 : 1;
+}
+
+static const devicesdk_config_store_ops_t CFG_NVS_OPS = {
+    cfg_nvs_set_str, cfg_nvs_set_blob, cfg_nvs_erase, cfg_nvs_commit};
+
 static void config_load_or_seed(void) {
     // Snapshot the compiled (possibly patched) values before touching NVS.
     char compiled_ssid[sizeof(wifi_ssid)];
@@ -1647,14 +1667,17 @@ static void config_load_or_seed(void) {
         } else {
             ESP_LOGI(TAG, "config seeded from the compiled USB image");
         }
-        (void)nvs_set_str(h, "wifi_ssid", compiled_ssid);
-        (void)nvs_set_str(h, "wifi_pass", compiled_pass);
-        (void)nvs_set_str(h, "api_token", compiled_token);
-        (void)nvs_set_str(h, "api_host", compiled_host);
-        (void)nvs_set_str(h, "project_id", compiled_project);
-        (void)nvs_set_str(h, "device_id", compiled_device);
-        (void)nvs_set_blob(h, "cfg_hash_usb", compiled_hash, sizeof(compiled_hash));
-        (void)nvs_commit(h);
+        const char *const fields[][2] = {
+            {"wifi_ssid", compiled_ssid},
+            {"wifi_pass", compiled_pass},
+            {"api_token", compiled_token},
+            {"api_host", compiled_host},
+            {"project_id", compiled_project},
+            {"device_id", compiled_device},
+        };
+        if (!devicesdk_config_store(&CFG_NVS_OPS, &h, fields, 6, compiled_hash)) {
+            ESP_LOGE(TAG, "config: NVS seed/refresh failed; rolled back, retrying next boot");
+        }
     }
     nvs_close(h);
 }
@@ -1676,6 +1699,8 @@ void app_main(void) {
     }
     ESP_ERROR_CHECK(ret);
     config_load_or_seed();
+    ESP_LOGI("Heap", "app_main stack hwm=%u bytes",
+             (unsigned)(uxTaskGetStackHighWaterMark(NULL) * sizeof(StackType_t)));
 
     // Declarative trust store (plans/017 D3c): load the A/B NVS blobs and seed
     // from the patched TRUST_BLOCK when needed. A missing/unpatched block is

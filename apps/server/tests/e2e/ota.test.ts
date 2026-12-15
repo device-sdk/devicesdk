@@ -658,6 +658,59 @@ describe("OTA attempts: download, results and recovery", () => {
 		await reconnected.close();
 	});
 
+	test("a manual flash to the offered build commits instead of sticking", async () => {
+		const { setup, device, row, slug } = await offerOta("ota-manual", 150, 149);
+		const token = await deviceToken(slug, setup.auth.token);
+		await device.close();
+		const flashed = await srv.connectDevice(token, slug, "c61");
+		flashed.sendConnected({
+			capabilities: ["ota"],
+			flashSize: 8_388_608,
+			buildSeq: 150,
+			deviceType: "esp32c61",
+		});
+		await Bun.sleep(120);
+		const state = srv.db
+			.query("SELECT status FROM ota_attempts WHERE id = ?1")
+			.get(row.id) as { status: string };
+		expect(state.status).toBe("committed");
+		await flashed.close();
+
+		const stuck = await offerOta("ota-stuck", 160, 159);
+		const stuckToken = await deviceToken("ota-stuck", stuck.setup.auth.token);
+		await stuck.device.close();
+		srv.db
+			.query("UPDATE ota_attempts SET status = 'downloading' WHERE id = ?1")
+			.run(stuck.row.id);
+		const first = await srv.connectDevice(stuckToken, "ota-stuck", "c61");
+		first.sendConnected({
+			capabilities: ["ota"],
+			flashSize: 8_388_608,
+			buildSeq: 160,
+			deviceType: "esp32c61",
+		});
+		const commit = await first.nextCommand();
+		expect(commit.type).toBe("ota_commit");
+		let state2 = srv.db
+			.query("SELECT status FROM ota_attempts WHERE id = ?1")
+			.get(stuck.row.id) as { status: string };
+		expect(state2.status).toBe("verifying");
+		await first.close();
+		const second = await srv.connectDevice(stuckToken, "ota-stuck", "c61");
+		second.sendConnected({
+			capabilities: ["ota"],
+			flashSize: 8_388_608,
+			buildSeq: 160,
+			deviceType: "esp32c61",
+		});
+		await Bun.sleep(120);
+		state2 = srv.db
+			.query("SELECT status FROM ota_attempts WHERE id = ?1")
+			.get(stuck.row.id) as { status: string };
+		expect(state2.status).toBe("committed");
+		await second.close();
+	});
+
 	test("expired attempts are failed by the TTL and the partial index is unique", async () => {
 		const { setup, row, slug } = await offerOta("ota-ttl", 100, 99);
 		srv.db
@@ -788,6 +841,17 @@ describe("OTA integrity and result ordering", () => {
 		const original = new TextEncoder().encode("corrupt bytes");
 		expect(served.length).toBe(original.length);
 		expect(served[served.length - 1]).not.toBe(original[original.length - 1]);
+		process.env.NODE_ENV = "production";
+		const clean = await srv.server.fetch(
+			new Request(path, {
+				headers: {
+					Authorization: `Bearer ${token.result.token}`,
+					"x-ota-nonce": row.nonce,
+				},
+			}),
+		);
+		const intact = new Uint8Array(await clean.arrayBuffer());
+		expect(intact).toEqual(original);
 		process.env.NODE_ENV = previous;
 		delete process.env.DEVICESDK_OTA_CORRUPT_DOWNLOAD_FILE;
 		await device.close();

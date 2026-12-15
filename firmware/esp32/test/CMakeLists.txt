@@ -57,6 +57,7 @@ set(TESTABLE_SOURCES
     ../main/sha256.c
     ../main/ota_canonical.c
     ../main/config_seed.c
+    ../main/config_store.c
 )
 
 # Mock sources
@@ -85,6 +86,7 @@ set(TEST_SOURCES
     unit/test_ota_canonical.cpp
     unit/test_tls_certs.cpp
     unit/test_config_seed.cpp
+    unit/test_config_store.cpp
 )
 
 function(add_devicesdk_test_target target_name)

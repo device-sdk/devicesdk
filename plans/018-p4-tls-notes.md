@@ -51,10 +51,14 @@
 
 ## Deliberate limits
 
-- The TLS listener sends leaf + active CA + standby/cross certificates, so a
-  peer verifier never treats the leaf as its own CA. The CLI verifies the chain
-  against the presented self-signed CA and pins that CA (not the leaf) before
-  any authenticated request.
+- The TLS listener sends leaf + active CA only (measured chain reduction): on
+  the C61 free heap after the handshake rose from 15,748/12,800 B
+  (free/largest) with all four certificates to **17,844/16,384 B**, and a
+  post-rotation reconnect measured 17,744/14,336 B. Standby/cross certificates
+  stay on disk for a future CA rotation; ESP32/C3 are still unmeasured (use
+  CONFIG_DEVICESDK_HEARTBEAT_INTERVAL_S over a soak). The CLI verifies the
+  chain against the presented self-signed CA and pins that CA (not the leaf)
+  before any authenticated request; a leaf-only server is refused.
 - Bun's `Bun.serve` API exposes no explicit minimum TLS-version switch in this
   version; no version pin is claimed.
 - No revocation: certificate dates are ignored by design and a compromised leaf
@@ -84,10 +88,11 @@
   not possible here (no arm-none-eabi toolchain/pico-sdk; no sudo installs).
 - TLS listener rotation: Bun's `server.reload({tls})` was measured NOT to
   change the served certificate; the server stops and restarts the listener on
-  the same port, comparing the **in-memory served leaf**, not the disk copy.
-  `rotateTlsListener` has unit tests for the no-op, success and EADDRINUSE
-  fallback (old leaf resumed + error log); active WS clients reconnect through
-  the firmware backoff ladder, which the C61 network-cut/soak runs exercise.
+  the same port with `stop(true)` (closes active WebSockets; measured: C61
+  reconnected after a forced leaf change), comparing the **in-memory served
+  leaf**, not the disk copy. `rotateTlsListener` unit-tests the no-op, success
+  and EADDRINUSE fallback. `TLS_ROTATION_INTERVAL_MS` shortens the 12 h check
+  for tests/soaks.
 - HEAP guard thresholds are Kconfig per target: 32 KB free / 28 KB largest on
   the C61 (measured ~24.6/25.6 KB TLS cost), 24/20 KB defaults for ESP32/C3.
   A NVS counter caps restarts at three; after that the firmware **attempts TLS
@@ -99,6 +104,14 @@
   `CONFIG_DEVICESDK_HEARTBEAT_INTERVAL_S` enabled (logs free/min free/largest
   and task stack high-water marks) plus `heap_low`/reset logs over a TLS soak,
   then adjust `DEVICESDK_HEAP_MIN_FREE`/`_MIN_LARGEST` before a fleet rollout.
+- Startup trust: a corrupt trust document or a failed CA trust update now logs
+  and keeps the server running; OTA/ESP32 downloads answer 503
+  `ota_unavailable`, while Pico/UF2 downloads continue. With
+  `TLS_PINNED_CA_FILE`, the trust document carries server active/standby plus
+  one operator CA; changing the file replaces the previous operator slot
+  instead of exceeding the 3-slot limit.
+- CA standby confirm keeps the P2 codes (`mismatch`/`expired`/`locked`/
+  `no_pending` -> 409, disk errors -> 500) and reconcile uses the server log.
 - CA standby: two-step export with decrypted-PEM proof, TTL/attempts, marker
   before deletion, 409 when already exported; CA validity is 10 years (rotate
   before ~2036), leaf 90 days.

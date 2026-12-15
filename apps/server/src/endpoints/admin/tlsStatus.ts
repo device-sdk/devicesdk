@@ -91,15 +91,24 @@ export class ConfirmStandbyCa extends BaseRoute {
 			);
 			return c.json({ success: true, result: { exported: true } });
 		} catch (error) {
+			if (error instanceof StandbyConfirmError) {
+				return c.json(
+					{ success: false, error: error.message, code: error.code },
+					409,
+				);
+			}
 			const code = (error as NodeJS.ErrnoException).code;
-			return c.json(
-				{
-					success: false,
-					error: (error as Error).message,
-					code: code ?? "standby_ca_confirm_failed",
-				},
-				code ? 500 : 409,
-			);
+			if (code) {
+				return c.json(
+					{
+						success: false,
+						error: "Cannot complete the standby CA export on disk.",
+						code,
+					},
+					500,
+				);
+			}
+			throw error;
 		}
 	}
 }
@@ -108,6 +117,7 @@ import { contentJson } from "chanfana";
 import { z } from "zod";
 import { BaseRoute } from "../../foundation/baseRoute";
 import { recordOtaAudit } from "../../foundation/otaAudit";
+import { StandbyConfirmError } from "../../foundation/otaKeys";
 import {
 	confirmStandbyCa,
 	exportStandbyCa,

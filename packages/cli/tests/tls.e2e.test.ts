@@ -3,9 +3,11 @@ import { mkdtemp, readFile, rm, unlink } from "node:fs/promises";
 import { request as httpsRequest } from "node:https";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { createServer as createTlsServer } from "node:tls";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { ensureTlsMaterial } from "../../../apps/server/src/foundation/tlsCerts";
 
 const execFileAsync = promisify(execFile);
 const here = dirname(fileURLToPath(import.meta.url));
@@ -221,3 +223,63 @@ describe("CLI TLS status against a real configured server", () => {
 		expect(after["127.0.0.1:28443"]).toBe(before["127.0.0.1:28443"]);
 	});
 });
+
+describe("CLI TLS peer without a CA chain", () => {
+	test("refuses a leaf-only server instead of guessing an anchor", async () => {
+		const material = await ensureTlsMaterial(
+			await mkdtemp(join(tmpdir(), "dsdk-cli-tls-leaf-")),
+			{ hostname: "127.0.0.1", mdnsHostname: "devicesdk" },
+		);
+		const server = createTlsServer(
+			{ cert: material.leafPem, key: material.leafKeyPem },
+			(socket) => {
+				socket.end(
+					"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok",
+				);
+			},
+		);
+		await new Promise<void>((resolve) =>
+			server.listen(28444, "127.0.0.1", resolve),
+		);
+		try {
+			const home = await mkdtemp(join(tmpdir(), "dsdk-cli-leaf-home-"));
+			const result = await runCliAgainst(
+				"https://127.0.0.1:28444",
+				home,
+				"bogus",
+			);
+			expect(result.code).not.toBe(0);
+			expect(result.stderr).toContain("Cannot verify the TLS peer CA");
+			await rm(home, { recursive: true, force: true });
+		} finally {
+			await new Promise<void>((resolve) => server.close(() => resolve()));
+		}
+	}, 30_000);
+});
+
+async function runCliAgainst(api: string, home: string, token: string) {
+	try {
+		const { stdout, stderr } = await execFileAsync(
+			bun,
+			["src/index.ts", "tls", "status"],
+			{
+				cwd: cliDir,
+				env: {
+					...process.env,
+					HOME: home,
+					DEVICESDK_API_URL: api,
+					DEVICESDK_TOKEN: token,
+				},
+				timeout: 20_000,
+			},
+		);
+		return { code: 0, stdout, stderr };
+	} catch (error) {
+		const err = error as { code?: number; stdout?: string; stderr?: string };
+		return {
+			code: err.code ?? 1,
+			stdout: err.stdout ?? "",
+			stderr: err.stderr ?? "",
+		};
+	}
+}

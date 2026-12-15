@@ -23,10 +23,14 @@ import { pruneOtaAudit } from "./foundation/otaAudit";
 import { getOtaKeys } from "./foundation/otaKeys";
 import { cleanupOtaTempDirs } from "./foundation/otaSigning";
 import {
-	ensureTlsCasInTrust,
 	otaUnavailableReason,
+	safeEnsureTlsCasInTrust,
 } from "./foundation/otaTrust";
-import { ensureTlsMaterial, trustCaDers } from "./foundation/tlsCerts";
+import {
+	ensureTlsMaterial,
+	serverCaDers,
+	trustCaDers,
+} from "./foundation/tlsCerts";
 import {
 	rotateTlsListener,
 	type TlsServeMaterial,
@@ -156,6 +160,7 @@ const tlsMaterial = await ensureTlsMaterial(config.dataDir, {
 	mdnsHostname: config.mdnsHostname,
 });
 const tlsCAs = await trustCaDers(config, tlsMaterial);
+const tlsServerCAs = serverCaDers(tlsMaterial);
 
 // OTA signing identity (plans/017 P2): generate the active + standby ECDSA
 // P-256 pair on first boot and persist the signed initial trust document. The
@@ -163,12 +168,30 @@ const tlsCAs = await trustCaDers(config, tlsMaterial);
 await cleanupOtaTempDirs();
 pruneOtaAudit(db);
 const otaKeys = await getOtaKeys(config.dataDir);
-const trustWithCas = await ensureTlsCasInTrust(db, otaKeys, tlsCAs);
-const otaProblem = await otaUnavailableReason(db, config.dataDir);
-if (otaProblem) {
+const trustWithCas = await safeEnsureTlsCasInTrust(
+	db,
+	otaKeys,
+	tlsCAs,
+	tlsServerCAs,
+	(error) =>
+		logger.error(
+			error,
+			"TLS CA trust update failed; OTA routes will answer 503",
+		),
+);
+let otaProblem: string | null;
+try {
+	otaProblem = await otaUnavailableReason(db, config.dataDir);
+} catch (error) {
+	// A corrupt trust document must not abort the server either; OTA routes
+	// answer 503 via otaUnavailableResponse.
+	logger.error(error, "OTA trust state cannot be read; OTA routes answer 503");
+	otaProblem = "OTA trust state cannot be read; restore it from the backup.";
+}
+if (otaProblem || !trustWithCas) {
 	// Do not abort the whole server: devices/scripts keep working. OTA routes
 	// return 503 ota_unavailable with this recovery message.
-	logger.error(null, `OTA disabled: ${otaProblem}`);
+	logger.error(null, `OTA disabled: ${otaProblem ?? "trust update failed"}`);
 } else {
 	logger.info("OTA signing keys ready", {
 		active_key_id: otaKeys.activeKeyId,
@@ -259,46 +282,51 @@ if (config.tlsEnabled) {
 	// process writing files must not make us restart for nothing.
 	// Active WebSockets are dropped by the listener restart; firmware reconnects
 	// with its backoff ladder (same path as a server restart).
-	const timer = setInterval(
-		async () => {
-			try {
-				const next = await ensureTlsMaterial(config.dataDir, {
-					hostname: osHostname(),
-					mdnsHostname: config.mdnsHostname,
-				});
-				const nextMaterial: TlsServeMaterial = {
-					leafPem: next.leafPem,
-					keyPem: next.leafKeyPem,
-					chainPem: next.chainPem,
-				};
-				const result = rotateTlsListener({
-					server,
-					current: servedTls,
-					next: nextMaterial,
-					serve: (material) =>
-						serve({ cert: material.chainPem, key: material.keyPem }),
-					stop: (current) => current.stop(false),
-					onRotated: () => {
-						logger.info("TLS leaf rotated (listener restarted)", {
-							not_after: next.leafNotAfter.toISOString(),
-						});
-					},
-					onFallback: (error) => {
-						logger.error(
-							error,
-							"TLS rotation failed to bind; resumed the previous leaf",
-						);
-					},
-				});
-				server = result.server;
-				servedTls = result.active;
-				services.server = server;
-			} catch (error) {
-				logger.error(error, "TLS rotation check failed");
-			}
-		},
-		12 * 60 * 60 * 1000,
-	);
+	const configuredInterval = Number(process.env.TLS_ROTATION_INTERVAL_MS);
+	const rotationIntervalMs =
+		Number.isFinite(configuredInterval) && configuredInterval > 0
+			? configuredInterval
+			: 12 * 60 * 60 * 1000;
+	const timer = setInterval(async () => {
+		try {
+			const next = await ensureTlsMaterial(config.dataDir, {
+				hostname: osHostname(),
+				mdnsHostname: config.mdnsHostname,
+			});
+			const nextMaterial: TlsServeMaterial = {
+				leafPem: next.leafPem,
+				keyPem: next.leafKeyPem,
+				chainPem: next.chainPem,
+			};
+			const result = rotateTlsListener({
+				server,
+				current: servedTls,
+				next: nextMaterial,
+				serve: (material) =>
+					serve({ cert: material.chainPem, key: material.keyPem }),
+				// true closes active WebSockets: they must reconnect and
+				// complete a handshake with the new leaf. Bun's stop(false)
+				// leaves old sockets on the previous TLS session.
+				stop: (current) => current.stop(true),
+				onRotated: () => {
+					logger.info("TLS leaf rotated (listener restarted)", {
+						not_after: next.leafNotAfter.toISOString(),
+					});
+				},
+				onFallback: (error) => {
+					logger.error(
+						error,
+						"TLS rotation failed to bind; resumed the previous leaf",
+					);
+				},
+			});
+			server = result.server;
+			servedTls = result.active;
+			services.server = server;
+		} catch (error) {
+			logger.error(error, "TLS rotation check failed");
+		}
+	}, rotationIntervalMs);
 	timer.unref?.();
 }
 

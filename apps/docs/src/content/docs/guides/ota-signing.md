@@ -22,7 +22,9 @@ the standby private key once with `devicesdk ota export-standby`; it is
 encrypted with your passphrase (scrypt + AES-256-GCM). The server does **not**
 delete its copy until the CLI has written the file and proved it decrypts, then
 confirms the export. The private key is removed only after that confirmation,
-so a lost response or failed local write is repeatable. Keep the exported blob
+so a lost response or failed local write is repeatable. A rejected
+confirmation returns `409` with `mismatch`, `expired`, `locked` or `no_pending`;
+disk errors return `500` instead of being reported as a proof mismatch. Keep the exported blob
 offline with the passphrase.
 
 A backup that contains `.ota-signing-key` **must** be encrypted. After the
@@ -60,9 +62,11 @@ attestation (`gh attestation verify` ≥ 2.49, pinned to
 timeout). It fails closed when the verifier is unavailable. The test command
 override is ignored outside `NODE_ENV=test`.
 
-Attestations are produced by `actions/attest-build-provenance` in the firmware
-build job. **Releases published before that workflow change have no
-attestation and cannot be signed**; rebuild/publish the firmware first.
+Attestations are produced by `actions/attest-build-provenance` (pinned by
+commit in the firmware workflow) in the build job. The release job publishes the
+**same bytes** it downloads from that build artifact (sidecars and
+`SHA256SUMS` included). **Releases published before that workflow change have
+no attestation and cannot be signed**; rebuild/publish the firmware first.
 
 ## Installing (P3)
 
@@ -73,5 +77,9 @@ the WebSocket transfer, nonce and rollback arrive in P3. The private key is
 never returned by any endpoint or MCP tool.
 
 Rotating the active signing key through a signed `trust_update` is a later
-phase (P3); the server refuses to start if the active key is not part of the
-latest trust document.
+phase (P3). If the active key is not part of the latest trust document the
+server keeps serving, but signing and OTA/ESP32 firmware routes answer
+`503 ota_unavailable` until the key is restored or a trust_update includes it.
+Unreadable or corrupt key files make startup fail loudly (the operator must
+restore the encrypted backup). Pico/UF2 firmware downloads do not carry a
+TRUST_BLOCK and are never blocked by the trust state.

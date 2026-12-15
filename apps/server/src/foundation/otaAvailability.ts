@@ -1,4 +1,5 @@
 import type { AppContext } from "../types";
+import { logger } from "./logger";
 import { otaUnavailableReason } from "./otaTrust";
 
 /**
@@ -8,7 +9,23 @@ import { otaUnavailableReason } from "./otaTrust";
 export async function otaUnavailableResponse(
 	c: AppContext,
 ): Promise<Response | null> {
-	const reason = await otaUnavailableReason(c.env.qb.db, c.env.config.dataDir);
+	let reason: string | null;
+	try {
+		reason = await otaUnavailableReason(c.env.qb.db, c.env.config.dataDir);
+	} catch (error) {
+		// Corrupt/unreadable key files are an operator error: the server must
+		// fail loudly at boot, but OTA routes answer 503 instead of a raw 500.
+		logger.error(error, "OTA signing keys cannot be read");
+		return c.json(
+			{
+				success: false,
+				error:
+					"OTA signing keys cannot be read; restore them from the encrypted backup.",
+				code: "ota_unavailable",
+			},
+			503,
+		);
+	}
 	if (!reason) return null;
 	return c.json(
 		{ success: false, error: reason, code: "ota_unavailable" },

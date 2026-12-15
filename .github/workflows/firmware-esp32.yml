@@ -179,7 +179,8 @@ jobs:
         # exact app/merged binary. Only main/workflow_dispatch builds are
         # attested; PR builds are not release material.
         if: github.event_name != 'pull_request'
-        uses: actions/attest-build-provenance@v2
+        # v2 (commit e8998f949152b193b063cb0ec769d69d929409be)
+        uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be
         with:
           subject-path: |
             firmware/esp32/dist/esp32-4mb-client.bin
@@ -262,6 +263,8 @@ jobs:
       # (cancelled/failed upload) is completed in place with fresh binaries;
       # the tag keeps its original commit because GitHub ignores target
       # changes for existing tags.
+      # These files are the exact bytes attested in the build job: the artifact
+      # round-trip preserves content (SHA256SUMS is included in the upload).
       - name: Upload binaries to the firmware-esp32 release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

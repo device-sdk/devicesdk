@@ -1,4 +1,11 @@
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import {
+	afterAll,
+	beforeAll,
+	describe,
+	expect,
+	setSystemTime,
+	test,
+} from "bun:test";
 import { createDecipheriv, createHash, scryptSync } from "node:crypto";
 import { chmod, stat, writeFile } from "node:fs/promises";
 import { attestationConfig } from "../../src/foundation/otaAttestation";
@@ -246,67 +253,99 @@ describe("OTA signing", () => {
 		expect(result.manifest.build).toBe(50);
 		await device.close();
 	});
-	test("standby export is repeatable until the client confirms", async () => {
+	test("standby confirm distinguishes its error codes from disk errors", async () => {
 		const { auth } = await setup("ota-export");
-		const export1 = await srv.post("/v1/admin/ota/keys/standby/export", {
-			token: auth.token,
-			body: { passphrase: "long-enough-passphrase" },
-		});
-		const export2 = await srv.post("/v1/admin/ota/keys/standby/export", {
-			token: auth.token,
-			body: { passphrase: "long-enough-passphrase" },
-		});
-		expect(export1.status).toBe(200);
-		expect(export2.status).toBe(200);
-		const key = (
-			export2.body as {
-				result: {
-					key: {
-						key_id: string;
-						salt: string;
-						iv: string;
-						tag: string;
-						ciphertext: string;
+		const exportKey = async () => {
+			const res = await srv.post("/v1/admin/ota/keys/standby/export", {
+				token: auth.token,
+				body: { passphrase: "long-enough-passphrase" },
+			});
+			expect(res.status).toBe(200);
+			return (
+				res.body as {
+					result: {
+						key: {
+							key_id: string;
+							salt: string;
+							iv: string;
+							tag: string;
+							ciphertext: string;
+						};
 					};
-				};
-			}
-		).result.key;
+				}
+			).result.key;
+		};
+		const plaintextSha = (key: {
+			salt: string;
+			iv: string;
+			tag: string;
+			ciphertext: string;
+		}) => {
+			const decipher = createDecipheriv(
+				"aes-256-gcm",
+				scryptSync(
+					"long-enough-passphrase",
+					Buffer.from(key.salt, "base64"),
+					32,
+				),
+				Buffer.from(key.iv, "base64"),
+			);
+			decipher.setAuthTag(Buffer.from(key.tag, "base64"));
+			const plain = Buffer.concat([
+				decipher.update(Buffer.from(key.ciphertext, "base64")),
+				decipher.final(),
+			]).toString("utf-8");
+			expect(plain).toContain("PRIVATE KEY");
+			return createHash("sha256").update(plain).digest("hex");
+		};
+		const confirm = (keyId: string, sha: string) =>
+			srv.post("/v1/admin/ota/keys/standby/confirm", {
+				token: auth.token,
+				body: { key_id: keyId, plaintext_sha256: sha },
+			});
 		const standbyPath = `${srv.services.config.dataDir}/.ota-signing-key.standby`;
+
+		const first = await exportKey();
+		expect(await Bun.file(standbyPath).exists()).toBe(true);
+		const wrong = createHash("sha256").update("not-the-key").digest("hex");
+		const mismatch = await confirm(first.key_id, wrong);
+		expect(mismatch.status).toBe(409);
+		expect((mismatch.body as { code?: string }).code).toBe("mismatch");
+
+		for (let i = 0; i < 4; i++) await confirm(first.key_id, wrong);
+		const locked = await confirm(first.key_id, wrong);
+		expect(locked.status).toBe(409);
+		expect((locked.body as { code?: string }).code).toBe("locked");
+
+		// A new export clears the locked pending state.
+		const second = await exportKey();
+		const before = Date.now();
+		setSystemTime(new Date(before + 16 * 60 * 1000));
+		try {
+			const expired = await confirm(second.key_id, plaintextSha(second));
+			expect(expired.status).toBe(409);
+			expect((expired.body as { code?: string }).code).toBe("expired");
+		} finally {
+			setSystemTime();
+		}
+
+		const third = await exportKey();
+		await chmod(srv.services.config.dataDir, 0o500);
+		try {
+			const disk = await confirm(third.key_id, plaintextSha(third));
+			expect(disk.status).toBe(500);
+			expect((disk.body as { success: boolean }).success).toBe(false);
+		} finally {
+			await chmod(srv.services.config.dataDir, 0o700);
+		}
 		expect(await Bun.file(standbyPath).exists()).toBe(true);
 
-		const ciphertextOnly = createHash("sha256")
-			.update(key.ciphertext)
-			.digest("hex");
-		const bad = await srv.post("/v1/admin/ota/keys/standby/confirm", {
-			token: auth.token,
-			body: { key_id: key.key_id, plaintext_sha256: ciphertextOnly },
-		});
-		expect(bad.status).toBe(409);
-		expect(await Bun.file(standbyPath).exists()).toBe(true);
-
-		// Simulate the CLI's local write + decrypt proof.
-		const decipher = createDecipheriv(
-			"aes-256-gcm",
-			scryptSync("long-enough-passphrase", Buffer.from(key.salt, "base64"), 32),
-			Buffer.from(key.iv, "base64"),
-		);
-		decipher.setAuthTag(Buffer.from(key.tag, "base64"));
-		const plain = Buffer.concat([
-			decipher.update(Buffer.from(key.ciphertext, "base64")),
-			decipher.final(),
-		]).toString("utf-8");
-		expect(plain).toContain("PRIVATE KEY");
-		const plaintextSha256 = createHash("sha256").update(plain).digest("hex");
-
-		const confirmed = await srv.post("/v1/admin/ota/keys/standby/confirm", {
-			token: auth.token,
-			body: {
-				key_id: key.key_id,
-				plaintext_sha256: plaintextSha256,
-			},
-		});
+		const confirmed = await confirm(third.key_id, plaintextSha(third));
 		expect(confirmed.status).toBe(200);
 		expect(await Bun.file(standbyPath).exists()).toBe(false);
+		const noPending = await confirm(third.key_id, plaintextSha(third));
+		expect(noPending.status).toBe(409);
+		expect((noPending.body as { code?: string }).code).toBe("no_pending");
 		const again = await srv.post("/v1/admin/ota/keys/standby/export", {
 			token: auth.token,
 			body: { passphrase: "long-enough-passphrase" },

@@ -1,6 +1,7 @@
 import { createCipheriv, randomBytes, scryptSync } from "node:crypto";
 import { chmod, open, readFile, rename, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
+import { logger } from "./logger";
 import {
 	derToPem,
 	keyIdFromSpki,
@@ -154,8 +155,8 @@ async function reconcileStandbyExport(dataDir: string): Promise<void> {
 		// The marker is written only after the client proved it decrypted the
 		// blob; a crash between marker and rm must be completed, not treated as
 		// "private still available".
-		console.warn(
-			"[ota] completing interrupted standby export: exported marker exists, removing private key",
+		logger.warn(
+			"Completing interrupted standby export: exported marker exists, removing private key",
 		);
 		await rm(join(dataDir, STANDBY), { force: true });
 	}

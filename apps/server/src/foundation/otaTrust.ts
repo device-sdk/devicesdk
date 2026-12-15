@@ -90,6 +90,7 @@ export async function ensureTlsCasInTrust(
 	db: Database,
 	keys: OtaKeys,
 	casDer: Uint8Array[],
+	serverCasDer: Uint8Array[] = [],
 ): Promise<TrustDocumentRow> {
 	const latest =
 		latestTrustRow(db) ?? (await ensureInitialTrust(db, keys, casDer));
@@ -97,8 +98,18 @@ export async function ensureTlsCasInTrust(
 	const parsed = parseTrustDocument(latest.doc);
 	const wanted = casDer.map((der) => Buffer.from(der).toString("base64"));
 	if (wanted.every((value) => parsed.cas.includes(value))) return latest;
-	// Never drop a CA that is already pinned: a rotation must be explicit.
-	const merged = [...new Set([...parsed.cas, ...wanted])];
+	// Never drop a server CA that is already pinned. The operator CA is
+	// replaceable: changing TLS_PINNED_CA_FILE replaces the previous operator
+	// slot instead of exceeding the three-slot trust document.
+	let merged = [...new Set([...parsed.cas, ...wanted])];
+	if (merged.length > 3 && serverCasDer.length > 0) {
+		const serverSet = new Set(
+			serverCasDer.map((der) => Buffer.from(der).toString("base64")),
+		);
+		merged = merged.filter(
+			(value) => serverSet.has(value) || wanted.includes(value),
+		);
+	}
 	if (merged.length > 3) {
 		throw new Error(
 			"trust store would exceed 3 CA slots; remove a CA through an explicit rotation first",
@@ -120,6 +131,22 @@ export async function ensureTlsCasInTrust(
 		"INSERT INTO ota_trust_documents (trust_seq, key_id, doc, signature, created_at) VALUES (?1, ?2, ?3, ?4, ?5) ON CONFLICT(trust_seq) DO NOTHING",
 	).run(latest.trust_seq + 1, keys.activeKeyId, doc, signature, now);
 	return latestTrustRow(db) ?? latest;
+}
+
+/** Startup helper: a corrupt trust must not abort the server. */
+export async function safeEnsureTlsCasInTrust(
+	db: Database,
+	keys: OtaKeys,
+	casDer: Uint8Array[],
+	serverCasDer: Uint8Array[],
+	onError: (error: unknown) => void,
+): Promise<TrustDocumentRow | null> {
+	try {
+		return await ensureTlsCasInTrust(db, keys, casDer, serverCasDer);
+	} catch (error) {
+		onError(error);
+		return null;
+	}
 }
 
 export function latestTrustRow(db: Database): TrustDocumentRow | null {

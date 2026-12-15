@@ -11,9 +11,14 @@ Pinned-CA TLS and WSS by default (P4 of plans/017).
 - Server: minimal zero-dependency X.509 builder with active/standby ECDSA
   P-256 CAs, cross-signed standby, rotatable 90-day leaf and SANs from the
   configured hostname/.local/real interface IPs plus loopback (Docker/bridge
-  excluded). The listener serves leaf+CA+standby/cross; rotation compares the
+  excluded). The listener serves leaf+active CA (the standby/cross stay on disk
+  for rotation; the C61 measured ~2 KB more free heap than the 4-cert chain);
+  rotation compares the
   in-memory leaf, serializes material generation and falls back to the previous
-  leaf if the rebind fails. `Bun.serve` listens with TLS; production requires WSS, plaintext needs the
+  leaf if the rebind fails and closes active WS (they reconnect). `Bun.serve`
+  listens with TLS; a corrupt trust document or failed CA trust update logs and
+  keeps serving, with OTA/ESP32 downloads returning 503; an operator CA can be
+  replaced without exceeding the 3 slots. Production requires WSS; plaintext needs the
   explicit `DEVICESDK_ALLOW_PLAINTEXT=1` development flag. `TLS_PINNED_CA_FILE`
   supports an operator CA/proxy. Only `tls/` private files are 0600 and in the
   encrypted backup.
@@ -30,7 +35,8 @@ Pinned-CA TLS and WSS by default (P4 of plans/017).
 - CLI `devicesdk tls status|fingerprint` verifies the chain against the
   presented self-signed CA before any authenticated request, then pins the CA
   fingerprint (not the leaf) in `known_hosts.json`; a leaf rotation keeps the
-  pin and a different CA is refused.
+  pin, a different CA or a leaf-only server is refused. Standby CA confirm keeps
+  the P2 error codes and disk errors map to 500.
 - **BREAKING / migration:** firmware now refuses `ws://` on a `host:port`
   unless built with `CONFIG_DEVICESDK_ALLOW_PLAINTEXT`; previously flashed
   LAN devices must be reflashed with the new image and the server CA. Servers

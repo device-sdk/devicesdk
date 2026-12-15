@@ -25,6 +25,10 @@ describe("TLS material", () => {
 		expect(material.sans.dns).toContain("test-host");
 		expect(material.sans.dns).toContain("devicesdk.local");
 		expect(material.sans.ips.length).toBeGreaterThan(0);
+		// Only leaf + active CA are sent to devices; standby/cross stay on disk.
+		expect(material.chainPem.match(/BEGIN CERTIFICATE/g)).toHaveLength(2);
+		expect(material.chainPem).toContain(material.caPem.trim());
+		expect(material.chainPem).not.toContain(material.standbyCaPem.trim());
 
 		const verify = spawnSync(
 			"openssl",

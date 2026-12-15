@@ -12,7 +12,9 @@ import {
 import { networkInterfaces, hostname as osHostname } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
+import { logger } from "./logger";
 import { derToPem, pemToDer, rawEcdsaToDer } from "./otaCrypto";
+import { StandbyConfirmError } from "./otaKeys";
 
 /**
  * Zero-dependency X.509 (plans/008/017 D5/P4).
@@ -588,7 +590,10 @@ async function ensureTlsMaterialUnlocked(
 		crossCaPem,
 		leafPem: leaf,
 		leafKeyPem: leafKey,
-		chainPem: joinPemChain(leaf, ca.certPem, crossCaPem, standby.certPem),
+		// Devices only need the leaf + active CA. The standby/cross certs stay
+		// on disk for a future CA rotation; sending them costs heap on the
+		// constrained TLS clients (measured ~2-3 KB with all four).
+		chainPem: joinPemChain(leaf, ca.certPem),
 		fingerprint: fingerprintPem(ca.certPem),
 		leafFingerprint: fingerprintPem(leaf),
 		sans,
@@ -616,7 +621,7 @@ export async function readTlsMaterial(dataDir: string): Promise<TlsMaterial> {
 		crossCaPem,
 		leafPem,
 		leafKeyPem: "",
-		chainPem: joinPemChain(leafPem, caPem, crossCaPem, standbyCaPem),
+		chainPem: joinPemChain(leafPem, caPem),
 		fingerprint: fingerprintPem(caPem),
 		leafFingerprint: fingerprintPem(leafPem),
 		sans: {
@@ -667,14 +672,24 @@ export function validatePinnedCa(pem: string): Uint8Array {
 	return new Uint8Array(cert.raw);
 }
 
+export function serverCaDers(material: TlsMaterial): Uint8Array[] {
+	return [pemToDer(material.caPem), pemToDer(material.standbyCaPem)];
+}
+
 export async function trustCaDers(
 	config: { tlsPinnedCaFile: string },
 	material: TlsMaterial,
 ): Promise<Uint8Array[]> {
+	const server = serverCaDers(material);
 	if (config.tlsPinnedCaFile) {
-		return [validatePinnedCa(await readFile(config.tlsPinnedCaFile, "utf-8"))];
+		// Keep the server CAs pinned; the operator CA is an extra, replaceable
+		// slot (e.g. a TLS terminator that also signs device traffic).
+		return [
+			...server,
+			validatePinnedCa(await readFile(config.tlsPinnedCaFile, "utf-8")),
+		];
 	}
-	return [pemToDer(material.caPem), pemToDer(material.standbyCaPem)];
+	return server;
 }
 
 export interface EncryptedStandbyCa {
@@ -745,18 +760,32 @@ export async function confirmStandbyCa(
 	plaintextSha256: string,
 ): Promise<void> {
 	const pending = pendingStandbyCa.get(dataDir);
-	if (!pending) throw new Error("no pending standby CA export");
+	if (!pending) {
+		throw new StandbyConfirmError(
+			"no_pending",
+			"no pending standby CA export; run export again",
+		);
+	}
 	if (Date.now() - pending.createdAt > STANDBY_CA_TTL) {
 		pendingStandbyCa.delete(dataDir);
-		throw new Error("standby CA export expired");
+		throw new StandbyConfirmError(
+			"expired",
+			"standby CA export expired; run export again",
+		);
 	}
 	if (pending.attempts >= STANDBY_CA_ATTEMPTS) {
 		pendingStandbyCa.delete(dataDir);
-		throw new Error("too many standby CA confirmation attempts");
+		throw new StandbyConfirmError(
+			"locked",
+			"too many failed standby CA confirmations; run export again",
+		);
 	}
 	if (pending.keyId !== keyId || pending.plaintextSha256 !== plaintextSha256) {
 		pending.attempts++;
-		throw new Error("standby CA confirmation proof mismatch");
+		throw new StandbyConfirmError(
+			"mismatch",
+			"standby CA confirmation proof does not match",
+		);
 	}
 	const marker = join(dataDir, "tls", "ca-standby.exported");
 	await writeAtomic(
@@ -774,7 +803,7 @@ export async function reconcileStandbyCaExport(dataDir: string): Promise<void> {
 	try {
 		await stat(marker);
 		await stat(key);
-		console.warn("[tls] completing interrupted standby CA export");
+		logger.warn("Completing interrupted standby CA export");
 		await rm(key, { force: true });
 	} catch {
 		/* no interrupted export */

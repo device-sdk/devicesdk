@@ -23,7 +23,11 @@ import {
 } from "../../foundation/otaTrust";
 import { patchPicoTrustBlock } from "../../foundation/picoTrustPatch";
 import { validateUf2Structure } from "../../foundation/picoUf2Checksum";
-import { ensureTlsMaterial, trustCaDers } from "../../foundation/tlsCerts";
+import {
+	ensureTlsMaterial,
+	serverCaDers,
+	trustCaDers,
+} from "../../foundation/tlsCerts";
 import { buildTrustRecord, patchTrustBlock } from "../../foundation/trustBlock";
 import type { AppContext, tableProjects } from "../../types";
 
@@ -261,7 +265,28 @@ export class DownloadFirmware extends BaseRoute {
 					mdnsHostname: c.env.config.mdnsHostname,
 				});
 				const cas = await trustCaDers(c.env.config, tlsMaterial);
-				await ensureTlsCasInTrust(c.env.qb.db, keys, cas);
+				try {
+					await ensureTlsCasInTrust(
+						c.env.qb.db,
+						keys,
+						cas,
+						serverCaDers(tlsMaterial),
+					);
+				} catch (trustErr) {
+					logger.error(
+						trustErr,
+						"OTA trust update failed for firmware download",
+					);
+					return c.json(
+						{
+							success: false,
+							error:
+								"OTA trust state cannot be updated; restore it from the backup before downloading ESP32 firmware.",
+							code: "ota_unavailable",
+						},
+						503,
+					);
+				}
 				const trust = await currentTrustState(c.env.qb.db, keys);
 				patchTrustBlock(
 					bytes,

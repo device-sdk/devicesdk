@@ -956,10 +956,23 @@ static void ws_client_stop(void) {
     }
 }
 
+#ifndef CONFIG_DEVICESDK_HEAP_MIN_FREE
+#define CONFIG_DEVICESDK_HEAP_MIN_FREE 32000
+#endif
+#ifndef CONFIG_DEVICESDK_HEAP_MIN_LARGEST
+#define CONFIG_DEVICESDK_HEAP_MIN_LARGEST 28000
+#endif
+#ifndef CONFIG_DEVICESDK_HEAP_LOW_MAX_RESTARTS
+#define CONFIG_DEVICESDK_HEAP_LOW_MAX_RESTARTS 3
+#endif
+
 static bool heap_guard(const char *stage) {
     uint32_t free_heap = esp_get_free_heap_size();
     uint32_t largest = heap_caps_get_largest_free_block(MALLOC_CAP_DEFAULT);
-    if (free_heap >= 32000 && largest >= 28000) return true;
+    if (free_heap >= CONFIG_DEVICESDK_HEAP_MIN_FREE &&
+        largest >= CONFIG_DEVICESDK_HEAP_MIN_LARGEST) {
+        return true;
+    }
 
     uint8_t count = 0;
     nvs_handle_t handle;
@@ -972,13 +985,16 @@ static bool heap_guard(const char *stage) {
     }
     ESP_LOGE(TAG, "heap too low before %s (free=%u largest=%u, tries=%u)",
              stage, (unsigned)free_heap, (unsigned)largest, (unsigned)count);
-    if (count <= 3) {
+    if (count <= CONFIG_DEVICESDK_HEAP_LOW_MAX_RESTARTS) {
         vTaskDelay(pdMS_TO_TICKS(500));
         esp_restart();
     }
-    // After repeated low-heap boots, stop restarting and let the main loop
-    // retry; a boot loop is worse than an offline device.
-    return false;
+    // Degraded mode: after the restart budget, keep trying instead of staying
+    // offline forever. The retry loop backs off (~5 s and up) and the
+    // heap_low NVS counter plus the heartbeat heap log expose the condition.
+    ESP_LOGW(TAG, "heap still low after %u restarts; attempting TLS in degraded mode",
+             (unsigned)count);
+    return true;
 }
 
 static void heap_guard_reset(void) {

@@ -1,9 +1,10 @@
 import { createDecipheriv, createHash, scryptSync } from "node:crypto";
 import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { isIP } from "node:net";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { getApiUrl } from "../api/shared.js";
-import { tlsStatus } from "../api/tls.js";
+import { type TlsStatus, tlsStatus } from "../api/tls.js";
 import { requireAuth } from "../credentials.js";
 import { EXIT } from "../exitCodes.js";
 import { emitJsonSuccess, isJsonMode } from "../output.js";
@@ -16,47 +17,57 @@ interface TlsOptions {
 const knownHosts = () => join(homedir(), ".devicesdk", "known_hosts.json");
 
 interface PeerChain {
-	caFingerprint: string;
+	leafPem: string;
+	leafFingerprint: string;
 	caPem: string;
+	caFingerprint: string;
 }
 
+/**
+ * Reads the server chain without trusting it. The anchor is the self-signed CA
+ * the server presents (our CA is always self-signed), never the leaf: a server
+ * that only sends its leaf cannot be pinned or verified.
+ */
 async function peerChain(url: string): Promise<PeerChain | null> {
 	const parsed = new URL(url);
 	if (parsed.protocol !== "https:") return null;
 	const { connect } = await import("node:tls");
-	const { X509Certificate, createHash } = await import("node:crypto");
+	const { X509Certificate, createHash: hash } = await import("node:crypto");
 	return new Promise((resolve) => {
 		const socket = connect(
 			{
 				host: parsed.hostname,
 				port: Number(parsed.port || 443),
-				servername: parsed.hostname,
+				servername: isIP(parsed.hostname) ? undefined : parsed.hostname,
 				rejectUnauthorized: false,
 				timeout: 5000,
 			},
 			() => {
-				const seen = new Set<string>();
+				const chain: InstanceType<typeof X509Certificate>[] = [];
 				let cert = socket.getPeerCertificate(true);
-				let ca: typeof cert | null = null;
+				const seen = new Set<Buffer>();
 				while (cert) {
 					const raw = cert.raw as Buffer | undefined;
-					if (!raw || raw.length === 0) break;
-					const fp = createHash("sha256").update(raw).digest("hex");
-					if (seen.has(fp)) break;
-					seen.add(fp);
-					ca = cert;
+					if (!raw || raw.length === 0 || seen.has(raw)) break;
+					seen.add(raw);
+					chain.push(new X509Certificate(raw));
 					const issuer = cert.issuerCertificate as typeof cert | undefined;
 					if (!issuer || issuer === cert) break;
 					cert = issuer;
 				}
-				const output = ca?.raw
-					? {
-							caFingerprint: createHash("sha256")
-								.update(ca.raw as Buffer)
-								.digest("hex"),
-							caPem: new X509Certificate(ca.raw as Buffer).toString(),
-						}
-					: null;
+				const leaf = chain[0];
+				const ca = chain.find(
+					(candidate) => candidate.ca && candidate.subject === candidate.issuer,
+				);
+				const output =
+					leaf && ca
+						? {
+								leafPem: leaf.toString(),
+								leafFingerprint: hash("sha256").update(leaf.raw).digest("hex"),
+								caPem: ca.toString(),
+								caFingerprint: hash("sha256").update(ca.raw).digest("hex"),
+							}
+						: null;
 				socket.end();
 				resolve(output);
 			},
@@ -69,22 +80,32 @@ async function peerChain(url: string): Promise<PeerChain | null> {
 	});
 }
 
-async function verifyPeerChain(url: string, caPem: string): Promise<boolean> {
+/** Reconnects with the presented CA as the only anchor and checks the leaf. */
+async function verifyPeerChain(
+	url: string,
+	caPem: string,
+	leafFingerprint: string,
+): Promise<boolean> {
 	const parsed = new URL(url);
 	if (parsed.protocol !== "https:") return false;
 	const { connect } = await import("node:tls");
+	const { createHash: hash } = await import("node:crypto");
 	return new Promise((resolve) => {
 		const socket = connect(
 			{
 				host: parsed.hostname,
 				port: Number(parsed.port || 443),
-				servername: parsed.hostname,
+				servername: isIP(parsed.hostname) ? undefined : parsed.hostname,
 				ca: caPem,
 				rejectUnauthorized: true,
 				timeout: 5000,
 			},
 			() => {
-				const ok = socket.authorized;
+				const leaf = socket.getPeerCertificate();
+				const actual = leaf?.raw
+					? hash("sha256").update(leaf.raw).digest("hex")
+					: null;
+				const ok = socket.authorized && actual === leafFingerprint;
 				socket.end();
 				resolve(ok);
 			},
@@ -122,49 +143,120 @@ function saveKnown(host: string, fingerprint: string): void {
 	chmodSync(knownHosts(), 0o600);
 }
 
-async function status(options: TlsOptions): Promise<void> {
-	const token = await requireAuth();
-	const status = await tlsStatus(token);
-	const host = hostKey(await getApiUrl());
-	const apiUrl = await getApiUrl();
+function pinCa(
+	host: string,
+	fingerprint: string,
+	insecure: boolean | undefined,
+): void {
+	if (insecure) return;
+	const known = readKnown();
+	if (!known[host]) {
+		saveKnown(host, fingerprint);
+		console.error(`Pinned ${host} CA (TOFU): ${fingerprint}`);
+		return;
+	}
+	if (known[host] !== fingerprint) {
+		console.error(
+			`✗ CA fingerprint changed for ${host}: ${known[host]} -> ${fingerprint}`,
+		);
+		console.error(
+			"  Review the rotation; use --insecure only for a deliberate change.",
+		);
+		process.exit(EXIT.DEPLOY_ERROR);
+	}
+}
+
+async function verifiedCa(
+	apiUrl: string,
+	options: TlsOptions,
+	host: string,
+): Promise<PeerChain> {
 	const chain = await peerChain(apiUrl);
 	if (!chain) {
 		const message =
-			"Cannot observe the TLS peer certificate (plain HTTP or connection failed); refusing to trust a self-declared fingerprint.";
+			"Cannot verify the TLS peer CA (plain HTTP, connection failed, or the server did not send its CA chain); refusing a self-declared fingerprint.";
 		if (options.insecure) {
 			console.error(`Warning: ${message}`);
 		} else {
 			console.error(`✗ ${message}`);
 			process.exit(EXIT.DEPLOY_ERROR);
 		}
+		return { leafPem: "", leafFingerprint: "", caPem: "", caFingerprint: "" };
 	}
-	const pinnedPrint = chain?.caFingerprint ?? status.fingerprint;
-	if (chain && !(await verifyPeerChain(apiUrl, chain.caPem))) {
+	// Verify the chain before any authenticated request (and before pinning).
+	if (!(await verifyPeerChain(apiUrl, chain.caPem, chain.leafFingerprint))) {
 		console.error("✗ TLS peer chain does not verify against the observed CA");
 		process.exit(EXIT.DEPLOY_ERROR);
 	}
-	const known = readKnown();
-	if (!options.insecure) {
-		if (!known[host]) {
-			saveKnown(host, pinnedPrint);
-			console.error(`Pinned ${host} CA (TOFU): ${pinnedPrint}`);
-		} else if (known[host] !== pinnedPrint) {
-			const message = `CA fingerprint changed for ${host}: ${known[host]} -> ${pinnedPrint}`;
-			console.error(`✗ ${message}`);
-			console.error(
-				"  Review the rotation; use --insecure only for a deliberate change.",
-			);
-			process.exit(EXIT.DEPLOY_ERROR);
-		}
+	pinCa(host, chain.caFingerprint, options.insecure);
+	return chain;
+}
+
+/** Authenticated status fetched over the verified, CA-pinned connection. */
+async function verifiedTlsStatus(
+	apiUrl: string,
+	token: string,
+	caPem: string,
+): Promise<TlsStatus> {
+	const { request } = await import("node:https");
+	const url = new URL("/v1/admin/tls", apiUrl);
+	return new Promise((resolve, reject) => {
+		const req = request(
+			{
+				host: url.hostname,
+				port: Number(url.port || 443),
+				path: url.pathname,
+				method: "GET",
+				ca: caPem,
+				rejectUnauthorized: true,
+				servername: isIP(url.hostname) ? undefined : url.hostname,
+				headers: { Authorization: `Bearer ${token}` },
+				timeout: 10_000,
+			},
+			(res) => {
+				const chunks: Buffer[] = [];
+				res.on("data", (chunk) => chunks.push(chunk as Buffer));
+				res.on("end", () => {
+					const text = Buffer.concat(chunks).toString("utf-8");
+					if (!res.statusCode || res.statusCode >= 400) {
+						reject(new Error(`${res.statusCode}: ${text}`));
+						return;
+					}
+					const parsed = JSON.parse(text) as { result: TlsStatus };
+					resolve(parsed.result);
+				});
+			},
+		);
+		req.on("timeout", () =>
+			req.destroy(new Error("TLS status request timed out")),
+		);
+		req.on("error", reject);
+		req.end();
+	});
+}
+
+async function status(options: TlsOptions): Promise<void> {
+	const apiUrl = await getApiUrl();
+	const host = hostKey(apiUrl);
+	const chain = await verifiedCa(apiUrl, options, host);
+	const token = await requireAuth();
+	const status =
+		chain.caPem && chain.caFingerprint
+			? await verifiedTlsStatus(apiUrl, token, chain.caPem)
+			: await tlsStatus(token);
+	if (!chain.caFingerprint && !options.insecure) {
+		process.exit(EXIT.DEPLOY_ERROR);
 	}
 	if (isJsonMode(options)) {
-		emitJsonSuccess({ tls: status, fingerprint: pinnedPrint });
+		emitJsonSuccess({ tls: status, fingerprint: chain.caFingerprint });
 		return;
 	}
 	console.log(`enabled        : ${status.enabled}`);
 	console.log(`plaintext      : ${status.allow_plaintext}`);
 	console.log(`CA fingerprint : ${status.fingerprint}`);
-	console.log(`peer fingerprint: ${pinnedPrint}`);
+	console.log(
+		`peer CA        : ${chain.caFingerprint || "unverified (--insecure)"}`,
+	);
 	console.log(`leaf not after : ${status.not_after}`);
 	console.log(
 		`SANs           : ${[...status.sans.dns, ...status.sans.ips].join(", ")}`,
@@ -179,16 +271,10 @@ export async function tlsStatusCommand(options: TlsOptions): Promise<void> {
 export async function tlsFingerprintCommand(
 	options: TlsOptions,
 ): Promise<void> {
-	const token = await requireAuth();
-	const status = await tlsStatus(token);
-	const chain = await peerChain(await getApiUrl());
-	if (!chain && !options.insecure) {
-		console.error(
-			"✗ Cannot observe the TLS peer; refusing a self-declared fingerprint.",
-		);
-		process.exit(EXIT.DEPLOY_ERROR);
-	}
-	const fingerprint = chain?.caFingerprint ?? status.fingerprint;
+	const apiUrl = await getApiUrl();
+	const chain = await verifiedCa(apiUrl, options, hostKey(apiUrl));
+	const fingerprint = chain.caFingerprint;
+	if (!fingerprint) process.exit(EXIT.DEPLOY_ERROR);
 	if (isJsonMode(options)) {
 		emitJsonSuccess({ fingerprint });
 		return;

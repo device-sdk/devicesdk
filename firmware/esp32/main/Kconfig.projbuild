@@ -28,6 +28,35 @@ menu "DeviceSDK Configuration"
             WebSocket and worker tasks. Useful for long reliability soaks; it
             is noisy, so it stays off in production builds.
 
+    config DEVICESDK_HEAP_MIN_FREE
+        int "Minimum free heap (bytes) before a TLS connect"
+        default 32000 if IDF_TARGET_ESP32C61
+        default 24000
+        help
+            Measured on the C61 with the pinned CA + ws client: ~43 KB free
+            before TLS, ~19 KB after. The 32 KB gate leaves the TLS handshake
+            plus OTA headroom there. ESP32/C3 are not yet measured with a live
+            TLS session, so their 24 KB default is conservative but may be
+            tuned after a soak with CONFIG_DEVICESDK_HEARTBEAT_INTERVAL_S.
+
+    config DEVICESDK_HEAP_MIN_LARGEST
+        int "Minimum largest free block (bytes) before a TLS connect"
+        default 28000 if IDF_TARGET_ESP32C61
+        default 20000
+        help
+            Same measurement as above: the C61 keeps ~41 KB largest before
+            TLS and ~17 KB after; ESP32/C3 defaults are unmeasured.
+
+    config DEVICESDK_HEAP_LOW_MAX_RESTARTS
+        int "Low-heap restarts before connecting in degraded mode"
+        range 0 10
+        default 3
+        help
+            After this many low-heap boots the firmware stops restarting and
+            attempts TLS anyway, logging a heap_low warning. A device that
+            cannot connect stays online in the retry loop rather than spending
+            forever in a reboot cycle.
+
     config DEVICESDK_ALLOW_PLAINTEXT
         bool "Allow plaintext ws:// to a host with an explicit :port"
         default n

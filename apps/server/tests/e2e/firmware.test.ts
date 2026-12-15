@@ -420,6 +420,31 @@ describe("firmware download endpoint", () => {
 		}
 	});
 
+	test("legacy Pico UF2 without CA slots is refused with an actionable error", async () => {
+		const s = await srv.scaffold({
+			projectSlug: "fw-pico-legacy",
+			deviceSlug: "dp",
+		});
+		const bytes = new Uint8Array(512);
+		const view = new DataView(bytes.buffer);
+		view.setUint32(0, 0x0a324655, true);
+		view.setUint32(4, 0x9e5d5157, true);
+		view.setUint32(8, 0x00002000, true);
+		view.setUint32(12, 0x10000000, true);
+		view.setUint32(16, 256, true);
+		view.setUint32(28, 0xe48bff56, true);
+		view.setUint32(508, 0x0ab16f30, true);
+		bytes.set(new TextEncoder().encode(PLACEHOLDERS), 32);
+		await srv.services.FIRMWARES.put("devicesdk-pico-w-client.uf2", bytes);
+		const res = await downloadRaw("fw-pico-legacy", "dp", s.auth.token, {
+			device_type: "pico-w",
+		});
+		expect(res.status).toBe(400);
+		const body = (await res.json()) as { error?: string };
+		expect(body.error).toMatch(/predates pinned-CA slots/);
+		expect(body.error).toMatch(/Rebuild/);
+	});
+
 	test("pico-w success: validates UF2 structure and returns the patched blob", async () => {
 		const s = await srv.scaffold({ projectSlug: "fw-pico", deviceSlug: "dp" });
 		const seed = buildUf2Blob();

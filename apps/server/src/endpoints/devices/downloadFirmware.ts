@@ -289,6 +289,20 @@ export class DownloadFirmware extends BaseRoute {
 					);
 					validateUf2Structure(bytes);
 				} catch (uf2Err) {
+					const message =
+						uf2Err instanceof Error ? uf2Err.message : "UF2 patch failed";
+					// Legacy assets and oversized CAs are caller/configuration
+					// errors; return the actionable message instead of a generic 500.
+					if (
+						message.includes("predates pinned-CA slots") ||
+						message.includes("does not fit the Pico slot")
+					) {
+						logger.error(uf2Err, "Pico UF2 cannot be provisioned");
+						return c.json(
+							{ success: false, error: message, code: "uf2_ca_slots" },
+							400,
+						);
+					}
 					logger.error(
 						uf2Err,
 						"UF2 structure validation failed after patching",

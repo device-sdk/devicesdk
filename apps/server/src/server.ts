@@ -26,11 +26,11 @@ import {
 	ensureTlsCasInTrust,
 	otaUnavailableReason,
 } from "./foundation/otaTrust";
+import { ensureTlsMaterial, trustCaDers } from "./foundation/tlsCerts";
 import {
-	ensureTlsMaterial,
-	readTlsMaterial,
-	trustCaDers,
-} from "./foundation/tlsCerts";
+	rotateTlsListener,
+	type TlsServeMaterial,
+} from "./foundation/tlsRotation";
 import { app } from "./index";
 import { startJanitor } from "./janitor";
 import { installConsoleCapture } from "./runtime/consoleCapture";
@@ -240,35 +240,59 @@ function serve(tls: { cert: string; key: string } | null) {
 	});
 }
 
+let servedTls: TlsServeMaterial = {
+	leafPem: tlsMaterial.leafPem,
+	keyPem: tlsMaterial.leafKeyPem,
+	chainPem: tlsMaterial.chainPem,
+};
 let server = serve(
 	config.tlsEnabled
-		? { cert: tlsMaterial.leafPem, key: tlsMaterial.leafKeyPem }
+		? { cert: servedTls.chainPem, key: servedTls.keyPem }
 		: null,
 );
 // hono's bun adapter resolves the server from c.env.server for WS upgrades.
 services.server = server;
 
 if (config.tlsEnabled) {
-	// Rotate the 90-day leaf / pick up SAN changes without a restart.
+	// Rotate the 90-day leaf / pick up SAN changes without a full restart.
+	// Compare against the leaf this listener serves, not the disk copy: another
+	// process writing files must not make us restart for nothing.
+	// Active WebSockets are dropped by the listener restart; firmware reconnects
+	// with its backoff ladder (same path as a server restart).
 	const timer = setInterval(
 		async () => {
 			try {
-				const before = await readTlsMaterial(config.dataDir);
 				const next = await ensureTlsMaterial(config.dataDir, {
 					hostname: osHostname(),
 					mdnsHostname: config.mdnsHostname,
 				});
-				if (next.leafPem !== before.leafPem) {
-					// Bun.serve.reload() does NOT replace TLS material (measured).
-					// Restart the listener on the same port and accept a short
-					// reconnect window.
-					server.stop(false);
-					server = serve({ cert: next.leafPem, key: next.leafKeyPem });
-					services.server = server;
-					logger.info("TLS leaf rotated (listener restarted)", {
-						not_after: next.leafNotAfter.toISOString(),
-					});
-				}
+				const nextMaterial: TlsServeMaterial = {
+					leafPem: next.leafPem,
+					keyPem: next.leafKeyPem,
+					chainPem: next.chainPem,
+				};
+				const result = rotateTlsListener({
+					server,
+					current: servedTls,
+					next: nextMaterial,
+					serve: (material) =>
+						serve({ cert: material.chainPem, key: material.keyPem }),
+					stop: (current) => current.stop(false),
+					onRotated: () => {
+						logger.info("TLS leaf rotated (listener restarted)", {
+							not_after: next.leafNotAfter.toISOString(),
+						});
+					},
+					onFallback: (error) => {
+						logger.error(
+							error,
+							"TLS rotation failed to bind; resumed the previous leaf",
+						);
+					},
+				});
+				server = result.server;
+				servedTls = result.active;
+				services.server = server;
 			} catch (error) {
 				logger.error(error, "TLS rotation check failed");
 			}

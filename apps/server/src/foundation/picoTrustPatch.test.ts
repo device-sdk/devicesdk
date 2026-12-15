@@ -50,7 +50,9 @@ describe("Pico UF2 CA patch", () => {
 
 	test("refuses an image without markers instead of serving it inert", () => {
 		const uf2 = uf2For(new Uint8Array(4096));
-		expect(() => patchPicoTrustBlock(uf2, ["A"])).toThrow(/marker not found/);
+		expect(() => patchPicoTrustBlock(uf2, ["A"])).toThrow(
+			/predates pinned-CA slots/,
+		);
 	});
 
 	test("patches slots spanning block boundaries", () => {
@@ -59,5 +61,29 @@ describe("Pico UF2 CA patch", () => {
 		data.set(new TextEncoder().encode("PICO-CA1\n"), 4096);
 		const uf2 = uf2For(data);
 		expect(patchPicoTrustBlock(uf2, ["PEM-A", "PEM-B"])).toBe(true);
+	});
+
+	test("finds a marker split across the 256-byte UF2 payload boundary", () => {
+		const data = new Uint8Array(8192);
+		// "PICO-CA0\n" starts at 250: PICO- is in block 0, CA0\n in block 1.
+		data.set(new TextEncoder().encode("PICO-CA0\n"), 250);
+		data.set(new TextEncoder().encode("PICO-CA1\n"), 4096);
+		const uf2 = uf2For(data);
+		expect(patchPicoTrustBlock(uf2, ["PEM-A", "PEM-B"])).toBe(true);
+		expect(new TextDecoder().decode(uf2.subarray(32 + 250, 32 + 256))).toBe(
+			"PEM-A\n",
+		);
+	});
+
+	test("rejects an oversized second PEM before writing slot 0", () => {
+		const data = new Uint8Array(8192);
+		data.set(new TextEncoder().encode("PICO-CA0\n"), 0);
+		data.set(new TextEncoder().encode("PICO-CA1\n"), 4096);
+		const uf2 = uf2For(data);
+		const before = uf2.slice();
+		expect(() => patchPicoTrustBlock(uf2, ["PEM-A", "B".repeat(2048)])).toThrow(
+			/does not fit/,
+		);
+		expect(uf2).toEqual(before);
 	});
 });

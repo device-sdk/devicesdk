@@ -55,17 +55,41 @@ function findMarker(
 	list: Block[],
 	marker: Buffer,
 ): number | null {
+	if (list.length === 0) return null;
+	const byTarget = new Map<number, Block>();
+	let low = Number.POSITIVE_INFINITY;
+	let high = 0;
 	for (const block of list) {
-		for (let i = 0; i + marker.length <= block.payloadSize; i++) {
-			let match = true;
-			for (let j = 0; j < marker.length; j++) {
-				if (bytes[block.offset + i + j] !== marker[j]) {
-					match = false;
-					break;
-				}
-			}
-			if (match) return block.target + i;
+		byTarget.set(block.target, block);
+		low = Math.min(low, block.target);
+		high = Math.max(high, block.target + block.payloadSize);
+	}
+	const byteAt = (address: number): number | null => {
+		// Firmware UF2 blocks are 256-byte aligned; a marker crossing the
+		// boundary is read from both blocks by address.
+		const block = byTarget.get(address & ~255);
+		if (block) {
+			const offset = offsetFor(block, address);
+			if (offset !== null) return bytes[offset];
 		}
+		// Fallback for unusual targets; only hit on the first byte mismatch.
+		for (const candidate of list) {
+			const offset = offsetFor(candidate, address);
+			if (offset !== null) return bytes[offset];
+		}
+		return null;
+	};
+	// Markers are searched over the address space, so a marker split by the
+	// 256-byte UF2 payload boundary is still found.
+	for (let address = low; address + marker.length <= high; address++) {
+		let match = true;
+		for (let i = 0; i < marker.length; i++) {
+			if (byteAt(address + i) !== marker[i]) {
+				match = false;
+				break;
+			}
+		}
+		if (match) return address;
 	}
 	return null;
 }
@@ -83,7 +107,7 @@ export function patchPicoTrustBlock(
 		const found = findMarker(bytes, list, marker);
 		if (found === null) {
 			throw new Error(
-				"Pico CA marker not found; refusing to serve an inert image",
+				"Pico CA markers are missing: this UF2 predates pinned-CA slots and can no longer be flashed. Rebuild the Pico firmware from the current release (devicesdk flash <device> re-downloads it) and retry.",
 			);
 		}
 		starts.push(found);
@@ -99,16 +123,24 @@ export function patchPicoTrustBlock(
 			);
 		}
 	}
-	for (let slot = 0; slot < 2; slot++) {
-		const encoded =
-			slot < pems.length
-				? new TextEncoder().encode(
-						pems[slot].endsWith("\n") ? pems[slot] : `${pems[slot]}\n`,
-					)
-				: new Uint8Array(0);
+	const encodedSlots = [0, 1].map((slot) =>
+		slot < pems.length
+			? new TextEncoder().encode(
+					pems[slot].endsWith("\n") ? pems[slot] : `${pems[slot]}\n`,
+				)
+			: new Uint8Array(0),
+	);
+	// Validate both PEMs before touching the image: a too-large second CA must
+	// not leave slot 0 half patched.
+	for (const encoded of encodedSlots) {
 		if (encoded.length + 1 > SLOT) {
-			throw new Error("CA PEM does not fit the Pico slot");
+			throw new Error(
+				`CA PEM does not fit the Pico slot (${SLOT} bytes including the terminator)`,
+			);
 		}
+	}
+	for (let slot = 0; slot < 2; slot++) {
+		const encoded = encodedSlots[slot];
 		for (let i = 0; i < SLOT; i++) {
 			const address = starts[slot] + i;
 			const block = list.find((b) => offsetFor(b, address) !== null) as Block;

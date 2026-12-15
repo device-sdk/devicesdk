@@ -51,8 +51,10 @@
 
 ## Deliberate limits
 
-- The cross-signed standby CA is stored (`tls/ca-standby-cross.pem`) and tested,
-  but not sent in the current TLS chain; it exists for the P3 rotation window.
+- The TLS listener sends leaf + active CA + standby/cross certificates, so a
+  peer verifier never treats the leaf as its own CA. The CLI verifies the chain
+  against the presented self-signed CA and pins that CA (not the leaf) before
+  any authenticated request.
 - Bun's `Bun.serve` API exposes no explicit minimum TLS-version switch in this
   version; no version pin is claimed.
 - No revocation: certificate dates are ignored by design and a compromised leaf
@@ -72,17 +74,31 @@
 
 ## Verification additions (review round 2)
 
-- Pico C++: `ca_cert.h` uses separate C/C++ arrays; `ca_bundle.cpp` mounts
-  both slots with a trailing NUL and len+1; `g++ -fsyntax-only` passed and the
-  Pico host gtest (199 tests, incl. CaBundle) passed. Full Pico SDK build was
+- Pico C++: the inert slots are declared `extern` in `ca_cert.h` and defined
+  once in `ca_cert.cpp` with `__attribute__((used))`; `ca_bundle.cpp` mounts
+  both slots with a trailing NUL and len+1; `g++ -fsyntax-only` and the Pico
+  host gtest (including CaBundle) cover the single-definition link. The UF2
+  patcher searches markers over reconstructed addresses (a marker split at the
+  256-byte payload boundary is found), validates both PEM lengths before
+  writing, and refuses legacy UF2 assets without slots with an actionable 400. Full Pico SDK build was
   not possible here (no arm-none-eabi toolchain/pico-sdk; no sudo installs).
 - TLS listener rotation: Bun's `server.reload({tls})` was measured NOT to
-  change the served certificate; the server now stops and restarts the
-  listener on the same port. A test starts a listener, swaps certs and proves
-  the served certificate fingerprint changes.
-- HEAP guard thresholds are 32 KB free / 28 KB largest (above the measured
-  ~24.6/25.6 KB TLS cost); a NVS counter caps reboots at three and the socket
-  start is refused/retried after that. It also runs on reconnects.
+  change the served certificate; the server stops and restarts the listener on
+  the same port, comparing the **in-memory served leaf**, not the disk copy.
+  `rotateTlsListener` has unit tests for the no-op, success and EADDRINUSE
+  fallback (old leaf resumed + error log); active WS clients reconnect through
+  the firmware backoff ladder, which the C61 network-cut/soak runs exercise.
+- HEAP guard thresholds are Kconfig per target: 32 KB free / 28 KB largest on
+  the C61 (measured ~24.6/25.6 KB TLS cost), 24/20 KB defaults for ESP32/C3.
+  A NVS counter caps restarts at three; after that the firmware **attempts TLS
+  anyway in degraded mode** (warning + heap_low counter) instead of staying
+  offline. Reconnects run the guard too. If `ws_client_start` returns false the
+  websocket task retries in 5 s (or the client-task error path restarts the task
+  after 2 s), so a failed start never permanently stops the device.
+- ESP32/C3 heap is still unmeasured; measure with
+  `CONFIG_DEVICESDK_HEARTBEAT_INTERVAL_S` enabled (logs free/min free/largest
+  and task stack high-water marks) plus `heap_low`/reset logs over a TLS soak,
+  then adjust `DEVICESDK_HEAP_MIN_FREE`/`_MIN_LARGEST` before a fleet rollout.
 - CA standby: two-step export with decrypted-PEM proof, TTL/attempts, marker
   before deletion, 409 when already exported; CA validity is 10 years (rotate
   before ~2036), leaf 90 days.

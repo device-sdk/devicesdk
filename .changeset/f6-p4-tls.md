@@ -10,19 +10,27 @@ Pinned-CA TLS and WSS by default (P4 of plans/017).
 
 - Server: minimal zero-dependency X.509 builder with active/standby ECDSA
   P-256 CAs, cross-signed standby, rotatable 90-day leaf and SANs from the
-  configured hostname/.local/real interface IPs (no Docker/bridge/loopback).
-  `Bun.serve` listens with TLS; production requires WSS, plaintext needs the
+  configured hostname/.local/real interface IPs plus loopback (Docker/bridge
+  excluded). The listener serves leaf+CA+standby/cross; rotation compares the
+  in-memory leaf, serializes material generation and falls back to the previous
+  leaf if the rebind fails. `Bun.serve` listens with TLS; production requires WSS, plaintext needs the
   explicit `DEVICESDK_ALLOW_PLAINTEXT=1` development flag. `TLS_PINNED_CA_FILE`
   supports an operator CA/proxy. Only `tls/` private files are 0600 and in the
   encrypted backup.
 - Trust/download: active+standby CA DERs enter the signed trust_update (new
-  trust_seq for existing P2 data) and USB downloads patch both CA slots.
+  trust_seq for existing P2 data) and USB downloads patch both CA slots. Pico
+  downloads reject legacy UF2 images without the CA slots with an actionable
+  error (no compatibility path), and markers split across a UF2 payload
+  boundary are still found.
 - ESP32: pinned CA PEM from the trust store, `cert_pem`/`cert_len`,
   `skip_cert_common_name_check=false`, public crt bundle removed; no automatic
   `wss`→`ws`; certificate dates ignored (no RTC/SNTP) and no revocation.
 - Pico: Google GTS root removed; two placeholder CA PEMs, hostname/SNI kept and
   plaintext behind `PICO_ALLOW_PLAINTEXT`.
-- CLI `devicesdk tls status|fingerprint` with TOFU `known_hosts.json`.
+- CLI `devicesdk tls status|fingerprint` verifies the chain against the
+  presented self-signed CA before any authenticated request, then pins the CA
+  fingerprint (not the leaf) in `known_hosts.json`; a leaf rotation keeps the
+  pin and a different CA is refused.
 - **BREAKING / migration:** firmware now refuses `ws://` on a `host:port`
   unless built with `CONFIG_DEVICESDK_ALLOW_PLAINTEXT`; previously flashed
   LAN devices must be reflashed with the new image and the server CA. Servers
@@ -33,5 +41,8 @@ Pinned-CA TLS and WSS by default (P4 of plans/017).
   plaintext. Server backups now include `tls/` and need a passphrase when
   signing keys exist. Old release binaries cannot be attested/signed.
 - Tests: X.509 chain/SAN/openssl verification, host mbedTLS chain and shared
-  OTA vectors, three target builds, and a C61 wss handshake with CA/ID-SAN plus
-  a 30-minute soak.
+  OTA vectors, three target builds, a real CLI-vs-server TLS e2e (pin, wrong
+  CA, leaf rotation), and a C61 wss handshake with the leaf+CA chain, wrong-CA
+  refusal and a 20+ minute soak. Heap thresholds are Kconfig per target
+  (C61 measured; ESP32/C3 defaults still to measure) and a low-heap device
+  degrades to retrying instead of rebooting forever.

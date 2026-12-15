@@ -404,9 +404,11 @@ Production servers serve HTTPS/WSS directly with a self-signed DeviceSDK CA.
 On first boot `DATA_DIR/tls/` contains the active CA, a standby CA, a
 cross-signed standby and a 90-day server leaf (private files mode 0600). The
 leaf SANs include the configured hostname, `<MDNS_HOSTNAME>.local`, the OS
-hostname and the real interface IPs; Docker/bridge/loopback addresses are
-excluded. Devices pin the CA from the signed trust store, so a public CA bundle
-is not used.
+hostname, the real interface IPs and loopback (`127.0.0.1`/`::1`, used by local
+CLI tools). Docker/bridge addresses are excluded. Devices pin the CA from the
+signed trust store, so a public CA bundle is not used. The TLS listener sends
+the leaf plus the active CA (and the standby/cross certificates), so peer-chain
+verification never mistakes the leaf for a CA.
 
 - `TLS_ENABLED` defaults to true in production. `TLS_ENABLED=0` is only accepted
   with the explicit development flag `DEVICESDK_ALLOW_PLAINTEXT=1`; there is no
@@ -417,7 +419,18 @@ is not used.
   trust block and what `devicesdk tls status` pins.
 - The server has no RTC/SNTP trust in the device: certificate dates are
   ignored and revoked leaves are not detectable. Rotate the leaf/CA instead.
-- `devicesdk tls status` performs TOFU into `~/.devicesdk/known_hosts.json`
-  (0600); `--insecure` is only for a deliberate CA rotation.
+- `devicesdk tls status` verifies the leaf against the self-signed CA the
+  server presents **before** any authenticated request (including token
+  refresh), then performs TOFU into `~/.devicesdk/known_hosts.json` (0600). It
+  pins the CA fingerprint, never the leaf: a leaf rotation under the same CA
+  keeps the pin, while a different CA on the same host is refused. The status
+  call itself uses the verified CA; `--insecure` skips only the pin comparison.
+- A listener restart for leaf rotation drops active WebSockets; firmware
+  reconnects with its existing backoff ladder. If the new bind fails, the
+  server resumes the previous leaf and logs the error.
+- Pico UF2 images carry two 2 KiB inert CA slots. Firmware releases before
+  these slots cannot be flashed: the download is refused with an actionable
+  error, so rebuild/re-download the current Pico firmware instead of using a
+  legacy asset.
 - Backups include `tls/`; they must be encrypted because private CA/leaf keys
   are present.

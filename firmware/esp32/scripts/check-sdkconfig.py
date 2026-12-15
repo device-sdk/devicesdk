@@ -51,9 +51,13 @@ if size == "8mb":
     require("CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE", "y")
     require("CONFIG_ESP_TASK_WDT_PANIC", "y")
     require("CONFIG_ESP_COREDUMP_ENABLE_TO_FLASH", "y")
+    require("CONFIG_DEVICESDK_HEAP_MIN_FREE", "32000")
+    require("CONFIG_DEVICESDK_HEAP_MIN_LARGEST", "28000")
 else:
     require("CONFIG_ESPTOOLPY_FLASHSIZE", '"4MB"')
     require("CONFIG_PARTITION_TABLE_CUSTOM_FILENAME", '"partitions-4mb-factory.csv"')
+    require("CONFIG_DEVICESDK_HEAP_MIN_FREE", "24000")
+    require("CONFIG_DEVICESDK_HEAP_MIN_LARGEST", "20000")
     if values.get("CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE") == "y":
         errors.append("4 MB factory layout must not enable bootloader rollback")
 

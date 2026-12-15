@@ -22,6 +22,7 @@ enable_testing()
 set(TESTABLE_SOURCES
     ../src/backoff.cpp
     ../src/ca_bundle.cpp
+    ../src/ca_cert.cpp
     ../src/utils/base64.cpp
     ../src/utils/hex.cpp
     ../src/utils/json_guard.cpp

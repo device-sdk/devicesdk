@@ -33,6 +33,8 @@ export interface TlsMaterial {
 	crossCaPem: string;
 	leafPem: string;
 	leafKeyPem: string;
+	/** leaf + active CA + cross/standby CA, deduplicated, for the TLS listener. */
+	chainPem: string;
 	fingerprint: string;
 	leafFingerprint: string;
 	sans: { dns: string[]; ips: string[] };
@@ -43,6 +45,8 @@ export interface TlsHostConfig {
 	hostname: string;
 	mdnsHostname: string;
 }
+
+const materialLocks = new Map<string, Promise<TlsMaterial>>();
 
 const OID_ECDSA_SHA256 = "1.2.840.10045.4.3.2";
 const OID_COMMON_NAME = "2.5.4.3";
@@ -291,7 +295,10 @@ export function collectSans(config: TlsHostConfig): {
 			}
 		}
 	}
-	const ips = new Set<string>();
+	// Local CLI/tools reach the server over loopback; keep it in the SANs so
+	// hostname verification works for https://127.0.0.1 and https://[::1].
+	const ips = new Set<string>(["127.0.0.1", "::1"]);
+	dns.add("localhost");
 	for (const [name, addresses] of Object.entries(networkInterfaces())) {
 		if (/^(lo|docker|br-|veth|virbr)/.test(name)) continue;
 		for (const address of addresses ?? []) {
@@ -403,7 +410,36 @@ async function readOrCreateKeys(
 	return { keyPem, certPem, key, spki, created: false };
 }
 
+function joinPemChain(...pems: string[]): string {
+	const seen = new Set<string>();
+	const parts: string[] = [];
+	for (const pem of pems) {
+		const normalized = pem.trim();
+		if (!normalized || seen.has(normalized)) continue;
+		seen.add(normalized);
+		parts.push(normalized);
+	}
+	return `${parts.join("\n")}\n`;
+}
+
 export async function ensureTlsMaterial(
+	dataDir: string,
+	config: TlsHostConfig,
+): Promise<TlsMaterial> {
+	// The rotation timer and USB downloads can call concurrently; serialize
+	// per DATA_DIR so a reader never mixes key/cert generations.
+	const previous = materialLocks.get(dataDir) ?? Promise.resolve();
+	const run = previous
+		.catch(() => undefined)
+		.then(() => ensureTlsMaterialUnlocked(dataDir, config));
+	const tracked = run.finally(() => {
+		if (materialLocks.get(dataDir) === tracked) materialLocks.delete(dataDir);
+	});
+	materialLocks.set(dataDir, tracked);
+	return tracked;
+}
+
+async function ensureTlsMaterialUnlocked(
 	dataDir: string,
 	config: TlsHostConfig,
 ): Promise<TlsMaterial> {
@@ -542,15 +578,17 @@ export async function ensureTlsMaterial(
 		);
 	}
 
+	const crossCaPem = await readFile(crossPath, "utf-8");
 	return {
 		tlsDir,
 		caPem: ca.certPem,
 		caKeyPem: ca.keyPem,
 		standbyCaPem: standby.certPem,
 		standbyKeyPem: standby.keyPem,
-		crossCaPem: await readFile(crossPath, "utf-8"),
+		crossCaPem,
 		leafPem: leaf,
 		leafKeyPem: leafKey,
+		chainPem: joinPemChain(leaf, ca.certPem, crossCaPem, standby.certPem),
 		fingerprint: fingerprintPem(ca.certPem),
 		leafFingerprint: fingerprintPem(leaf),
 		sans,
@@ -567,15 +605,18 @@ export async function readTlsMaterial(dataDir: string): Promise<TlsMaterial> {
 		not_after?: string;
 		sans?: { dns?: string[]; ips?: string[] };
 	};
+	const standbyCaPem = await read("ca-standby.pem");
+	const crossCaPem = await read("ca-standby-cross.pem");
 	return {
 		tlsDir,
 		caPem,
 		caKeyPem: "",
-		standbyCaPem: await read("ca-standby.pem"),
+		standbyCaPem,
 		standbyKeyPem: "",
-		crossCaPem: await read("ca-standby-cross.pem"),
+		crossCaPem,
 		leafPem,
 		leafKeyPem: "",
+		chainPem: joinPemChain(leafPem, caPem, crossCaPem, standbyCaPem),
 		fingerprint: fingerprintPem(caPem),
 		leafFingerprint: fingerprintPem(leafPem),
 		sans: {
@@ -668,7 +709,7 @@ export async function exportStandbyCa(
 	const certPem = await readFile(certPath, "utf-8");
 	const salt = randomBytes(16);
 	const iv = randomBytes(12);
-	const key = (await import("node:crypto")).scryptSync(passphrase, salt, 32);
+	const key = (await promisify(scrypt)(passphrase, salt, 32)) as Buffer;
 	const cipher = (await import("node:crypto")).createCipheriv(
 		"aes-256-gcm",
 		key,

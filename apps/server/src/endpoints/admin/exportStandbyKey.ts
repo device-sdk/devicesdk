@@ -5,6 +5,7 @@ import { otaUnavailableResponse } from "../../foundation/otaAvailability";
 import {
 	confirmStandbyExport,
 	exportStandbyKey,
+	StandbyConfirmError,
 } from "../../foundation/otaKeys";
 import type { AppContext } from "../../types";
 
@@ -55,14 +56,24 @@ export class ConfirmStandbyExport extends BaseRoute {
 			);
 			return c.json({ success: true, result: { exported: true } });
 		} catch (error) {
-			return c.json(
-				{
-					success: false,
-					error: (error as Error).message,
-					code: "standby_confirm_mismatch",
-				},
-				409,
-			);
+			if (error instanceof StandbyConfirmError) {
+				return c.json(
+					{ success: false, error: error.message, code: error.code },
+					409,
+				);
+			}
+			const fsCode = (error as NodeJS.ErrnoException).code;
+			if (fsCode) {
+				return c.json(
+					{
+						success: false,
+						error: "Cannot complete the standby export on disk.",
+						code: fsCode,
+					},
+					500,
+				);
+			}
+			throw error;
 		}
 	}
 }

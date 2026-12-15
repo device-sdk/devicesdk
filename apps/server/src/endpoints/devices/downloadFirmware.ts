@@ -14,7 +14,10 @@ import {
 import { logger } from "../../foundation/logger";
 import { otaUnavailableResponse } from "../../foundation/otaAvailability";
 import { getOtaKeys } from "../../foundation/otaKeys";
-import { currentTrustState } from "../../foundation/otaTrust";
+import {
+	currentTrustState,
+	OtaUnavailableError,
+} from "../../foundation/otaTrust";
 import { validateUf2Structure } from "../../foundation/picoUf2Checksum";
 import { buildTrustRecord, patchTrustBlock } from "../../foundation/trustBlock";
 import type { AppContext, tableProjects } from "../../types";
@@ -83,8 +86,6 @@ export class DownloadFirmware extends BaseRoute {
 	};
 
 	public async handle(c: AppContext) {
-		const blocked = await otaUnavailableResponse(c);
-		if (blocked) return blocked;
 		const user = c.get("user");
 		const qb = c.get("qb");
 		const data = await this.getValidatedData<typeof this.schema>();
@@ -245,6 +246,10 @@ export class DownloadFirmware extends BaseRoute {
 			// booting one never overwrites NVS. Then recalculate the image
 			// checksum over the patched bytes.
 			if (deviceType.startsWith("esp32")) {
+				// Only ESP32 images carry the OTA/TRUST_BLOCK; a broken signing
+				// key set must never block Pico/UF2 downloads.
+				const blocked = await otaUnavailableResponse(c);
+				if (blocked) return blocked;
 				const keys = await getOtaKeys(c.env.config.dataDir);
 				const trust = await currentTrustState(c.env.qb.db, keys);
 				patchTrustBlock(
@@ -289,6 +294,13 @@ export class DownloadFirmware extends BaseRoute {
 			};
 			return new Response(bytes, { headers });
 		} catch (err) {
+			// currentTrustState can still race a trust change after the guard.
+			if (err instanceof OtaUnavailableError) {
+				return c.json(
+					{ success: false, error: err.message, code: "ota_unavailable" },
+					503,
+				);
+			}
 			const message =
 				err instanceof Error ? err.message : "Firmware patch failed";
 			return c.json({ success: false, error: message }, 400);

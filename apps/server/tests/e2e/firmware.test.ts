@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { canonicalTrustUpdate } from "../../src/foundation/otaCanonical";
 import { trustCrc32 } from "../../src/foundation/trustBlock";
 import { TestServer } from "../harness";
 
@@ -330,6 +331,80 @@ describe("firmware download endpoint", () => {
 			)
 			.get(auth.user.id, desc2) as { id: string };
 		expect(row2After.id).toBe(row2.id);
+	});
+
+	test("a broken trust document blocks only ESP32 downloads, not Pico", async () => {
+		const local = await TestServer.start();
+		try {
+			const s = await local.scaffold({
+				projectSlug: "trust-guard",
+				deviceSlug: "d1",
+			});
+			const keys = await local.get("/v1/admin/ota/keys", {
+				token: s.auth.token,
+			});
+			const result = (
+				keys.body as {
+					result: {
+						active: { public_pem: string };
+						standby: { key_id: string; public_pem: string };
+					};
+				}
+			).result;
+			const der = (pem: string) =>
+				Buffer.from(
+					pem.replace(/-----[^-]+-----/g, "").replace(/\s+/g, ""),
+					"base64",
+				);
+			const standbyDer = der(result.standby.public_pem);
+			local.db
+				.query(
+					"INSERT INTO ota_trust_documents (trust_seq, key_id, doc, signature, created_at) VALUES (2, ?1, ?2, '00', ?3)",
+				)
+				.run(
+					result.standby.key_id,
+					canonicalTrustUpdate({
+						keyId: result.standby.key_id,
+						trustSeq: 2,
+						otaKeysDer: [standbyDer],
+						casDer: [],
+					}),
+					Date.now(),
+				);
+			await local.services.FIRMWARES.put(
+				"devicesdk-pico-w-client.uf2",
+				buildUf2Blob(),
+			);
+			await local.services.FIRMWARES.put(
+				"esp32c61-8mb-client.bin",
+				buildEsp32BlobAt(0x20000),
+			);
+			const download = (body: Record<string, unknown>) =>
+				fetch(`${local.baseUrl}/v1/projects/trust-guard/devices/d1/firmware`, {
+					method: "POST",
+					headers: {
+						Authorization: `Bearer ${s.auth.token}`,
+						"Content-Type": "application/json",
+						"X-Forwarded-For": "10.77.77.77",
+					},
+					body: JSON.stringify(body),
+				});
+
+			const pico = await download({ device_type: "pico-w" });
+			expect(pico.status).toBe(200);
+			const uf2 = new Uint8Array(await pico.arrayBuffer());
+			expect(new DataView(uf2.buffer).getUint32(0, true)).toBe(0x0a324655);
+
+			const esp = await download({
+				device_type: "esp32c61",
+				flash_size: 8_388_608,
+			});
+			expect(esp.status).toBe(503);
+			const body = (await esp.json()) as { code?: string };
+			expect(body.code).toBe("ota_unavailable");
+		} finally {
+			local.stop();
+		}
 	});
 
 	test("pico-w success: validates UF2 structure and returns the patched blob", async () => {

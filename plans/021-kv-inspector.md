@@ -29,14 +29,20 @@ plano 012 antigo fica deliberadamente fora: o pedido I11 actual e read-only.
   `user_id + project_slug`, device por `project_id + device_slug`). Projecto ou
   device de outro utilizador, ou inexistente, dao o mesmo 404 sem corpo com
   dados. Sem token -> 401. Token sem `read` -> 403.
-- **Scope**: usa o scope existente `read` (policy `read` em `ROUTE_SCOPES` e
-  `TOOL_SCOPES`). Justificacao: `read` ja cobre projectos, devices, logs,
-  estado, scripts e chaves de env; o KV e estado do projecto e os tokens `read`
-  existentes ja sao o mecanismo de minimo privilegio disponivel. Criar um scope
-  `kv:read` novo obrigaria a alargar o modelo de scopes, UI de tokens, OAuth e
-  CLI sem ganho de isolamento por device (a autorizacao e sempre por dono do
-  projecto). O risco de valores sensiveis e mitigado por documentacao e aviso
-  explicito na UI.
+- **Decisao de scope: `read` em vez de `kv:read` dedicado**: usa o scope
+  existente `read` (policy `read` em `ROUTE_SCOPES` e `TOOL_SCOPES`).
+  Justificacao:
+  - `read` ja cobre projectos, devices, logs, estado, scripts e chaves de env;
+    o KV e estado do projecto e os tokens `read` existentes ja sao o mecanismo
+    de minimo privilegio disponivel.
+  - Um `kv:read` dedicado obrigaria a alargar o modelo de scopes, UI de tokens,
+    OAuth, CLI e os testes de compatibilidade, sem ganho real de isolamento:
+    a autorizacao e sempre por dono do projecto e quem tem `read` ja consegue
+    ler logs/estado/scripts do mesmo device. Um token que nao possa ler estado
+    do device tambem nao deve poder ler o KV; para separar esse caso seria
+    preciso um modelo de scopes por recurso mais amplo, fora do ambito I11.
+  - O risco de valores sensiveis no KV e mitigado por documentacao explicita e
+    aviso visivel na UI; o inspector nunca escreve.
 - `device_kv` nao e alterado; nao ha migracao nem endpoint de escrita/delete.
 
 ## MCP

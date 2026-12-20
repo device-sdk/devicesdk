@@ -193,7 +193,7 @@ function validateRequired(record: Record<string, unknown>): {
 			value > MAX_HANDSHAKE_BYTES
 		) {
 			issues.push(
-				`${key}: expected a positive integer up to ${MAX_HANDSHAKE_BYTES}`,
+				`limits.${key}: expected a positive integer up to ${MAX_HANDSHAKE_BYTES}`,
 			);
 		}
 	}

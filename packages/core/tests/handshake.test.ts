@@ -76,6 +76,20 @@ describe("shared device handshake validation", () => {
 		}
 	});
 
+	test("formats invalid details as path: message", () => {
+		const result = parseDeviceHandshake(
+			payload({ limits: { max_frame_bytes: 0, max_command_payload_bytes: 0 } }),
+		);
+		expect(result.ok).toBe(false);
+		if (result.ok) return;
+		expect(result.message).toContain(
+			"limits.max_frame_bytes: expected a positive integer",
+		);
+		expect(result.message).toContain(
+			"limits.max_command_payload_bytes: expected a positive integer",
+		);
+	});
+
 	test("rejects a protocol mismatch with the version detail", () => {
 		const result = parseDeviceHandshake(payload({ protocol: 99 }));
 		expect(result.ok).toBe(false);

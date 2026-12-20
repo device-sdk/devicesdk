@@ -1,7 +1,10 @@
 import { DEVICE_COMMAND_TYPES, DEVICE_TYPES } from "@devicesdk/core";
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { ResourceTemplate } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { ErrorCode, McpError } from "@modelcontextprotocol/sdk/types.js";
+import type { McpServer } from "@modelcontextprotocol/server";
+import {
+	ProtocolError,
+	ProtocolErrorCode,
+	ResourceTemplate,
+} from "@modelcontextprotocol/server";
 import { FIRMWARE_FAMILIES } from "../foundation/firmwareSync";
 import { hasScope, scopeHint } from "../foundation/scopes";
 import { errorEnvelope, type LoopbackResult } from "./errors";
@@ -39,8 +42,8 @@ const MAX_LISTED_DEVICE_RESOURCES = 20;
 /** Template slugs use the same charset as the tool parameters. */
 function assertSlug(value: string, what: string, uri: string): void {
 	if (!slugRegex.test(value)) {
-		throw new McpError(
-			ErrorCode.InvalidParams,
+		throw new ProtocolError(
+			ProtocolErrorCode.InvalidParams,
 			`Invalid ${what} slug in ${uri}: expected lowercase letters, digits and dashes, starting with a letter (max 36 characters).`,
 		);
 	}
@@ -94,7 +97,7 @@ function resourceError(
 	uri: string,
 	result: LoopbackResult,
 	segments: string[],
-): McpError {
+): ProtocolError {
 	const envelope = errorEnvelope(
 		result.status === 404
 			? "not_found"
@@ -111,8 +114,8 @@ function resourceError(
 			details: { status: result.status, segments },
 		},
 	);
-	return new McpError(
-		ErrorCode.InvalidParams,
+	return new ProtocolError(
+		ProtocolErrorCode.InvalidParams,
 		`${envelope.message} ${envelope.hint}`,
 	);
 }
@@ -206,15 +209,15 @@ export function registerResources(
 
 	const gateRead = (uri: string): void => {
 		if (!hasScope(scopes, "read")) {
-			throw new McpError(
-				ErrorCode.InvalidParams,
+			throw new ProtocolError(
+				ProtocolErrorCode.InvalidParams,
 				`Reading DeviceSDK resources needs the \`read\` scope (${scopeHint("read", scopes)}). Requested ${uri}.`,
 			);
 		}
 		const decision = consumeRateLimit("read");
 		if (!decision.ok) {
-			throw new McpError(
-				ErrorCode.InvalidParams,
+			throw new ProtocolError(
+				ProtocolErrorCode.InvalidParams,
 				`Rate limit exceeded for read tools on this token; retry in ${decision.retryAfterSeconds}s.`,
 			);
 		}

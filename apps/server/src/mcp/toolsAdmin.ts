@@ -1,4 +1,4 @@
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { confirmationPlan } from "./actionPlans";
 import { scopedDescription } from "./catalog";
@@ -39,7 +39,7 @@ export function registerAdminTools(
 					"tool. Needs `admin` and `confirm: true`; `dry_run` or a missing confirm returns " +
 					"a plan. One backup runs at a time (409 `backup_in_progress`).",
 			),
-			inputSchema: {
+			inputSchema: z.object({
 				note: z
 					.string()
 					.max(500)
@@ -55,7 +55,7 @@ export function registerAdminTools(
 					.describe(
 						"Required: a backup writes a secret-bearing archive on the server. A UX guard; admin is the control.",
 					),
-			},
+			}),
 			outputSchema: TOOL_OUTPUT_SCHEMAS.devicesdk_backup_create,
 			annotations: TOOL_ANNOTATIONS.devicesdk_backup_create,
 		},
@@ -120,7 +120,7 @@ export function registerAdminTools(
 					"works for encrypted archives too. Needs `admin`; the archive contents are never " +
 					"returned.",
 			),
-			inputSchema: {},
+			inputSchema: z.object({}),
 			outputSchema: TOOL_OUTPUT_SCHEMAS.devicesdk_backup_list,
 			annotations: TOOL_ANNOTATIONS.devicesdk_backup_list,
 		},
@@ -144,7 +144,7 @@ export function registerAdminTools(
 					"and `confirm: true`; without confirm it returns a plan instead of rotating. " +
 					"Budgeted on its own low `admin` rate-limit bucket.",
 			),
-			inputSchema: {
+			inputSchema: z.object({
 				projectId: projectIdParam,
 				deviceId: deviceIdParam,
 				confirm: z
@@ -153,7 +153,7 @@ export function registerAdminTools(
 					.describe(
 						"Required: rotation disconnects the device until it is reflashed. A UX guard; admin is the control.",
 					),
-			},
+			}),
 			outputSchema: TOOL_OUTPUT_SCHEMAS.devicesdk_device_token_rotate,
 			annotations: TOOL_ANNOTATIONS.devicesdk_device_token_rotate,
 		},
@@ -229,7 +229,7 @@ export function registerAdminTools(
 				"devicesdk_ota_keys",
 				"List the active and standby OTA signing public keys and the current trust_seq. Private keys are never returned.",
 			),
-			inputSchema: {},
+			inputSchema: z.object({}),
 			outputSchema: TOOL_OUTPUT_SCHEMAS.devicesdk_ota_keys,
 			annotations: TOOL_ANNOTATIONS.devicesdk_ota_keys,
 		},
@@ -252,7 +252,7 @@ export function registerAdminTools(
 				"devicesdk_ota_releases",
 				"List signed OTA manifests (target, build, sha256, key_id, signature).",
 			),
-			inputSchema: {},
+			inputSchema: z.object({}),
 			outputSchema: TOOL_OUTPUT_SCHEMAS.devicesdk_ota_releases,
 			annotations: TOOL_ANNOTATIONS.devicesdk_ota_releases,
 		},
@@ -275,7 +275,7 @@ export function registerAdminTools(
 				"devicesdk_ota_trust",
 				"List the signed trust_update history (exact doc bytes and DER signature).",
 			),
-			inputSchema: {},
+			inputSchema: z.object({}),
 			outputSchema: TOOL_OUTPUT_SCHEMAS.devicesdk_ota_trust,
 			annotations: TOOL_ANNOTATIONS.devicesdk_ota_trust,
 		},
@@ -298,7 +298,7 @@ export function registerAdminTools(
 				"devicesdk_ota_sign",
 				"Sign a cached app image after verifying its sha256/size and GitHub build attestation. Needs admin and confirm:true; dry_run/missing confirm returns a plan. Uses the server's active ECDSA key; the private key is never exposed.",
 			),
-			inputSchema: {
+			inputSchema: z.object({
 				target: z.string(),
 				build: z.number().int().positive(),
 				min_build: z.number().int().nonnegative().optional(),
@@ -307,7 +307,7 @@ export function registerAdminTools(
 				version: z.string().optional(),
 				dry_run: z.boolean().optional(),
 				confirm: z.boolean().optional(),
-			},
+			}),
 			outputSchema: TOOL_OUTPUT_SCHEMAS.devicesdk_ota_sign,
 			annotations: TOOL_ANNOTATIONS.devicesdk_ota_sign,
 		},
@@ -340,13 +340,13 @@ export function registerAdminTools(
 				"devicesdk_device_ota",
 				"Send a signed OTA offer to one connected 8 MB ESP32 device: it downloads the image over HTTPS with its pinned CA, verifies signature/SHA-256/build and reboots. Needs hardware and confirm:true; an explicit build needs admin. Track it with devicesdk_device_ota_status.",
 			),
-			inputSchema: {
+			inputSchema: z.object({
 				projectId: projectIdParam,
 				deviceId: deviceIdParam,
 				build: z.number().int().positive().optional(),
 				dry_run: z.boolean().optional(),
 				confirm: z.boolean().optional(),
-			},
+			}),
 			outputSchema: TOOL_OUTPUT_SCHEMAS.devicesdk_device_ota,
 			annotations: TOOL_ANNOTATIONS.devicesdk_device_ota,
 		},
@@ -387,7 +387,7 @@ export function registerAdminTools(
 				"devicesdk_tls_status",
 				"Show the server CA fingerprint, leaf validity, SANs and pinned-CA mode. Private keys are never returned.",
 			),
-			inputSchema: {},
+			inputSchema: z.object({}),
 			outputSchema: TOOL_OUTPUT_SCHEMAS.devicesdk_tls_status,
 			annotations: TOOL_ANNOTATIONS.devicesdk_tls_status,
 		},
@@ -409,7 +409,10 @@ export function registerAdminTools(
 				"devicesdk_device_ota_status",
 				"Return the latest OTA attempt for one device (build, status, bytes served, result code).",
 			),
-			inputSchema: { projectId: projectIdParam, deviceId: deviceIdParam },
+			inputSchema: z.object({
+				projectId: projectIdParam,
+				deviceId: deviceIdParam,
+			}),
 			outputSchema: TOOL_OUTPUT_SCHEMAS.devicesdk_device_ota_status,
 			annotations: TOOL_ANNOTATIONS.devicesdk_device_ota_status,
 		},

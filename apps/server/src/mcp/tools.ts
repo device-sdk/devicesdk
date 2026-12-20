@@ -1,4 +1,4 @@
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { McpServer } from "@modelcontextprotocol/server";
 import { registerDocsTools } from "./docsTools";
 import { registerPrompts } from "./prompts";
 import { registerResources } from "./resources";

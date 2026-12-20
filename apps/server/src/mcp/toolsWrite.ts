@@ -1,5 +1,5 @@
 import { type DeviceCommandType, ENV_VAR_KEY_REGEX } from "@devicesdk/core";
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import {
 	commandPayloadBytes,
@@ -60,7 +60,7 @@ export function registerWriteTools(
 					"the device script via this.env.VARS.get(key). Mark values secret with the " +
 					"`secret` flag: secret values are encrypted at rest and never returned by the API.",
 			),
-			inputSchema: {
+			inputSchema: z.object({
 				projectId: projectIdParam,
 				vars: z
 					.record(z.string(), z.string())
@@ -75,7 +75,7 @@ export function registerWriteTools(
 					.describe(
 						"Mark vars secret: true/false for all vars in this call, an array of keys, or a per-key map.",
 					),
-			},
+			}),
 			outputSchema: TOOL_OUTPUT_SCHEMAS.devicesdk_env_set,
 			annotations: TOOL_ANNOTATIONS.devicesdk_env_set,
 		},
@@ -105,14 +105,14 @@ export function registerWriteTools(
 				"Delete a single environment variable key from a project. Destructive: the " +
 					"stored value is removed and cannot be read back afterwards.",
 			),
-			inputSchema: {
+			inputSchema: z.object({
 				projectId: projectIdParam,
 				// Same charset the REST endpoint enforces (ENV_VAR_KEY_REGEX in
 				// @devicesdk/core); the key is a URL path segment in the loopback,
 				// so anything outside it is rejected here, before it can reach
 				// `new URL(...)`.
 				key: z.string().regex(ENV_VAR_KEY_REGEX),
-			},
+			}),
 			outputSchema: TOOL_OUTPUT_SCHEMAS.devicesdk_env_delete,
 			annotations: TOOL_ANNOTATIONS.devicesdk_env_delete,
 		},
@@ -144,7 +144,7 @@ export function registerWriteTools(
 					"watchdog_configure) return a plan unless called with confirm: true; pass " +
 					"dry_run: true to get that plan without touching the device.",
 			),
-			inputSchema: {
+			inputSchema: z.object({
 				projectId: projectIdParam,
 				deviceId: deviceIdParam,
 				type: z
@@ -166,7 +166,7 @@ export function registerWriteTools(
 					.describe(
 						"Required for disruptive commands (reboot, watchdog_configure). A UX guard, not a security control: the hardware scope is the control.",
 					),
-			},
+			}),
 			outputSchema: TOOL_OUTPUT_SCHEMAS.devicesdk_send_command,
 			annotations: TOOL_ANNOTATIONS.devicesdk_send_command,
 		},
@@ -249,7 +249,7 @@ export function registerWriteTools(
 					"script needs only the `write` scope, and `write` can run code on your devices " +
 					"- grant it only to agents you trust with your scripts.",
 			),
-			inputSchema: {
+			inputSchema: z.object({
 				projectId: projectIdParam,
 				deviceId: deviceIdParam,
 				script: z.string().min(1).describe("Bundled JavaScript source."),
@@ -277,7 +277,7 @@ export function registerWriteTools(
 					.describe(
 						"Required when the device is connected (the upload restarts it). A UX guard, not a security control: the write scope is the control.",
 					),
-			},
+			}),
 			outputSchema: TOOL_OUTPUT_SCHEMAS.devicesdk_upload_script,
 			annotations: TOOL_ANNOTATIONS.devicesdk_upload_script,
 		},
@@ -411,7 +411,7 @@ export function registerWriteTools(
 					"deploying. Deploying needs only `write`, and `write` can run code on your " +
 					"devices - grant it only to agents you trust with your scripts.",
 			),
-			inputSchema: {
+			inputSchema: z.object({
 				projectId: projectIdParam,
 				deviceId: deviceIdParam,
 				// Version ids are server-minted UUIDs (crypto.randomUUID()).
@@ -432,7 +432,7 @@ export function registerWriteTools(
 					.describe(
 						"Required when the device is connected (deploying restarts it). A UX guard, not a security control: the write scope is the control.",
 					),
-			},
+			}),
 			outputSchema: TOOL_OUTPUT_SCHEMAS.devicesdk_deploy_version,
 			annotations: TOOL_ANNOTATIONS.devicesdk_deploy_version,
 		},
@@ -532,7 +532,7 @@ export function registerWriteTools(
 					"validates the scripts and returns the plan (target device list, restart " +
 					"effects) without storing or deploying anything.",
 			),
-			inputSchema: {
+			inputSchema: z.object({
 				projectId: projectIdParam,
 				devices: z
 					.record(
@@ -568,7 +568,7 @@ export function registerWriteTools(
 					.describe(
 						"Required: connected devices restart. A UX guard; the write scope is the control.",
 					),
-			},
+			}),
 			outputSchema: TOOL_OUTPUT_SCHEMAS.devicesdk_deploy_batch,
 			annotations: TOOL_ANNOTATIONS.devicesdk_deploy_batch,
 		},

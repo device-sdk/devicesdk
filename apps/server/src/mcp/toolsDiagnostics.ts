@@ -1,4 +1,5 @@
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { McpServer } from "@modelcontextprotocol/server";
+import { z } from "zod";
 import { scopedDescription } from "./catalog";
 import { TOOL_ANNOTATIONS, TOOL_OUTPUT_SCHEMAS } from "./contracts";
 import {
@@ -68,11 +69,11 @@ export function registerDiagnosticsTools(
 					"the status plus 1 per extra read (5 total); use devicesdk_device_logs or " +
 					"devicesdk_metrics when you need more than this snapshot.",
 			),
-			inputSchema: {
+			inputSchema: z.object({
 				projectId: projectIdParam,
 				deviceId: deviceIdParam,
 				window: windowParam,
-			},
+			}),
 			outputSchema: TOOL_OUTPUT_SCHEMAS.devicesdk_diagnostics,
 			annotations: TOOL_ANNOTATIONS.devicesdk_diagnostics,
 		},

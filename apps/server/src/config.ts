@@ -1,9 +1,13 @@
 import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { networkInterfaces, hostname as osHostname } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 export type SimulateSandboxMode = "auto" | "off" | "unsafe";
+
+/** How `/mcp` answers 2025-era (legacy) MCP clients (plans/024). */
+export type McpLegacyClients = "stateless" | "reject";
 
 /** Execution policy for `devicesdk_simulate` (see mcp/simulationPolicy.ts). */
 export interface SimulateConfig {
@@ -86,6 +90,20 @@ export interface ServerConfig {
 	 * write tools and hardware tools, plus one bucket for every /mcp request.
 	 */
 	mcpRateLimits: McpRateLimits;
+	/**
+	 * How `/mcp` treats 2025-era MCP clients: `stateless` (default) serves
+	 * them per request from the same server factory as modern 2026-07-28
+	 * clients; `reject` refuses them with the unsupported-protocol-version
+	 * error. Configured by MCP_LEGACY_CLIENTS.
+	 */
+	mcpLegacyClients: McpLegacyClients;
+	/**
+	 * Hostnames accepted in the `Host` and `Origin` headers on `/mcp`
+	 * (DNS-rebinding / cross-origin protection). Defaults to loopback, the
+	 * mDNS name, the OS hostname and local interface addresses; extend with
+	 * MCP_ALLOWED_HOSTS for a reverse-proxy or custom DNS hostname.
+	 */
+	mcpAllowedHosts: string[];
 	/** devicesdk_simulate execution policy (see SIMULATE_SANDBOX). */
 	simulate: SimulateConfig;
 	/**
@@ -132,6 +150,73 @@ function parseSimulateMode(raw: string | undefined): SimulateSandboxMode {
 	throw new Error(
 		`Invalid SIMULATE_SANDBOX "${raw}": expected auto, off or unsafe`,
 	);
+}
+
+function parseMcpLegacyClients(raw: string | undefined): McpLegacyClients {
+	const value = (raw ?? "stateless").trim().toLowerCase();
+	if (value === "stateless" || value === "reject") return value;
+	throw new Error(
+		`Invalid MCP_LEGACY_CLIENTS "${raw}": expected stateless or reject`,
+	);
+}
+
+/**
+ * Hostnames accepted by the `/mcp` Host/Origin guard. The SDK validators are
+ * port-agnostic and expect hostnames (IPv6 in brackets), so every entry is
+ * normalised to lowercase and bracketed before matching.
+ */
+export function parseMcpAllowedHosts(
+	raw: string | undefined,
+	mdnsHostname: string,
+): string[] {
+	const hosts = new Set<string>(["localhost", "127.0.0.1", "[::1]"]);
+	hosts.add(`${mdnsHostname}.local`.toLowerCase());
+	const hostname = osHostname().trim().toLowerCase();
+	if (hostname) {
+		hosts.add(hostname);
+		hosts.add(`${hostname}.local`);
+	}
+	for (const [name, addresses] of Object.entries(networkInterfaces())) {
+		if (/^(lo|docker|br-|veth|virbr)/.test(name)) continue;
+		for (const address of addresses ?? []) {
+			if (address.internal) continue;
+			if (address.family === "IPv4") {
+				hosts.add(address.address.toLowerCase());
+			} else if (
+				address.family === "IPv6" &&
+				!address.address.startsWith("fe80:")
+			) {
+				hosts.add(`[${address.address.toLowerCase()}]`);
+			}
+		}
+	}
+	for (const token of (raw ?? "").split(",")) {
+		const trimmed = token.trim().toLowerCase();
+		if (!trimmed) continue;
+		if (
+			trimmed.includes("://") ||
+			trimmed.includes("/") ||
+			/\s/.test(trimmed)
+		) {
+			throw new Error(
+				`Invalid MCP_ALLOWED_HOSTS entry "${token.trim()}": expected comma-separated hostnames without scheme or path`,
+			);
+		}
+		let entry = trimmed;
+		if (trimmed.includes(":")) {
+			if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
+				// Already a bracketed IPv6 literal.
+			} else if ((trimmed.match(/:/g)?.length ?? 0) >= 2) {
+				entry = `[${trimmed}]`;
+			} else {
+				throw new Error(
+					`Invalid MCP_ALLOWED_HOSTS entry "${token.trim()}": hostnames only, no port`,
+				);
+			}
+		}
+		hosts.add(entry);
+	}
+	return [...hosts];
 }
 
 function parsePort(raw: string | undefined): number {
@@ -256,6 +341,11 @@ export function loadConfig(
 			mode: parseSimulateMode(env.SIMULATE_SANDBOX),
 			inlineEnabled: parseBool(env.SIMULATE_INLINE, true),
 		},
+		mcpLegacyClients: parseMcpLegacyClients(env.MCP_LEGACY_CLIENTS),
+		mcpAllowedHosts: parseMcpAllowedHosts(
+			env.MCP_ALLOWED_HOSTS,
+			env.MDNS_HOSTNAME || "devicesdk",
+		),
 		mcpRateLimits: {
 			requestsPerMinute: parseCount(
 				env.MCP_RATE_LIMIT_REQUESTS_PER_MIN,

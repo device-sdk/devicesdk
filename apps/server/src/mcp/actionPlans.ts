@@ -1,5 +1,5 @@
 import type { DeviceCommandType } from "@devicesdk/core";
-import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
+import type { CallToolResult } from "@modelcontextprotocol/server";
 import { MAX_COMMAND_PAYLOAD_BYTES } from "../foundation/commandPayload";
 import {
 	commandClass,

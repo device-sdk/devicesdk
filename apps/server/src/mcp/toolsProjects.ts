@@ -1,4 +1,4 @@
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { confirmationPlan } from "./actionPlans";
 import { scopedDescription } from "./catalog";
@@ -63,11 +63,11 @@ export function registerProjectTools(
 				"Create a project. `projectSlug` is permanent (it is the URL segment every other " +
 					"tool takes). Returns the project row; use devicesdk_list_projects to see them all.",
 			),
-			inputSchema: {
+			inputSchema: z.object({
 				projectSlug: projectSlugParam,
 				name: z.string().max(100).optional(),
 				description: z.string().max(500).optional(),
-			},
+			}),
 			outputSchema: TOOL_OUTPUT_SCHEMAS.devicesdk_create_project,
 			annotations: TOOL_ANNOTATIONS.devicesdk_create_project,
 		},
@@ -103,7 +103,7 @@ export function registerProjectTools(
 					"in one transaction; it needs the `admin` scope and `confirm: true`, and without " +
 					"confirm it returns a plan instead of deleting. The project slug cannot change.",
 			),
-			inputSchema: {
+			inputSchema: z.object({
 				projectId: projectIdParam,
 				action: z
 					.enum(["update", "delete"])
@@ -119,7 +119,7 @@ export function registerProjectTools(
 					.describe(
 						"Required for action=delete. A UX guard; the admin scope is the control.",
 					),
-			},
+			}),
 			outputSchema: TOOL_OUTPUT_SCHEMAS.devicesdk_update_project,
 			annotations: TOOL_ANNOTATIONS.devicesdk_update_project,
 		},
@@ -208,12 +208,12 @@ export function registerProjectTools(
 					"flashing it is the next step. `deviceId` is permanent (it is the device slug " +
 					"every other tool takes).",
 			),
-			inputSchema: {
+			inputSchema: z.object({
 				projectId: projectIdParam,
 				deviceId: deviceSlugParam,
 				name: z.string().max(100).optional(),
 				description: z.string().max(500).optional(),
-			},
+			}),
 			outputSchema: TOOL_OUTPUT_SCHEMAS.devicesdk_create_device,
 			annotations: TOOL_ANNOTATIONS.devicesdk_create_device,
 		},
@@ -262,7 +262,7 @@ export function registerProjectTools(
 					"its WebSocket; it needs the `admin` scope and `confirm: true`, and without " +
 					"confirm it returns a plan instead of deleting. The device slug cannot change.",
 			),
-			inputSchema: {
+			inputSchema: z.object({
 				projectId: projectIdParam,
 				deviceId: deviceIdParam,
 				action: z
@@ -279,7 +279,7 @@ export function registerProjectTools(
 					.describe(
 						"Required for action=delete. A UX guard; the admin scope is the control.",
 					),
-			},
+			}),
 			outputSchema: TOOL_OUTPUT_SCHEMAS.devicesdk_update_device,
 			annotations: TOOL_ANNOTATIONS.devicesdk_update_device,
 		},

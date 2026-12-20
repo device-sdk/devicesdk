@@ -1,7 +1,9 @@
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { ResourceTemplate } from "@modelcontextprotocol/sdk/server/mcp.js";
-import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
-import { ErrorCode, McpError } from "@modelcontextprotocol/sdk/types.js";
+import type { CallToolResult, McpServer } from "@modelcontextprotocol/server";
+import {
+	ProtocolError,
+	ProtocolErrorCode,
+	ResourceTemplate,
+} from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { hasScope, type Scope, scopeHint } from "../foundation/scopes";
 import { TOOL_ANNOTATIONS, TOOL_OUTPUT_SCHEMAS } from "./contracts";
@@ -103,8 +105,8 @@ function scopeDenied(
 
 function requireReadScope(scopes: readonly Scope[], uri?: URL): void {
 	if (hasScope(scopes, "read")) return;
-	throw new McpError(
-		ErrorCode.InvalidParams,
+	throw new ProtocolError(
+		ProtocolErrorCode.InvalidParams,
 		`Reading DeviceSDK docs needs the \`read\` scope (${scopeHint("read", scopes)}).` +
 			(uri ? ` Requested ${uri.href}.` : ""),
 	);
@@ -148,7 +150,7 @@ export function registerDocsTools(server: McpServer, deps: DocsToolDeps): void {
 					"heading, snippet and score. Use devicesdk_docs_read to read the best section. " +
 					"`limit` is 1-20 (default 8); paginate with `offset`.",
 			),
-			inputSchema: {
+			inputSchema: z.object({
 				query: z
 					.string()
 					.min(1)
@@ -174,7 +176,7 @@ export function registerDocsTools(server: McpServer, deps: DocsToolDeps): void {
 					.describe(
 						`Sections to skip, for simple pagination (max ${MAX_SEARCH_OFFSET}). Default 0.`,
 					),
-			},
+			}),
 			outputSchema: TOOL_OUTPUT_SCHEMAS.devicesdk_docs_search,
 			annotations: TOOL_ANNOTATIONS.devicesdk_docs_search,
 		},
@@ -207,7 +209,7 @@ export function registerDocsTools(server: McpServer, deps: DocsToolDeps): void {
 					"with a truncation notice. Errors are actionable and include path/anchor " +
 					"suggestions.",
 			),
-			inputSchema: {
+			inputSchema: z.object({
 				path: z
 					.string()
 					.min(1)
@@ -222,7 +224,7 @@ export function registerDocsTools(server: McpServer, deps: DocsToolDeps): void {
 					.describe(
 						"Optional section anchor (GitHub-style heading slug), e.g. scan-for-devices.",
 					),
-			},
+			}),
 			outputSchema: TOOL_OUTPUT_SCHEMAS.devicesdk_docs_read,
 			annotations: TOOL_ANNOTATIONS.devicesdk_docs_read,
 		},
@@ -253,8 +255,8 @@ function registerDocsResources(server: McpServer, deps: DocsToolDeps): void {
 			requireReadScope(scopes, uri);
 			const map = getDocsIndexMap(docsIndexPath);
 			if (!map) {
-				throw new McpError(
-					ErrorCode.InternalError,
+				throw new ProtocolError(
+					ProtocolErrorCode.InternalError,
 					"Docs index is missing, unreadable or corrupt. Rebuild it or set DOCS_INDEX_PATH to a valid index.",
 				);
 			}
@@ -314,8 +316,8 @@ function registerDocsResources(server: McpServer, deps: DocsToolDeps): void {
 			}
 			const result = readDoc(decoded, docsIndexPath);
 			if (!result.success) {
-				throw new McpError(
-					ErrorCode.InvalidParams,
+				throw new ProtocolError(
+					ProtocolErrorCode.InvalidParams,
 					`${result.message}. ${result.hint}`,
 				);
 			}

@@ -1,4 +1,4 @@
-import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
+import type { CallToolResult } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { logger } from "../foundation/logger";
 import { hasScope, type Scope, scopeHint } from "../foundation/scopes";

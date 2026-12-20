@@ -1,5 +1,5 @@
 import { DEVICE_COMMAND_TYPES, MAX_SCRIPT_SIZE_BYTES } from "@devicesdk/core";
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { hasScope, scopeHint } from "../foundation/scopes";
 import { validateUserScript } from "../foundation/scriptValidator";
@@ -179,7 +179,7 @@ export function registerSimulateTool(
 				"devicesdk_simulate",
 				simulateDescription(deps),
 			),
-			inputSchema: {
+			inputSchema: z.object({
 				projectId: projectIdParam,
 				deviceId: deviceIdParam,
 				script: z
@@ -230,7 +230,7 @@ export function registerSimulateTool(
 					.describe(
 						`Hard wall-clock limit (default 5000, max ${MAX_SIMULATION_TIMEOUT_MS}).`,
 					),
-			},
+			}),
 			outputSchema: TOOL_OUTPUT_SCHEMAS.devicesdk_simulate,
 			annotations: TOOL_ANNOTATIONS.devicesdk_simulate,
 		},

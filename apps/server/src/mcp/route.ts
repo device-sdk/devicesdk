@@ -1,4 +1,10 @@
-import { StreamableHTTPTransport } from "@hono/mcp";
+import {
+	createMcpHandler,
+	isLegacyRequest,
+	validateHostHeader,
+	validateOriginHeader,
+} from "@modelcontextprotocol/server";
+import { logger as serverLogger } from "../foundation/logger";
 import type { AppContext, Env } from "../types";
 import { errorEnvelope } from "./errors";
 import { buildMcpServer } from "./mcpServer";
@@ -100,10 +106,87 @@ function buildLoopback(appLike: AppRequester, c: AppContext): LoopbackFn {
 }
 
 /**
- * Builds the `POST /mcp` handler. Stateless: a fresh McpServer + transport is
- * constructed per request (no `Mcp-Session-Id`, no server-to-client push
- * streams), so there is no cross-request state to leak between callers or
- * clean up between requests.
+ * The v2 entry defaults to a 4 MiB request-body cap, below the 4 MiB raw
+ * script budget of devicesdk_deploy_batch once JSON plus a few oversized
+ * entries are involved (the tool itself reports the exact `invalid_request`
+ * envelope for over-limit batches). Keep a bounded but larger cap.
+ */
+const MCP_MAX_REQUEST_BODY_BYTES = 16 * 1024 * 1024;
+
+/**
+ * DNS-rebinding / cross-origin guard for `/mcp` (plans/024): the v2 handler
+ * itself validates neither `Host` nor `Origin`, so both are checked here
+ * against `config.mcpAllowedHosts` (localhost + local names + MCP_ALLOWED_HOSTS).
+ * In-process Requests built without a Host header fall back to the URL host;
+ * real HTTP requests always carry Host.
+ */
+function mcpHostOriginRejection(c: AppContext): Response | undefined {
+	const request = c.req.raw;
+	const hostHeader = request.headers.get("host") ?? new URL(request.url).host;
+	const host = validateHostHeader(hostHeader, c.env.config.mcpAllowedHosts);
+	if (!host.ok) {
+		return c.json(
+			{
+				jsonrpc: "2.0",
+				error: { code: -32000, message: host.message },
+				id: null,
+			},
+			403,
+		);
+	}
+	const origin = validateOriginHeader(
+		request.headers.get("origin"),
+		c.env.config.mcpAllowedHosts,
+	);
+	if (!origin.ok) {
+		return c.json(
+			{
+				jsonrpc: "2.0",
+				error: { code: -32000, message: origin.message },
+				id: null,
+			},
+			403,
+		);
+	}
+	return undefined;
+}
+
+/**
+ * The v2 legacy fallback streams responses over SSE, while v1 (and this
+ * server's documented JSON contract) answered legacy POSTs with a single JSON
+ * body. Collect the legacy SSE event(s) and return the same JSON payload the
+ * v1 transport produced with `enableJsonResponse: true`.
+ */
+async function legacySseToJson(response: Response): Promise<Response> {
+	const contentType = response.headers.get("content-type") ?? "";
+	if (!contentType.includes("text/event-stream")) return response;
+	const text = await response.text();
+	const messages: unknown[] = [];
+	for (const line of text.split("\n")) {
+		if (!line.startsWith("data:")) continue;
+		const data = line.slice(5).trim();
+		if (!data) continue;
+		try {
+			messages.push(JSON.parse(data));
+		} catch {
+			// Ignore non-JSON frames; the legacy transport only emits JSON data.
+		}
+	}
+	if (messages.length === 0) return response;
+	const headers = new Headers(response.headers);
+	headers.set("content-type", "application/json");
+	headers.delete("content-length");
+	return new Response(
+		JSON.stringify(messages.length === 1 ? messages[0] : messages),
+		{ status: response.status, headers },
+	);
+}
+
+/**
+ * Builds the `POST /mcp` handler. Stateless: a fresh McpServer is constructed
+ * per request by the v2 `createMcpHandler` factory (no `Mcp-Session-Id`, no
+ * server-to-client push streams), serving modern 2026-07-28 requests and,
+ * unless MCP_LEGACY_CLIENTS=reject, 2025-era clients from the same tools.
  */
 export function createMcpPostRoute(appLike: AppRequester) {
 	return async (c: AppContext) => {
@@ -141,39 +224,51 @@ export function createMcpPostRoute(appLike: AppRequester) {
 			);
 		}
 
+		const rejected = mcpHostOriginRejection(c);
+		if (rejected) return rejected;
+
 		const loopback = buildLoopback(appLike, c);
 		const simulatePolicy = await resolveSimulationPolicy(c.env.config.simulate);
-		const server = buildMcpServer({
-			loopback,
-			docsIndexPath: c.env.config.docsIndexPath,
-			// mcpAuth resolved the credential; tools enforce scopes per call.
-			scopes: auth.scopes,
-			consumeRateLimit: createToolRateLimiter(
-				c.env.config.mcpRateLimits,
-				identity,
-			),
-			identity,
-			simulate: simulatePolicy,
-		});
-		const transport = new StreamableHTTPTransport({
-			// Stateless mode (MCP SDK): no session id is generated or validated.
-			sessionIdGenerator: undefined,
-			// Plain JSON responses - fitting for a stateless server with no
-			// server-initiated push, and simpler for every client to consume.
-			enableJsonResponse: true,
-		});
-		await server.connect(transport);
-		const res = await transport.handleRequest(c);
-		// The MCP SDK's own type says `Response | undefined`; every branch in
-		// the POST handler we rely on (stateless, enableJsonResponse) actually
-		// returns a Response, but keep a defensive fallback rather than `!`.
-		return (
-			res ??
-			c.json(
-				{ success: false, error: "MCP transport produced no response" },
-				500,
-			)
+		const legacyClients = c.env.config.mcpLegacyClients;
+		// Decide the era before the handler consumes the body; isLegacyRequest
+		// reads an internal clone so the request stays readable for the handler.
+		const legacyRequest =
+			legacyClients === "stateless" &&
+			(await isLegacyRequest(c.req.raw, undefined, {
+				maxRequestBodySize: MCP_MAX_REQUEST_BODY_BYTES,
+			}));
+		const handler = createMcpHandler(
+			() =>
+				buildMcpServer({
+					loopback,
+					docsIndexPath: c.env.config.docsIndexPath,
+					// mcpAuth resolved the credential; tools enforce scopes per call.
+					scopes: auth.scopes,
+					consumeRateLimit: createToolRateLimiter(
+						c.env.config.mcpRateLimits,
+						identity,
+					),
+					identity,
+					simulate: simulatePolicy,
+				}),
+			{
+				legacy: legacyClients,
+				maxRequestBodySize: MCP_MAX_REQUEST_BODY_BYTES,
+				// Plain JSON responses - fitting for a stateless server with no
+				// server-initiated push, and simpler for every client to consume.
+				responseMode: "json",
+				// The SDK logs a warning per handler when responseMode is 'json';
+				// keep it quiet and report only rejected requests at debug level.
+				logger: {},
+				onerror: (error) => {
+					serverLogger.debug("MCP request rejected", {
+						error: error.message,
+					});
+				},
+			},
 		);
+		const res = await handler.fetch(c.req.raw);
+		return legacyRequest ? legacySseToJson(res) : res;
 	};
 }
 

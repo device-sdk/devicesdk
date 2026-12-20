@@ -18,6 +18,7 @@ description: The devicesdk CLI (npm i -g @devicesdk/cli) builds, tests, deploys,
 - `devicesdk state [device] [entity] [--since <time>] [--limit <n>] [--tail] [--json]` - last-known state values or entity history.
 - `devicesdk inspect <device> [--json --command "gpio read 15"]` - interactive hardware REPL.
 - `devicesdk env list|set|unset` - project-scoped environment variables. `env list` never prints values.
+- `devicesdk backup create|list|download|verify` - full server backups: `create` snapshots the SQLite database, deployed scripts and server secrets on the server (optionally encrypted with `--passphrase-file`); `list` shows stored archives; `download <id> [--out <path>]` streams and SHA-256-verifies an archive; `verify <file> [--passphrase-file <path>]` checks an archive locally. Restore is offline on the server host (`bun run restore -- <archive>`), not a CLI command.
 - `devicesdk logs`, `devicesdk dev`, `devicesdk flash`, and `devicesdk login` stream NDJSON `{event: ...}` lines instead of one final document.
 
 ## Project layout

@@ -42,6 +42,20 @@ function catalogTools(): Set<string> {
 	);
 }
 
+const cliIndexPath = path.join(repoRoot, "packages", "cli", "src", "index.ts");
+
+/** Top-level `program.command("name")` commands from the CLI entrypoint. */
+function topLevelCliCommands(): string[] {
+	const source = fs.readFileSync(cliIndexPath, "utf8");
+	const names = new Set<string>();
+	for (const match of source.matchAll(
+		/\bprogram\s*\.command\(\s*["']([a-z0-9-]+)/g,
+	)) {
+		names.add(match[1]);
+	}
+	return [...names].sort();
+}
+
 function catalogScopes(): Map<string, string> {
 	const sources = ["catalog.ts", "docsTools.ts"].map((file) =>
 		fs.readFileSync(path.join(catalogDir, file), "utf8"),
@@ -120,6 +134,26 @@ describe("Claude Code plugin skills", () => {
 			const tool = entry.split("__").at(-1) ?? "";
 			expect(tool).toMatch(/^devicesdk_[a-z0-9_]+$/);
 			expect(scopes.get(tool), `${entry} is not in the catalog`).toBe("read");
+		}
+	});
+
+	it("documents every top-level CLI command in the CLI skill", () => {
+		const commands = topLevelCliCommands();
+		expect(commands).toContain("backup");
+		expect(commands.length).toBeGreaterThanOrEqual(15);
+
+		const skill = fs.readFileSync(
+			path.join(skillsRoot, "devicesdk-cli", "SKILL.md"),
+			"utf8",
+		);
+		const missing = commands.filter(
+			(command) => !new RegExp(`\\bdevicesdk ${command}\\b`).test(skill),
+		);
+		expect(missing).toEqual([]);
+		for (const subcommand of ["create", "list", "download", "verify"]) {
+			expect(skill).toMatch(
+				new RegExp(`devicesdk backup[^\\n]*\\b${subcommand}\\b`),
+			);
 		}
 	});
 

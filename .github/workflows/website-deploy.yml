@@ -3,6 +3,17 @@ name: Deploy Website
 on:
   push:
     branches: [main]
+    paths:
+      - 'apps/website/**'
+      - 'apps/server/src/**'
+      - 'apps/server/scripts/generate-openapi.ts'
+      - 'apps/server/package.json'
+      - 'plugins/devicesdk/skills/**'
+      - '.github/workflows/website-deploy.yml'
+      - 'package.json'
+      - 'pnpm-lock.yaml'
+      - 'pnpm-workspace.yaml'
+      - '.nvmrc'
   workflow_dispatch:
 
 concurrency:
@@ -15,15 +26,6 @@ permissions:
 jobs:
   deploy:
     name: Build and deploy to Cloudflare Workers
-    # On branch pushes, only deploy when the changeset release PR is merged
-    # (commit subject starts with "chore: version packages"); manual dispatches
-    # always run. The expression MUST stay a folded `>-` block: an inline
-    # `if: startsWith(..., 'chore: version packages')` is invalid YAML because
-    # the `: ` inside the literal is parsed as a mapping separator, which makes
-    # the whole workflow fail to start (zero jobs, no logs).
-    if: >-
-      github.event_name == 'workflow_dispatch' ||
-      startsWith(github.event.head_commit.message, 'chore: version packages')
     # Playwright does not support Chromium on ubuntu26.04 yet, and
     # ubuntu-latest moved to 26.04. Pin 24.04 for the browser install.
     runs-on: ubuntu-24.04

@@ -11,9 +11,10 @@ This app hosts the DeviceSDK documentation site at `https://docs.devicesdk.com` 
 - **URLs drop the `/docs/` prefix.** On this subdomain, `/docs/quickstart/`
   becomes `/quickstart/`. Internal links in `src/content/docs/**/*.md` must use
   `/quickstart/` style paths.
-- **Deploy is gated by version packages.** `.github/workflows/docs-deploy.yml`
-  only auto-deploys when the release PR with commit subject `chore: version packages`
-  merges, or on manual dispatch.
+- **Deploy is automatic on main.** `.github/workflows/docs-deploy.yml` builds
+  and deploys on every push to `main` touching `apps/docs/**` (or the shared
+  root config/workflow paths), and on manual dispatch. Superseded runs are
+  cancelled by concurrency.
 
 ## File layout
 

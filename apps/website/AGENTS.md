@@ -3,6 +3,16 @@
 This file provides guidance to AI coding agents (OpenCode, Claude Code, Cursor,
 etc.) when working in the website Vue/Vite SSG project.
 
+## Deployment
+
+`.github/workflows/website-deploy.yml` builds and deploys automatically on
+every push to `main` that touches `apps/website/**`, the server sources that
+produce the API reference (`apps/server/src/**`, `apps/server/scripts/generate-openapi.ts`,
+`apps/server/package.json`), the published skills (`plugins/devicesdk/skills/**`),
+the workflow itself or the shared root config files. It can also be run with
+`workflow_dispatch`. The build runs `@devicesdk/server#build` (OpenAPI) before
+the website build/deploy via Turbo; concurrency cancels superseded runs.
+
 ## Tech stack
 
 - **Vue 3 + Vite + `vite-ssg`** - static site generation. Each route is

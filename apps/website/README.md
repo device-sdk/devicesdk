@@ -75,10 +75,14 @@ pnpm --filter @devicesdk/website build  # content → OG images → vite-ssg →
 
 ## Deployment
 
-The site is deployed to **Cloudflare Pages** via Wrangler:
+The site is deployed to a **Cloudflare Worker** via Wrangler. Pushes to `main`
+touching `apps/website/**`, the server API sources, `plugins/devicesdk/skills/**`
+or the shared workflow/config files trigger an automatic build and deploy
+through `.github/workflows/website-deploy.yml`; `workflow_dispatch` is also
+available. Manual deploy (after a build):
 
 ```bash
-pnpm --filter @devicesdk/website deploy   # npx wrangler pages deploy dist
+pnpm --filter @devicesdk/website deploy
 ```
 
 ## URL changes require a redirect

@@ -3,6 +3,13 @@ name: Deploy Docs
 on:
   push:
     branches: [main]
+    paths:
+      - 'apps/docs/**'
+      - '.github/workflows/docs-deploy.yml'
+      - 'package.json'
+      - 'pnpm-lock.yaml'
+      - 'pnpm-workspace.yaml'
+      - '.nvmrc'
   workflow_dispatch:
 
 concurrency:
@@ -15,10 +22,6 @@ permissions:
 jobs:
   deploy:
     name: Build and deploy docs to Cloudflare Workers
-    # Deploy when the version packages release PR is merged, or on manual dispatch.
-    if: >-
-      github.event_name == 'workflow_dispatch' ||
-      startsWith(github.event.head_commit.message, 'chore: version packages')
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:

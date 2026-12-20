@@ -280,7 +280,9 @@ const dev = async (options: {
 	}
 
 	try {
-		const config = await loadConfig(options.config);
+		const config = await loadConfig(options.config, {
+			allowScaffoldWifi: true,
+		});
 		await generateDeviceTypes(config, configDir, { silent: json });
 
 		const devicesWithClass: Record<string, DeviceWithClass> = {};

@@ -3,7 +3,7 @@ import { defineConfig } from "@devicesdk/cli";
 export default defineConfig({
   projectId: "temperature-to-discord",
   devices: {
-    temperatureSensor: {
+    "temperature-sensor": {
       className: "TemperatureSensor",
       main: "./src/devices/temperatureSensor.ts",
       deviceType: "pico-w",

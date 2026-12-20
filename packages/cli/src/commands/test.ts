@@ -350,7 +350,7 @@ export default async function testCommand(
 
 	let config: Awaited<ReturnType<typeof loadConfig>>;
 	try {
-		config = await loadConfig(options.config);
+		config = await loadConfig(options.config, { allowScaffoldWifi: true });
 	} catch {
 		// loadConfig already emitted the error and exited.
 		return;

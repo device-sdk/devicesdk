@@ -153,7 +153,9 @@ export default async function build(options: BuildOptions = {}): Promise<void> {
 	const json = isJsonMode(options);
 	const docs = "https://docs.devicesdk.com/cli/build/";
 	try {
-		const config = await loadConfig(options.config);
+		const config = await loadConfig(options.config, {
+			allowScaffoldWifi: true,
+		});
 		// Same resolution as loadConfig: parent-walk discovery, DEVICESDK_CONFIG
 		// env var, or an explicit --config. A hand-rolled cwd-relative path
 		// would diverge (false "Main file not found" from a subdirectory and

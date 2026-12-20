@@ -2,11 +2,11 @@
 // Provides type-safe inter-device RPC types for this project.
 // Re-run `devicesdk build` to regenerate after config changes.
 
-import type { MyDevice } from "./src/devices/door-sensor";
-import type { GetEnv } from "@devicesdk/core";
+import type { MyDevice } from "./src/devices/device";
+import type { UserWorkerEnv } from "@devicesdk/core";
 
 export type ProjectDevices = {
 	"device": MyDevice;
 };
 
-export type Env = GetEnv<ProjectDevices>;
+export type Env = UserWorkerEnv<ProjectDevices>;

@@ -1,0 +1,31 @@
+{
+  "description": "A cron tick requests a temperature reading and an incoming reading without a Discord webhook logs an actionable error",
+  "steps": [
+    {
+      "connect": true
+    },
+    {
+      "tick": "*/5 * * * *",
+      "expect": {
+        "commands": [{ "type": "get_temperature" }]
+      }
+    },
+    {
+      "message": {
+        "type": "temperature_result",
+        "payload": { "celsius": 21.5 }
+      },
+      "expect": {
+        "logs": [
+          {
+            "level": "error",
+            "contains": "DISCORD_WEBHOOK_URL env var is not set"
+          }
+        ]
+      }
+    },
+    {
+      "disconnect": true
+    }
+  ]
+}

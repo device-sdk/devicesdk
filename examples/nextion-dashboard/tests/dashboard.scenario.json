@@ -1,0 +1,36 @@
+{
+  "description": "Connecting configures UART2 and paints the initial Nextion dashboard frame",
+  "steps": [
+    {
+      "connect": true,
+      "expect": {
+        "commands": [
+          { "type": "uart_configure" },
+          { "type": "uart_write" },
+          { "type": "uart_write" },
+          { "type": "get_temperature" },
+          { "type": "uart_write" },
+          { "type": "uart_write" },
+          { "type": "uart_write" }
+        ],
+        "logs": [
+          {
+            "level": "info",
+            "contains": "Nextion dashboard connected"
+          }
+        ]
+      }
+    },
+    {
+      "disconnect": true,
+      "expect": {
+        "logs": [
+          {
+            "level": "info",
+            "contains": "Nextion dashboard disconnected"
+          }
+        ]
+      }
+    }
+  ]
+}

@@ -5,7 +5,11 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import * as esbuild from "esbuild";
 import { ZodError, type z } from "zod";
-import { type DeviceSDKConfig, DeviceSDKConfigSchema } from "./config.js";
+import {
+	type DeviceSDKConfig,
+	DeviceSDKConfigSchema,
+	DeviceSDKConfigSchemaWithPlaceholderWifi,
+} from "./config.js";
 import { EXIT } from "./exitCodes.js";
 import { emitJsonError, isJsonMode } from "./output.js";
 
@@ -50,8 +54,14 @@ function resolveConfigPath(configPath?: string): string {
 	return path.join(process.cwd(), CONFIG_FILENAME);
 }
 
+export interface LoadConfigOptions {
+	/** Allow scaffold `YOUR_WIFI_*` placeholders for offline commands. */
+	allowScaffoldWifi?: boolean;
+}
+
 export async function loadConfig(
 	configPath?: string,
+	options: LoadConfigOptions = {},
 ): Promise<DeviceSDKConfig> {
 	const resolvedPath = resolveConfigPath(configPath);
 	// Honour DEVICESDK_OUTPUT=json so JSON consumers (the MCP server, agents,
@@ -111,7 +121,10 @@ export async function loadConfig(
 
 		const module = await import(configUrl);
 		const config = module.default || module.config;
-		return DeviceSDKConfigSchema.parse(config);
+		const schema = options.allowScaffoldWifi
+			? DeviceSDKConfigSchemaWithPlaceholderWifi
+			: DeviceSDKConfigSchema;
+		return schema.parse(config);
 	} catch (error) {
 		if (error instanceof ZodError) {
 			if (json) {

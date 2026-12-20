@@ -1,0 +1,69 @@
+{
+  "description": "Connecting initializes the Pico peripherals and a button press toggles the LED",
+  "steps": [
+    {
+      "connect": true,
+      "expect": {
+        "commands": [
+          {
+            "type": "i2c_configure",
+            "payload": {
+              "bus": 0,
+              "sda_pin": 0,
+              "scl_pin": 1,
+              "frequency": 100000
+            }
+          },
+          {
+            "type": "configure_gpio_input_monitoring",
+            "payload": { "pin": 20, "enable": true, "pull": "up" }
+          },
+          {
+            "type": "set_gpio_state",
+            "payload": { "pin": 99, "state": "low" }
+          },
+          { "type": "display_update" }
+        ],
+        "logs": [
+          {
+            "level": "info",
+            "contains": "Ready! Press button on GP20 to toggle LED"
+          }
+        ],
+        "kv": {
+          "displayInitialized": true,
+          "ledOn": false,
+          "pressCount": 0
+        }
+      }
+    },
+    {
+      "message": {
+        "type": "gpio_state_changed",
+        "payload": { "pin": 20, "state": "low" }
+      },
+      "expect": {
+        "commands": [
+          {
+            "type": "set_gpio_state",
+            "payload": { "pin": 99, "state": "high" }
+          },
+          { "type": "display_update" }
+        ],
+        "logs": [
+          {
+            "level": "info",
+            "contains": "Button pressed! LED ON (press #1)"
+          }
+        ],
+        "kv": { "ledOn": true, "pressCount": 1 }
+      }
+    },
+    {
+      "disconnect": true,
+      "expect": {
+        "logs": [{ "level": "info", "contains": "Device disconnected" }]
+      }
+    }
+  ]
+}

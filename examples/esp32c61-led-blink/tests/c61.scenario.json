@@ -1,0 +1,25 @@
+{
+  "description": "Connecting configures the onboard WS2812 LED and starts the blink timer",
+  "steps": [
+    {
+      "connect": true,
+      "expect": {
+        "commands": [
+          {
+            "type": "pio_ws2812_configure",
+            "payload": { "pin": 8, "num_leds": 1 }
+          }
+        ],
+        "logs": [
+          {
+            "level": "log",
+            "contains": "LED blink started: GPIO 8, 1 pixel, every 500 ms"
+          }
+        ]
+      }
+    },
+    {
+      "disconnect": true
+    }
+  ]
+}

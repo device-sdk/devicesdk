@@ -34,6 +34,20 @@ Run these from inside the specific example directory (e.g.
    (must be on PATH). The CLI downloads firmware with the WiFi/token baked in
    and writes it to the board.
 
+## Offline build and tests
+
+Each example has a `tests/<device>.scenario.json` and can be built and tested
+without hardware, WiFi credentials, authentication, or a server:
+
+```bash
+pnpm exec devicesdk build
+pnpm exec devicesdk test
+```
+
+`devicesdk build` and `devicesdk test` (and `dev`) accept the `YOUR_WIFI_*`
+placeholders; `deploy` and `flash` still require real credentials. CI runs both
+commands for every example.
+
 ## Conventions
 
 - `DEVICESDK_API_URL` overrides the API endpoint; unset, the CLI uses the host

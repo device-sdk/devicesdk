@@ -2,7 +2,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { getConfigDir } from "./utils";
+import { getConfigDir, loadConfig } from "./utils";
 
 describe("getConfigDir", () => {
 	const originalEnv = process.env.DEVICESDK_CONFIG;
@@ -145,5 +145,35 @@ describe("getConfigDir", () => {
 			process.chdir(subDir);
 			expect(getConfigDir()).toBe(await fs.realpath(projectDir));
 		});
+	});
+});
+
+describe("loadConfig", () => {
+	it("allows scaffold wifi placeholders only when opted in for offline commands", async () => {
+		const dir = await fs.mkdtemp(path.join(os.tmpdir(), "devicesdk-config-"));
+		const configPath = path.join(dir, "devicesdk.ts");
+		await fs.writeFile(
+			configPath,
+			`export default {
+				projectId: "demo",
+				devices: {
+					device: {
+						className: "Device",
+						main: "./src/device.ts",
+						deviceType: "pico-w",
+						wifi: { ssid: "YOUR_WIFI_SSID", password: "YOUR_WIFI_PASSWORD" },
+					},
+				},
+			};`,
+		);
+		try {
+			const config = await loadConfig(configPath, {
+				allowScaffoldWifi: true,
+			});
+			expect(config.devices.device.wifi.ssid).toBe("YOUR_WIFI_SSID");
+			expect(config.devices.device.wifi.password).toBe("YOUR_WIFI_PASSWORD");
+		} finally {
+			await fs.rm(dir, { recursive: true, force: true });
+		}
 	});
 });

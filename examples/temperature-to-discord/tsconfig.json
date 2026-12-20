@@ -10,7 +10,7 @@
   },
   "include": [
     "src/**/*",
-    "devicesdk.config.ts"
+    "devicesdk.ts"
   ],
   "exclude": [
     "node_modules"

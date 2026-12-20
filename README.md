@@ -107,7 +107,7 @@ pnpm + Turborepo monorepo. **Bun is the server runtime only**: the CLI runs on p
 | `packages/typescript-config` | `@repo/typescript-config` | Shared tsconfig base |
 | `firmware/esp32` | | ESP32 firmware (ESP-IDF, WebSocket client) |
 | `firmware/pico` | | Raspberry Pi Pico W firmware (C++, lwIP WebSocket client) |
-| `examples/*` | | Example device projects (`basic`, `temperature-to-discord`, `esp32c3-clock`) |
+| `examples/*` | | Example device projects (`basic`, `temperature-to-discord`, `esp32c3-clock`, `esp32c61-led-blink`, `nextion-dashboard`) |
 
 ## Development
 

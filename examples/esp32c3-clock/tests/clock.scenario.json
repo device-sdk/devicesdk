@@ -1,0 +1,39 @@
+{
+  "description": "Connecting configures the OLED and draws a frame; each cron tick redraws it",
+  "steps": [
+    {
+      "connect": true,
+      "expect": {
+        "commands": [
+          {
+            "type": "i2c_configure",
+            "payload": {
+              "bus": 0,
+              "sda_pin": 5,
+              "scl_pin": 6,
+              "frequency": 400000
+            }
+          },
+          { "type": "display_update" }
+        ],
+        "logs": [
+          { "level": "info", "contains": "Clock connected" },
+          { "level": "info", "contains": "Clock →" }
+        ]
+      }
+    },
+    {
+      "tick": "* * * * *",
+      "expect": {
+        "commands": [{ "type": "display_update" }],
+        "logs": [{ "level": "info", "contains": "Clock →" }]
+      }
+    },
+    {
+      "disconnect": true,
+      "expect": {
+        "logs": [{ "level": "info", "contains": "Clock disconnected" }]
+      }
+    }
+  ]
+}

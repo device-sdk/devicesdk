@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
 	type DeviceSDKConfig,
 	DeviceSDKConfigSchema,
+	DeviceSDKConfigSchemaWithPlaceholderWifi,
 	defineConfig,
 } from "./config";
 
@@ -258,6 +259,22 @@ describe("DeviceSDKConfigSchema", () => {
 			const messages = result.error.issues.map((i) => i.message).join(" | ");
 			expect(messages).toContain("scaffold placeholder");
 		}
+	});
+
+	it("allows scaffold wifi placeholders for offline commands when opted in", () => {
+		const config = {
+			projectId: "my-project",
+			devices: {
+				sensor: {
+					className: "SensorDevice",
+					main: "./devices/sensor.ts",
+					deviceType: "pico-w",
+					wifi: { ssid: "YOUR_WIFI_SSID", password: "YOUR_WIFI_PASSWORD" },
+				},
+			},
+		};
+		const result = DeviceSDKConfigSchemaWithPlaceholderWifi.safeParse(config);
+		expect(result.success).toBe(true);
 	});
 
 	it("should fail validation with a migration hint when the legacy 'entrypoint' key is present", () => {

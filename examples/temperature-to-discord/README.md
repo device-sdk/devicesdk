@@ -57,7 +57,7 @@ npx @devicesdk/cli deploy
 Plug your Pico W in over USB, hold the **BOOTSEL** button, and run:
 
 ```bash
-npx @devicesdk/cli flash temperatureSensor
+npx @devicesdk/cli flash temperature-sensor
 ```
 
 The device will join your WiFi, connect to DeviceSDK, and start posting to Discord on the next cron tick (within 5 minutes).

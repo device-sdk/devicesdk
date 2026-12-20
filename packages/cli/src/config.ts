@@ -51,71 +51,85 @@ const HaEntityDeclarationSchema: z.ZodType<HaEntityDeclaration> = z.object({
 	num_leds: z.number().int().positive().max(1024).optional(),
 });
 
-export const DeviceConfigSchema = z.object({
-	className: z
-		.string()
-		.min(1, "'className' is required")
-		.regex(
-			/^[A-Za-z_$][A-Za-z0-9_$]*$/,
-			"'className' must be a valid TypeScript class name (letters, digits, _, $)",
-		),
-	// Catches the legacy field name from older devicesdk.ts files. `z.never()`
-	// rejects any provided value; `.optional()` lets `undefined` pass - so the
-	// only failure mode is "user still has the old `entrypoint` key".
-	entrypoint: z
-		.never({
-			error:
-				"'entrypoint' was renamed to 'className' in @devicesdk/cli - rename it in devicesdk.ts.",
-		})
-		.optional(),
-	main: z
-		.string()
-		.min(1, "'main' is required (path to the device source file)"),
-	deviceType: deviceTypeSchema,
-	name: z.string().optional(),
-	description: z.string().optional(),
-	wifi: z.object({
-		ssid: z
-			.string()
-			.min(1, "wifi.ssid is required")
-			.refine(
-				(s) => !s.startsWith("YOUR_"),
-				"wifi.ssid is still a scaffold placeholder (YOUR_…); set it to your network's SSID",
-			),
-		password: z
-			.string()
-			.min(1, "wifi.password is required")
-			.refine(
-				(s) => !s.startsWith("YOUR_"),
-				"wifi.password is still a scaffold placeholder (YOUR_…); set it to your network's password",
-			),
-	}),
-	ha: z
-		.object({
-			entities: z.array(HaEntityDeclarationSchema),
-		})
-		.optional(),
-});
+function createConfigSchemas(allowScaffoldWifi: boolean) {
+	const wifiField = (
+		field: "ssid" | "password",
+		description: string,
+	): z.ZodString => {
+		const base = z.string().min(1, `wifi.${field} is required`);
+		if (allowScaffoldWifi) return base;
+		return base.refine(
+			(s) => !s.startsWith("YOUR_"),
+			`wifi.${field} is still a scaffold placeholder (YOUR_…); set it to your network's ${description}`,
+		);
+	};
 
-export const DeviceSDKConfigSchema = z
-	.object({
-		projectId: z.string().min(1).max(36).regex(ID_SLUG_REGEX),
-		devices: z.record(z.string(), DeviceConfigSchema),
-	})
-	.superRefine((config, ctx) => {
-		// `z.record` keys are arbitrary strings - validate them against the
-		// same slug shape as projectId so a bad device id fails at build time
-		// with a message naming the offending key instead of at deploy time.
-		for (const deviceId of Object.keys(config.devices)) {
-			if (!ID_SLUG_REGEX.test(deviceId)) {
-				ctx.addIssue({
-					code: z.ZodIssueCode.custom,
-					path: ["devices", deviceId],
-					message: `Device id "${deviceId}" is invalid - use lowercase letters, digits, and hyphens, starting with a letter (max 36 chars)`,
-				});
-			}
-		}
+	const deviceConfigSchema = z.object({
+		className: z
+			.string()
+			.min(1, "'className' is required")
+			.regex(
+				/^[A-Za-z_$][A-Za-z0-9_$]*$/,
+				"'className' must be a valid TypeScript class name (letters, digits, _, $)",
+			),
+		// Catches the legacy field name from older devicesdk.ts files. `z.never()`
+		// rejects any provided value; `.optional()` lets `undefined` pass - so the
+		// only failure mode is "user still has the old `entrypoint` key".
+		entrypoint: z
+			.never({
+				error:
+					"'entrypoint' was renamed to 'className' in @devicesdk/cli - rename it in devicesdk.ts.",
+			})
+			.optional(),
+		main: z
+			.string()
+			.min(1, "'main' is required (path to the device source file)"),
+		deviceType: deviceTypeSchema,
+		name: z.string().optional(),
+		description: z.string().optional(),
+		wifi: z.object({
+			ssid: wifiField("ssid", "SSID"),
+			password: wifiField("password", "password"),
+		}),
+		ha: z
+			.object({
+				entities: z.array(HaEntityDeclarationSchema),
+			})
+			.optional(),
 	});
+
+	const deviceSDKConfigSchema = z
+		.object({
+			projectId: z.string().min(1).max(36).regex(ID_SLUG_REGEX),
+			devices: z.record(z.string(), deviceConfigSchema),
+		})
+		.superRefine((config, ctx) => {
+			// `z.record` keys are arbitrary strings - validate them against the
+			// same slug shape as projectId so a bad device id fails at build time
+			// with a message naming the offending key instead of at deploy time.
+			for (const deviceId of Object.keys(config.devices)) {
+				if (!ID_SLUG_REGEX.test(deviceId)) {
+					ctx.addIssue({
+						code: z.ZodIssueCode.custom,
+						path: ["devices", deviceId],
+						message: `Device id "${deviceId}" is invalid - use lowercase letters, digits, and hyphens, starting with a letter (max 36 chars)`,
+					});
+				}
+			}
+		});
+
+	return { deviceConfigSchema, deviceSDKConfigSchema };
+}
+
+const strictConfigSchemas = createConfigSchemas(false);
+export const DeviceConfigSchema = strictConfigSchemas.deviceConfigSchema;
+export const DeviceSDKConfigSchema = strictConfigSchemas.deviceSDKConfigSchema;
+
+// Offline commands (build/test/dev) never use WiFi credentials, so they must
+// work on a freshly scaffolded project before the placeholders are filled in.
+const offlineConfigSchemas = createConfigSchemas(true);
+export const DeviceSDKConfigSchemaWithPlaceholderWifi =
+	offlineConfigSchemas.deviceSDKConfigSchema;
 
 export type DeviceSDKConfig = z.infer<typeof DeviceSDKConfigSchema>;
 export type DeviceConfig = Omit<

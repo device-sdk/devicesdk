@@ -48,6 +48,16 @@ function renderMetric(metric: Metric): string {
 	].join("\n");
 }
 
+export const PROMETHEUS_CACHE_TTL_MS = 10_000;
+
+interface MetricsCacheEntry {
+	body?: string;
+	expiresAt: number;
+	inflight?: Promise<string>;
+}
+
+const cacheByDb = new WeakMap<Database, MetricsCacheEntry>();
+
 export interface PrometheusMetricsInput {
 	db: Database;
 	config: ServerConfig;
@@ -245,4 +255,42 @@ export async function renderPrometheusMetrics(
 	];
 
 	return `${metrics.map(renderMetric).join("\n")}\n`;
+}
+
+/**
+ * Returns the rendered exposition, caching the body per database for
+ * PROMETHEUS_CACHE_TTL_MS. Callers must authenticate before calling this so
+ * unauthenticated requests cannot trigger renders or observe cached data.
+ * Concurrent misses share one in-flight render.
+ */
+export async function getPrometheusMetricsBody(
+	input: PrometheusMetricsInput,
+	now: number = Date.now(),
+): Promise<string> {
+	const existing = cacheByDb.get(input.db);
+	if (existing?.inflight) return existing.inflight;
+	if (existing?.body !== undefined && existing.expiresAt > now) {
+		return existing.body;
+	}
+	const entry: MetricsCacheEntry = existing ?? { expiresAt: 0 };
+	cacheByDb.set(input.db, entry);
+	const expiresAt = now + PROMETHEUS_CACHE_TTL_MS;
+	const inflight = renderPrometheusMetrics(input)
+		.then((body) => {
+			entry.body = body;
+			entry.expiresAt = expiresAt;
+			entry.inflight = undefined;
+			return body;
+		})
+		.catch((error) => {
+			entry.inflight = undefined;
+			throw error;
+		});
+	entry.inflight = inflight;
+	return inflight;
+}
+
+/** Clears the cached metrics body for a database (tests and invalidation). */
+export function resetPrometheusMetricsCache(db: Database): void {
+	cacheByDb.delete(db);
 }

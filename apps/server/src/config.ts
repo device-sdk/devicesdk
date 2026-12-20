@@ -149,7 +149,14 @@ function loadMetricsToken(
 	env: Record<string, string | undefined>,
 ): string | null {
 	const fromEnv = env.METRICS_TOKEN?.trim();
-	if (fromEnv) return fromEnv;
+	if (fromEnv) {
+		if (/\s/.test(fromEnv)) {
+			throw new Error(
+				"Invalid METRICS_TOKEN: the bearer token must not contain whitespace",
+			);
+		}
+		return fromEnv;
+	}
 	const filePath = env.METRICS_TOKEN_FILE?.trim();
 	if (!filePath) return null;
 	let raw: string;
@@ -161,7 +168,13 @@ function loadMetricsToken(
 		);
 	}
 	const trimmed = raw.trim();
-	return trimmed.length > 0 ? trimmed : null;
+	if (trimmed.length === 0) return null;
+	if (/\s/.test(trimmed)) {
+		throw new Error(
+			"Invalid METRICS_TOKEN_FILE: the bearer token must not contain whitespace",
+		);
+	}
+	return trimmed;
 }
 
 function loadOrCreateApiTokenSecret(

@@ -1,7 +1,7 @@
 import pkg from "../../../package.json" with { type: "json" };
 import {
+	getPrometheusMetricsBody,
 	isMetricsAuthorized,
-	renderPrometheusMetrics,
 } from "../../foundation/prometheus";
 import type { AppContext } from "../../types";
 
@@ -18,10 +18,16 @@ export async function handlePrometheusMetrics(c: AppContext) {
 		return c.json({ success: false, error: "Not found" }, 404);
 	}
 	if (!isMetricsAuthorized(c.req.header("Authorization"), token)) {
+		if (c.req.method === "HEAD") {
+			return new Response(null, {
+				status: 401,
+				headers: { "WWW-Authenticate": 'Bearer realm="metrics"' },
+			});
+		}
 		c.header("WWW-Authenticate", 'Bearer realm="metrics"');
 		return c.json({ success: false, error: "Unauthorized" }, 401);
 	}
-	const body = await renderPrometheusMetrics({
+	const body = await getPrometheusMetricsBody({
 		db: c.env.qb.db,
 		config: c.env.config,
 		version: pkg.version,

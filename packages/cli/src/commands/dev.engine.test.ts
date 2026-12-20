@@ -91,22 +91,25 @@ async function startServer(
 	return { server, port };
 }
 
+function connectedFrame(): string {
+	return JSON.stringify({
+		type: "device_connected",
+		payload: {
+			protocol: 1,
+			firmware_version: "0.4.0-simulator",
+			device_type: "esp32c61",
+			capabilities: [...DEVICE_COMMAND_TYPES],
+			limits: { max_frame_bytes: 4608, max_command_payload_bytes: 4096 },
+		},
+	});
+}
+
 function openDevice(port: number, deviceId = "demo"): Promise<WebSocket> {
 	return new Promise((resolve, reject) => {
 		const ws = new WebSocket(`ws://127.0.0.1:${port}/ws/${deviceId}`);
 		sockets.push(ws);
 		ws.once("open", () => {
-			ws.send(
-				JSON.stringify({
-					type: "device_connected",
-					payload: {
-						protocol: 1,
-						firmware_version: "0.4.0-simulator",
-						device_type: "esp32c61",
-						capabilities: [...DEVICE_COMMAND_TYPES],
-					},
-				}),
-			);
+			ws.send(connectedFrame());
 			resolve(ws);
 		});
 		ws.once("error", reject);
@@ -508,6 +511,63 @@ ${withGlobal ? 'setInterval(() => { if ((globalThis as any).__devGlobalError) th
 						String(event.data.message).includes("tick"),
 				),
 			5_000,
+		);
+	}, 20_000);
+
+	it("ignores the close of a replaced UI socket", async () => {
+		const dir = await tempDir("dev-replace-ws-");
+		const assets = path.join(dir, "assets");
+		await fs.mkdir(assets, { recursive: true });
+		await fs.writeFile(path.join(assets, "index.html"), "<h1>sim</h1>");
+		const entry = path.join(dir, "device.ts");
+		await fs.writeFile(
+			entry,
+			`export class ReplaceDemo {
+	env: any;
+	constructor(_ctx: unknown, env: unknown) { this.env = env; }
+	async onDeviceConnect() { console.log("socket-connected"); }
+	async onDeviceDisconnect() { console.log("socket-disconnected"); }
+}`,
+		);
+		await fs.mkdir(path.join(dir, ".devicesdk"), { recursive: true });
+		const bundle = await buildDevWorkerBundle(
+			deviceOptions(dir, "ReplaceDemo", entry),
+		);
+		const { port } = await startServer(assets, bundle);
+		const logs = () =>
+			events
+				.filter((event) => event.event === "dev_log")
+				.map((event) => String(event.data.message));
+		const first = await openDevice(port);
+		await waitFor(
+			() =>
+				logs().filter((line) => line.includes("socket-connected")).length >= 1,
+			8_000,
+		);
+
+		// Replacement socket opens (server closes the old one) but has not sent its
+		// handshake yet. The old socket's close must not disconnect the engine.
+		const replacement = await new Promise<WebSocket>((resolve, reject) => {
+			const ws = new WebSocket(`ws://127.0.0.1:${port}/ws/demo`);
+			sockets.push(ws);
+			ws.once("open", () => resolve(ws));
+			ws.once("error", reject);
+		});
+		await new Promise<void>((resolve) => {
+			if (first.readyState === WebSocket.CLOSED) return resolve();
+			first.once("close", () => resolve());
+		});
+		await new Promise((resolve) => setTimeout(resolve, 250));
+		expect(
+			logs().filter((line) => line.includes("socket-disconnected")),
+		).toEqual([]);
+
+		// The replacement still completes its handshake and reconnects the engine.
+		replacement.send(connectedFrame());
+		await waitFor(
+			() =>
+				logs().filter((line) => line.includes("socket-connected")).length >= 2,
+			8_000,
 		);
 	}, 20_000);
 

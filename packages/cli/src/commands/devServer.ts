@@ -429,9 +429,10 @@ export class DevEngineServer {
 		});
 
 		ws.on("close", () => {
-			if (this.connections.get(deviceId) === connection) {
-				this.connections.delete(deviceId);
-			}
+			// A replaced socket closing must not tear down the engine that the
+			// new connection already owns (the server guards with ws === deviceWs).
+			if (this.connections.get(deviceId) !== connection) return;
+			this.connections.delete(deviceId);
 			this.worker?.postMessage({ type: "disconnect", deviceId });
 		});
 		ws.on("error", () => {

@@ -149,7 +149,7 @@ export class DeviceEngine implements SenderHost {
 		this.name = options.name ?? "device";
 		this.entrypoint = options.entrypoint;
 		this.transport = options.transport;
-		this.storage = options.storage;
+		this.storage = this.guardStorage(options.storage);
 		this.clock = options.clock ?? realClock;
 		this.logger = options.logger ?? {};
 		this.sink = options.sink;
@@ -280,7 +280,7 @@ export class DeviceEngine implements SenderHost {
 	 */
 	receive(message: DeviceResponse): boolean {
 		if (this.disposed) return false;
-		this.hooks.onUsage?.({ messagesIn: 1 });
+		this.reportUsage({ messagesIn: 1 });
 		const pending = message.id ? this.pending.get(message.id) : undefined;
 		if (pending) {
 			clearTimeout(pending.timer);
@@ -375,7 +375,7 @@ export class DeviceEngine implements SenderHost {
 				JSON.stringify(schedules),
 			);
 			await this.runHandler("onCron", () => this.worker.onCron(name), name);
-			this.hooks.onUsage?.({ cronFires: 1 });
+			this.reportUsage({ cronFires: 1 });
 		});
 	}
 
@@ -459,7 +459,7 @@ export class DeviceEngine implements SenderHost {
 			} as DeviceCommand,
 			false,
 		);
-		this.hooks.onUsage?.({ messagesOut: 1 });
+		this.reportUsage({ messagesOut: 1 });
 	}
 
 	sendAndWait(command: Omit<DeviceCommand, "id">): Promise<DeviceResponse> {
@@ -525,7 +525,7 @@ export class DeviceEngine implements SenderHost {
 			this.pending.set(full.id, { resolve, reject, timer });
 			try {
 				this.transport.send(full, true);
-				this.hooks.onUsage?.({ messagesOut: 1 });
+				this.reportUsage({ messagesOut: 1 });
 			} catch (error) {
 				clearTimeout(timer);
 				this.pending.delete(full.id);
@@ -573,6 +573,41 @@ export class DeviceEngine implements SenderHost {
 
 	// --------------------------------------------------------------- internals
 
+	/** Blocks KV and cron-schedule calls that start after disposal. */
+	private guardStorage(raw: EngineStorage): EngineStorage {
+		return {
+			get: (key) => {
+				if (this.disposed) return Promise.resolve(undefined);
+				return raw.get(key);
+			},
+			put: (key, serialized) => {
+				if (this.disposed) return Promise.resolve();
+				return raw.put(key, serialized);
+			},
+			delete: (key) => {
+				if (this.disposed) return Promise.resolve(false);
+				return raw.delete(key);
+			},
+			getInternal: (key) => {
+				if (this.disposed) return Promise.resolve(undefined);
+				return raw.getInternal(key);
+			},
+			putInternal: (key, serialized) => {
+				if (this.disposed) return Promise.resolve();
+				return raw.putInternal(key, serialized);
+			},
+			deleteInternal: (key) => {
+				if (this.disposed) return Promise.resolve();
+				return raw.deleteInternal(key);
+			},
+		};
+	}
+
+	private reportUsage(delta: EngineUsageDelta): void {
+		if (this.disposed) return;
+		this.hooks.onUsage?.(delta);
+	}
+
 	private connectionAlive(): boolean {
 		if (this.disposed || !this.connected) return false;
 		return this.isConnectionAlive ? this.isConnectionAlive() : true;
@@ -592,7 +627,14 @@ export class DeviceEngine implements SenderHost {
 	}
 
 	private withCapture<T>(fn: () => Promise<T>): Promise<T> {
-		return runWithLogCapture(this.sink, fn, this.echoConsole);
+		return runWithLogCapture(
+			{
+				sink: this.sink,
+				echo: this.echoConsole,
+				isDisposed: () => this.disposed,
+			},
+			fn,
+		);
 	}
 
 	private async runHandler(
@@ -606,6 +648,7 @@ export class DeviceEngine implements SenderHost {
 			// enqueued synchronously from inside an RPC method.
 			await runWithRpcDepth(0, () => this.withCapture(fn));
 		} catch (error) {
+			if (this.disposed) return;
 			const message = error instanceof Error ? error.message : String(error);
 			this.sink.error?.({
 				hook,
@@ -633,6 +676,7 @@ export class DeviceEngine implements SenderHost {
 			(await this.storage
 				.getInternal(CRON_STORAGE_KEY)
 				.then((raw) => parseKvValue<CronStorage>(raw))) ?? {};
+		if (this.disposed) return;
 		const storage: CronStorage = {};
 		for (const [name, expr] of Object.entries(crons)) {
 			if (typeof expr !== "string") {
@@ -670,6 +714,7 @@ export class DeviceEngine implements SenderHost {
 			(await this.storage
 				.getInternal(CRON_STORAGE_KEY)
 				.then((raw) => parseKvValue<CronStorage>(raw))) ?? {};
+		if (this.disposed) return [];
 		if (Object.keys(schedules).length === 0) return [];
 
 		let current: Record<string, string>;
@@ -681,6 +726,7 @@ export class DeviceEngine implements SenderHost {
 				Object.entries(schedules).map(([name, e]) => [name, e.cron]),
 			);
 		}
+		if (this.disposed) return [];
 
 		const { due, updated, invalid } = resolveDueCrons(schedules, current, now);
 		for (const name of invalid) {
@@ -691,7 +737,7 @@ export class DeviceEngine implements SenderHost {
 		}
 
 		if (due.length > 0) {
-			this.hooks.onUsage?.({ cronFires: due.length });
+			this.reportUsage({ cronFires: due.length });
 		}
 		for (const name of due) {
 			if (!this.connectionAlive()) break;

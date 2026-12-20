@@ -24,6 +24,12 @@ import type { EngineSink } from "./ports.js";
 export interface CaptureContext {
 	sink: EngineSink;
 	echo: boolean;
+	/**
+	 * Optional guard for captured async work that outlives its owner (for
+	 * example an in-flight handler after `DeviceEngine.dispose()`). When it
+	 * returns true the call is dropped and not echoed.
+	 */
+	isDisposed?: () => boolean;
 }
 
 const logSinkStorage = new AsyncLocalStorage<CaptureContext>();
@@ -46,6 +52,7 @@ export function installConsoleCapture(): void {
 				original(...args);
 				return;
 			}
+			if (context.isDisposed?.()) return;
 			if (context.echo) original(...args);
 			try {
 				context.sink.log(level, serializeLogArgs(args));

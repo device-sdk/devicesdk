@@ -94,7 +94,12 @@ describe("route scopes: coverage", () => {
 	});
 
 	test("non-/v1 policies are declared explicitly", () => {
-		const allowed = new Set(["public", "session", "any-token"]);
+		const allowed = new Set([
+			"public",
+			"session",
+			"any-token",
+			"dedicated-token",
+		]);
 		for (const rule of NON_V1_ROUTE_POLICIES) {
 			expect(allowed.has(rule.policy)).toBe(true);
 		}

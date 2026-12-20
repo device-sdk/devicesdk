@@ -1,4 +1,7 @@
 import { describe, expect, test } from "bun:test";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { loadConfig } from "../../src/config";
 
 describe("loadConfig PORT validation", () => {
@@ -49,5 +52,41 @@ describe("loadConfig SIMULATE_SANDBOX", () => {
 		expect(() => loadConfig({ SIMULATE_SANDBOX: "bwrap" })).toThrow(
 			/Invalid SIMULATE_SANDBOX "bwrap"/,
 		);
+	});
+});
+
+describe("loadConfig METRICS_TOKEN", () => {
+	test("metrics are disabled unless a token is configured", () => {
+		expect(loadConfig({}).metricsToken).toBeNull();
+		expect(loadConfig({ METRICS_TOKEN: "   " }).metricsToken).toBeNull();
+	});
+
+	test("reads METRICS_TOKEN from env and trims it", () => {
+		expect(
+			loadConfig({ METRICS_TOKEN: "  metrics-secret  " }).metricsToken,
+		).toBe("metrics-secret");
+	});
+
+	test("reads METRICS_TOKEN_FILE and lets env take precedence", () => {
+		const dir = mkdtempSync(join(tmpdir(), "dsdk-metrics-token-"));
+		try {
+			const file = join(dir, "token");
+			writeFileSync(file, "file-secret\n");
+			expect(loadConfig({ METRICS_TOKEN_FILE: file }).metricsToken).toBe(
+				"file-secret",
+			);
+			expect(
+				loadConfig({ METRICS_TOKEN: "env-secret", METRICS_TOKEN_FILE: file })
+					.metricsToken,
+			).toBe("env-secret");
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	test("rejects an unreadable METRICS_TOKEN_FILE at boot", () => {
+		expect(() =>
+			loadConfig({ METRICS_TOKEN_FILE: "/nonexistent/metrics-token" }),
+		).toThrow(/Invalid METRICS_TOKEN_FILE/);
 	});
 });

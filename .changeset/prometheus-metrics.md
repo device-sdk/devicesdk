@@ -14,4 +14,5 @@ Add an opt-in, authenticated Prometheus `/metrics` endpoint (text exposition
   active, and backup last-success timestamp plus process-lifetime failures.
 - No high-cardinality or PII labels (no user/project/device ids).
 - Same listener/port; no firewall change. Documented loopback/authenticated
-  proxy scraping.
+  proxy scraping. Authenticated responses are cached for 10 seconds to bound
+  scrape work; metrics tokens with whitespace are rejected at boot.

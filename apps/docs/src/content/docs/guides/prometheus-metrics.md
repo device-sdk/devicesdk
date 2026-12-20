@@ -19,11 +19,19 @@ Set one of these on the server process (environment or systemd
 | `METRICS_TOKEN` | Dedicated bearer token that unlocks `/metrics`. Takes precedence over the file. |
 | `METRICS_TOKEN_FILE` | Path to a file containing the token (trailing whitespace trimmed). Useful with Docker/systemd secrets. An unreadable configured file fails boot. |
 
-Use a long random value, e.g. `openssl rand -hex 32`. The token is never logged.
-No user account, API token or OAuth scope can access `/metrics`; when enabled
-it accepts **only** `Authorization: Bearer <token>`, compared in constant time.
+Use a long random value, e.g. `openssl rand -hex 32`. The token **must not
+contain spaces/whitespace** (a value with whitespace is rejected at boot; outer
+whitespace from a token file is trimmed). The token is never logged. No user
+account, API token or OAuth scope can access `/metrics`; when enabled it
+accepts **only** `Authorization: Bearer <token>`, compared in constant time.
 Missing or wrong credentials get `401` with
-`WWW-Authenticate: Bearer realm="metrics"`.
+`WWW-Authenticate: Bearer realm="metrics"`. A blank `METRICS_TOKEN` falls back
+to `METRICS_TOKEN_FILE`; an empty token file leaves metrics disabled (`404`).
+
+The rendered response is cached per server process for **10 seconds** after a
+successful authentication, so repeated scrapes and bursts cannot block the
+event loop with repeated SQLite/backup scans. Metrics can therefore lag by up
+to 10 seconds.
 
 ### Network and firewall
 
@@ -81,5 +89,8 @@ constant build version on `devicesdk_build_info`.
 
 The usage gauges sum the rows still retained in `device_usage` (the janitor
 prunes older buckets), so they are windowed totals rather than lifetime
-counters. Backup failure counts reset on server restart; the last-success
-timestamp comes from the backup sidecar metadata under `DATA_DIR/backups`.
+counters. The `devicesdk_ota_*_total` series are derived from `ota_attempts`
+rows, so deleting a device can make them decrease/reset like a counter reset;
+PromQL `rate()`/`increase()` handle counter resets automatically. Backup
+failure counts reset on server restart; the last-success timestamp comes from
+the backup sidecar metadata under `DATA_DIR/backups`.

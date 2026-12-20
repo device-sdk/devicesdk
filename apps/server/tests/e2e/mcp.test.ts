@@ -39,6 +39,7 @@ const EXPECTED_TOOLS = [
 	"devicesdk_get_script_version",
 	"devicesdk_get_entities",
 	"devicesdk_device_state",
+	"devicesdk_device_kv",
 	"devicesdk_diagnostics",
 	"devicesdk_env_list",
 	"devicesdk_env_set",

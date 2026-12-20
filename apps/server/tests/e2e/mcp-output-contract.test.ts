@@ -174,6 +174,10 @@ describe("outputSchema against real tool responses", () => {
 			deviceId: "dev",
 			entity: "temperature",
 		});
+		await callAndValidate("devicesdk_device_kv", {
+			projectId: "contracts",
+			deviceId: "dev",
+		});
 		const listed = await callAndValidate("devicesdk_list_versions", {
 			projectId: "contracts",
 			deviceId: "dev",

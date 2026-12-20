@@ -87,6 +87,7 @@ describe("MCP tool contracts", () => {
 		const readOnly = names.filter((n) => TOOL_ANNOTATIONS[n].readOnlyHint);
 		expect(readOnly).toEqual([
 			"devicesdk_backup_list",
+			"devicesdk_device_kv",
 			"devicesdk_device_logs",
 			"devicesdk_device_ota_status",
 			"devicesdk_device_state",

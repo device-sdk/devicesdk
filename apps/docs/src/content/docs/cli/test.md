@@ -5,6 +5,9 @@ sidebar:
   order: 999
 ---
 
+`devicesdk test` runs the selected device scripts in the built-in headless
+harness without hardware, network or a server connection, so a smoke pass or
+scenario can validate a script before it is deployed.
 
 ## Usage
 

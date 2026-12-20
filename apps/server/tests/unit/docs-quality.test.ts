@@ -1,8 +1,20 @@
 import { Database } from "bun:sqlite";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync, statSync } from "node:fs";
+import {
+	mkdtempSync,
+	readdirSync,
+	readFileSync,
+	rmSync,
+	statSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, relative } from "node:path";
+import { fileURLToPath } from "node:url";
+import {
+	resolveRoutePath,
+	shouldSkipPage,
+	splitFrontmatter,
+} from "../../scripts/build-docs-index";
 import { resetDocsSearchCache, searchDocs } from "../../src/mcp/docsSearch";
 
 /**
@@ -20,10 +32,9 @@ const SCRIPT_PATH = new URL(
 	"../../scripts/build-docs-index.ts",
 	import.meta.url,
 ).pathname;
-const DOCS_DIR = new URL(
-	"../../../../apps/docs/src/content/docs",
-	import.meta.url,
-).pathname;
+const DOCS_DIR = fileURLToPath(
+	new URL("../../../../apps/docs/src/content/docs", import.meta.url),
+);
 
 interface QualityQuery {
 	query: string;
@@ -149,6 +160,78 @@ const QUALITY_QUERIES: QualityQuery[] = [
 		path: "/resources/glossary/",
 		anchor: "device-id",
 	},
+	// Agent-oriented tasks (plans/016): the actions an agent looks up while
+	// driving a project end to end.
+	{
+		query: "simulate device script without hardware",
+		path: "/mcp/",
+		anchor: "simulating-without-hardware",
+	},
+	{
+		query: "devicesdk test scenario mode",
+		path: "/cli/test/",
+		anchor: "scenario-mode",
+	},
+	{
+		query: "devicesdk test headless harness",
+		path: "/cli/test/",
+		anchor: "",
+	},
+	{
+		query: "create backup archive",
+		path: "/cli/backup/",
+		anchor: "backup-create",
+	},
+	{
+		query: "download backup archive",
+		path: "/cli/backup/",
+		anchor: "backup-download",
+	},
+	{
+		query: "verify backup archive",
+		path: "/cli/backup/",
+		anchor: "backup-verify",
+	},
+	{
+		query: "restore backup server",
+		path: "/cli/backup/",
+		anchor: "restoring",
+	},
+	{
+		query: "token scopes read write hardware admin",
+		path: "/concepts/auth/",
+		anchor: "scope-reference",
+	},
+	{
+		query: "mcp error envelope retryable hint",
+		path: "/mcp/",
+		anchor: "errors",
+	},
+	{
+		query: "claude code plugin install",
+		path: "/claude-code-plugin/",
+		anchor: "install",
+	},
+	{
+		query: "init AGENTS.md agent guidance",
+		path: "/cli/init/",
+		anchor: "description",
+	},
+	{
+		query: "rollback script version",
+		path: "/concepts/versioning/",
+		anchor: "rollback",
+	},
+	{
+		query: "set project environment variables",
+		path: "/concepts/env-vars/",
+		anchor: "set-variables",
+	},
+	{
+		query: "stream device logs tail",
+		path: "/cli/logs/",
+		anchor: "tail-mode",
+	},
 ];
 
 let outDir: string;
@@ -184,6 +267,33 @@ describe("docs search quality on the real docs", () => {
 		db.close();
 		// A section index of ~250 KB of docs must not balloon into tens of MB.
 		expect(statSync(indexPath).size).toBeLessThan(5 * 1024 * 1024);
+	});
+
+	test("every docs page (.md/.mdx) is indexed", () => {
+		const expected = readdirSync(DOCS_DIR, {
+			recursive: true,
+			withFileTypes: true,
+		})
+			.filter((entry) => entry.isFile() && /\.mdx?$/.test(entry.name))
+			.flatMap((entry) => {
+				const abs = join(entry.parentPath, entry.name);
+				const rel = relative(DOCS_DIR, abs).replace(/\\/g, "/");
+				const raw = readFileSync(abs, "utf8");
+				const { fm } = splitFrontmatter(raw);
+				if (shouldSkipPage(fm)) return [];
+				return [resolveRoutePath(rel, fm)];
+			})
+			.sort();
+
+		const db = new Database(indexPath, { readonly: true });
+		const indexed = (
+			db.query("SELECT path FROM pages ORDER BY path").all() as {
+				path: string;
+			}[]
+		).map((row) => row.path);
+		db.close();
+
+		expect(indexed).toEqual(expected);
 	});
 
 	test(`every one of the ${QUALITY_QUERIES.length} realistic queries puts its expected section in the top 3`, () => {

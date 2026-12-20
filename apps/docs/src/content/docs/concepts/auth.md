@@ -27,6 +27,9 @@ grantable to API tokens or OAuth clients - it exists only for firmware.
 
 ## Scope reference
 
+Token scopes are `read`, `write`, `hardware`, `device` and `admin`; the table
+shows what each credential scope allows.
+
 | Scope | Allows |
 | --- | --- |
 | `read` | `GET`/`HEAD`: projects, devices, status, logs, metrics, entities, scripts and env var keys. |

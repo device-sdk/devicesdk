@@ -1,4 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
+import { openBackupArchive } from "@devicesdk/core/backup";
 import { TestServer } from "../harness";
 
 let srv: TestServer;
@@ -11,6 +14,7 @@ let token: string;
 interface ListVar {
 	key: string;
 	updated_at: number;
+	secret: boolean;
 }
 
 beforeAll(async () => {
@@ -182,6 +186,125 @@ describe("env vars", () => {
 		expect((await srv.get(envPath())).status).toBe(401);
 		expect((await srv.put(envPath(), { body: { vars: {} } })).status).toBe(401);
 		expect((await srv.delete(`${envPath()}/API_KEY`)).status).toBe(401);
+	});
+
+	test("secret flag marks vars and REST/db never expose their values", async () => {
+		const marker = "super-secret-marker-9f3c";
+		const res = await srv.put(envPath(), {
+			token,
+			body: {
+				vars: { API_TOKEN: marker, PUBLIC_URL: "https://example.test" },
+				secret: ["API_TOKEN"],
+			},
+		});
+		expect(res.status).toBe(200);
+		expect(res.body).toMatchObject({
+			success: true,
+			result: { count: 2, secret_keys: ["API_TOKEN"] },
+		});
+		expect(res.text).not.toContain(marker);
+
+		const list = await srv.get(envPath(), { token });
+		expect(list.status).toBe(200);
+		expect(list.text).not.toContain(marker);
+		const vars = (list.body as { result: { vars: ListVar[] } }).result.vars;
+		expect(vars.find((v) => v.key === "API_TOKEN")?.secret).toBe(true);
+		expect(vars.find((v) => v.key === "PUBLIC_URL")?.secret).toBe(false);
+
+		// Stored ciphertext at rest, never the plaintext; non-secret stays plain.
+		const project = srv.db
+			.query("SELECT id FROM projects WHERE project_slug = ?1")
+			.get(projectSlug) as { id: string };
+		const rows = srv.db
+			.query(
+				"SELECT key, value, secret FROM project_env_vars WHERE project_id = ?1",
+			)
+			.all(project.id) as { key: string; value: string; secret: number }[];
+		const secretRow = rows.find((r) => r.key === "API_TOKEN");
+		expect(secretRow?.secret).toBe(1);
+		expect(secretRow?.value.startsWith("enc:v1:")).toBe(true);
+		expect(secretRow?.value).not.toContain(marker);
+		const publicRow = rows.find((r) => r.key === "PUBLIC_URL");
+		expect(publicRow?.secret).toBe(0);
+		expect(publicRow?.value).toBe("https://example.test");
+	});
+
+	test("updating a secret preserves the flag, re-encrypts, and can toggle it", async () => {
+		const first = "first-secret-value";
+		const second = "second-secret-value";
+		await srv.put(envPath(), {
+			token,
+			body: { vars: { ROTATE_ME: first }, secret: true },
+		});
+
+		const update = await srv.put(envPath(), {
+			token,
+			body: { vars: { ROTATE_ME: second } },
+		});
+		expect(update.status).toBe(200);
+		expect(update.text).not.toContain(second);
+		let list = await srv.get(envPath(), { token });
+		expect(list.text).not.toContain(second);
+		let vars = (list.body as { result: { vars: ListVar[] } }).result.vars;
+		expect(vars.find((v) => v.key === "ROTATE_ME")?.secret).toBe(true);
+
+		const project = srv.db
+			.query("SELECT id FROM projects WHERE project_slug = ?1")
+			.get(projectSlug) as { id: string };
+		const row = srv.db
+			.query(
+				"SELECT value FROM project_env_vars WHERE project_id = ?1 AND key = 'ROTATE_ME'",
+			)
+			.get(project.id) as { value: string };
+		expect(row.value.startsWith("enc:v1:")).toBe(true);
+		expect(row.value).not.toContain(second);
+
+		// Per-var object syntax and explicit toggle off.
+		const toggled = await srv.put(envPath(), {
+			token,
+			body: { vars: { ROTATE_ME: { value: "plain-now", secret: false } } },
+		});
+		expect(toggled.status).toBe(200);
+		list = await srv.get(envPath(), { token });
+		vars = (list.body as { result: { vars: ListVar[] } }).result.vars;
+		expect(vars.find((v) => v.key === "ROTATE_ME")?.secret).toBe(false);
+	});
+
+	test("backup archive does not contain secret env plaintext", async () => {
+		const marker = "backup-secret-marker-77aa";
+		await srv.put(envPath(), {
+			token,
+			body: { vars: { BACKUP_SECRET: marker }, secret: true },
+		});
+		const created = await srv.post("/v1/admin/backup", {
+			token,
+			body: { note: "secret env check" },
+		});
+		expect(created.status).toBe(201);
+		expect(created.text).not.toContain(marker);
+		const backup = (created.body as { result: { backup: { file: string } } })
+			.result.backup;
+		const archivePath = join(srv.services.config.dataDir, backup.file);
+		expect((await readFile(archivePath)).includes(Buffer.from(marker))).toBe(
+			false,
+		);
+
+		const opened = await openBackupArchive({ path: archivePath });
+		try {
+			let sqliteFound = false;
+			for await (const entry of opened.entries) {
+				const chunks: Uint8Array[] = [];
+				for await (const chunk of entry.chunks()) chunks.push(chunk);
+				if (entry.header.path !== "data/devicesdk.sqlite") continue;
+				sqliteFound = true;
+				const data = Buffer.concat(chunks.map((c) => Buffer.from(c)));
+				expect(data.includes(Buffer.from(marker))).toBe(false);
+				expect(data.includes(Buffer.from("enc:v1:"))).toBe(true);
+			}
+			expect(sqliteFound).toBe(true);
+		} finally {
+			await opened.close();
+		}
 	});
 
 	test("count limit (maxEnvVarsPerProject=200) → 422", async () => {

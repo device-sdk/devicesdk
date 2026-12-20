@@ -430,17 +430,19 @@ describe("POST /mcp: tools/call", () => {
 		);
 	});
 
-	test("devicesdk_env_set then devicesdk_env_list roundtrips a key", async () => {
+	test("devicesdk_env_set then devicesdk_env_list roundtrips a key and masks secrets", async () => {
 		await srv.post("/v1/projects", {
 			token: owner.token,
 			body: { project_slug: "mcp-env", name: "MCP Env" },
 		});
 
+		const secretMarker = "mcp-secret-marker-1b2c";
 		const setRes = await srv.post("/mcp", {
 			token: owner.token,
 			body: toolCall("devicesdk_env_set", {
 				projectId: "mcp-env",
-				vars: { FOO: "bar" },
+				vars: { FOO: "bar", MCP_SECRET: secretMarker },
+				secret: ["MCP_SECRET"],
 			}),
 			headers: MCP_HEADERS,
 		});
@@ -448,6 +450,7 @@ describe("POST /mcp: tools/call", () => {
 		expect((setRes.body as McpEnvelope<ToolCallResult>).result?.isError).toBe(
 			false,
 		);
+		expect(JSON.stringify(setRes.body)).not.toContain(secretMarker);
 
 		const listRes = await srv.post("/mcp", {
 			token: owner.token,
@@ -456,9 +459,16 @@ describe("POST /mcp: tools/call", () => {
 		});
 		const parsed = parseToolBody(
 			listRes.body as McpEnvelope<ToolCallResult>,
-		) as { success: boolean; result: { vars: { key: string }[] } };
+		) as {
+			success: boolean;
+			result: { vars: { key: string; secret?: boolean }[] };
+		};
 		expect(parsed.success).toBe(true);
 		expect(parsed.result.vars.some((v) => v.key === "FOO")).toBe(true);
+		expect(parsed.result.vars.find((v) => v.key === "MCP_SECRET")?.secret).toBe(
+			true,
+		);
+		expect(JSON.stringify(listRes.body)).not.toContain(secretMarker);
 	});
 
 	test("cross-user isolation: caller never sees another user's projects", async () => {

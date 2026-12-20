@@ -77,8 +77,9 @@ mkdir -p data && sudo chown -R 1000:1000 data
 | `BACKUP_KEEP_PRE_RESTORE` | `3` | How many automatic `pre-restore-…` snapshots to keep (`0` keeps all). They have their own budget and never occupy a `BACKUP_KEEP` slot |
 | `SIMULATE_SANDBOX` | `auto` | `devicesdk_simulate` policy: `auto` (inline scripts only when bubblewrap passes its startup self-test), `off` (tool disabled) or `unsafe` (inline scripts run **without** an OS sandbox - explicit opt-in) |
 | `SIMULATE_INLINE` | `true` | Set to `false` to allow only the deployed script, even when a sandbox is available |
+| `PUBLIC_URL` | empty | Externally visible base URL (for example `https://devicesdk.example.com`); its hostname is added to the `/mcp` Host/Origin allowlist |
 | `MCP_LEGACY_CLIENTS` | `stateless` | MCP `/mcp` legacy posture: `stateless` serves both 2025-era and modern 2026-07-28 clients; `reject` makes `/mcp` modern-only (`-32022` for legacy clients) |
-| `MCP_ALLOWED_HOSTS` | empty | Extra comma-separated hostnames allowed in `/mcp` `Host`/`Origin` headers (reverse-proxy/custom DNS names; hostnames only, no scheme or port). Loopback, `<MDNS_HOSTNAME>.local`, OS hostname and local interface IPs are always allowed |
+| `MCP_ALLOWED_HOSTS` | empty | Extra comma-separated hostnames allowed in `/mcp` `Host`/`Origin` headers (reverse-proxy/custom DNS names; hostnames only, no scheme or port). Loopback, `<MDNS_HOSTNAME>.local`, OS hostname, local interface IPs and the `PUBLIC_URL` hostname are always included |
 
 ### Simulation (`devicesdk_simulate`)
 
@@ -228,10 +229,31 @@ plain-HTTP connection. With `TRUST_PROXY` on, the loopback shortcut also
 requires the first `X-Forwarded-For` address to be loopback (or absent), so a
 local proxy in front of external traffic cannot masquerade as a local client
 by rewriting `Host`. With HTTPS in place the normal OAuth consent flow works
-and `.mcp.json` needs no `Authorization` header. If the public reverse-proxy
-hostname differs from the defaults (`localhost`, `<MDNS_HOSTNAME>.local`, OS
-hostname and local interface IPs), add it to `MCP_ALLOWED_HOSTS` so `/mcp`
-accepts its `Host`/`Origin` headers.
+and `.mcp.json` needs no `Authorization` header.
+
+### MCP Host and Origin policy
+
+`/mcp` validates `Host` and `Origin` in both protocol eras. The allowlist is
+computed once at startup (and logged at startup) from loopback, the local mDNS
+name, the OS hostname, local interface IPs, the `PUBLIC_URL` hostname and the
+extra hostnames in `MCP_ALLOWED_HOSTS`; restart after network/DNS changes or
+add the name explicitly. Literal IP `Host` values are always accepted (DNS
+rebinding requires a DNS name).
+
+- Requests authenticated with `Authorization: Bearer` (API/OAuth/CLI token)
+  are accepted even on an unlisted Host; the server logs a `warn` once per
+  hostname (hostname only, never the token). This preserves existing
+  reverse-proxy and tunnel deployments for token clients.
+- Requests authenticated by the dashboard session cookie (no Bearer header)
+  must use an allowlisted Host and otherwise receive `403`.
+- A present `Origin` header must be in the allowlist or match the request
+  `Host` (host including port); otherwise `/mcp` returns `403` for both eras.
+  Non-browser MCP clients without `Origin` pass this check.
+
+For a reverse proxy or custom DNS name, set `PUBLIC_URL` to the public base URL
+and/or add the hostname to `MCP_ALLOWED_HOSTS`. Request bodies over 16 MiB are
+rejected with `413` (declared `Content-Length` early, streamed bodies cut at
+the cap); legacy SSE-to-JSON response buffering is capped at 8 MiB.
 
 If you front the server with the Cloudflare tunnel (this machine's setup),
 requests arrive on loopback, which counts as secure, and the tunnel already

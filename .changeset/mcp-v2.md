@@ -15,13 +15,28 @@ serve MCP protocol 2026-07-28 next to 2025-era clients (plans/024, F5.2):
 - New `MCP_LEGACY_CLIENTS=stateless|reject` (default `stateless`): `reject`
   makes `/mcp` modern-only and refuses legacy `initialize`/envelope-less
   requests with HTTP 400 and `-32022` naming the supported version.
-- `/mcp` validates `Host` and `Origin` (DNS-rebinding/cross-origin guard) with
-  a default allowlist of loopback, `<MDNS_HOSTNAME>.local`, the OS hostname
-  and local interface addresses; `MCP_ALLOWED_HOSTS` extends it with
-  comma-separated hostnames for reverse proxies/custom DNS.
+- `/mcp` validates `Host` and `Origin` (DNS-rebinding/cross-origin guard) in
+  both eras. The startup allowlist covers loopback, `<MDNS_HOSTNAME>.local`,
+  the OS hostname, local interface addresses, the `PUBLIC_URL` hostname and
+  `MCP_ALLOWED_HOSTS`; literal IP Hosts are accepted. Bearer-authenticated
+  requests on unlisted Hosts are accepted with a one-time hostname-only
+  warning; cookie/session auth stays strict; a present Origin must be
+  allowlisted or match Host.
+- `/mcp` request bodies are capped at 16 MiB (declared `Content-Length` over
+  the cap gets an early `413`; streamed bodies are cut at the cap), and legacy
+  SSE-to-JSON response buffering is capped at 8 MiB.
 - Replaced `@modelcontextprotocol/sdk` + `@hono/mcp` with
   `@modelcontextprotocol/server` 2.6.0; legacy POSTs still answer with single
   JSON bodies (SSE fallback output is converted) and all tools' real-response
-  output-schema validation now runs in both legacy and modern eras.
-- Docs updated for protocol versions, legacy posture, Host/Origin validation
-  and the new environment variables.
+  output-schema validation now runs in both legacy and modern eras. A legacy
+  `initialize`/`tools/list` equivalence test compares against an `origin/main`
+  snapshot.
+- Docs updated for protocol versions, legacy posture, Host/Origin policy,
+  `PUBLIC_URL`, body limits and the new environment variables.
+
+> **Behaviour change:** `/mcp` now validates `Host` and `Origin` in all eras.
+> Cookie/session-authenticated requests must use an allowlisted Host (403
+> otherwise); Bearer token/OAuth/CLI requests on unlisted Hosts are accepted
+> with a one-time hostname-only warning; a present Origin must be allowlisted
+> or match Host. Configure `PUBLIC_URL` and/or `MCP_ALLOWED_HOSTS` for custom
+> proxy/DNS hostnames. Request bodies over 16 MiB now receive HTTP 413.

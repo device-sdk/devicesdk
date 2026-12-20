@@ -173,9 +173,16 @@ image never 404s on first boot.
   legacy clients from the same factory; legacy POSTs keep returning single
   JSON bodies (the route converts the v2 legacy SSE result), and
   `MCP_LEGACY_CLIENTS=reject` makes the endpoint modern-only (`-32022` for
-  legacy `initialize`). Host/Origin are validated in `route.ts` against
-  `config.mcpAllowedHosts` (loopback, `<MDNS_HOSTNAME>.local`, OS hostname,
-  local interface IPs; extend with `MCP_ALLOWED_HOSTS`), returning 403. Every
+  legacy `initialize`). Host/Origin are validated in `route.ts` against a
+  startup allowlist snapshot `config.mcpAllowedHosts` (loopback,
+  `<MDNS_HOSTNAME>.local`, OS hostname, local interface IPs, `PUBLIC_URL` host,
+  plus `MCP_ALLOWED_HOSTS`; literal IP Hosts always accepted; effective hosts
+  logged at startup). Bearer-authenticated requests (API/OAuth/CLI token) may
+  use an unlisted Host and log one hostname-only `warn` per hostname; cookie/
+  session auth (which `mcpAuth` accepts) stays strict 403. A present `Origin`
+  must be allowlisted or match Host (all eras), else 403. `/mcp` bodies are
+  capped at 16 MiB (early 413 for larger Content-Length; streamed bodies cut at
+  the cap); legacy SSE-to-JSON response buffering is capped at 8 MiB. Every
   `devicesdk_*` tool re-enters the REST API in-process
   (`app.request(path, init, c.env)`, forwarding the caller's own
   Authorization/Cookie header) instead of duplicating query logic - one source

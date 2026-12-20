@@ -40,17 +40,50 @@ registry:
 ### Host and Origin validation
 
 Because `/mcp` is a local/self-hosted endpoint, both `Host` and `Origin` are
-validated before MCP processing (HTTP `403`, JSON-RPC `-32000` on refusal) to
-block DNS-rebinding and cross-origin browser calls. The default allowlist is
-`localhost`, `127.0.0.1`, `[::1]`, `<MDNS_HOSTNAME>.local`, the OS hostname and
-the host's local interface addresses. Requests without an `Origin` header
-(non-browser MCP clients) pass; when an `Origin` is present, its hostname must
-be in the allowlist.
+checked before MCP processing (HTTP `403`, JSON-RPC `-32000` on refusal). This
+applies to both protocol eras.
 
-If you reach the server through a reverse proxy or a custom DNS name, add that
-hostname explicitly with `MCP_ALLOWED_HOSTS` (comma-separated hostnames only,
-no scheme or port; defaults stay allowed), for example
-`MCP_ALLOWED_HOSTS=devicesdk.example.com`.
+The effective host allowlist is a snapshot computed once at **server startup**
+(restart after a network/DNS change, or list the name explicitly) and logged at
+startup. It contains:
+
+- loopback (`localhost`, `127.0.0.1`, `[::1]`), `<MDNS_HOSTNAME>.local`, the OS
+  hostname and the host's local non-link-local interface addresses;
+- the hostname of `PUBLIC_URL`, when configured;
+- hostnames listed in `MCP_ALLOWED_HOSTS` (comma-separated, hostnames only, no
+  scheme or port; the defaults remain present).
+
+Rules:
+
+- **Allowlisted Host or literal IP Host:** accepted. Literal IPv4/IPv6 `Host`
+  values are always accepted because DNS rebinding requires a DNS name.
+- **Bearer token on an unlisted Host:** accepted when the request
+  authenticates with `Authorization: Bearer` (API, OAuth or CLI token). A
+  DNS-rebinding attacker does not have the token; the server logs a `warn`
+  once per hostname (hostname only, never the token). This keeps existing
+  reverse-proxy and tunnel deployments working.
+- **Session cookie on an unlisted Host:** refused with `403`. `mcpAuth`
+  accepts the dashboard session cookie, so session-authenticated `/mcp` calls
+  remain strict same-origin only.
+- **`Origin` header:** when present, the origin's hostname must be in the
+  allowlist or its host (including port) must match the request `Host`;
+  otherwise the request is refused with `403`. Requests without an `Origin`
+  header (non-browser MCP clients) pass the Origin check.
+
+For a reverse proxy or custom DNS name, set `PUBLIC_URL` to the externally
+visible base URL (for example `PUBLIC_URL=https://devicesdk.example.com`) and/or
+add the hostname to `MCP_ALLOWED_HOSTS`. Bearer-token clients still work on an
+unlisted host with a one-time warning; browser/session-cookie flows need the
+hostname allowlisted.
+
+### Request and response size limits
+
+`POST /mcp` accepts request bodies up to **16 MiB**. A declared
+`Content-Length` above the cap is rejected early with HTTP `413`
+(`Payload Too Large`); a chunked or streamed body without `Content-Length` is
+cut at the same cap and also answered with `413`. Legacy SSE responses are
+converted to a single JSON body and buffered up to **8 MiB**; a larger
+synthetic stream is cancelled and answered with a JSON-RPC error.
 
 Production servers serve **HTTPS/WSS by default** with a generated self-signed CA under
 `DATA_DIR/tls/`; trust `DATA_DIR/tls/ca.pem` on the MCP host (or put a reverse proxy with a
@@ -659,7 +692,8 @@ bucket outright.
 
 - **Every tool call returns 401 / `missing_credentials`.** The OAuth flow hasn't completed, or the token was revoked. Re-trigger your host's OAuth flow, or switch to a dashboard-created API token (see above).
 - **The OAuth consent screen never appears.** See the plain-HTTP note under Authentication above.
-- **`403` with `Invalid Host` or `Invalid Origin` (for example behind a reverse proxy).** Add the hostname clients use to `MCP_ALLOWED_HOSTS` (comma-separated, no scheme or port) and restart the server; loopback and the local mDNS/host names are allowed by default.
+- **`403` with `Invalid Host` or `Invalid Origin` (for example behind a reverse proxy).** Set `PUBLIC_URL` to the public base URL and/or add the hostname to `MCP_ALLOWED_HOSTS` (comma-separated, no scheme or port) and restart the server. Bearer-token clients on an unlisted Host are accepted with a one-time warning, but cookie/session requests stay strict; a present `Origin` must be allowlisted or match the request `Host`.
+- **`413 Payload Too Large`.** `POST /mcp` request bodies are capped at 16 MiB; a declared `Content-Length` over the cap is rejected before reading and a streamed body is cut at the cap.
 - **`-32022 Unsupported protocol version`.** The server runs with `MCP_LEGACY_CLIENTS=reject` and the client only speaks the 2025-era handshake: upgrade the client to a 2026-07-28-capable version, or set `MCP_LEGACY_CLIENTS=stateless` (the default) to serve both eras.
 - **Tools list shows up empty, or shows stale tools after a server upgrade.** Some hosts cache the tool catalog. Restart the agent / reload the workspace.
 - **`devicesdk_upload_script` fails with a validation error.** It expects already-bundled JavaScript, not raw TypeScript - build first (`devicesdk build`) and pass the bundle content.

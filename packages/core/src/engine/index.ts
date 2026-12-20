@@ -17,6 +17,14 @@ export {
 	resolveDueCrons,
 } from "./cron.js";
 export {
+	type ArmCronTimerOptions,
+	armCronTimer,
+	CRON_REARM_FLOOR_MS,
+	type CronTimerHandle,
+	cronRearmTarget,
+	cronTimerDelay,
+} from "./cronTimer.js";
+export {
 	DeviceEngine,
 	type EngineHooks,
 	type EngineOptions,

@@ -1,6 +1,8 @@
 import { parentPort } from "node:worker_threads";
 import {
+	armCronTimer,
 	assertRpcCallDepth,
+	type CronTimerHandle,
 	DeviceEngine,
 	type EngineEntrypoint,
 	type EngineSink,
@@ -42,7 +44,8 @@ interface WorkerMessage {
 const engines = new Map<string, DeviceEngine>();
 const storages = new Map<string, MemoryStorage>();
 const sinkDevices = new WeakMap<EngineSink, string>();
-const cronTimers = new Map<string, ReturnType<typeof setTimeout>>();
+const cronTimers = new Map<string, CronTimerHandle>();
+const cronGeneration = new Map<string, number>();
 
 function post(message: unknown): void {
 	parentPort?.postMessage(message);
@@ -87,25 +90,40 @@ function makeSink(deviceId: string): EngineSink {
 	return sink;
 }
 
-function armCron(deviceId: string): void {
-	const previous = cronTimers.get(deviceId);
-	if (previous) clearTimeout(previous);
+function cancelCron(deviceId: string): void {
+	cronTimers.get(deviceId)?.cancel();
 	cronTimers.delete(deviceId);
+	cronGeneration.set(deviceId, (cronGeneration.get(deviceId) ?? 0) + 1);
+}
+
+function armCron(deviceId: string): void {
+	cancelCron(deviceId);
 	const engine = engines.get(deviceId);
 	if (!engine?.isConnected) return;
+	const generation = cronGeneration.get(deviceId) ?? 0;
 
 	void engine.nextCronFireAt().then((next) => {
-		if (next === null || !engine.isConnected) return;
-		const delay = Math.max(next - Date.now(), 0);
-		const timer = setTimeout(() => {
-			cronTimers.delete(deviceId);
-			void engine
-				.fireDueCrons(Date.now())
-				.catch((error) => reportError(error))
-				.finally(() => armCron(deviceId));
-		}, delay);
-		timer.unref?.();
-		cronTimers.set(deviceId, timer);
+		if (
+			next === null ||
+			!engine.isConnected ||
+			cronGeneration.get(deviceId) !== generation
+		) {
+			return;
+		}
+		const handle = armCronTimer({
+			next,
+			onFire: async () => {
+				try {
+					await engine.fireDueCrons(Date.now());
+				} catch (error) {
+					reportError(error);
+				} finally {
+					armCron(deviceId);
+				}
+			},
+			onError: (error) => reportError(error),
+		});
+		if (handle) cronTimers.set(deviceId, handle);
 	});
 }
 
@@ -128,9 +146,7 @@ export function startDevWorker(options: DevWorkerOptions): void {
 		if (raw.type === "disconnect") {
 			const deviceId = raw.deviceId;
 			if (!deviceId) return;
-			const timer = cronTimers.get(deviceId);
-			if (timer) clearTimeout(timer);
-			cronTimers.delete(deviceId);
+			cancelCron(deviceId);
 			void engines.get(deviceId)?.disconnect();
 			return;
 		}

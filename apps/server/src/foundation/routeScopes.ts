@@ -258,11 +258,17 @@ export const ROUTE_SCOPES: readonly RouteScopeRule[] = [
  * - `any-token`: any valid credential; the route itself is not scope-gated,
  *   either because it is just a 405 (GET/DELETE /mcp) or because the per-call
  *   scope is enforced inside (POST /mcp tools re-enter /v1 routes).
+ * - `dedicated-token`: the route performs its own dedicated bearer-token auth
+ *   (the Prometheus /metrics endpoint) and never uses user/API credentials.
  *
  * `tests/unit/route-scopes.test.ts` asserts this table matches the routes the
  * app actually registers, so a new non-/v1 surface cannot skip the decision.
  */
-export type NonV1Policy = "public" | "session" | "any-token";
+export type NonV1Policy =
+	| "public"
+	| "session"
+	| "any-token"
+	| "dedicated-token";
 
 export interface NonV1RoutePolicy {
 	method: string;
@@ -308,6 +314,10 @@ export const NON_V1_ROUTE_POLICIES: readonly NonV1RoutePolicy[] = [
 	},
 	{ method: "POST", path: "/oauth/register", policy: "public" },
 	{ method: "POST", path: "/oauth/token", policy: "public" },
+
+	// Prometheus scrape: dedicated bearer token handled inside the route
+	// (404 when METRICS_TOKEN is unset). Never public.
+	{ method: "GET", path: "/metrics", policy: "dedicated-token" },
 
 	// Probes and the dashboard SPA shell (API data behind it stays authed).
 	{ method: "GET", path: "/health", policy: "public" },

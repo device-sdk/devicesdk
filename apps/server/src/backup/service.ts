@@ -27,6 +27,7 @@ import {
 	writeBackupArchive,
 } from "@devicesdk/core/backup";
 import pkg from "../../package.json" with { type: "json" };
+import { recordBackupFailure } from "../foundation/backupMetrics";
 
 /**
  * Backup service behind `POST /v1/admin/backup` (plans/016 F6.1).
@@ -339,10 +340,16 @@ export async function createBackup(
 	service: BackupService,
 	options: CreateBackupOptions = {},
 ): Promise<BackupMetadata> {
-	if (backupInFlight) throw new BackupBusyError();
+	if (backupInFlight) {
+		recordBackupFailure();
+		throw new BackupBusyError();
+	}
 	backupInFlight = true;
 	try {
 		return await createBackupExclusive(service, options);
+	} catch (error) {
+		recordBackupFailure();
+		throw error;
 	} finally {
 		backupInFlight = false;
 	}

@@ -95,6 +95,12 @@ export interface ServerConfig {
 	 * stable across restarts.
 	 */
 	apiTokenSecret: string;
+	/**
+	 * Dedicated bearer token for `GET /metrics` (plans/022 I12). Read from
+	 * METRICS_TOKEN or METRICS_TOKEN_FILE; null disables the endpoint (404).
+	 * Never logged.
+	 */
+	metricsToken: string | null;
 }
 
 function parseBool(value: string | undefined, fallback: boolean): boolean {
@@ -137,6 +143,25 @@ function parsePort(raw: string | undefined): number {
 		);
 	}
 	return port;
+}
+
+function loadMetricsToken(
+	env: Record<string, string | undefined>,
+): string | null {
+	const fromEnv = env.METRICS_TOKEN?.trim();
+	if (fromEnv) return fromEnv;
+	const filePath = env.METRICS_TOKEN_FILE?.trim();
+	if (!filePath) return null;
+	let raw: string;
+	try {
+		raw = readFileSync(filePath, "utf-8");
+	} catch (error) {
+		throw new Error(
+			`Invalid METRICS_TOKEN_FILE "${filePath}": ${(error as Error).message}`,
+		);
+	}
+	const trimmed = raw.trim();
+	return trimmed.length > 0 ? trimmed : null;
 }
 
 function loadOrCreateApiTokenSecret(
@@ -246,5 +271,6 @@ export function loadConfig(
 			),
 		},
 		apiTokenSecret: loadOrCreateApiTokenSecret(env, dataDir),
+		metricsToken: loadMetricsToken(env),
 	};
 }

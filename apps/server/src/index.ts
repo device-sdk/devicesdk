@@ -23,6 +23,7 @@ import { devicesRouter } from "./endpoints/devices/router";
 import { registerDeviceWsRoutes } from "./endpoints/devices/wsRoutes";
 import { envVarsRouter } from "./endpoints/env-vars/router";
 import { logsRouter } from "./endpoints/logs/router";
+import { handlePrometheusMetrics } from "./endpoints/metrics/prometheus";
 import { projectsRouter } from "./endpoints/projects/router";
 import { batchScriptsRouter, scriptsRouter } from "./endpoints/scripts/router";
 import { tokensRouter } from "./endpoints/tokens/router";
@@ -210,6 +211,8 @@ app.post("/oauth/token", handleTokenExchange);
 // Health / readiness probes - unauthenticated so load balancers and the
 // troubleshooting docs can verify the server without credentials.
 app.get("/health", (c) => c.json({ success: true, result: { status: "ok" } }));
+// Optional Prometheus exposition (disabled -> 404, dedicated bearer token).
+app.get("/metrics", handlePrometheusMetrics);
 app.get("/ready", async (c) => {
 	try {
 		const db = c.env.qb.db;

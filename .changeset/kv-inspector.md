@@ -1,6 +1,7 @@
 ---
 "@devicesdk/server": minor
 "@devicesdk/dashboard": minor
+"@devicesdk/cli": patch
 ---
 
 Add a read-only device KV inspector:

@@ -314,7 +314,7 @@ When the user says "the device", clarify whether they mean the *script*
 | \`devicesdk rollback <device>\` | Roll back to the previous deployed version (or \`--version <id>\`) |
 | \`devicesdk flash <device>\` | Flash matching firmware onto a connected board |
 | \`devicesdk ota update <project> <device>\` | Send a signed OTA offer to an 8 MB ESP32 board (dry run unless \`--yes\`; \`--build\` needs admin) |
-| \`devicesdk backup create|list|download|verify\` | Full server backups (restore is offline on the server host) |
+| \`devicesdk backup create/list/download/verify\` | Full server backups (restore is offline on the server host) |
 | \`devicesdk tls status\` | Verify the server TLS chain and pin its CA fingerprint (TOFU) |
 | \`devicesdk logs <device> --tail\` | Stream live logs (project from devicesdk.ts) |
 | \`devicesdk inspect <device>\` | Interactive hardware inspection |

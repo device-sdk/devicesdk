@@ -359,6 +359,23 @@ describe("init command", () => {
 		expect([...new Set(cited)].sort()).toEqual([...known].sort());
 	});
 
+	it("generated AGENTS.md keeps markdown table cells balanced", () => {
+		const agents = generateAgentsMd("demo-project");
+		let columns: number | null = null;
+		const broken: string[] = [];
+		for (const line of agents.split("\n")) {
+			if (!line.startsWith("|")) {
+				columns = null;
+				continue;
+			}
+			const cells = line.replaceAll("\\|", "").split("|").length;
+			if (columns === null) columns = cells;
+			else if (cells !== columns) broken.push(line);
+		}
+		expect(broken).toEqual([]);
+		expect(agents).toContain("`devicesdk backup create/list/download/verify`");
+	});
+
 	it("does not overwrite an existing .mcp.json", async () => {
 		accessSpy.mockImplementation(async (p: Parameters<typeof fs.access>[0]) => {
 			if (String(p).endsWith(".mcp.json")) return undefined; // already exists

@@ -1,7 +1,10 @@
-import type {
-	DeviceCommand,
-	DeviceResponse,
-	DisplayUpdateCommand,
+import {
+	DEFAULT_ANALOG_READ,
+	DEFAULT_TEMPERATURE_CELSIUS,
+	type DeviceCommand,
+	type DeviceResponse,
+	type DisplayUpdateCommand,
+	defaultCommandResponse,
 } from "@devicesdk/core";
 import { ref } from "vue";
 import { usePinStateStore } from "@/stores/pinState";
@@ -32,7 +35,7 @@ export function useSimulator() {
 					`GPIO ${pin} → ${state.toUpperCase()}`,
 					"set_gpio_state",
 				);
-				return ack(command);
+				return defaultCommandResponse(command);
 			}
 
 			case "set_pwm_state": {
@@ -42,7 +45,16 @@ export function useSimulator() {
 					`GPIO ${pin} PWM: ${frequency} Hz, ${Math.round(duty_cycle * 100)}% duty`,
 					"set_pwm_state",
 				);
-				return ack(command);
+				return defaultCommandResponse(command);
+			}
+
+			case "set_pin_config": {
+				const { pin, mode, report_policy } = command.payload;
+				simulator.addLog(
+					`GPIO ${pin} config: ${mode} (${report_policy})`,
+					"set_pin_config",
+				);
+				return defaultCommandResponse(command);
 			}
 
 			case "get_pin_state": {
@@ -62,7 +74,7 @@ export function useSimulator() {
 						payload: { pin, mode: "digital", value },
 					};
 				}
-				const value = s.analog?.raw ?? 0;
+				const value = s.analog?.raw ?? DEFAULT_ANALOG_READ;
 				simulator.addLog(
 					`GPIO ${pin} read: ${value} (analog)`,
 					"get_pin_state",
@@ -84,7 +96,7 @@ export function useSimulator() {
 					`GPIO ${pin} monitoring ${enable ? "enabled" : "disabled"}`,
 					"configure_gpio_input_monitoring",
 				);
-				return ack(command);
+				return defaultCommandResponse(command);
 			}
 
 			case "display_update": {
@@ -93,7 +105,7 @@ export function useSimulator() {
 					`Display update: ${command.payload.width}x${command.payload.height} (${command.payload.segments.length} segments)`,
 					"display_update",
 				);
-				return ack(command);
+				return defaultCommandResponse(command);
 			}
 
 			case "i2c_configure": {
@@ -101,19 +113,12 @@ export function useSimulator() {
 					`I2C bus ${command.payload.bus} configured: SDA=GPIO ${command.payload.sda_pin}, SCL=GPIO ${command.payload.scl_pin}`,
 					"i2c_configure",
 				);
-				return ack(command);
+				return defaultCommandResponse(command);
 			}
 
 			case "i2c_scan": {
 				simulator.addLog(`I2C scan bus ${command.payload.bus}: []`, "i2c_scan");
-				return {
-					id: command.id,
-					type: "i2c_scan_result",
-					payload: {
-						bus: command.payload.bus,
-						addresses_found: [],
-					},
-				};
+				return defaultCommandResponse(command);
 			}
 
 			case "i2c_write": {
@@ -121,27 +126,15 @@ export function useSimulator() {
 					`I2C write to ${command.payload.address}: [${command.payload.data.join(", ")}]`,
 					"i2c_write",
 				);
-				return ack(command);
+				return defaultCommandResponse(command);
 			}
 
 			case "i2c_read": {
-				const zeros = Array.from(
-					{ length: command.payload.bytes_to_read },
-					() => "0x00",
-				);
 				simulator.addLog(
 					`I2C read from ${command.payload.address}: ${command.payload.bytes_to_read} bytes`,
 					"i2c_read",
 				);
-				return {
-					id: command.id,
-					type: "i2c_read_result",
-					payload: {
-						bus: command.payload.bus,
-						address: command.payload.address,
-						data: zeros,
-					},
-				};
+				return defaultCommandResponse(command);
 			}
 
 			case "i2c_batch_write": {
@@ -149,7 +142,7 @@ export function useSimulator() {
 					`I2C batch write to ${command.payload.address}: ${command.payload.writes.length} writes`,
 					"i2c_batch_write",
 				);
-				return ack(command);
+				return defaultCommandResponse(command);
 			}
 
 			case "reboot": {
@@ -157,29 +150,26 @@ export function useSimulator() {
 				latestDisplayUpdate.value = undefined;
 				uart.reset();
 				simulator.addLog("Device rebooted", "reboot");
-				return ack(command);
+				return defaultCommandResponse(command);
 			}
 
 			case "get_temperature": {
-				simulator.addLog("Temperature: 25.0°C (simulated)", "get_temperature");
-				return {
-					id: command.id,
-					type: "temperature_result",
-					payload: { celsius: 25.0 },
-				};
+				simulator.addLog(
+					`Temperature: ${DEFAULT_TEMPERATURE_CELSIUS.toFixed(1)}°C (simulated)`,
+					"get_temperature",
+				);
+				return defaultCommandResponse(command);
 			}
 
 			case "onewire_search": {
-				const roms = [SIMULATED_DS18B20_ROM];
+				const reply = defaultCommandResponse(command);
+				const roms =
+					reply.type === "onewire_search_result" ? reply.payload.roms : [];
 				simulator.addLog(
 					`OneWire search on GPIO ${command.payload.pin}: ${roms.length} sensor(s) (simulated)`,
 					"onewire_search",
 				);
-				return {
-					id: command.id,
-					type: "onewire_search_result",
-					payload: { pin: command.payload.pin, roms },
-				};
+				return reply;
 			}
 
 			case "onewire_read_temp": {
@@ -193,35 +183,30 @@ export function useSimulator() {
 						"Invalid rom (expected 16 uppercase hex characters)",
 					);
 				}
-				const romValue = rom ?? "";
-				const celsius = jitter(21.5, 0.5);
+				const reply = defaultCommandResponse(command);
+				const romValue = typeof rom === "string" ? rom : "";
+				const celsius =
+					reply.type === "onewire_temp_result"
+						? reply.payload.celsius
+						: DEFAULT_TEMPERATURE_CELSIUS;
 				simulator.addLog(
 					`DS18B20 on GPIO ${command.payload.pin}${romValue ? ` (${romValue})` : ""}: ${celsius}°C (simulated)`,
 					"onewire_read_temp",
 				);
-				return {
-					id: command.id,
-					type: "onewire_temp_result",
-					payload: { pin: command.payload.pin, rom: romValue, celsius },
-				};
+				return reply;
 			}
 
 			case "dht_read": {
-				const celsius = jitter(21.5, 0.5);
-				const humidityPct = jitter(45, 2);
+				const reply = defaultCommandResponse(command);
+				const data =
+					reply.type === "dht_read_result"
+						? reply.payload
+						: { celsius: DEFAULT_TEMPERATURE_CELSIUS, humidity_pct: 0 };
 				simulator.addLog(
-					`${command.payload.model.toUpperCase()} on GPIO ${command.payload.pin}: ${celsius}°C, ${humidityPct}% RH (simulated)`,
+					`${command.payload.model.toUpperCase()} on GPIO ${command.payload.pin}: ${data.celsius}°C, ${data.humidity_pct}% RH (simulated)`,
 					"dht_read",
 				);
-				return {
-					id: command.id,
-					type: "dht_read_result",
-					payload: {
-						pin: command.payload.pin,
-						celsius,
-						humidity_pct: humidityPct,
-					},
-				};
+				return reply;
 			}
 
 			case "watchdog_configure": {
@@ -230,12 +215,12 @@ export function useSimulator() {
 					`Watchdog ${enable ? `enabled (${timeout_ms}ms)` : "disabled"} (simulated)`,
 					"watchdog_configure",
 				);
-				return ack(command);
+				return defaultCommandResponse(command);
 			}
 
 			case "watchdog_feed": {
 				simulator.addLog("Watchdog fed (simulated)", "watchdog_feed");
-				return ack(command);
+				return defaultCommandResponse(command);
 			}
 
 			case "spi_configure": {
@@ -243,23 +228,15 @@ export function useSimulator() {
 					`SPI bus ${command.payload.bus} configured: CLK=GPIO ${command.payload.clk_pin}, MOSI=GPIO ${command.payload.mosi_pin}, MISO=GPIO ${command.payload.miso_pin}, CS=GPIO ${command.payload.cs_pin}`,
 					"spi_configure",
 				);
-				return ack(command);
+				return defaultCommandResponse(command);
 			}
 
 			case "spi_transfer": {
-				const zeros = Array.from(
-					{ length: command.payload.data.length },
-					() => "0x00",
-				);
 				simulator.addLog(
 					`SPI transfer on bus ${command.payload.bus}: ${command.payload.data.length} bytes`,
 					"spi_transfer",
 				);
-				return {
-					id: command.id,
-					type: "spi_transfer_result",
-					payload: { bus: command.payload.bus, data: zeros },
-				};
+				return defaultCommandResponse(command);
 			}
 
 			case "spi_write": {
@@ -267,23 +244,15 @@ export function useSimulator() {
 					`SPI write on bus ${command.payload.bus}: [${command.payload.data.join(", ")}]`,
 					"spi_write",
 				);
-				return ack(command);
+				return defaultCommandResponse(command);
 			}
 
 			case "spi_read": {
-				const zeros = Array.from(
-					{ length: command.payload.bytes_to_read },
-					() => "0x00",
-				);
 				simulator.addLog(
 					`SPI read on bus ${command.payload.bus}: ${command.payload.bytes_to_read} bytes`,
 					"spi_read",
 				);
-				return {
-					id: command.id,
-					type: "spi_read_result",
-					payload: { bus: command.payload.bus, data: zeros },
-				};
+				return defaultCommandResponse(command);
 			}
 
 			case "uart_configure": {
@@ -297,7 +266,7 @@ export function useSimulator() {
 					`UART port ${command.payload.port} configured: TX=GPIO ${command.payload.tx_pin}, RX=GPIO ${command.payload.rx_pin}, ${command.payload.baud_rate} baud`,
 					"uart_configure",
 				);
-				return ack(command);
+				return defaultCommandResponse(command);
 			}
 
 			case "uart_write": {
@@ -306,7 +275,7 @@ export function useSimulator() {
 					`UART write port ${command.payload.port}: ${bytesSummary(data)}`,
 					"uart_write",
 				);
-				return ack(command);
+				return defaultCommandResponse(command);
 			}
 
 			case "uart_read": {
@@ -334,7 +303,7 @@ export function useSimulator() {
 					`WS2812 configured: GPIO ${command.payload.pin}, ${command.payload.num_leds} LEDs`,
 					"pio_ws2812_configure",
 				);
-				return ack(command);
+				return defaultCommandResponse(command);
 			}
 
 			case "pio_ws2812_update": {
@@ -342,11 +311,11 @@ export function useSimulator() {
 					`WS2812 update: ${command.payload.pixels.length} pixels`,
 					"pio_ws2812_update",
 				);
-				return ack(command);
+				return defaultCommandResponse(command);
 			}
 
 			default:
-				return ack(command);
+				return defaultCommandResponse(command);
 		}
 	}
 
@@ -354,14 +323,6 @@ export function useSimulator() {
 		latestDisplayUpdate,
 		handleDeviceCommand,
 		widgets,
-	};
-}
-
-function ack(command: DeviceCommand): DeviceResponse {
-	return {
-		id: command.id,
-		type: "command_ack",
-		payload: { command_type: command.type },
 	};
 }
 
@@ -390,12 +351,4 @@ function bytesSummary(data: string[]): string {
 		return code >= 0x20 && code <= 0x7e ? String.fromCharCode(code) : ".";
 	});
 	return `[${hex}${suffix}] (${chars.join("")}${suffix})`;
-}
-
-/** ROM code of the single DS18B20 the simulated OneWire bus always reports. */
-const SIMULATED_DS18B20_ROM = "28FF641E8D3C4A41";
-
-/** Plausible sensor noise: `base` +/- `spread`, rounded to one decimal. */
-function jitter(base: number, spread: number): number {
-	return Math.round((base + (Math.random() * 2 - 1) * spread) * 10) / 10;
 }

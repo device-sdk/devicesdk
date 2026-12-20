@@ -6,6 +6,7 @@
 // - ha.ts: Home Assistant entity types
 // - entrypoint.ts: DeviceEntrypoint base class + deprecated RemoteDevice/GetEnv
 
+export * from "./commandDefaults.js";
 export * from "./commands.js";
 export * from "./entrypoint.js";
 export * from "./ha.js";

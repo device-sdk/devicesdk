@@ -9,6 +9,7 @@ import type { DeviceCommandType } from "@devicesdk/core";
 export const SIMULATOR_COMMAND_CAPABILITIES: readonly DeviceCommandType[] = [
 	"set_gpio_state",
 	"set_pwm_state",
+	"set_pin_config",
 	"get_pin_state",
 	"configure_gpio_input_monitoring",
 	"display_update",

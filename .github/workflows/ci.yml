@@ -153,6 +153,10 @@ jobs:
             turbo-${{ github.job }}-${{ github.ref_name }}-
             turbo-${{ github.job }}-
       - run: pnpm exec turbo run test --filter='!@devicesdk/dashboard'
+      - name: CLI coverage gate
+        run: pnpm --filter @devicesdk/cli test:coverage
+      - name: Core coverage gate
+        run: pnpm --filter @devicesdk/core test:coverage
 
   server-e2e-tests:
     name: Server E2E Tests

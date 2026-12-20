@@ -96,11 +96,13 @@
 		"build": "tsc",
 		"check-types": "tsc --noEmit && tsc --noEmit -p tests/tsconfig.json",
 		"test": "vitest run --config vitest.config.ts",
+		"test:coverage": "vitest run --config vitest.config.ts --coverage",
 		"clean": "rm -rf dist"
 	},
 	"dependencies": {},
 	"devDependencies": {
 		"@repo/typescript-config": "workspace:*",
+		"@vitest/coverage-istanbul": "catalog:",
 		"tsx": "catalog:",
 		"typescript": "catalog:",
 		"vitest": "catalog:"

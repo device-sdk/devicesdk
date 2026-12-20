@@ -21,6 +21,14 @@ export default defineConfig({
 				"src/**/*.e2e.test.ts",
 				"src/index.ts",
 			],
+			// Floors ~2 points below the measured baseline (rounded down) so
+			// incidental coverage drift is fine but real regressions fail CI.
+			thresholds: {
+				statements: 55,
+				branches: 46,
+				functions: 58,
+				lines: 57,
+			},
 		},
 	},
 });

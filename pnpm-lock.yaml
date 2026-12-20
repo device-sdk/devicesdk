@@ -452,6 +452,9 @@ importers:
       '@repo/typescript-config':
         specifier: workspace:*
         version: link:../typescript-config
+      '@vitest/coverage-istanbul':
+        specifier: 'catalog:'
+        version: 4.1.5(vitest@4.1.5)
       tsx:
         specifier: 'catalog:'
         version: 4.21.0

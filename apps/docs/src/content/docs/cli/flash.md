@@ -6,10 +6,11 @@ sidebar:
 ---
 
 
-> **Note:** Flashing installs the DeviceSDK firmware and device credentials.
-> After initial flashing, device-script updates are deployed from the server.
-> Firmware OTA updates are not yet implemented and require a re-flash for now;
-> see the [Roadmap](/roadmap/) for upcoming OTA support.
+> **Note:** Flashing installs the DeviceSDK firmware, its device token and the
+> pinned-CA trust store. After the initial USB flash, script updates deploy from
+> the server, and 8 MB ESP32 boards can also receive signed firmware updates over
+> the air with [`devicesdk ota`](/cli/ota/). Pico and 4 MB ESP32 boards update
+> firmware over USB only.
 
 ## Usage
 
@@ -27,6 +28,7 @@ devicesdk flash <device-id> [flags]
 | `-b, --baud <rate>` | Baud rate for ESP32 flashing | 460800 |
 | `--before <method>` | Reset method before flashing (`default_reset` or `no_reset`) | `default_reset` |
 | `--host <url>` | DeviceSDK server to download firmware from and embed in the device | Saved login host |
+| `--flash-size <mb>` | Board flash size: `4` (factory layout, USB-only) or `8` (A/B OTA layout) | `8` for ESP32-C61, `4` otherwise |
 
 ## Description
 
@@ -36,17 +38,17 @@ Flashes the DeviceSDK firmware to your microcontroller, including:
 - Hardware abstraction layer
 - Automatic reconnection logic
 
-The CLI automatically detects the device type from your `devicesdk.ts` config and uses the appropriate flashing method. The firmware is configured to connect to the DeviceSDK server you're logged into (the host saved by `devicesdk login`, or the `--host` you pass). On the LAN that's typically `ws://<server>:8080` - the firmware uses plain `ws://` whenever the host includes an explicit port, and TLS-on-443 for a bare hostname.
+The CLI automatically detects the device type from your `devicesdk.ts` config and uses the appropriate flashing method. The firmware is configured to connect to the DeviceSDK server you're logged into (the host saved by `devicesdk login`, or the `--host` you pass) and connects with **pinned-CA TLS (`wss://`)** on the configured port (`8080` by default); the server's trust block is patched into ESP32 images (and two CA slots into Pico UF2s) during the download. There is no automatic `wss`→`ws` fallback; plaintext is only for explicit development builds. Use `--flash-size 8` on an 8 MB ESP32 board to install the A/B OTA layout, or `4` for the factory layout.
 
 ### Resolve the server over mDNS (recommended for LAN)
 
 The server advertises itself over mDNS as `devicesdk.local` (configurable with `MDNS_HOSTNAME`). Flash against that name instead of a LAN IP so the device keeps finding the server even if its DHCP lease changes:
 
 ```bash
-devicesdk flash my-device --host http://devicesdk.local:8080
+devicesdk flash my-device --host https://devicesdk.local:8080
 ```
 
-The ESP32 and Pico W firmware resolve `.local` names over mDNS automatically - no extra setup on the device. (Tip: log in with the mDNS host once - `devicesdk login --host http://devicesdk.local:8080` - and every later `flash` embeds it by default.)
+The ESP32 and Pico W firmware resolve `.local` names over mDNS automatically - no extra setup on the device. (Tip: log in with the mDNS host once - `devicesdk login --host https://devicesdk.local:8080` - and every later `flash` embeds it by default.)
 
 ## Supported Hardware
 
@@ -229,12 +231,17 @@ For ESP32, WiFi credentials are embedded in the firmware at flash time.
 
 ## Firmware Updates
 
-OTA firmware updates are not yet implemented. To update firmware on an
-already-flashed device, re-flash over USB:
+- **ESP32 8 MB (A/B layout):** signed OTA updates are available with
+  `devicesdk ota update <project> <device>` after signing a release (see the
+  [OTA guide](/guides/ota-signing/) and [`devicesdk ota`](/cli/ota/)). A new
+  image boots in `PENDING_VERIFY` and rolls back automatically if the server does
+  not confirm it within about 10 minutes; OTA never downgrades. Script rollback
+  (`devicesdk rollback`) is separate and only changes the deployed script.
+- **Pico and 4 MB ESP32:** firmware updates are USB-only. Re-flash:
 
 1. Enter BOOTSEL mode (Pico) or connect via USB (ESP32)
 2. Run `devicesdk flash <device-id>`
-3. New firmware is written
+3. New firmware is written (this also replaces the device token and trust slots)
 
 ## Troubleshooting
 

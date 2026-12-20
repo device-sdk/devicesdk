@@ -313,6 +313,9 @@ When the user says "the device", clarify whether they mean the *script*
 | \`devicesdk deploy\` | Push the build to your DeviceSDK server |
 | \`devicesdk rollback <device>\` | Roll back to the previous deployed version (or \`--version <id>\`) |
 | \`devicesdk flash <device>\` | Flash matching firmware onto a connected board |
+| \`devicesdk ota update <project> <device>\` | Send a signed OTA offer to an 8 MB ESP32 board (dry run unless \`--yes\`; \`--build\` needs admin) |
+| \`devicesdk backup create|list|download|verify\` | Full server backups (restore is offline on the server host) |
+| \`devicesdk tls status\` | Verify the server TLS chain and pin its CA fingerprint (TOFU) |
 | \`devicesdk logs <device> --tail\` | Stream live logs (project from devicesdk.ts) |
 | \`devicesdk inspect <device>\` | Interactive hardware inspection |
 | \`devicesdk env set KEY=VALUE\` | Set a project-scoped secret |
@@ -399,9 +402,10 @@ and \`deviceId\` are slugs, not the internal \`id\` UUIDs.
 
 ### Tools and scopes (server catalog)
 
-Scopes: \`read\` (list/status/logs/metrics/versions), \`write\` (create/update,
-env vars, script upload/deploy), \`hardware\` (send commands, firmware
-download), \`admin\` (deletes, token management). Ask the user for the
+Scopes: \`read\` (list/status/logs/metrics/versions/OTA attempt status),
+\`write\` (create/update, env vars, script upload/deploy), \`hardware\` (send
+commands, firmware downloads, OTA offers), \`admin\` (deletes, token
+management, backups, OTA keys/signing, TLS status). Ask the user for the
 **minimum** scope that covers the task; never request \`admin\` unless the task
 truly needs it. A \`403 insufficient_scope\` error names the missing scope in
 \`hint\`; to get it, create an API token with that scope on the dashboard's
@@ -436,11 +440,11 @@ Tokens page, or restart the OAuth flow and grant it on the consent screen
 | \`devicesdk_device_token_rotate\` | admin | Rotate a device credential (reflash required) |
 | \`devicesdk_backup_create\` | admin | Create a server backup archive (stays on the server; restore is offline-only) |
 | \`devicesdk_backup_list\` | admin | List server backup archives |
-| \`devicesdk_ota_keys\` | admin | List OTA signing public keys (private keys never returned) |
+| \`devicesdk_ota_keys\` | admin | List active/standby OTA signing public keys and trust_seq (private keys never returned) |
 | \`devicesdk_ota_releases\` | admin | List signed OTA manifests |
 | \`devicesdk_ota_trust\` | admin | List signed trust_update history |
-| \`devicesdk_ota_sign\` | admin | Sign a cached release after attestation/sha256 checks |
-| \`devicesdk_device_ota\` | hardware | Plan an OTA install (P3 sends it); explicit build needs admin |
+| \`devicesdk_ota_sign\` | admin | Sign a cached release after attestation/sha256 checks (needs confirm) |
+| \`devicesdk_device_ota\` | hardware | Send a signed OTA offer to one connected 8 MB ESP32 (needs confirm; explicit build needs admin) |
 | \`devicesdk_tls_status\` | admin | TLS CA fingerprint, leaf SANs and pinned-CA mode |
 | \`devicesdk_device_ota_status\` | read | Latest OTA attempt for one device |
 | \`devicesdk_docs_search\` | read | Search the server's offline docs index |
@@ -450,9 +454,12 @@ Tokens page, or restart the OAuth flow and grant it on the consent screen
 \`devicesdk_deploy_version\` and \`devicesdk_deploy_batch\` accept
 \`dry_run:true\` to return a plan instead of acting, and require
 \`confirm:true\` when they would restart or block the device (and for every
-script deploy). Deletes, \`devicesdk_device_token_rotate\` and
-\`devicesdk_backup_create\` need the admin scope **and** \`confirm:true\`;
-without it they return the plan.
+script deploy). Deletes, \`devicesdk_device_token_rotate\`,
+\`devicesdk_backup_create\` and \`devicesdk_ota_sign\` need admin **and**
+\`confirm:true\`; \`devicesdk_device_ota\` needs \`hardware\` and
+\`confirm:true\` (an explicit build also needs admin). Without confirm they
+return the plan. OTA is only available on 8 MB ESP32 boards (A/B layout);
+4 MB boards and Pico are USB-only.
 \`confirm\`/\`dry_run\` are a UX guard, not a security control: the real control
 is the token scope, enforced per route. Before uploading a script, call
 \`devicesdk_simulate\` with the same project/device and the new bundle in

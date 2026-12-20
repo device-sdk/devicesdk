@@ -35,28 +35,21 @@ The first registered user is always permitted even with `ALLOW_REGISTRATION=fals
 
 ## Session cookies
 
-Dashboard logins produce a session cookie. By default the `Secure` flag is **off** to allow plain-HTTP LAN installs. When you run the server behind an HTTPS reverse proxy, you must enable the Secure flag:
-
-```yaml
-environment:
-  SECURE_COOKIES: "true"
-```
-
-Without this, the session cookie can be transmitted over HTTP and may be intercepted. See the [self-hosting guide](/guides/self-hosting/) for reverse proxy setup.
+Dashboard logins produce a session cookie. The `Secure` flag defaults to on when TLS is enabled (the production default); set `SECURE_COOKIES=true` explicitly when TLS terminates at a reverse proxy. Plain HTTP is development-only and requires explicit flags (`TLS_ENABLED=0` and `DEVICESDK_ALLOW_PLAINTEXT=1`). See the [self-hosting guide](/guides/self-hosting/) for TLS and reverse proxy setup.
 
 ## API tokens
 
-API tokens (created in the dashboard under **Settings → API Tokens**) are long-lived credentials for programmatic access. They are stored as HMAC-SHA-256 hashes keyed with a server-side secret (`API_TOKEN_SECRET`). The raw token is shown once at creation time.
+API tokens (created in the dashboard's **Tokens** page) are long-lived credentials for programmatic access. They are stored as HMAC-SHA-256 hashes keyed with a server-side secret (`API_TOKEN_SECRET`). The raw token is shown once at creation time.
 
-**Scoping:** All API tokens grant the same level of access as the account that created them. There are currently no read-only or device-scoped token variants - treat every token as full-account credentials.
+**Scoping:** Every API token carries explicit scopes - `read`, `write`, `hardware` and/or `admin` - enforced by route (see [Authentication and token scopes](/concepts/auth/)). `write` executes scripts on your devices; `hardware` sends physical commands and OTA offers; `admin` deletes resources, manages tokens, creates backups and manages OTA/TLS keys. OAuth grants only `read`/`write`/`hardware` and can never grant `admin`.
 
-**Revocation:** Tokens can be revoked individually in the dashboard or via the CLI with `devicesdk token revoke`. Revocation takes effect immediately.
+**Revocation:** Tokens can be revoked individually in the dashboard's Tokens page or with `DELETE /v1/tokens/:id`. Revocation takes effect immediately.
 
-**Rotation:** If you suspect a token is compromised, revoke it and create a new one. Rotating the `API_TOKEN_SECRET` invalidates all existing tokens and forces all users to re-authenticate - use this only if you believe the secret itself is compromised.
+**Rotation:** If you suspect a token is compromised, revoke it and create a new one with the minimum scope needed. Rotating `API_TOKEN_SECRET` invalidates every existing token hash - use this only if you believe the secret itself is compromised.
 
-## CLI tokens
+## CLI tokens and device tokens
 
-The DeviceSDK CLI (`devicesdk login`) issues short-lived access tokens and longer-lived refresh tokens. These use the same HMAC-SHA-256 storage as API tokens. Access tokens expire in 24 hours; refresh tokens expire in 30 days.
+`devicesdk login` issues access/refresh credentials stored in `~/.devicesdk/credentials.json`; CLI tokens carry the `admin` scope because they act for the local machine's user. Every firmware download also mints a per-device credential with the `device` scope, bound to that one project/device WebSocket; rotating or revoking it (`POST/DELETE .../devices/:deviceId/token`) cuts the live device connection and requires reflashing the device with a new firmware download.
 
 ## In-process script execution trust model
 
@@ -84,13 +77,32 @@ DeviceSDK is designed for single-user or small trusted-group deployments. If you
 - Consider giving each user their own server instance if you need isolation.
 - Keep `ALLOW_REGISTRATION=false` after provisioning accounts to prevent unauthorized sign-ups.
 
+## TLS, OTA trust and backups
+
+Production servers serve HTTPS/WSS directly with a generated self-signed CA in
+`DATA_DIR/tls/`; devices pin that CA from their signed trust store and there is
+no plaintext fallback. Public clients (browsers, CLI, MCP hosts) must trust the
+CA (`DATA_DIR/tls/ca.pem` / `NODE_EXTRA_CA_CERTS`) or use a reverse proxy with a
+publicly trusted certificate (`TLS_PINNED_CA_FILE` points the device trust at
+the operator CA). Certificate dates are ignored on devices (no RTC/SNTP), so
+rotation - not revocation - replaces a compromised leaf or CA.
+
+OTA firmware images are signed with ECDSA P-256 keys generated on the server
+(`.ota-signing-key`, `.ota-signing-key.standby`, mode 0600). The standby key can
+be exported once, encrypted with a passphrase; private keys are never returned
+by an API or MCP tool. Backup archives include the OTA signing keys, TLS material
+and the device/token secret, and are refused unencrypted once OTA keys exist
+(`passphrase_required`): store them encrypted, mode 0600, and keep the
+passphrase separate from the archive. See [OTA signing and trust keys](/guides/ota-signing/).
+
 ## Transport security checklist
 
-- [ ] Server is behind an HTTPS reverse proxy in production.
-- [ ] `SECURE_COOKIES=true` is set.
+- [ ] Built-in TLS is enabled (default) and clients trust `DATA_DIR/tls/ca.pem`, or a reverse proxy terminates TLS with `TLS_ENABLED=0`, `DEVICESDK_ALLOW_PLAINTEXT=1`, `TLS_PINNED_CA_FILE` and `TRUST_PROXY=true`.
+- [ ] `SECURE_COOKIES=true` (the default with TLS).
 - [ ] `ALLOW_REGISTRATION=false` after first account creation.
-- [ ] Port 8080 is not directly exposed to the internet (reverse proxy handles TLS).
-- [ ] `DATA_DIR` volume and backups are protected with appropriate filesystem permissions.
+- [ ] API tokens use the minimum scope (`read`/`write`/`hardware`/`admin`); `admin` is limited to operators/agents that need backups, OTA signing or token management.
+- [ ] `DATA_DIR` volume and backups are protected with filesystem permissions 0600/0700 and encrypted copies leave the host.
+- [ ] `DATA_DIR/tls/` and `.ota-signing-key*` private files stay mode 0600 and are never committed.
 - [ ] API tokens and CLI credentials are not committed to version control.
 
 ## Reporting vulnerabilities

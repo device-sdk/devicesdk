@@ -165,8 +165,8 @@ export const ROUTE_SCOPES: readonly RouteScopeRule[] = [
 		path: "/v1/projects/:projectId/devices/:deviceId/command",
 		policy: "hardware",
 	},
-	// Prepares an OTA install; explicit build selection additionally requires
-	// admin inside the handler. P3 performs the actual transfer.
+	// Sends a signed OTA offer (confirm:true); explicit build selection
+	// additionally requires admin inside the handler.
 	{
 		method: "POST",
 		path: "/v1/projects/:projectId/devices/:deviceId/ota",

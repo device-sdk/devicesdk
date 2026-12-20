@@ -57,8 +57,10 @@ claude plugin validate .
 
 When the plugin is enabled, Claude Code asks for:
 
-- **DeviceSDK MCP URL** - required. There is no default. Use an `https://` URL,
-  or `http://localhost` / `http://127.0.0.1`, so OAuth can connect.
+- **DeviceSDK MCP URL** - required. There is no default. Use an `https://` URL
+  (trust the server's `DATA_DIR/tls/ca.pem` or use a reverse-proxy certificate),
+  or `http://localhost` / `http://127.0.0.1` on an explicit plaintext
+  development server, so OAuth can connect.
 - **Plain-HTTP LAN MCP URL** - optional.
 - **Static API token** - optional and stored as a sensitive value.
 
@@ -86,8 +88,8 @@ Choose the minimum scopes:
 | --- | --- |
 | `read` | Status, logs, state, metrics, docs search |
 | `write` | Creating resources, env vars, uploads, deploys |
-| `hardware` | Physical commands to a device |
-| `admin` | Deletes and device token rotation |
+| `hardware` | Physical commands to a device and OTA offers (8 MB ESP32) |
+| `admin` | Deletes, device token rotation, backups, OTA keys/signing/trust and TLS status |
 
 A missing scope returns `403 insufficient_scope` with the missing scope and how
 to obtain it. Never put a token in a committed `.mcp.json`; the plugin keeps it

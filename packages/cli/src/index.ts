@@ -675,7 +675,7 @@ Restore is offline: on the server host, with the server stopped,
 
 const otaCmd = program
 	.command("ota")
-	.description("Sign releases and plan OTA installs (plans/017)");
+	.description("Manage signed OTA releases and offers (ESP32 8 MB)");
 
 otaCmd
 	.command("keys")
@@ -715,7 +715,9 @@ otaCmd
 
 otaCmd
 	.command("update <project> <device>")
-	.description("Install the newest signed release (dry run unless --yes)")
+	.description(
+		"Send a signed OTA offer for the newest release (dry run unless --yes)",
+	)
 	.option("--build <n>", "Explicit build (admin)")
 	.option("--dry-run", "Only show the plan")
 	.option("--yes", "Send the OTA offer (required)")
@@ -734,9 +736,11 @@ otaCmd
 
 otaCmd
 	.command("plan <project> <device>")
-	.description("Validate and prepare an OTA install (P3 sends it)")
+	.description(
+		"Validate and prepare an OTA install; --confirm sends the signed offer",
+	)
 	.option("--build <n>", "Explicit build (admin)")
-	.option("--confirm", "Prepare the attempt; without it this is a dry run")
+	.option("--confirm", "Send the signed offer; without it this is a dry run")
 	.option("--json", "Emit a machine-readable JSON document and exit")
 	.action((project, device, options) =>
 		otaPlanCommand(project, device, options),
@@ -744,7 +748,9 @@ otaCmd
 
 const tlsCmd = program
 	.command("tls")
-	.description("Inspect the server TLS identity and pin its CA (TOFU)");
+	.description(
+		"Inspect the server TLS identity, pin its CA (TOFU) and export the standby CA",
+	);
 
 tlsCmd
 	.command("status")

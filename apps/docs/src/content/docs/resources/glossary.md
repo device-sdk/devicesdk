@@ -22,12 +22,12 @@ Special mode on Raspberry Pi Pico that allows firmware flashing. Entered by hold
 ## C
 
 ### CLI (Command-Line Interface)
-The `@devicesdk/cli` tool for developing, building, and deploying device applications from the terminal. Point it at your server with `devicesdk login --host http://<server>:8080`.
+The `@devicesdk/cli` tool for developing, building, and deploying device applications from the terminal. Point it at your server with `devicesdk login --host https://<server>:8080`.
 
 ## D
 
 ### Dashboard
-Web interface served by your DeviceSDK server (same origin, default `http://<server>:8080`) for managing projects, devices, deployments, and viewing logs.
+Web interface served by your DeviceSDK server (same origin, default `https://<server>:8080`) for managing projects, devices, deployments, and viewing logs.
 
 ### Device
 A physical microcontroller (like Raspberry Pi Pico W) running DeviceSDK firmware and connected to your project.
@@ -121,7 +121,7 @@ Technique for controlling power to devices by rapidly switching on/off. Used for
 ## R
 
 ### Rollback
-Reverting to a previous version of deployed code. Available instantly via the dashboard.
+Reverting to a previous version of deployed code (`devicesdk rollback`, or the dashboard). For firmware, an ESP32 8 MB OTA image rolls back automatically to the previous slot if it does not receive the server's commit within about 10 minutes of boot; OTA never downgrades to an older build.
 
 ### RP2040
 The microcontroller chip used in Raspberry Pi Pico, featuring dual ARM Cortex-M0+ cores.
@@ -143,7 +143,7 @@ Environment for testing deployments before production. Implemented using separat
 ## T
 
 ### TLS (Transport Layer Security)
-Encryption protocol for WebSocket connections. On a LAN install the server speaks plain HTTP/`ws://`; for installs exposed beyond the LAN you put it behind a reverse proxy or TLS terminator (optional built-in HTTPS is on the roadmap).
+Encryption protocol for HTTPS and WebSocket connections. Production servers serve HTTPS/WSS by default with a generated, self-signed DeviceSDK CA (`DATA_DIR/tls/`); devices pin that CA from their signed trust store and there is no plaintext fallback. A reverse proxy/operator CA mode is also supported for publicly trusted certificates.
 
 ### TypeScript
 Primary programming language for DeviceSDK device entrypoints, providing type safety and modern features.

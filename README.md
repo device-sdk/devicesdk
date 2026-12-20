@@ -38,12 +38,13 @@ Then start it:
 ```bash
 mkdir -p data && sudo chown -R 1000:1000 data   # bind mount is root-owned by default
 docker compose up -d
-# open http://localhost:8080  →  the first account you register becomes the admin
+# open https://localhost:8080  →  the first account you register becomes the admin
+# (built-in TLS uses a self-signed CA; trust ./data/tls/ca.pem or accept the one-time warning)
 ```
 
-Devices on your LAN connect to `ws://<this-machine>:8080`. All state (SQLite database, device scripts, firmware images) is persisted under the `./data` volume you control.
+Production servers serve HTTPS/WSS by default with a generated, self-signed DeviceSDK CA under `./data/tls/`; devices pin that CA and there is no plaintext fallback. Devices on your LAN connect to `wss://<this-machine>:8080`. All state (SQLite database, device scripts, firmware images, signing keys and TLS material) is persisted under the `./data` volume you control.
 
-The server also advertises itself over **mDNS** as `devicesdk.local`, so you can reach it and flash devices against it without knowing its LAN IP (`http://devicesdk.local:8080`). Set `MDNS_HOSTNAME` to a different name to run several DeviceSDK servers on one network.
+The server also advertises itself over **mDNS** as `devicesdk.local`, so you can reach it and flash devices against it without knowing its LAN IP (`https://devicesdk.local:8080`). Set `MDNS_HOSTNAME` to a different name to run several DeviceSDK servers on one network.
 
 Useful environment variables:
 
@@ -52,7 +53,10 @@ Useful environment variables:
 | `PORT` | `8080` | HTTP port for the API, WebSockets, and dashboard |
 | `DATA_DIR` | `/data` | Root for all persistent state |
 | `ALLOW_REGISTRATION` | `true` | Set `false` to close sign-ups after your account exists |
-| `SECURE_COOKIES` | `false` | Set `true` when serving behind an HTTPS reverse proxy |
+| `SECURE_COOKIES` | `true` with TLS | `Secure` flag on session cookies (default follows the transport) |
+| `TLS_ENABLED` | `true` in production | Built-in HTTPS/WSS with generated CA/leaf in `DATA_DIR/tls`; `0` needs `DEVICESDK_ALLOW_PLAINTEXT=1` (development only) |
+| `DEVICESDK_ALLOW_PLAINTEXT` | `false` | Explicit opt-in to plaintext HTTP/WS; no automatic WSS→WS fallback |
+| `TLS_PINNED_CA_FILE` | unset | Operator CA PEM when a reverse proxy terminates TLS |
 | `MDNS_HOSTNAME` | `devicesdk` | Advertised mDNS name (`<name>.local`); change to run multiple servers on one LAN |
 | `MDNS_ENABLED` | `true` | Set `false` to disable mDNS advertisement |
 
@@ -146,6 +150,9 @@ The `@devicesdk/cli` package provides the `devicesdk` command. The server URL is
 | `flash` | Flash firmware onto a Pico W or ESP32 |
 | `logs` | View and stream device logs (`--tail` for real-time) |
 | `status` | Show live connection status for devices in a project |
+| `rollback` | Activate the previous or a specific deployed script version |
+| `ota` | Sign OTA releases, inspect OTA trust and send signed OTA offers (ESP32 8 MB) |
+| `tls` | Verify the server TLS chain, pin its CA (TOFU) and export the standby CA |
 | `backup` | Create, list, download and verify full server backups (restore runs offline on the server host; see the [backup reference](https://docs.devicesdk.com/cli/backup/)) |
 
 Every command supports `--json` (`DEVICESDK_OUTPUT=json` for a whole session):
@@ -156,11 +163,13 @@ codes are stable. See the [CLI reference](https://docs.devicesdk.com/cli/#machin
 ## For AI agents
 
 - **MCP:** every server exposes Streamable HTTP tools at `POST /mcp` - no install.
-  OAuth works over HTTPS or `localhost`; on a plain-HTTP LAN use a static API
-  token (`Authorization: Bearer <token>`) from the dashboard's Tokens page.
-  `devicesdk_diagnostics` is the one-call triage; physical/deploy tools take
-  `dry_run`/`confirm`, `devicesdk_simulate` runs a script headlessly when the
-  server sandbox is usable, and prompts
+  Production servers serve HTTPS/WSS with a self-signed CA (`DATA_DIR/tls/ca.pem`)
+  that clients must trust; OAuth works over HTTPS or `localhost`, and a static
+  scoped API token (`Authorization: Bearer <token>`) from the dashboard's Tokens
+  page works over HTTPS too (and is the only path on an explicit plaintext
+  development server). `devicesdk_diagnostics` is the one-call triage;
+  physical/deploy/OTA tools take `dry_run`/`confirm`, `devicesdk_simulate` runs
+  a script headlessly when the server sandbox is usable, and prompts
   `debug-device`/`deploy-script`/`onboard-device` plus
   `devicesdk://projects|firmware|docs` resources are ready-made playbooks.
 - **Claude Code plugin:** from this repository, add the marketplace with
@@ -193,14 +202,17 @@ Vue 3 + Quasar (dashboard), Vue 3 (simulation UI), Vue 3 + Vite SSG (website).
 
 ## Firmware
 
-The Pico W and ESP32 firmware implement a WebSocket client that connects to your DeviceSDK
-server. Wi-Fi credentials and the server host are configured at flash time. The firmware uses
-plain `ws://` when the configured host includes an explicit port (self-hosted LAN) and TLS on
-443 for bare hostnames. The host can be an mDNS name. Flashing with
-`--host http://devicesdk.local:8080` lets the device resolve the server over mDNS, so it keeps
-working even if the server's DHCP lease changes. Prebuilt binaries are published to rolling
-GitHub Releases and bundled into the Docker image; `devicesdk flash` fetches the matching binary
-from your server.
+The Pico W and ESP32 firmware connect over pinned-CA `wss://` (there is no plaintext fallback;
+plaintext needs an explicit development build). Wi-Fi credentials, device token, server host
+and the pinned CA are provisioned at flash time: `devicesdk flash` downloads the
+`<target>-<size>-client.bin` release asset (or Pico UF2) and patches config and trust slots into
+it. The host can be an mDNS name; flashing with `--host https://devicesdk.local:8080` lets the
+device resolve the server over mDNS even if its DHCP lease changes. Firmware releases have
+versioned GitHub Releases and are bundled into the Docker image. ESP32 boards with 8 MB flash
+use an A/B layout and support signed OTA (`devicesdk ota`); Pico and 4 MB ESP32 boards update
+firmware over USB only, while script updates deploy over WebSocket either way. See the
+[OTA guide](https://docs.devicesdk.com/guides/ota-signing/) and
+[TLS guide](https://docs.devicesdk.com/guides/self-hosting/#tls-with-a-pinned-ca).
 
 Firmware builds gracefully skip when toolchains (`idf.py`, `cmake`) aren't installed, so they
 won't block `pnpm build`.

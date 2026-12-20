@@ -16,12 +16,14 @@ import type { AppContext, tableDevices, tableProjects } from "../../types";
 export class PlanDeviceOta extends BaseRoute {
 	public schema = {
 		tags: ["Devices"],
-		summary: "Plan an OTA install (P3 sends it)",
+		summary: "Send a signed OTA install offer",
 		description:
-			"Validates the device's ota capability/flash size and selects a signed " +
-			"manifest newer than build_seq. `confirm:true` is required for a hardware " +
-			"action; `build` requires admin. This phase only prepares the attempt: the " +
-			"WebSocket transfer/set_boot_partition arrives in P3.",
+			"Validates the device's ota capability, 8 MB flash layout and build_seq, " +
+			"selects a signed manifest newer than the running build and records an " +
+			"attempt. `confirm:true` is required to send the ota_begin offer to the " +
+			"connected device (without it this is a dry run); `build` requires admin. " +
+			"The device downloads the image over HTTPS with its pinned CA and reboots; " +
+			"follow it with GET .../ota.",
 		operationId: "devices-ota-plan",
 		request: {
 			params: z.object({
@@ -41,7 +43,9 @@ export class PlanDeviceOta extends BaseRoute {
 			},
 		},
 		responses: {
-			"200": { description: "OTA plan (not sent)" },
+			"200": {
+				description: "OTA dry-run plan, or sent offer with attempt state",
+			},
 			"409": { description: "Device is not eligible for OTA" },
 		},
 	};
@@ -99,7 +103,7 @@ export class PlanDeviceOta extends BaseRoute {
 				result: {
 					dry_run: true,
 					would_send: false,
-					hint: "Pass confirm:true to prepare the OTA attempt; P3 performs the transfer.",
+					hint: "Pass confirm:true to send the signed OTA offer; the device will download, verify and reboot.",
 				},
 			});
 		}

@@ -51,9 +51,10 @@ The firmware runs on your microcontroller (e.g., Raspberry Pi Pico W) and handle
 - Automatic reconnection
 - Credential management
 
-The firmware connects to **your** server's host and port. On a LAN install with an explicit
-port (e.g. `raspberrypi.local:8080`), it uses plain `ws://`; for a bare hostname it uses
-TLS (`wss://`) on port 443.
+The firmware connects to **your** server's host and port over pinned-CA `wss://`
+(HTTPS/WSS is the production default). It verifies the server certificate against the
+CA in its trust store, ignores certificate dates (no RTC/SNTP) and has no plaintext
+fallback; `ws://` requires an explicit development build and server flag.
 
 ### WebSocket Connection
 
@@ -61,7 +62,7 @@ A persistent connection between the device and your server:
 - Binary/JSON message protocol
 - Near-zero latency - device, server, and scripts all run locally with no cloud hop
 - Automatic keepalive
-- Optionally TLS-encrypted (see Security Model)
+- TLS-encrypted with a pinned CA by default (see Security Model)
 
 ### Device Script
 
@@ -164,9 +165,12 @@ Key properties:
 - **Device credentials** - Unique per device, embedded in firmware
 - **Token authentication** - API access controlled by tokens; local email/password accounts
   (argon2id) back the dashboard and CLI login
-- **Optional TLS** - On a trusted LAN you can run plain `ws://`/`http://`. To expose the
-  server beyond your LAN, put it behind a reverse proxy (or tunnel) that terminates TLS -
-  the firmware uses `wss://` automatically for bare hostnames on port 443
+- **TLS by default with a pinned CA** - Production servers serve HTTPS/WSS directly with
+  a generated self-signed CA (`DATA_DIR/tls/`) that devices pin; plaintext HTTP/`ws://`
+  requires explicit development flags. A reverse proxy/operator CA mode is supported for
+  publicly trusted certificates
+- **Signed OTA firmware** - 8 MB ESP32 boards verify ECDSA P-256 manifests, download over
+  pinned-CA HTTPS, keep A/B slots and roll back automatically without a server commit
 - **User-owned scripts** - Scripts run in-process because they're your own code on your own
   server; the trust boundary is the machine, not a per-script sandbox
 

@@ -56,8 +56,8 @@ Request the minimum scopes:
 
 - `read` for status, logs, state, metrics, and docs search.
 - `write` to create resources, set env vars, upload, or deploy scripts.
-- `hardware` for physical commands to a device.
-- `admin` only for deletes and device token rotation.
+- `hardware` for physical commands to a device and signed OTA offers.
+- `admin` only for deletes, token rotation, backups, OTA keys/signing/trust and TLS status.
 
 The LAN entry has an empty URL when unused. Claude Code treats an empty remote
 URL as not configured: it shows the server as not configured in `/mcp` and does

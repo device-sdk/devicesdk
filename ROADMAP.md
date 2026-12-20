@@ -43,8 +43,9 @@ shared `@devicesdk/core/engine`, and the simulator binary dependency is gone.
 
 ## Firmware
 
-- OTA updates: let the server push firmware updates to connected devices
-  (today: re-flash over USB).
+- OTA updates - _shipped (8 MB ESP32 only):_ signed ECDSA P-256 manifests,
+  A/B slots, HTTPS download with pinned CA, `PENDING_VERIFY` commit/rollback and
+  anti-downgrade. Pico and 4 MB ESP32 boards remain USB-only.
 - Fragmented WebSocket frame reassembly on ESP32 (>2 KB frames are dropped).
 - More boards (ESP32-S3, Pico 2 non-W via ethernet hats are candidates).
 
@@ -54,8 +55,9 @@ shared `@devicesdk/core/engine`, and the simulator binary dependency is gone.
   for full server archives (SQLite snapshot via `VACUUM INTO`, scripts and
   secrets) and offline `bun run restore` on the server host; see the
   [CLI backup reference](https://docs.devicesdk.com/cli/backup/).
-- Optional HTTPS with self-signed or ACME certificates for installs exposed
-  beyond the LAN.
+- Built-in HTTPS/WSS with a pinned self-signed CA - _shipped;_ an operator CA
+  file and reverse-proxy TLS mode are supported, and ACME/public certificates
+  terminate at a reverse proxy.
 - Prometheus-compatible /metrics endpoint.
 
 ## Docs & community

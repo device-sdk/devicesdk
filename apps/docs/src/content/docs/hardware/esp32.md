@@ -66,7 +66,9 @@ devicesdk flash <device-id>
 
 On Linux, add your user to the `dialout` group (`sudo usermod -a -G dialout $USER`, then log out/in) for serial port access. If the board doesn't auto-reset, hold BOOT, plug in USB, then release - or pass `--before no_reset` to flash.
 
-See the [flash command reference](/cli/flash/#esp32-flashing-process).
+The pre-built target is `esp32-4mb-client.bin` (4 MB factory layout, no OTA) and is
+flashed over USB with the pinned-CA trust block and device config patched in by the
+server. See the [flash command reference](/cli/flash/#esp32-flashing-process).
 
 ## Where to buy
 

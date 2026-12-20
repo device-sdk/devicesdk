@@ -58,7 +58,7 @@ mkdir -p data && sudo chown -R 1000:1000 data   # bind mount is root-owned by de
 docker compose up -d
 ```
 
-The server then serves the REST API, the device and watcher WebSockets, and the dashboard UI all on `http://<server>:8080`.
+The server then serves the REST API, the device and watcher WebSockets, and the dashboard UI all on `https://<server>:8080` (built-in TLS with a self-signed CA under `DATA_DIR/tls/`; trust `ca.pem` on clients).
 
 ### Where is my data stored?
 
@@ -68,7 +68,7 @@ All state lives under `DATA_DIR` (default `./data`, `/data` inside Docker):
 - `scripts/` - your deployed device script bundles
 - `firmwares/` - cached firmware images
 
-Back up that directory and you've backed up everything.
+It also holds `tls/` (CA/leaf keys) and the OTA signing keys (`.ota-signing-key*`). Back up that directory and you've backed up everything; because it contains secrets, encrypt off-site copies. Once OTA keys exist, the built-in `devicesdk backup create` requires a passphrase (`passphrase_required` otherwise).
 
 ### Does the server phone home?
 
@@ -78,7 +78,7 @@ No. There is no telemetry and no phone-home in the server. Any optional integrat
 
 ### How do I sign in?
 
-The server uses local email/password accounts (hashed with argon2id). Open the dashboard at `http://<server>:8080` and register. The **first account you create becomes the admin**.
+The server uses local email/password accounts (hashed with argon2id). Open the dashboard at `https://<server>:8080` and register. The **first account you create becomes the admin**.
 
 ### How do I stop others from registering?
 
@@ -89,10 +89,10 @@ Set `ALLOW_REGISTRATION=false`. After the first admin account exists, this close
 Point the CLI at your server and log in:
 
 ```bash
-devicesdk login --host http://<server>:8080
+NODE_EXTRA_CA_CERTS=/path/to/ca.pem devicesdk login --host https://<server>:8080
 ```
 
-Credentials are stored at `~/.devicesdk/credentials.json`. For CI, set `DEVICESDK_TOKEN` (and `DEVICESDK_API_URL` to your server).
+The server's built-in TLS CA is `DATA_DIR/tls/ca.pem`; point Node's `NODE_EXTRA_CA_CERTS` at it (or use a reverse proxy with a publicly trusted certificate). Credentials are stored at `~/.devicesdk/credentials.json`. For CI, set `DEVICESDK_TOKEN` (and `DEVICESDK_API_URL=https://<server>:8080`).
 
 ## Supported Hardware
 
@@ -152,7 +152,7 @@ This uploads your built script bundle to your server, which stores it under `DAT
 
 ### Can I rollback a deployment?
 
-Yes. From the CLI run `devicesdk rollback <device>` to activate the version created before the currently deployed one, or `devicesdk rollback <device> --version <id>` to activate a specific version. You can also rollback via the dashboard.
+Yes for scripts: from the CLI run `devicesdk rollback <device>` to activate the version created before the currently deployed one, or `devicesdk rollback <device> --version <id>` to activate a specific version (you can also rollback via the dashboard). That only changes the deployed script. Firmware OTA rollback is separate and automatic: a newly installed 8 MB ESP32 firmware image rolls back to the previous slot if the server does not confirm it (`ota_commit`) within about 10 minutes of boot; OTA itself never downgrades (sign a higher build to roll forward).
 
 ### How many devices can I have?
 
@@ -163,16 +163,16 @@ There's no built-in limit - you're bound only by your own hardware.
 Yes. Point the CLI at your server and use a token:
 
 ```bash
-DEVICESDK_API_URL=http://<server>:8080 DEVICESDK_TOKEN=xxx devicesdk deploy
+DEVICESDK_API_URL=https://<server>:8080 DEVICESDK_TOKEN=xxx devicesdk deploy
 ```
 
 ## Security
 
 ### How do connections work?
 
-- Devices connect to your server over WebSocket. When the configured host includes an explicit port (e.g. `ws://<server>:8080`), firmware uses plain `ws://` - typical for a LAN install. For a bare hostname behind a TLS terminator, it uses TLS on 443.
+- Devices connect to your server over WebSocket with pinned-CA TLS (`wss://<server>:8080`); firmware verifies the server certificate against the CA in its trust store (not the leaf) and has no plaintext fallback. Plaintext requires an explicit development build and `DEVICESDK_ALLOW_PLAINTEXT=1` on the server.
 - API access requires authentication tokens.
-- Device credentials are unique per device, embedded at flash time.
+- Device credentials are unique per device and provisioned at flash time into NVS (patched USB image); NVS is unencrypted, so physical/UART access can read them. Rotating a device token requires downloading and reflashing its firmware.
 
 ### Who can run scripts on my server?
 
@@ -180,7 +180,7 @@ Anyone with a dashboard account. DeviceSDK is single-tenant by design - all acco
 
 ### Can I expose the server beyond my LAN?
 
-Yes, but put it behind a reverse proxy or TLS terminator (or wait for the planned optional-HTTPS support - see the [roadmap](https://github.com/device-sdk/devicesdk/blob/main/ROADMAP.md)). The server itself speaks HTTP on one port by default.
+Yes. Production servers already serve HTTPS/WSS directly with a self-signed DeviceSDK CA that devices pin. For a publicly trusted certificate or standard ports 80/443, put it behind a reverse proxy/TLS terminator and follow [reverse proxy mode](/guides/self-hosting/#reverse-proxy-and-https-tls).
 
 ## Connectivity
 
@@ -246,11 +246,13 @@ Not yet. The web dashboard is mobile-friendly.
 
 ### What's coming next?
 
-- **Home Assistant integration** (flagship): a HACS custom integration and, later, an official add-on.
-- mDNS/zeroconf discovery so the CLI and HA can find your server without typing an IP.
-- Backup/restore for `/data`.
-- Optional HTTPS for installs exposed beyond the LAN.
-- Firmware OTA updates.
+- **Agent-first revamp** in progress (MCP tools, CLI JSON, docs and firmware robustness).
+- **Home Assistant integration** (deferred without a date): a HACS custom integration and, later, an official add-on.
+- DNS-SD service-type discovery (`_devicesdk._tcp`) beyond the current mDNS A record.
+- Remaining product features (web flasher, KV inspector, Prometheus `/metrics`).
+
+Already shipped: backup/restore (`devicesdk backup` + offline restore), built-in pinned-CA
+HTTPS/WSS, and signed OTA on 8 MB ESP32 boards (Pico and 4 MB boards stay USB-only).
 
 See the full [roadmap](https://github.com/device-sdk/devicesdk/blob/main/ROADMAP.md) for details.
 

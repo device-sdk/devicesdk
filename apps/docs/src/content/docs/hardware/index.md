@@ -54,10 +54,12 @@ DeviceSDK runs on low-cost WiFi-capable microcontrollers. Pick the board closest
 
 ## Flashing frequency
 
-Flashing installs the DeviceSDK firmware and credentials onto a device. After
-initial flashing, device-script updates are deployed from the server; firmware
-OTA updates are not yet implemented and require a re-flash for now. See the
-[Roadmap](/roadmap/) for upcoming OTA support.
+Flashing installs the DeviceSDK firmware, device token and pinned-CA trust
+store onto a device. Device-script updates are deployed from the server.
+Firmware updates use signed OTA only on **8 MB ESP32 boards with the A/B layout**
+(the ESP32-C61 reference board); Pico and 4 MB ESP32 boards stay USB-only and are
+re-flashed with `devicesdk flash`. See the [OTA guide](/guides/ota-signing/) and
+[`devicesdk ota`](/cli/ota/).
 
 See the [flash command reference](/cli/flash/) for end-to-end flashing instructions.
 

@@ -37,11 +37,11 @@ mkdir -p data && sudo chown -R 1000:1000 data   # bind mount is root-owned by de
 docker compose up -d
 ```
 
-Open `http://localhost:8080` in your browser and **create the first account** - the first registered user becomes the admin. After that you can set `ALLOW_REGISTRATION=false` to close signups.
+Open `https://localhost:8080` in your browser (production TLS is on by default with a self-signed CA under `./data/tls/`; trust `./data/tls/ca.pem` or accept the one-time warning) and **create the first account** - the first registered user becomes the admin. After that you can set `ALLOW_REGISTRATION=false` to close signups. For a publicly trusted certificate, put a reverse proxy in front and see [TLS with a pinned CA](/guides/self-hosting/#tls-with-a-pinned-ca).
 
 The server runs anywhere Docker does - Raspberry Pi, NUC, or NAS. Behind an HTTPS reverse proxy, also set `SECURE_COOKIES=true`. State persists under `DATA_DIR` (`/data` in the container).
 
-The server advertises itself over **mDNS** as `devicesdk.local`, so once it's up you can reach it at `http://devicesdk.local:8080` from any machine on the LAN - no static IP needed. To run more than one DeviceSDK server on the same network, give each a distinct name with `MDNS_HOSTNAME` (e.g. `devicesdk-garage` → `devicesdk-garage.local`), or set `MDNS_ENABLED=false` to turn it off.
+The server advertises itself over **mDNS** as `devicesdk.local`, so once it's up you can reach it at `https://devicesdk.local:8080` from any machine on the LAN - no static IP needed (trust the server CA on each client). To run more than one DeviceSDK server on the same network, give each a distinct name with `MDNS_HOSTNAME` (e.g. `devicesdk-garage` → `devicesdk-garage.local`), or set `MDNS_ENABLED=false` to turn it off.
 
 ## Step 2: Connect the CLI to Your Server
 
@@ -51,11 +51,11 @@ Authenticate the CLI against the server you just started:
 npx @devicesdk/cli login
 ```
 
-With no `--host`, the CLI auto-discovers your DeviceSDK server over mDNS (`devicesdk.local` by default) - that's the implicit default, so the command above usually just works. Pass `--host` only when mDNS isn't available: your network doesn't support it, you set a custom `MDNS_HOSTNAME`, or the CLI is running on the same machine as the server.
+The default server uses its built-in HTTPS/WSS certificate, so make Node trust the generated CA and pass the `https://` host. If you put a reverse proxy with a publicly trusted certificate in front, use that URL instead; on an explicit plain-HTTP development server (`TLS_ENABLED=0` + `DEVICESDK_ALLOW_PLAINTEXT=1`) use `http://`.
 
 ```bash
-npx @devicesdk/cli login                               # mDNS auto-discovery (devicesdk.local) - the default
-npx @devicesdk/cli login --host http://localhost:8080  # or pin a host, e.g. CLI on the same machine as the server
+export NODE_EXTRA_CA_CERTS=./data/tls/ca.pem        # Node CLI trusts the generated DeviceSDK CA
+npx @devicesdk/cli login --host https://localhost:8080  # or your reverse-proxy URL
 ```
 
 Either way, this runs a browser device-code flow against **your** server and saves an access/refresh token plus the host to `~/.devicesdk/credentials.json`.
@@ -101,7 +101,7 @@ New log entries stream in as they arrive. Press **Ctrl-C** to stop. See [`device
 
 ## Step 6: View in Dashboard
 
-Open your server's URL - `http://localhost:8080` (or your server's hostname) - to reach the dashboard your server serves. From there you can:
+Open your server's URL - `https://localhost:8080` (or your server's hostname, accepting/trusting the CA as above) - to reach the dashboard your server serves. From there you can:
 - See your deployed projects
 - Monitor device connections
 - View message logs

@@ -11,12 +11,12 @@ The API is served by the server the user runs, under `/v1/*` (for example `http:
 
 Send `Authorization: Bearer <token>`. Tokens come from the dashboard session or from the dashboard's Tokens page. API tokens have scopes:
 
-- `read` - inspect projects, devices, logs, metrics, state, entities, versions.
+- `read` - inspect projects, devices, logs, metrics, state, entities, versions and OTA attempt status.
 - `write` - create or update resources, set env vars, upload and deploy scripts.
-- `hardware` - send physical commands to a connected device.
-- `admin` - delete projects or devices and rotate device tokens.
+- `hardware` - send physical commands, download firmware and send signed OTA offers.
+- `admin` - delete projects or devices, rotate device tokens, create/list backups, manage OTA keys/signing/trust and read TLS status.
 
-Request the minimum scope for the task. A missing scope returns `403 insufficient_scope` with the missing scope and how to obtain it. Deletes and token rotation should be confirmed by the user before the call.
+Request the minimum scope for the task. A missing scope returns `403 insufficient_scope` with the missing scope and how to obtain it. Deletes, token rotation, backups, OTA signing/offers and other destructive actions should be confirmed by the user before the call.
 
 ## Key resources
 
@@ -31,7 +31,11 @@ Request the minimum scope for the task. A missing scope returns `403 insufficien
 - `GET .../entities`, `GET .../state`, `GET .../state/{entity}` - Home Assistant entities and persisted state or history.
 - `POST .../command` - send a hardware command to a connected device.
 - `GET /v1/projects/{id}/env`, `PUT /v1/projects/{id}/env/{key}`, `DELETE .../env/{key}` - environment variables. List never returns values.
-- `POST /v1/tokens`, `GET /v1/tokens`, `DELETE /v1/tokens/{id}` - API token lifecycle.
+- `POST /v1/projects/{id}/devices/{did}/token`, `DELETE .../token` - rotate/revoke a device credential (admin; reflash required after rotation).
+- `POST /v1/projects/{id}/devices/{did}/ota`, `GET .../ota`, `GET .../ota/{build}` - plan/send a signed OTA offer, read the latest attempt, and download the app image (device token + `X-OTA-Nonce`; explicit `build` and `confirm:true`; 8 MB ESP32 only).
+- `GET /v1/admin/ota/keys`, `GET /v1/admin/ota/releases`, `GET /v1/admin/ota/trust`, `POST /v1/admin/ota/sign`, `POST /v1/admin/ota/keys/standby/export|confirm` - OTA signing keys, signed manifests, trust history and standby key export (admin).
+- `GET /v1/admin/tls`, `POST /v1/admin/tls/standby/export|confirm` - TLS identity/fingerprint/SANs and standby CA export (admin; private keys are never returned).
+- `POST /v1/admin/backup`, `GET /v1/admin/backups`, `GET /v1/admin/backups/{id}` - create/list/download server backups (admin; restore is offline only with `bun run restore`).
 
 ## Response envelope
 

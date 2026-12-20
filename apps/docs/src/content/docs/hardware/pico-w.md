@@ -74,7 +74,7 @@ Pico uses BOOTSEL mode. Hold the BOOTSEL button while plugging in USB; the Pico 
 devicesdk flash <device-id>
 ```
 
-See the [flash command reference](/cli/flash/#pico-flashing-process) for the full walkthrough.
+The server UF2 image carries the two pinned-CA slots and patched device config; the firmware connects over `wss://` with hostname verification and no plaintext fallback. Pico has no OTA - firmware updates are always re-flashed over USB; script updates deploy over the server. See the [flash command reference](/cli/flash/#pico-flashing-process) for the full walkthrough.
 
 ## Power
 

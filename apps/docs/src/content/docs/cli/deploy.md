@@ -162,7 +162,7 @@ deploy:
 Set `DEVICESDK_TOKEN` for CI/CD:
 
 ```bash
-export DEVICESDK_API_URL="http://<server>:8080"
+export DEVICESDK_API_URL="https://<server>:8080"
 export DEVICESDK_TOKEN="dsdk_…"
 devicesdk deploy
 ```

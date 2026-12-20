@@ -5,7 +5,7 @@ sidebar:
   order: 999
 ---
 
-`devicesdk ota` manages signed firmware updates (OTA) for ESP32 boards with an 8 MB flash layout (`ota_0`/`ota_1`). Pico and 4 MB ESP32 boards are USB-only and never advertise the `ota` capability. The design, keys and rotation limits are covered in [OTA signing and trust keys](/guides/ota-signing/) and [self-hosting → over-the-air updates](/guides/self-hosting/#over-the-air-updates-p3).
+`devicesdk ota` manages signed firmware updates (OTA) for ESP32 boards with an 8 MB flash layout (`ota_0`/`ota_1`). Pico and 4 MB ESP32 boards are USB-only and never advertise the `ota` capability. The design, keys and rotation limits are covered in [OTA signing and trust keys](/guides/ota-signing/) and [self-hosting → over-the-air updates](/guides/self-hosting/#over-the-air-updates).
 
 All subcommands accept `--json` and emit the standard CLI envelope. Server routes are `admin` (keys, trust, releases, signing, standby export) except `ota update`/`ota plan`/`ota status`, which use `hardware` for the offer and `read` for status; an explicit `--build` requires `admin`.
 
@@ -83,5 +83,5 @@ devicesdk ota plan my-project sensor-1 --confirm
 ## Related
 
 - [OTA signing and trust keys](/guides/ota-signing/)
-- [Self-hosting: OTA updates](/guides/self-hosting/#over-the-air-updates-p3)
+- [Self-hosting: OTA updates](/guides/self-hosting/#over-the-air-updates)
 - [CLI command index](/cli/)

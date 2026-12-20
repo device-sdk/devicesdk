@@ -1,4 +1,6 @@
 import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { z } from "zod";
 import { TOOL_SCOPES, type ToolName } from "../../src/mcp/catalog";
 import { TOOL_ANNOTATIONS, TOOL_OUTPUT_SCHEMAS } from "../../src/mcp/contracts";
@@ -12,6 +14,32 @@ const names = Object.keys(TOOL_SCOPES).sort() as ToolName[];
  * silently ship without them.
  */
 describe("MCP tool contracts", () => {
+	test("the docs tool catalogue lists every catalogued tool", () => {
+		const mcpDocs = readFileSync(
+			fileURLToPath(
+				new URL(
+					"../../../../apps/docs/src/content/docs/mcp.md",
+					import.meta.url,
+				),
+			),
+			"utf8",
+		);
+		const start = mcpDocs.indexOf("## Tools\n");
+		const end = mcpDocs.indexOf("\n## Docs search and reading", start);
+		expect(start).toBeGreaterThan(-1);
+		expect(end).toBeGreaterThan(start);
+		const listed = [
+			...new Set(
+				[
+					...mcpDocs
+						.slice(start, end)
+						.matchAll(/^\| `(devicesdk_[a-z0-9_]+)` \|/gm),
+				].map((match) => match[1]),
+			),
+		].sort();
+		expect(listed).toEqual(names);
+	});
+
 	test("every tool has an output schema and annotations", () => {
 		expect(Object.keys(TOOL_OUTPUT_SCHEMAS).sort()).toEqual(names);
 		expect(Object.keys(TOOL_ANNOTATIONS).sort()).toEqual(names);

@@ -90,7 +90,7 @@ export class MyC3OledDevice extends DeviceEntrypoint {
 - **RMT-backed WS2812.** The firmware branches on `SOC_RMT_SUPPORTED` in `firmware/esp32/main/hal.c` and selects the RMT backend for C3. Timing is hardware-accurate; no CPU bit-banging.
 - **Single core.** All tasks share one RISC-V core. Long-running operations in your script can delay WiFi handling - prefer short, awaited calls.
 - **ADC2 blocked on WiFi.** Same rule as classic ESP32 - stick to ADC1 channels.
-- **Pre-built artifact.** The release target is `esp32c3-client.bin` with bootloader offset `0x0` (same layout as the C61). If `devicesdk flash` reports `Firmware for esp32c3 is not yet published`, the artifact has not been promoted yet - build from source in the meantime.
+- **Pre-built artifact.** The release target is `esp32c3-4mb-client.bin` (bootloader offset `0x0`, 4 MB factory layout; no OTA). If `devicesdk flash` reports `Firmware for esp32c3 is not yet published`, the artifact has not been promoted yet - build from source in the meantime.
 
 ## Flashing
 

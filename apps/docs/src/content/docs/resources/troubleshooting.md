@@ -20,10 +20,11 @@ sidebar:
    ```
    If mDNS isn't available on your network, pass `--host` explicitly:
    ```bash
-   devicesdk login --host http://<server>:8080
+   NODE_EXTRA_CA_CERTS=/path/to/ca.pem devicesdk login --host https://<server>:8080
    ```
+   The built-in TLS CA is `DATA_DIR/tls/ca.pem`; use your reverse-proxy URL instead if you front the server.
 
-2. Check that your server is reachable (e.g. open `http://<server>:8080` in a browser, or `curl http://<server>:8080/health`)
+2. Check that your server is reachable (e.g. open `https://<server>:8080` in a browser, or `curl --cacert /path/to/ca.pem https://<server>:8080/health`)
 
 3. Verify you're using the latest CLI:
    ```bash
@@ -105,7 +106,7 @@ sidebar:
    - Check LED indicators
 
 3. **Network requirements**
-   - The device must be able to reach your server's host and port (e.g. `ws://<server>:8080` on a LAN install, or port 443 if you've put the server behind a TLS terminator)
+   - The device must be able to reach your server's host and port (e.g. `wss://<server>:8080`, pinned to the server CA; or port 443 through a TLS front)
    - No captive portal on WiFi
    - Check firewall rules
 
@@ -357,8 +358,8 @@ devicesdk deploy --verbose
 ### Check your server is up
 
 You run the server yourself, so check it directly:
-- `curl http://<server>:8080/health` - lightweight liveness probe, returns `{"success":true,"result":{"status":"ok"}}`
-- `curl http://<server>:8080/ready` - readiness probe that verifies SQLite is writable, returns `{"success":true,"result":{"status":"ready",...}}` (or 503 if the database is unavailable)
+- `curl --cacert data/tls/ca.pem https://<server>:8080/health` - lightweight liveness probe, returns `{"success":true,"result":{"status":"ok"}}`
+- `curl --cacert data/tls/ca.pem https://<server>:8080/ready` - readiness probe that verifies SQLite is writable, returns `{"success":true,"result":{"status":"ready",...}}` (or 503 if the database is unavailable)
 - Inspect the server logs (e.g. `docker compose logs -f`)
 
 ### Isolate the Problem

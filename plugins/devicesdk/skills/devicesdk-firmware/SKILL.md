@@ -1,49 +1,73 @@
 ---
 name: devicesdk-firmware
-description: DeviceSDK firmware runs on Raspberry Pi Pico W and the ESP32 family. Devices open a WebSocket to the server the user self-hosts (ws://<server>:8080), receive commands, and stream status, log, and state events back. Flashing is normally one-time; script updates are delivered over the air.
+description: DeviceSDK firmware runs on Raspberry Pi Pico W/Pico 2W and ESP32 family boards (ESP32, ESP32-C3, ESP32-C61). Devices pin the server's CA and connect over wss://, receive hardware commands, and stream status, log and state events. Flashing is the initial USB provisioning; signed OTA works on 8 MB ESP32 boards and Pico or 4 MB boards update over USB.
 ---
 
 ## Connecting to the server
 
-Firmware connects to the server the user runs. It selects **plain `ws://`** when the configured host contains an explicit port (for example `<server>:8080`, the typical self-hosted LAN case) and **`wss://` on 443** for a bare hostname. There is no managed cloud endpoint.
+- Production DeviceSDK servers serve HTTPS/WSS with a self-signed DeviceSDK CA (`DATA_DIR/tls/`). Firmware pins that CA from the signed trust store (never the leaf), verifies the server hostname/SNI and ignores certificate dates (the device has no RTC/SNTP; revocation is by leaf/CA rotation, not CRL/OCSP).
+- There is **no automatic `wss` -> `ws` fallback**. Plaintext `ws://` requires an explicit development build (`CONFIG_DEVICESDK_ALLOW_PLAINTEXT` on ESP32, `PICO_ALLOW_PLAINTEXT` on Pico) and `DEVICESDK_ALLOW_PLAINTEXT=1` on the server.
+- Firmware flashed before the pinned-CA release cannot connect and must be re-flashed once over USB. A legacy Pico UF2 without the two CA slots is refused with `uf2_ca_slots`, and an ESP32 image without the config marker is refused with `firmware_predates_config_marker`.
 
 ## Supported hardware
 
-- **Raspberry Pi Pico W** - RP2040 dual Cortex-M0+, 264 KB RAM, 2 MB flash, Wi-Fi via CYW43439. HAL for GPIO, PWM, ADC, I2C, SPI, UART. Virtual pin `99` is the onboard LED.
-- **ESP32 family** - built with ESP-IDF 5.5.x. Same HAL plus addressable-LED support (WS2812). Current pre-built targets: `esp32` (classic, bootloader at `0x1000`), `esp32c61` and `esp32c3` (RISC-V, bootloader at `0x0`). ESP32-C61 uses the SPI backend for WS2812; ESP32-C3 uses RMT. Onboard WS2812 is on GPIO 5 for ESP32-C61-DevKitC-1 and GPIO 8 for ESP32-C3-DevKitM-1.
+- **Raspberry Pi Pico W** - RP2040, 264 KB RAM, 2 MB flash, CYW43439 WiFi. HAL for GPIO, PWM, ADC, I2C, SPI, UART, PIO WS2812. Virtual pin `99` is the onboard LED. No OTA: firmware updates are USB only.
+- **Raspberry Pi Pico 2W** - RP2350, same footprint and firmware path (UF2 appears as `RP2350`). No OTA.
+- **ESP32 family** - ESP-IDF 5.5.x. Targets: `esp32` (Xtensa, bootloader `0x1000`, 4 MB factory layout, USB only), `esp32c3` (RISC-V, bootloader `0x0`, 4 MB factory layout, USB only) and `esp32c61` (RISC-V, bootloader `0x0`, 8 MB A/B layout with OTA on the DevKitC-1 N8R2).
+- ESP32-C61 uses the SPI backend for WS2812; ESP32-C3 uses RMT. Onboard WS2812 is GPIO 5 on ESP32-C61-DevKitC-1 and GPIO 8 on ESP32-C3-DevKitM-1.
 
-## Flashing
+## Flashing, config and trust
 
-**Pico** (device in BOOTSEL mode; an `RPI-RP2` or `RP2350` volume mounts):
+Use the CLI (`devicesdk flash <device> [--flash-size 4|8]`): it downloads the
+matching prebuilt `<target>-<size>-client.bin` (or Pico UF2), validates its
+sidecar, patches the device token, WiFi SSID/password, server host and
+project/device IDs, and fills the trust block/CA slots. `--flash-size 8` on an
+8 MB ESP32 selects the A/B OTA layout; 4 MB boards keep the factory layout.
+Raw `esptool`/`idf.py write_flash` bypasses the sidecar guards and config/trust
+patching; firmware contributors should follow `firmware/esp32/README.md` and its
+guarded `scripts/flash.sh` (`flash-merged` erases NVS; `flash-app` preserves it).
 
-```bash
-devicesdk flash my-pico
-```
+- **ESP32 config** lives in NVS: a patched USB image seeds/refreshes it when any
+  of the six fields change; an unpatched OTA image loads NVS and never overwrites
+  it. NVS is unencrypted - Wi-Fi credentials and the device token are readable
+  with physical access (there is no flash encryption/secure boot).
+- **Token rotation:** rotating or re-downloading firmware replaces the device
+  token; the old one stops connecting immediately, so download and flash the new
+  image to restore the device.
+- **Pico UF2s** carry two 2 KiB inert CA slots patched by the server download.
 
-**ESP32** - build from source and pass the matching `--chip`:
+## Firmware OTA (ESP32 8 MB only)
 
-```bash
-cd firmware/esp32 && source ~/esp/esp-idf/export.sh
-idf.py set-target esp32c3   # or esp32c61 / esp32
-idf.py build
-python -m esptool --chip esp32c3 -b 460800 \
-  write_flash 0x0 build/bootloader/bootloader.bin \
-              0x8000 build/partition_table/partition-table.bin \
-              0x10000 build/devicesdk-client.bin
-```
-
-Firmware capability differences matter: a command such as OneWire or DHT sensor reads reaches a device only if that firmware announces support. Otherwise the server returns `command_not_supported` and the device may need reflashing.
+Signed OTA uses ECDSA P-256 manifests: `devicesdk ota sign` (admin) signs a
+cached `<target>-8mb-app.bin` after GitHub attestation and SHA-256 checks;
+`devicesdk ota update` is a dry run unless `--yes` (hardware + confirm; explicit
+`--build` needs admin) and `devicesdk ota status` shows the latest attempt.
+The device closes its WebSocket, downloads the image over HTTPS with its pinned
+CA, device token and `X-OTA-Nonce`, verifies signature/SHA-256/image build and
+anti-downgrade rules, writes the inactive slot and reboots. It boots in
+`PENDING_VERIFY`; the server's `ota_commit` on reconnect marks it valid and
+raises the build floor. Without a commit within ~10 minutes of boot it rolls
+back to the previous slot (even without IP/connection); a panic is rolled back
+by the bootloader. OTA never downgrades - sign a higher build to roll forward.
+Script rollback (`devicesdk rollback`) only activates an older deployed script
+version; it does not change firmware.
 
 ## Hardware commands through an agent
 
-After flashing, physical commands go through `devicesdk_send_command` (scope `hardware`) or `devicesdk inspect`. Disruptive commands require `confirm: true`; show the user the plan and wait for approval before confirming. Never assume a command worked without checking the response.
+After flashing, physical commands go through `devicesdk_send_command` (scope
+`hardware`) or `devicesdk inspect`. Disruptive commands require `confirm: true`;
+show the user the plan and wait for approval before confirming. Never assume a
+command worked without checking the response. Capabilities are announced per
+firmware/board: a missing command returns `command_not_supported`.
 
 ## Credentials
 
-Wi-Fi SSID, password, and the device API token are embedded into the firmware image at flash time. Do not print or commit the generated image if it contains real credentials.
+Real credentials are patched into the downloaded image at flash time and must
+never be committed or logged. OTA app images are never credential-patched.
 
 ## See also
 
-- Hardware compatibility matrix: <https://docs.devicesdk.com/hardware/>
-- Troubleshooting: <https://docs.devicesdk.com/resources/troubleshooting/>
-- Flashing reference: <https://docs.devicesdk.com/cli/flash/>
+- Hardware compatibility: <https://docs.devicesdk.com/hardware/>
+- Flashing and recovery: <https://docs.devicesdk.com/cli/flash/>
+- OTA signing and trust: <https://docs.devicesdk.com/guides/ota-signing/>
+- Self-hosting TLS: <https://docs.devicesdk.com/guides/self-hosting/#tls-with-a-pinned-ca>

@@ -732,7 +732,7 @@ export const TOOL_ANNOTATIONS = {
 	devicesdk_ota_releases: readTool("List signed OTA releases"),
 	devicesdk_ota_trust: readTool("List signed trust history"),
 	devicesdk_ota_sign: writeTool("Sign an OTA release", false, false),
-	devicesdk_device_ota: writeTool("Plan an OTA install", true, true),
+	devicesdk_device_ota: writeTool("Send a signed OTA offer", true, true),
 	devicesdk_device_ota_status: readTool("Show the latest OTA attempt"),
 	devicesdk_tls_status: readTool("Show TLS identity and CA fingerprint"),
 } as const satisfies Record<ToolName, ToolAnnotations>;

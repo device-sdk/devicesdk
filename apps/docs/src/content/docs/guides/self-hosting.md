@@ -11,8 +11,8 @@ DeviceSDK ships as a single Docker image that serves the API, WebSocket endpoint
 ## Prerequisites
 
 - A host running Docker (Linux recommended). Works on a home server, NUC, Raspberry Pi 4/5, VPS, or any VM.
-- Ports 80 and 443 reachable from your clients (or just the LAN port if you skip TLS for a private network install).
-- A domain name pointing at the host (required for HTTPS).
+- The LAN port (`8080` by default) reachable from your clients; TLS is built in and on by default. Use ports 80/443 only when you put a reverse proxy/ACME certificate in front.
+- A domain name pointing at the host if you use a publicly trusted certificate or expose it beyond the LAN.
 
 ## Quick start
 
@@ -30,7 +30,7 @@ docker run -d \
   ghcr.io/device-sdk/devicesdk:latest
 ```
 
-Open `http://localhost:8080` - the first visit creates the admin account. After that, `ALLOW_REGISTRATION=false` prevents further sign-ups.
+Open `https://localhost:8080` - the built-in self-signed CA triggers a one-time browser warning unless you trust `DATA_DIR/tls/ca.pem` (see [TLS with a pinned CA](#tls-with-a-pinned-ca)). The first visit creates the admin account; after that, `ALLOW_REGISTRATION=false` prevents further sign-ups.
 
 ## Docker Compose (recommended)
 
@@ -63,8 +63,12 @@ mkdir -p data && sudo chown -R 1000:1000 data
 | `PORT` | `8080` | HTTP port the server listens on |
 | `DATA_DIR` | `./data` | Root for SQLite DB, scripts, firmware |
 | `ALLOW_REGISTRATION` | `true` | Allow new account sign-ups |
-| `SECURE_COOKIES` | `false` | Set `Secure` flag on session cookies - **must be `true` behind TLS** |
+| `SECURE_COOKIES` | `true` when TLS is enabled | `Secure` flag on session cookies; the default follows the transport (`TLS_ENABLED` or the plaintext dev flag) |
 | `TRUST_PROXY` | `false` | Trust `X-Forwarded-For`/`X-Forwarded-Proto` headers - enable only behind a reverse proxy that overwrites them |
+| `TLS_ENABLED` | `true` in production | Serve HTTPS/WSS with the generated CA and leaf in `DATA_DIR/tls/`. `0` is development/lab-only and requires `DEVICESDK_ALLOW_PLAINTEXT=1` |
+| `DEVICESDK_ALLOW_PLAINTEXT` | `false` | Explicit opt-in to plaintext HTTP/WS; there is no automatic WSS→WS fallback |
+| `TLS_PINNED_CA_FILE` | empty | Path to one operator CA certificate (PEM) used as the pinned CA slot when a proxy terminates TLS; changing it replaces the operator slot |
+| `TLS_ROTATION_INTERVAL_MS` | `43200000` (12 h) | How often the listener checks leaf expiry/SAN changes and rotates the 90-day leaf |
 | `API_TOKEN_SECRET` | auto-generated | HMAC secret for token hashing. Auto-generated and persisted to `DATA_DIR/.api-token-secret` on first start; override for multi-instance or reproducible deployments |
 | `MDNS_ENABLED` | `true` | Advertise server over mDNS for device auto-discovery |
 | `MDNS_HOSTNAME` | `devicesdk` | mDNS short hostname (devices reach `devicesdk.local`) |
@@ -99,7 +103,20 @@ cleanup.
 
 ## Reverse proxy and HTTPS/TLS
 
-For LAN-only installs you can skip TLS, but for anything reachable from the internet you **must** terminate TLS at a reverse proxy.
+Production servers serve HTTPS/WSS directly on port 8080 with a self-signed CA, so a LAN-only install needs no proxy. Use Caddy/nginx below when you need a publicly trusted certificate (ACME) or standard port 443. Plaintext HTTP/WS is development-only (`TLS_ENABLED=0` plus `DEVICESDK_ALLOW_PLAINTEXT=1`).
+
+When a reverse proxy terminates TLS, disable the built-in listener and give the server the operator CA the devices should pin:
+
+```yaml
+environment:
+  TLS_ENABLED: "0"
+  DEVICESDK_ALLOW_PLAINTEXT: "1"
+  TLS_PINNED_CA_FILE: "/path/operator-ca.pem"  # CA that signs the proxy certificate
+  TRUST_PROXY: "true"
+  SECURE_COOKIES: "true"
+```
+
+The file must contain exactly one CA certificate (PEM). Devices pin it instead of a public bundle; see [TLS with a pinned CA](#tls-with-a-pinned-ca) for the slot rules.
 
 ### Caddy (simplest - automatic TLS)
 
@@ -109,7 +126,7 @@ devicesdk.example.com {
 }
 ```
 
-Caddy auto-provisions and renews Let's Encrypt certificates. No other TLS config needed.
+Caddy auto-provisions and renews Let's Encrypt certificates. Set the proxy-mode environment block above on the server container (choose the CA your devices should pin).
 
 ### nginx
 
@@ -142,7 +159,7 @@ server {
 }
 ```
 
-After adding the reverse proxy, set `TRUST_PROXY=true` and `SECURE_COOKIES=true` in your container environment.
+After adding the reverse proxy, set the proxy-mode environment block above (`TLS_ENABLED=0`, `DEVICESDK_ALLOW_PLAINTEXT=1`, `TLS_PINNED_CA_FILE`, `TRUST_PROXY=true`, `SECURE_COOKIES=true`).
 
 ### Let's Encrypt with Certbot
 
@@ -162,57 +179,54 @@ a non-loopback host, `/.well-known/oauth-authorization-server`,
 `401` from `/mcp` announces only `Bearer` (no OAuth discovery pointer). There is
 no override to force OAuth over insecure HTTP.
 
-**Option 1 - plain HTTP LAN (static token, recommended default).** Create an API
-token on the dashboard's **Tokens** page with the scopes the agent needs
-(`read` + `write` by default; add `hardware` for device commands) and point the
-MCP client at it:
+**Default - built-in HTTPS/WSS.** The server generates its own CA and a 90-day
+leaf under `DATA_DIR/tls/` and serves HTTPS/WSS on port 8080. Trust
+`DATA_DIR/tls/ca.pem` on client hosts (browser/OS trust store, or
+`NODE_EXTRA_CA_CERTS` for Node-based CLI/agents); devices pin the CA from their
+signed trust block. With the CA trusted, point MCP clients at
+`https://devicesdk.local:8080/mcp` and OAuth works normally:
 
 ```json
 {
   "mcpServers": {
     "devicesdk": {
       "type": "http",
-      "url": "http://devicesdk.local:8080/mcp",
-      "headers": { "Authorization": "Bearer <your-api-token>" }
+      "url": "https://devicesdk.local:8080/mcp"
     }
   }
 }
 ```
 
-`devicesdk init` writes this shape (with a
-`Bearer ${DEVICESDK_API_TOKEN}` placeholder) when the host is HTTP and not
-loopback; HTTPS and `localhost` hosts get the plain URL so the MCP client can
-run OAuth.
+A static scoped API token from the dashboard's **Tokens** page also works over
+HTTPS (`headers: { "Authorization": "Bearer <token>" }`). `devicesdk init`
+writes that Bearer placeholder when the configured host is plain HTTP and not
+loopback (an explicit development server); HTTPS and `localhost` hosts get the
+plain URL so the MCP client can run OAuth.
 
-**Option 2 - HTTPS (OAuth works).** Terminate TLS at a reverse proxy (Caddy,
-nginx, Traefik), with Tailscale, or on the server itself, and set:
+**Plain-HTTP development server.** Plain HTTP is not the default: it requires
+`TLS_ENABLED=0` and `DEVICESDK_ALLOW_PLAINTEXT=1`. On such a server OAuth is
+refused on non-loopback hosts, so create an API token (`read` + `write` by
+default; add `hardware` for device commands/OTA offers) and send it as
+`Authorization: Bearer <token>`.
 
-```bash
-TRUST_PROXY=true      # trusted X-Forwarded-Proto enables the secure path
-SECURE_COOKIES=true   # session/consent cookies get the Secure flag
-```
-
-`TRUST_PROXY` and `SECURE_COOKIES` go together for a TLS-terminating proxy: if
-the proxy runs on the same machine (the usual setup), enable `TRUST_PROXY`;
-without it the server sees the proxy as a local client (loopback) and lets OAuth
-through over plain HTTP even when the external client arrived over HTTP.
-`SECURE_COOKIES` keeps the session and OAuth consent cookies from ever being
-sent over plain HTTP.
-
-The proxy must **overwrite** `X-Forwarded-Proto` and `X-Forwarded-For` on every
-request (nginx: `proxy_set_header X-Forwarded-Proto $scheme;` plus
+**Publicly trusted certificate (reverse proxy).** To use ACME/Let's Encrypt or
+a corporate CA, terminate TLS at Caddy, nginx, Traefik or a tunnel, and run the
+server with `TLS_ENABLED=0`, `DEVICESDK_ALLOW_PLAINTEXT=1`,
+`TLS_PINNED_CA_FILE=/path/operator-ca.pem`, `TRUST_PROXY=true` and
+`SECURE_COOKIES=true` (see [Reverse proxy and HTTPS/TLS](#reverse-proxy-and-httpstls)).
+The server reads the first value of `X-Forwarded-Proto`; when it says `http`,
+the request is treated as insecure even if the proxy itself connects over
+loopback. The proxy must **overwrite** `X-Forwarded-Proto` and
+`X-Forwarded-For` on every request (nginx:
+`proxy_set_header X-Forwarded-Proto $scheme;` plus
 `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`; Caddy does this
 by default). Do not forward client-supplied copies - a client that can set
 `X-Forwarded-Proto: https` through a trusted proxy would re-enable OAuth on a
-plain-HTTP connection. The server reads the first value of
-`X-Forwarded-Proto`; when it says `http`, the request is treated as insecure
-even if the proxy itself connects over loopback. With `TRUST_PROXY` on, the
-loopback shortcut also requires the first `X-Forwarded-For` address to be
-loopback (or absent), so a local proxy in front of external traffic cannot
-masquerade as a local client by rewriting `Host`.
-
-With HTTPS in place the normal OAuth consent flow works and the `.mcp.json`
-needs no `Authorization` header.
+plain-HTTP connection. With `TRUST_PROXY` on, the loopback shortcut also
+requires the first `X-Forwarded-For` address to be loopback (or absent), so a
+local proxy in front of external traffic cannot masquerade as a local client
+by rewriting `Host`. With HTTPS in place the normal OAuth consent flow works
+and `.mcp.json` needs no `Authorization` header.
 
 If you front the server with the Cloudflare tunnel (this machine's setup),
 requests arrive on loopback, which counts as secure, and the tunnel already
@@ -220,16 +234,19 @@ validates Access/JWT at the edge.
 
 ## Backup and restore
 
-`devicesdk backup` exports and imports the **whole server**: the SQLite database, every
-deployed device script, and the server secrets (`DATA_DIR/.api-token-secret`, plus the OTA
-signing key and TLS material once those features are enabled). The firmware release cache
-is not included - the server downloads it again at boot.
+`devicesdk backup` exports and imports the **whole server**: the SQLite database (including
+the signed OTA trust history and OTA attempts), every deployed script, and the server secrets
+(`DATA_DIR/.api-token-secret`, the OTA signing keys `.ota-signing-key*`, and the `tls/`
+directory with CA/leaf keys). The firmware release cache is not included - the server
+downloads it again at boot.
 
 The archive is a single `tar.gz` with a versioned `manifest.json`: format version, schema
 (where the migration table stood), timestamp, row counts, and the size and SHA-256 of every
-file. It can be encrypted with AES-256-GCM and a scrypt-derived key. Because it contains
-password/token hashes, env-var values and your device scripts, **treat it as a secret**: keep
-it mode `0600` and, whenever it leaves the host, encrypt it with a passphrase.
+file. It can be encrypted with AES-256-GCM and a scrypt-derived key. Once the server has
+created `.ota-signing-key` (on first boot), an unencrypted backup is **refused** with 400
+`passphrase_required`; pass a passphrase with `--passphrase-file` (CLI) or `passphrase`
+(REST). Because it contains password/token hashes, env-var values, keys and your device
+scripts, **treat it as a secret**: keep it mode `0600` and keep off-site copies encrypted.
 
 ### Create, list, download, verify
 
@@ -398,20 +415,30 @@ The server applies database migrations on startup automatically.
 
 Close port 8080 on the internet-facing interface if you use a reverse proxy on 443.
 
-## TLS with a pinned CA (P4)
+## TLS with a pinned CA
 
-Production servers serve HTTPS/WSS directly with a self-signed DeviceSDK CA.
-On first boot `DATA_DIR/tls/` contains the active CA, a standby CA, a
-cross-signed standby and a 90-day server leaf (private files mode 0600). The
-leaf SANs include the configured hostname, `<MDNS_HOSTNAME>.local`, the OS
-hostname, the real interface IPs and loopback (`127.0.0.1`/`::1`, used by local
-CLI tools). Docker/bridge addresses are excluded. Devices pin the CA from the
-signed trust store, so a public CA bundle is not used. The TLS listener sends
-the leaf plus the active CA (and the standby/cross certificates), so peer-chain
-verification never mistakes the leaf for a CA.
+Production servers serve HTTPS/WSS directly by default with a generated,
+self-signed DeviceSDK CA. On first boot `DATA_DIR/tls/` contains the active CA,
+a standby CA, a cross-signed standby and a 90-day server leaf (private files
+mode `0600`). The leaf SANs include the configured hostname,
+`<MDNS_HOSTNAME>.local`, the OS hostname, the real interface IPs and loopback
+(`127.0.0.1`/`::1`, used by local CLI tools). Docker/bridge addresses are
+excluded. Devices pin the CA from the signed trust store, so a public CA bundle
+is not used. The listener serves the leaf plus the active CA only; the standby
+and cross-signed CA stay on disk for future CA rotation (sending all four costs
+2-3 KB of heap on the constrained TLS clients).
 
-- `TLS_ENABLED` defaults to true in production. `TLS_ENABLED=0` is only accepted
-  with the explicit development flag `DEVICESDK_ALLOW_PLAINTEXT=1`; there is no
+- Clients must trust the server CA to use the built-in HTTPS/WSS listener:
+  import `DATA_DIR/tls/ca.pem` into the browser/OS/client trust store, or for
+  Node-based tools point `NODE_EXTRA_CA_CERTS` at that file. The CLI's
+  `devicesdk tls status` verifies the presented chain before any authenticated
+  request and pins the CA fingerprint in `~/.devicesdk/known_hosts.json`
+  (`0600`, TOFU); `devicesdk tls fingerprint` prints that fingerprint. It pins
+  the CA, never the leaf, so a leaf rotation under the same CA keeps the pin; a
+  different CA on the same host is refused. `--insecure` skips only the pin
+  comparison for a deliberate rotation, and a leaf-only server is refused.
+- `TLS_ENABLED` defaults to true in production. `TLS_ENABLED=0` requires the
+  explicit development flag `DEVICESDK_ALLOW_PLAINTEXT=1`; there is no
   automatic WSS→WS fallback.
 - Behind an operator TLS terminator (proxy/Docker), set `TLS_ENABLED=0`,
   `DEVICESDK_ALLOW_PLAINTEXT=1`, `TLS_PINNED_CA_FILE=/path/operator-ca.pem` and
@@ -423,45 +450,57 @@ verification never mistakes the leaf for a CA.
   CA (without a pin: active + standby).
 - The server has no RTC/SNTP trust in the device: certificate dates are
   ignored and revoked leaves are not detectable. Rotate the leaf/CA instead.
-- `devicesdk tls status` verifies the leaf against the self-signed CA the
-  server presents **before** any authenticated request (including token
-  refresh), then performs TOFU into `~/.devicesdk/known_hosts.json` (0600). It
-  pins the CA fingerprint, never the leaf: a leaf rotation under the same CA
-  keeps the pin, while a different CA on the same host is refused. The status
-  call itself uses the verified CA; `--insecure` skips only the pin comparison.
-- A listener restart for leaf rotation drops active WebSockets; firmware
-  reconnects with its existing backoff ladder. If the new bind fails, the
-  server resumes the previous leaf and logs the error.
-- Pico UF2 images carry two 2 KiB inert CA slots. Firmware releases before
-  these slots cannot be flashed: the download is refused with an actionable
-  error, so rebuild/re-download the current Pico firmware instead of using a
-  legacy asset.
-- Backups include `tls/`; they must be encrypted because private CA/leaf keys
-  are present.
+- The leaf is valid for 90 days. Every 12 hours (`TLS_ROTATION_INTERVAL_MS`)
+  the server checks SAN changes and remaining validity, regenerates the leaf
+  when the SANs change or less than 30 days remain, and restarts the listener
+  to serve it. Active WebSockets are closed and reconnect with their backoff;
+  if the new bind fails the previous leaf is resumed and the error logged.
+- CA rotation through the signed `trust_update` mechanism is designed but not
+  yet wired end to end in this release (`plans/016-agent-first-revamp.md`
+  remaining work). Until then, changing the active CA requires re-downloading
+  and reflashing device firmware over USB (the USB image patches the trust
+  block with the current CA slots).
+- Existing devices must be reflashed once over USB to install the pinned-CA
+  trust store; firmware predating it does not connect over WSS and has no
+  plaintext fallback. Pico UF2 images carry two 2 KiB inert CA slots; legacy
+  UF2 assets without those slots are refused with `uf2_ca_slots`.
+- Backups include `tls/` and the OTA signing keys; while `.ota-signing-key`
+  exists the archive must be encrypted (see [Backup and restore](#backup-and-restore)).
 
-## Over-the-air updates (P3)
+## Over-the-air updates
 
-Only 8 MB boards with the `ota_0`/`ota_1` layout advertise the `ota`
-capability; 4 MB boards stay on USB updates. OTA images are the signed
-`<target>-app.bin` release artifacts, never credential-patched: Wi-Fi/token/
-host/IDs are read from NVS seeded by the previous USB image, and the pinned CA
-stays in the trust store.
+Only 8 MB ESP32 boards with the `ota_0`/`ota_1` layout advertise the `ota`
+capability; 4 MB ESP32 boards stay on USB updates and Pico has no OTA. OTA
+images are the signed `<target>-8mb-app.bin` release artifacts, never
+credential-patched: Wi-Fi/token/host/IDs are read from NVS seeded by the
+previous USB image, and the pinned CA stays in the trust store. ESP32 images
+without the config marker are refused with `firmware_predates_config_marker`.
 
 1. Sign the cached app with `devicesdk ota sign <target> --build N --file ...`
    (attestation required).
 2. `devicesdk ota update <project> <device>` is a dry run; repeat with
    `--yes` (hardware + confirm) to send the offer. The device closes WS,
-   downloads over HTTPS with its device token and the nonce, and reboots only
-   after signature, SHA, image build and anti-downgrade checks pass. A dropped
-   download can retry with the same nonce (up to 5 requests, 15-minute TTL).
+   downloads over HTTPS with its pinned CA, device token and nonce, and reboots
+   only after signature, SHA-256, image build and anti-downgrade checks pass. A
+   dropped download can retry with the same nonce (up to 5 requests, 15-minute
+   TTL; one active attempt per device). Follow it with
+   `devicesdk ota status <project> <device>`.
 3. On reconnect the server sends `ota_commit`; the device marks the image valid
    and raises its build floor. Without a commit within ~10 minutes of boot it
    rolls back, even if the image never reaches Wi-Fi or the server (a server
    outage shorter than that is tolerated).
+
+There is no OTA downgrade: sign a new higher build sequence to roll forward, or
+reflash over USB. **Script rollback** (`devicesdk rollback <device>`) is
+separate and only activates an older deployed script version on the current
+firmware.
 
 Limits: no POST progress (the server reports bytes served); cancel by closing
 the stream; one active attempt per device; no revoke-by-date (TLS dates are
 ignored); a device that never gets an IP rolls back after ~10 minutes and
 returns to the previous image (no UART recovery needed). NVS values (Wi-Fi
 password, device token) are stored unencrypted, as on any ESP32 NVS without
-flash encryption; protect physical/UART access. Use `devicesdk flash` for 4 MB boards and recovery.
+flash encryption; protect physical/UART access. Use `devicesdk flash` for 4 MB
+boards, Pico and USB recovery. Online rotation of the signing key or CA through
+`trust_update` is not yet wired end to end in this release; see
+[OTA signing and trust keys](/guides/ota-signing/).

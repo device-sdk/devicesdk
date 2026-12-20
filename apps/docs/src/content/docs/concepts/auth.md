@@ -93,7 +93,7 @@ pre-selected; `hardware` and `admin` are called out because they are more
 powerful). The API is the same choice:
 
 ```bash
-curl -X POST http://devicesdk.local:8080/v1/tokens \
+curl -X POST https://devicesdk.local:8080/v1/tokens \
   -H "Authorization: Bearer $SESSION_OR_ADMIN_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{"description": "ci", "scopes": ["read", "write"]}'
@@ -110,7 +110,7 @@ react:
 
 ```http
 HTTP/1.1 403 Forbidden
-WWW-Authenticate: Bearer error="insufficient_scope", error_description="This token lacks the hardware scope.", scope="hardware", resource_metadata="http://devicesdk.local:8080/.well-known/oauth-protected-resource"
+WWW-Authenticate: Bearer error="insufficient_scope", error_description="This token lacks the hardware scope.", scope="hardware", resource_metadata="https://devicesdk.local:8080/.well-known/oauth-protected-resource"
 ```
 
 ```json

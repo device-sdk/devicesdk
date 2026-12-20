@@ -10,6 +10,12 @@ The DeviceSDK server exposes [Model Context Protocol](https://modelcontextprotoc
 
 `/mcp` is stateless (no session to keep alive, no extra process to run) and version-matched to your server - the tools and the docs search index always reflect exactly what your server runs, not whatever the latest npm release happens to say.
 
+Production servers serve **HTTPS/WSS by default** with a generated self-signed CA under
+`DATA_DIR/tls/`; trust `DATA_DIR/tls/ca.pem` on the MCP host (or put a reverse proxy with a
+publicly trusted certificate in front) and use `https://` URLs. Plain `http://` examples below
+apply only to an explicit development server started with `TLS_ENABLED=0` and
+`DEVICESDK_ALLOW_PLAINTEXT=1`.
+
 ## Quickstart
 
 If you ran `devicesdk init` recently, you already have a `.mcp.json` in your project pointing at your server:
@@ -19,7 +25,7 @@ If you ran `devicesdk init` recently, you already have a `.mcp.json` in your pro
   "mcpServers": {
     "devicesdk": {
       "type": "http",
-      "url": "http://devicesdk.local:8080/mcp"
+      "url": "https://devicesdk.local:8080/mcp"
     }
   }
 }
@@ -27,15 +33,16 @@ If you ran `devicesdk init` recently, you already have a `.mcp.json` in your pro
 
 For an existing project, drop that into `.mcp.json` at the project root - swap in your server's actual host if `devicesdk.local` doesn't resolve on your network (see [mDNS](#mdns) below). Claude Code and Cursor both read this same `mcpServers` block automatically.
 
-On a plain-HTTP LAN this block also needs an `Authorization: Bearer <api-token>`
-header, because OAuth discovery is HTTPS-only - `devicesdk init` generates that
-automatically and the [Authentication](#authentication) section has the exact
-shape and why.
+On a plain-HTTP server (explicit development mode) this block also needs an
+`Authorization: Bearer <api-token>` header, because OAuth discovery is HTTPS-only -
+`devicesdk init` generates that automatically and the [Authentication](#authentication)
+section has the exact shape and why. On the default HTTPS listener, trust the server CA
+(or use a reverse-proxy certificate) and OAuth works normally.
 
 ### Claude Code
 
 ```bash
-claude mcp add --transport http devicesdk http://devicesdk.local:8080/mcp
+claude mcp add --transport http devicesdk https://devicesdk.local:8080/mcp
 ```
 
 Or rely on the project's `.mcp.json` above - Claude Code reads it automatically on session start.
@@ -48,7 +55,7 @@ Cursor reads the same `.mcp.json` (project root) or a global `~/.cursor/mcp.json
 {
   "mcpServers": {
     "devicesdk": {
-      "url": "http://devicesdk.local:8080/mcp"
+      "url": "https://devicesdk.local:8080/mcp"
     }
   }
 }
@@ -63,7 +70,7 @@ VS Code uses a different file and root key - `.vscode/mcp.json`, with `servers` 
   "servers": {
     "devicesdk": {
       "type": "http",
-      "url": "http://devicesdk.local:8080/mcp"
+      "url": "https://devicesdk.local:8080/mcp"
     }
   }
 }
@@ -78,7 +85,7 @@ Add to `opencode.json` (project root) or `~/.config/opencode/opencode.json` (glo
   "mcp": {
     "devicesdk": {
       "type": "remote",
-      "url": "http://devicesdk.local:8080/mcp",
+      "url": "https://devicesdk.local:8080/mcp",
       "enabled": true
     }
   }
@@ -95,30 +102,23 @@ Any MCP-aware client that supports the Streamable HTTP transport will work - poi
 
 The first connection triggers OAuth automatically: your MCP host opens a browser, you log into the DeviceSDK dashboard if you aren't already, and a consent screen asks you to approve access for that client. Approving mints an API token - visible and revocable anytime in the dashboard's **Tokens** page - that expires automatically after 30 days. When it expires, the host simply re-prompts for consent; there's no refresh token to manage or lose track of.
 
-**OAuth and MCP discovery require HTTPS.** This server refuses
-`/.well-known/oauth-*`, `/oauth/register`, `/oauth/authorize` and
-`/oauth/token` with `403 oauth_requires_https` on plain HTTP when the host is not
-loopback (the MCP spec's localhost exception). Hosts with native MCP OAuth
-support (Claude Code, Cursor, VS Code, OpenCode, and others) handle the whole
-flow without extra configuration over HTTPS - the plain `.mcp.json` blocks above
-are enough. On a plain-HTTP LAN, use a static API token instead (next section);
-a `401` from `/mcp` on HTTP deliberately advertises only `Bearer`, without the
-OAuth discovery pointer.
+**OAuth and MCP discovery require HTTPS.** Production servers already serve HTTPS/WSS with a generated self-signed CA; trust `DATA_DIR/tls/ca.pem` on the MCP host (or use a reverse proxy with a publicly trusted certificate). This server refuses `/.well-known/oauth-*`, `/oauth/register`, `/oauth/authorize` and `/oauth/token` with `403 oauth_requires_https` on plain HTTP when the host is not loopback (the MCP spec's localhost exception). Hosts with native MCP OAuth support (Claude Code, Cursor, VS Code, OpenCode, and others) handle the whole flow without extra configuration once the CA is trusted - the plain `.mcp.json` blocks above are enough. On an explicit plain-HTTP development server, use a static API token instead (next section); a `401` from `/mcp` on HTTP deliberately advertises only `Bearer`, without the OAuth discovery pointer.
 
-### API token (the HTTP LAN path, and for headless setups)
+### API token (LAN, headless and plain-HTTP development)
 
-On plain HTTP - the normal self-hosted LAN case - the supported path is a
-**scoped static API token**: create one in the dashboard's Tokens page
-(`read` + `write` by default; add `hardware` for physical commands) and pass it
-as a Bearer header. These never expire, so they work for CI, headless agents,
-hosts without a browser, and HTTP LAN servers:
+A **scoped static API token** works over HTTPS too and is the supported path on
+plain HTTP, where OAuth discovery is refused. Create one in the dashboard's
+Tokens page (`read` + `write` by default; add `hardware` for physical commands
+or OTA offers, and use `admin` only when needed) and pass it as a Bearer header.
+These never expire, so they work for CI, headless agents, hosts without a
+browser, and explicit HTTP development servers:
 
 ```json
 {
   "mcpServers": {
     "devicesdk": {
       "type": "http",
-      "url": "http://devicesdk.local:8080/mcp",
+      "url": "https://devicesdk.local:8080/mcp",
       "headers": { "Authorization": "Bearer <your-api-token>" }
     }
   }
@@ -131,11 +131,11 @@ token, or set that environment variable if your MCP host expands `${VAR}`). For
 an HTTPS or `localhost` host it generates the plain URL and lets the client run
 OAuth.
 
-**Troubleshooting**: if the OAuth prompt never appears against a LAN server,
+**Troubleshooting**: if the OAuth prompt never appears against a server,
 check whether you are on plain HTTP - that is expected, and the Bearer-header
-method above is the fix. To use OAuth on the LAN, put the server behind TLS
-(reverse proxy, Tailscale, or a certificate on the server). There is no
-environment variable to force OAuth over insecure HTTP.
+method above is the fix. Production servers already use HTTPS with a self-signed
+CA (`DATA_DIR/tls/ca.pem`); trust that CA on the client, or terminate TLS at a
+reverse proxy. There is no environment variable to force OAuth over insecure HTTP.
 
 ## Tools
 
@@ -167,6 +167,13 @@ environment variable to force OAuth over insecure HTTP.
 | `devicesdk_device_token_rotate` | Rotate a device's firmware credential (admin + `confirm`); the new token is shown once (text + structured content) and the old one stops connecting. |
 | `devicesdk_backup_create` | Create a full server backup archive (admin + `confirm`): consistent database snapshot, scripts and server secrets, written under `DATA_DIR/backups` and **never** returned to the agent. Restore is offline-only. |
 | `devicesdk_backup_list` | List the backup archives on the server (admin) with size, SHA-256, age, schema version and row counts. |
+| `devicesdk_ota_keys` | List the active and standby OTA signing public keys and current `trust_seq` (admin; private keys are never returned). |
+| `devicesdk_ota_releases` | List signed OTA manifests (target, build, min build, sha256, size, key id and signature). |
+| `devicesdk_ota_trust` | List the signed `trust_update` history (exact response document and signature). |
+| `devicesdk_ota_sign` | Sign a cached app image after verifying size/SHA-256 and the GitHub build attestation (admin + `confirm`; `dry_run` or missing confirm returns a plan). |
+| `devicesdk_device_ota` | Validate and send a signed OTA offer to one connected 8 MB ESP32 device (hardware + `confirm`; an explicit `build` requires admin; `dry_run` returns the plan). |
+| `devicesdk_device_ota_status` | Return the latest OTA attempt for one device (build, status, bytes served, result code). |
+| `devicesdk_tls_status` | Show the server TLS CA fingerprint, leaf fingerprint/expiry, SANs and pinned-CA mode (admin; private keys are never returned). |
 | `devicesdk_docs_search` | Full-text search over an **offline** copy of these docs matching your server's version - no internet call, so results can lag the live site until your server image is updated. Returns doc **sections** with path, anchor, heading, snippet and score. |
 | `devicesdk_docs_read` | Read one docs page or section from the same offline index, by `path` and optional `anchor`. |
 
@@ -372,15 +379,16 @@ REST API in that case.
 
 | Scope | Tools |
 | --- | --- |
-| `read` | `whoami`, `list_projects`, `list_devices`, `device_status`, `device_logs`, `metrics`, `list_versions`, `get_script_version`, `get_entities`, `diagnostics`, `env_list`, `docs_search`, `docs_read` |
+| `read` | `whoami`, `list_projects`, `list_devices`, `device_status`, `device_logs`, `metrics`, `list_versions`, `get_script_version`, `get_entities`, `diagnostics`, `env_list`, `device_ota_status`, `docs_search`, `docs_read` |
 | `write` | `create_project`, `update_project`, `create_device`, `update_device`, `env_set`, `env_delete`, `upload_script`, `simulate`, `deploy_version`, `deploy_batch` |
-| `hardware` | `send_command` |
-| `admin` | `device_token_rotate` (and the `action: "delete"` branches of `update_project`/`update_device`, checked on top of their `write` scope) |
+| `hardware` | `send_command`, `device_ota` (an explicit `build` also requires admin) |
+| `admin` | `device_token_rotate`, `backup_create`, `backup_list`, `ota_keys`, `ota_releases`, `ota_trust`, `ota_sign`, `tls_status` (and the `action: "delete"` branches of `update_project`/`update_device`, checked on top of their `write` scope) |
 
 The default API token (`read` + `write`) can inspect, create and deploy but
-cannot send physical commands, delete anything or rotate credentials. Add
-`hardware` only for agents you trust with the hardware; `write` already means
-"can run code on your devices".
+cannot send physical commands or OTA offers, delete anything, rotate
+credentials, create or list backups, list OTA keys/sign, or read TLS status.
+Add `hardware` only for agents you trust with the hardware; `write` already
+means "can run code on your devices".
 
 ### Deleting and rotating
 
@@ -400,6 +408,34 @@ the user, store the token only in the firmware image and never log it. The old
 token stops connecting immediately and the device must be reflashed. Rotation
 has its own low rate-limit bucket (`MCP_RATE_LIMIT_ADMIN_PER_MIN`, default 10);
 the delete actions share the `write` bucket because their tool scope is write.
+
+### OTA, TLS and backups
+
+OTA is available only on **8 MB ESP32** boards with the `ota_0`/`ota_1` layout;
+4 MB boards and Pico are USB-only and reject offers with `ota_not_supported`.
+
+- `devicesdk_ota_keys`, `devicesdk_ota_releases`, `devicesdk_ota_trust` and
+  `devicesdk_tls_status` are read-only admin views. Private keys never leave the
+  server; `devicesdk_backup_create` writes an archive on the server and returns
+  metadata only (no contents, no passphrase parameter - encrypted archives are
+  created with `devicesdk backup create --passphrase-file`). Restore is offline
+  (`bun run restore`) and has no REST or MCP tool.
+- `devicesdk_ota_sign` (admin + `confirm`) signs a cached `<target>-8mb-app.bin`
+  after verifying its size/SHA-256 and the GitHub build attestation; the signed
+  canonical manifest uses ECDSA P-256 with the active server key.
+- `devicesdk_device_ota` (hardware + `confirm`; an explicit `build` also needs
+  admin) creates one active attempt and sends the signed offer to a connected
+  device. The device closes its WebSocket, downloads the image over HTTPS using
+  its pinned CA and device token (`X-OTA-Nonce`), verifies signature, SHA-256,
+  image build and anti-downgrade rules, writes the inactive slot and reboots.
+  A dropped download may retry the same nonce up to five times while the
+  attempt is active (15-minute TTL); one attempt per device (`ota_in_progress`).
+- On reconnect the server sends `ota_commit`; the device marks the image valid
+  and raises its build floor. Without a commit within about 10 minutes of boot
+  it rolls back to the previous slot, including when it never gets an IP.
+  OTA never downgrades: sign a new higher build to roll forward. Script
+  rollback (`devicesdk_deploy_version` / `devicesdk rollback`) is separate and
+  changes only the deployed script, not firmware.
 
 ### Entity state
 
@@ -480,6 +516,11 @@ consequence until the device restarts.
   }
   ```
 
+- **`devicesdk_device_ota`, `devicesdk_ota_sign` and `devicesdk_backup_create`**
+  also return a plan without executing when `confirm: true` is missing (or
+  `dry_run: true` is set): no OTA offer is sent, no manifest is signed and no
+  backup archive is written. `device_ota` needs `hardware`, while `ota_sign`
+  and `backup_create` need `admin`; an explicit OTA `build` also needs `admin`.
 - **`dry_run: true`** always returns that plan and never touches the device:
   it checks the connected state, the firmware capabilities and the payload
   (a JSON object of at most 4 KB, the same rule the REST route enforces) and
@@ -520,12 +561,15 @@ descriptions:
 
 | Tool | readOnly | destructive | idempotent | openWorld |
 | --- | --- | --- | --- | --- |
-| reads (`whoami`, lists, status, logs, metrics, env list, versions, docs) | yes | no | yes | no |
+| reads (`whoami`, lists, status, logs, metrics, env list, versions, docs, `ota_keys`, `ota_releases`, `ota_trust`, `device_ota_status`, `tls_status`, `backup_list`) | yes | no | yes | no |
 | `env_set` | no | no | yes | no |
 | `env_delete` | no | **yes** | yes | no |
 | `send_command` | no | **yes** (reboot is in the enum) | no | **yes** (physical hardware) |
 | `upload_script`, `deploy_version` | no | **yes** (restart) | yes | no |
 | `simulate` | no (executes the script) | no | yes | no (child process; OS sandbox network namespace when available) |
+| `backup_create`, `ota_sign` | no | no | no (new archive/signature each call) | no |
+| `device_ota` | no | **yes** (sends image, device reboots) | yes | no |
+| `device_token_rotate` | no | **yes** (revokes credential) | no | no |
 
 ## Rate limits
 
@@ -537,7 +581,7 @@ bucket per class plus one for `/mcp` itself:
 | read tools | 120/min | `MCP_RATE_LIMIT_READ_PER_MIN` |
 | write tools | 30/min | `MCP_RATE_LIMIT_WRITE_PER_MIN` |
 | hardware tools | 20/min | `MCP_RATE_LIMIT_HARDWARE_PER_MIN` |
-| admin tools (token rotation) | 10/min | `MCP_RATE_LIMIT_ADMIN_PER_MIN` |
+| admin tools (token rotation, backups, OTA keys/signing, TLS status) | 10/min | `MCP_RATE_LIMIT_ADMIN_PER_MIN` |
 | `/mcp` requests | 240/min | `MCP_RATE_LIMIT_REQUESTS_PER_MIN` |
 
 `0` disables a bucket. The key is the token row id (so a second token has its

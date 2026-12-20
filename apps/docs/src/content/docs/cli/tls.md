@@ -5,7 +5,7 @@ sidebar:
   order: 999
 ---
 
-Production DeviceSDK servers serve HTTPS/WSS with a self-signed CA, and devices pin that CA (never the leaf). `devicesdk tls` verifies the chain before any authenticated request, records the CA fingerprint in `~/.devicesdk/known_hosts.json` (mode `0600`, TOFU) and manages the encrypted standby CA export. See [self-hosting → TLS with a pinned CA](/guides/self-hosting/#tls-with-a-pinned-ca-p4).
+Production DeviceSDK servers serve HTTPS/WSS with a self-signed CA, and devices pin that CA (never the leaf). `devicesdk tls` verifies the chain before any authenticated request, records the CA fingerprint in `~/.devicesdk/known_hosts.json` (mode `0600`, TOFU) and manages the encrypted standby CA export. See [self-hosting → TLS with a pinned CA](/guides/self-hosting/#tls-with-a-pinned-ca).
 
 All subcommands accept `--json` and emit the standard CLI envelope. Server routes are `admin`.
 
@@ -49,5 +49,5 @@ devicesdk tls confirm-standby --file ./tls-standby.json --passphrase-file ~/.tls
 
 ## Related
 
-- [Self-hosting: TLS with a pinned CA](/guides/self-hosting/#tls-with-a-pinned-ca-p4)
+- [Self-hosting: TLS with a pinned CA](/guides/self-hosting/#tls-with-a-pinned-ca)
 - [CLI command index](/cli/)

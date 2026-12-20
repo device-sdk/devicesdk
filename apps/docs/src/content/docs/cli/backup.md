@@ -5,8 +5,9 @@ sidebar:
   order: 11
 ---
 
-`devicesdk backup` exports the server's state as one archive: a consistent SQLite snapshot,
-every deployed script, and the server secrets that keep existing credentials valid. Restore
+`devicesdk backup` exports the server's state as one archive: a consistent SQLite snapshot
+(including OTA/trust history), every deployed script, and the server secrets: `.api-token-secret`,
+the OTA signing keys (`.ota-signing-key*`) and `tls/` with the CA/leaf keys. Restore
 is **not** a CLI command - it runs offline on the server host (`bun run restore`), because it
 replaces the running state. The full procedure, including scheduling and off-site copies,
 is in the [self-hosting guide](/guides/self-hosting/#backup-and-restore).
@@ -30,8 +31,10 @@ devicesdk backup create --note "before the 2.0 upgrade" --json
 The archive is written by the **server** under `DATA_DIR/backups/` (mode `0600`) and its
 metadata is returned: `id`, relative `file`, `size`, `sha256`, schema version, row counts
 and file totals. One backup runs at a time; a second request fails with
-`backup_in_progress`. Without `--passphrase-file` the archive is plain - it is still a
-secret, so only copy it off-site after encrypting it.
+`backup_in_progress`. Once the server has created OTA signing keys on first boot,
+an unencrypted backup is refused with 400 `passphrase_required`; pass
+`--passphrase-file` (at least 12 characters). Without OTA keys, an unencrypted archive
+is still a secret, so only copy it off-site after encrypting it.
 
 Pruning is controlled by the server's `BACKUP_KEEP` (default 10; `0` keeps everything).
 

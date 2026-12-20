@@ -338,7 +338,7 @@ export function registerAdminTools(
 			title: TOOL_ANNOTATIONS.devicesdk_device_ota.title,
 			description: scopedDescription(
 				"devicesdk_device_ota",
-				"Validate an OTA install for one connected 8 MB device and prepare the signed manifest. P3 performs the transfer; this tool never sends it. Needs hardware and confirm:true; an explicit build needs admin.",
+				"Send a signed OTA offer to one connected 8 MB ESP32 device: it downloads the image over HTTPS with its pinned CA, verifies signature/SHA-256/build and reboots. Needs hardware and confirm:true; an explicit build needs admin. Track it with devicesdk_device_ota_status.",
 			),
 			inputSchema: {
 				projectId: projectIdParam,
@@ -362,7 +362,7 @@ export function registerAdminTools(
 					validation: { sent: false },
 					dryRun: args.dry_run === true,
 					howToConfirm:
-						"Call again with confirm:true; P3 still performs the physical transfer separately.",
+						"Show this plan to the user, then call again with confirm:true to send the signed OTA offer; the device will download, verify and reboot.",
 				});
 			}
 			return call(

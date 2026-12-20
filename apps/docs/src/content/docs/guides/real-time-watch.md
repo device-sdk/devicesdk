@@ -34,12 +34,12 @@ Each frame arrives as a single JSON object:
 ## Authentication
 
 - **Browser** - the browser sends the session cookie automatically on the WebSocket upgrade. No extra work.
-- **API token** - pass the token as a query parameter: `ws://<server>:8080/v1/projects/.../watch?token=dsdk_...`. This is how the Home Assistant integration authenticates.
+- **API token** - pass the token as a query parameter: `wss://<server>:8080/v1/projects/.../watch?token=dsdk_...` (on an explicit plaintext development server, `ws://`). The connection uses the server's pinned-CA TLS by default.
 
 ## Quick test with `websocat`
 
 ```bash
-websocat "ws://<server>:8080/v1/projects/my-project/devices/my-device/watch?token=dsdk_..."
+websocat "wss://<server>:8080/v1/projects/my-project/devices/my-device/watch?token=dsdk_..."
 ```
 
 You should receive an initial `status` frame, then live `log` and `state` frames as the device emits them.

@@ -82,6 +82,12 @@ devicesdk rollback sensor-1 --version <version-id>
 
 Devices reconnect and receive the previous version.
 
+Script rollback is separate from firmware updates: `devicesdk rollback` changes
+only the deployed script version on the current firmware. Signed OTA firmware
+(8 MB ESP32 boards) has its own automatic rollback: a new image that is not
+confirmed with `ota_commit` within about 10 minutes of boot returns to the
+previous slot, and OTA never downgrades to an older build.
+
 ## CI/CD Integration
 
 ### GitHub Actions

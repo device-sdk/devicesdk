@@ -34,7 +34,7 @@ Hold BOOTSEL while plugging in USB; the board appears as a USB drive named `RP23
 devicesdk flash <device-id>
 ```
 
-See the [flash command reference](/cli/flash/#pico-flashing-process).
+The UF2 image carries the embedded CA slots; Pico has no OTA, so firmware updates are re-flashed over USB while script updates deploy over the server. See the [flash command reference](/cli/flash/#pico-flashing-process).
 
 ## Power
 

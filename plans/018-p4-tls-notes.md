@@ -104,6 +104,16 @@
   `CONFIG_DEVICESDK_HEARTBEAT_INTERVAL_S` enabled (logs free/min free/largest
   and task stack high-water marks) plus `heap_low`/reset logs over a TLS soak,
   then adjust `DEVICESDK_HEAP_MIN_FREE`/`_MIN_LARGEST` before a fleet rollout.
+- Pico CA slots: with `TLS_PINNED_CA_FILE` the trust has 3 CAs but Pico has
+  two slots, so downloads pick operator + server active CA (without a pin:
+  active + standby). Changing the pin file replaces the operator slot in the
+  trust document; installed ESP32 devices keep the old pinned CA until
+  reflashed (and lose the old operator CA). Pico UF2 provisioning errors
+  (legacy/markers, PEM size, pinned-CA validation) map to an actionable 400
+  `uf2_ca_slots`.
+- Listener rotation `stop(true)` was exercised against a real WSS device
+  socket in an e2e test (socket closed, listener restarted with the new leaf,
+  client reconnected).
 - Startup trust: a corrupt trust document or a failed CA trust update now logs
   and keeps the server running; OTA/ESP32 downloads answer 503
   `ota_unavailable`, while Pico/UF2 downloads continue. With

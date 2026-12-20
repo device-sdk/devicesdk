@@ -308,9 +308,15 @@ export class DownloadFirmware extends BaseRoute {
 						mdnsHostname: c.env.config.mdnsHostname,
 					});
 					const cas = await trustCaDers(c.env.config, tlsMaterial);
+					// Pico has two CA slots. With an operator pin (3 trust CAs),
+					// keep the operator CA plus the server's active CA; without a
+					// pin, keep the server's active + standby pair.
+					const picoCas = c.env.config.tlsPinnedCaFile
+						? [cas[2], cas[0]]
+						: [cas[0], cas[1]];
 					patchPicoTrustBlock(
 						bytes,
-						cas.map((der) => derToPem(der, "CERTIFICATE")),
+						picoCas.map((der) => derToPem(der, "CERTIFICATE")),
 					);
 					validateUf2Structure(bytes);
 				} catch (uf2Err) {
@@ -320,7 +326,9 @@ export class DownloadFirmware extends BaseRoute {
 					// errors; return the actionable message instead of a generic 500.
 					if (
 						message.includes("predates pinned-CA slots") ||
-						message.includes("does not fit the Pico slot")
+						message.includes("does not fit the Pico slot") ||
+						message.includes("Pico needs one or two CA PEMs") ||
+						message.startsWith("TLS_PINNED_CA_FILE")
 					) {
 						logger.error(uf2Err, "Pico UF2 cannot be provisioned");
 						return c.json(

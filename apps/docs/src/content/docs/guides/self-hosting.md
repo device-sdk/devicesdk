@@ -415,8 +415,12 @@ verification never mistakes the leaf for a CA.
   automatic WSS→WS fallback.
 - Behind an operator TLS terminator (proxy/Docker), set `TLS_ENABLED=0`,
   `DEVICESDK_ALLOW_PLAINTEXT=1`, `TLS_PINNED_CA_FILE=/path/operator-ca.pem` and
-  the usual `TRUST_PROXY=1`. The pinned CA is what the server places in the
-  trust block and what `devicesdk tls status` pins.
+  the usual `TRUST_PROXY=1`. The trust document then carries the server's
+  active + standby CAs plus the operator CA; changing the file **replaces the
+  previous operator slot**, so already-installed ESP32 devices keep their old
+  pinned CA until reflashed and lose trust in the new operator CA. Pico has
+  two slots and is provisioned with the operator CA plus the server's active
+  CA (without a pin: active + standby).
 - The server has no RTC/SNTP trust in the device: certificate dates are
   ignored and revoked leaves are not detectable. Rotate the leaf/CA instead.
 - `devicesdk tls status` verifies the leaf against the self-signed CA the

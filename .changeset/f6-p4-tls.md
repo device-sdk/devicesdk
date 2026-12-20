@@ -30,8 +30,11 @@ Pinned-CA TLS and WSS by default (P4 of plans/017).
 - ESP32: pinned CA PEM from the trust store, `cert_pem`/`cert_len`,
   `skip_cert_common_name_check=false`, public crt bundle removed; no automatic
   `wss`→`ws`; certificate dates ignored (no RTC/SNTP) and no revocation.
-- Pico: Google GTS root removed; two placeholder CA PEMs, hostname/SNI kept and
-  plaintext behind `PICO_ALLOW_PLAINTEXT`.
+- Pico: Google GTS root removed; two placeholder CA PEMs (with an operator
+  pin: operator + server active CA; without: active + standby), hostname/SNI
+  kept and plaintext behind `PICO_ALLOW_PLAINTEXT`; legacy/oversized CA errors
+  return an actionable 400. Changing `TLS_PINNED_CA_FILE` replaces the old
+  operator CA, so installed devices keep their old pin until reflashed.
 - CLI `devicesdk tls status|fingerprint` verifies the chain against the
   presented self-signed CA before any authenticated request, then pins the CA
   fingerprint (not the leaf) in `known_hosts.json`; a leaf rotation keeps the

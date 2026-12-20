@@ -1,5 +1,10 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { spawnSync } from "node:child_process";
+import { mkdtemp, writeFile } from "node:fs/promises";
+import { hostname, tmpdir } from "node:os";
+import { join } from "node:path";
 import { canonicalTrustUpdate } from "../../src/foundation/otaCanonical";
+import { ensureTlsMaterial } from "../../src/foundation/tlsCerts";
 import { trustCrc32 } from "../../src/foundation/trustBlock";
 import { TestServer } from "../harness";
 
@@ -105,6 +110,24 @@ function buildUf2Blob(): Uint8Array {
 		bytes.set(data.subarray(b * 256, b * 256 + 256), base + 32);
 	}
 	return bytes;
+}
+
+/** Reconstruct the addressed flash image from UF2 blocks. */
+function uf2Data(uf2: Uint8Array): Uint8Array {
+	const view = new DataView(uf2.buffer, uf2.byteOffset);
+	let high = 0;
+	for (let base = 0; base + 512 <= uf2.length; base += 512) {
+		const target = view.getUint32(base + 12, true);
+		const size = view.getUint32(base + 16, true);
+		high = Math.max(high, target + size);
+	}
+	const data = new Uint8Array(high);
+	for (let base = 0; base + 512 <= uf2.length; base += 512) {
+		const target = view.getUint32(base + 12, true);
+		const size = view.getUint32(base + 16, true);
+		data.set(uf2.subarray(base + 32, base + 32 + size), target);
+	}
+	return data;
 }
 
 let srv: TestServer;
@@ -464,6 +487,13 @@ describe("firmware download endpoint", () => {
 		const view = new DataView(out.buffer);
 		expect(view.getUint32(0, true)).toBe(0x0a324655);
 		expect(view.getUint32(seed.length - 4, true)).toBe(0x0ab16f30);
+		const material = await ensureTlsMaterial(srv.services.config.dataDir, {
+			hostname: hostname(),
+			mdnsHostname: "devicesdk",
+		});
+		const patchedText = new TextDecoder("latin1").decode(uf2Data(out));
+		expect(patchedText).toContain(material.caPem.trim());
+		expect(patchedText).toContain(material.standbyCaPem.trim());
 		expect(new TextDecoder("latin1").decode(out)).toContain(
 			"BEGIN CERTIFICATE",
 		);
@@ -586,5 +616,119 @@ describe("firmware download: published variants only", () => {
 		const body = (await res.json()) as { code?: string; flash_size?: string };
 		expect(body.code).toBe("FIRMWARE_NOT_PUBLISHED");
 		expect(body.flash_size).toBe("8mb");
+	});
+});
+
+describe("Pico CA slot selection with an operator pin", () => {
+	test("pins operator + active server CA with TLS_PINNED_CA_FILE", async () => {
+		const operatorDir = await mkdtemp(join(tmpdir(), "dsdk-pico-op-"));
+		const operator = await ensureTlsMaterial(operatorDir, {
+			hostname: "operator",
+			mdnsHostname: "operator",
+		});
+		const operatorPath = join(operatorDir, "operator-ca.pem");
+		await writeFile(operatorPath, operator.caPem, { mode: 0o644 });
+		const local = await TestServer.start({
+			TLS_PINNED_CA_FILE: operatorPath,
+		});
+		try {
+			const s = await local.scaffold({
+				projectSlug: "fw-pico-pin",
+				deviceSlug: "dp",
+			});
+			await local.services.FIRMWARES.put(
+				"devicesdk-pico-w-client.uf2",
+				buildUf2Blob(),
+			);
+			const res = await fetch(
+				`${local.baseUrl}/v1/projects/fw-pico-pin/devices/dp/firmware`,
+				{
+					method: "POST",
+					headers: {
+						Authorization: `Bearer ${s.auth.token}`,
+						"Content-Type": "application/json",
+						"X-Forwarded-For": "10.88.88.88",
+					},
+					body: JSON.stringify({ device_type: "pico-w" }),
+				},
+			);
+			expect(res.status).toBe(200);
+			const out = new Uint8Array(await res.arrayBuffer());
+			const material = await ensureTlsMaterial(local.services.config.dataDir, {
+				hostname: hostname(),
+				mdnsHostname: "devicesdk",
+			});
+			const text = new TextDecoder("latin1").decode(uf2Data(out));
+			expect(text).toContain(operator.caPem.trim());
+			expect(text).toContain(material.caPem.trim());
+			expect(text).not.toContain(material.standbyCaPem.trim());
+		} finally {
+			local.stop();
+		}
+	});
+
+	test("maps an oversized pinned CA to an actionable 400", async () => {
+		const dir = await mkdtemp(join(tmpdir(), "dsdk-pico-big-"));
+		const keyPath = join(dir, "key.pem");
+		const pemPath = join(dir, "big-ca.pem");
+		const san = Array.from(
+			{ length: 200 },
+			(_, i) => `DNS:host-${i}.example.test`,
+		).join(",");
+		const gen = spawnSync(
+			"openssl",
+			[
+				"req",
+				"-x509",
+				"-newkey",
+				"ec",
+				"-pkeyopt",
+				"ec_paramgen_curve:P-256",
+				"-nodes",
+				"-keyout",
+				keyPath,
+				"-out",
+				pemPath,
+				"-days",
+				"1",
+				"-subj",
+				"/CN=Big Operator CA",
+				"-addext",
+				"basicConstraints=critical,CA:TRUE",
+				"-addext",
+				`subjectAltName=${san}`,
+			],
+			{ encoding: "utf-8" },
+		);
+		expect(gen.status).toBe(0);
+		const local = await TestServer.start({ TLS_PINNED_CA_FILE: pemPath });
+		try {
+			const s = await local.scaffold({
+				projectSlug: "fw-pico-big",
+				deviceSlug: "dp",
+			});
+			await local.services.FIRMWARES.put(
+				"devicesdk-pico-w-client.uf2",
+				buildUf2Blob(),
+			);
+			const res = await fetch(
+				`${local.baseUrl}/v1/projects/fw-pico-big/devices/dp/firmware`,
+				{
+					method: "POST",
+					headers: {
+						Authorization: `Bearer ${s.auth.token}`,
+						"Content-Type": "application/json",
+						"X-Forwarded-For": "10.89.89.89",
+					},
+					body: JSON.stringify({ device_type: "pico-w" }),
+				},
+			);
+			expect(res.status).toBe(400);
+			const body = (await res.json()) as { code?: string; error?: string };
+			expect(body.code).toBe("uf2_ca_slots");
+			expect(body.error).toMatch(/exceeds 1536|does not fit/);
+		} finally {
+			local.stop();
+		}
 	});
 });

@@ -1,4 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
 	type DeviceSim,
 	deviceScriptSource,
@@ -434,6 +436,11 @@ describe("rate limits", () => {
 			MCP_RATE_LIMIT_WRITE_PER_MIN: "1",
 			MCP_RATE_LIMIT_HARDWARE_PER_MIN: "1",
 			MCP_RATE_LIMIT_REQUESTS_PER_MIN: "100",
+			// A nonexistent path keeps this test independent of dist/docs-index.sqlite.
+			DOCS_INDEX_PATH: join(
+				tmpdir(),
+				`dsdk-mcp-missing-docs-${crypto.randomUUID()}.sqlite`,
+			),
 		});
 		limitedUser = await limited.register({
 			email: `mcp-limited-${crypto.randomUUID()}@example.com`,

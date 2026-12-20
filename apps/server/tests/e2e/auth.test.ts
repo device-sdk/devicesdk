@@ -404,6 +404,43 @@ describe("auth middleware: authenticateUser", () => {
 	});
 });
 
+describe("auth: session cookies are host-only", () => {
+	let srv: TestServer;
+
+	beforeAll(async () => {
+		srv = await TestServer.start({ SECURE_COOKIES: "true" });
+	});
+	afterAll(() => srv.stop());
+
+	test("register and logout cookies set Secure but never Domain", async () => {
+		const res = await srv.post("/v1/auth/register", {
+			headers: freshIpHeaders(),
+			body: {
+				email: uniqueEmail("host-only-cookie"),
+				password: "password123",
+			},
+		});
+		expect(res.status).toBe(200);
+		const raw = res.headers.get("set-cookie") ?? "";
+		expect(raw).toContain("devicesdk-session=");
+		expect(raw).toMatch(/;\s*Secure(?:;|$)/i);
+		expect(raw).not.toMatch(/;\s*Domain=/i);
+
+		const token = sessionCookie(res.headers);
+		const logout = await srv.post("/v1/auth/logout", {
+			headers: freshIpHeaders({
+				Cookie: `devicesdk-session=${encodeURIComponent(token)}`,
+			}),
+			token,
+		});
+		expect(logout.status).toBe(200);
+		const cleared = logout.headers.get("set-cookie") ?? "";
+		expect(cleared).toContain("devicesdk-session=");
+		expect(cleared).toMatch(/;\s*Secure(?:;|$)/i);
+		expect(cleared).not.toMatch(/;\s*Domain=/i);
+	});
+});
+
 describe("auth: logout clears the session", () => {
 	let srv: TestServer;
 

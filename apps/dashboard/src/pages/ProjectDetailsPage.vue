@@ -227,6 +227,10 @@
 
             <q-separator class="q-my-lg" />
 
+            <EnvVarsPanel :project-id="projectId" />
+
+            <q-separator class="q-my-lg" />
+
             <div class="danger-zone">
               <div class="text-subtitle1 text-weight-bold text-negative q-mb-md">Danger Zone</div>
               <q-card flat bordered class="bg-red-1">
@@ -293,6 +297,7 @@ import { projectService, type Project } from '@/services/api.service';
 import { formatDate } from '@/lib/time';
 import CreateDeviceDialog from '@/components/CreateDeviceDialog.vue';
 import ProjectMetricsPanel from '@/components/metrics/ProjectMetricsPanel.vue';
+import EnvVarsPanel from '@/components/EnvVarsPanel.vue';
 
 const route = useRoute();
 const router = useRouter();

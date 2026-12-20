@@ -31,7 +31,7 @@ const UART_RX = 16;
 // Must match the baud rate set in the Nextion Editor (default 9600).
 const UART_BAUD = 115200;
 
-const UPTIME_CRON = "*/5 * * * * *"; // every 5 seconds
+const UPTIME_CRON = "* * * * *"; // every minute (cron granularity is 1 minute)
 
 export class DashboardDevice extends DeviceEntrypoint {
 	// Uptime is cheap to compute, so refresh it frequently.

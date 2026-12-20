@@ -7,7 +7,7 @@ into a live dashboard. The device script updates text components on the panel
 ```
 ┌───────────────────────────────┐
 │  DeviceSDK                    │  ← tTitle
-│  14:32:05                     │  ← tTime      (updated every 5s)
+│  14:32:05                     │  ← tTime      (updated every minute)
 │  27.3 C                       │  ← tTemp
 │  12m 34s                      │  ← tUptime
 └───────────────────────────────┘
@@ -22,9 +22,9 @@ then drives the components over UART with the `NextionDisplay` driver from
 `0xFF 0xFF 0xFF` frame terminator is handled for you.
 
 ```
-        cron "*/5 * * * * *"             uart_write (ASCII + FF FF FF)
+        cron "* * * * *"               uart_write (ASCII + FF FF FF)
  ┌────────────┐   fires    ┌────────────┐  page 0, tTime.txt="…"   ┌─────────┐
- │  Device    │  every 5s ►│  Device    │  ──────────────────────► │ ESP32   │
+ │  Device    │  every min ►│  Device   │  ──────────────────────► │ ESP32   │
  │  Script    │            │  Script    │                          │  UART2  │
  │  (server)  │ ◄───────── │  formats   │  ◄────────────────────── └─────────┤
  └────────────┘  onCron()  │  the data  │      (no reads in this example)   │
@@ -33,9 +33,11 @@ then drives the components over UART with the `NextionDisplay` driver from
 ```
 
 - The script runs on the server, so it always knows the wall-clock time.
-- `crons = { uptime: "*/5 * * * * *" }` fires `onCron` every 5 seconds, which
-  pushes the current time, the onboard temperature, and the uptime to the
-  panel's text components.
+- `crons = { uptime: "* * * * *" }` fires `onCron` every minute, which pushes
+  the current time, the onboard temperature, and the uptime to the panel's
+  text components. Cron expressions use the standard 5-field UTC format, so
+  the finest granularity is one minute; faster updates would need the script
+  to drive the display from its own timer instead.
 - A first frame is drawn in `onDeviceConnect` so the screen is never blank.
 
 **Touch is not yet supported** - receiving touch events needs an event-driven

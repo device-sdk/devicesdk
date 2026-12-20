@@ -22,6 +22,17 @@
       }
     },
     {
+      "tick": "* * * * *",
+      "expect": {
+        "commands": [
+          { "type": "get_temperature" },
+          { "type": "uart_write" },
+          { "type": "uart_write" },
+          { "type": "uart_write" }
+        ]
+      }
+    },
+    {
       "disconnect": true,
       "expect": {
         "logs": [

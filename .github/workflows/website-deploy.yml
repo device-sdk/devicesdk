@@ -7,8 +7,12 @@ on:
       - 'apps/website/**'
       - 'apps/server/src/**'
       - 'apps/server/scripts/generate-openapi.ts'
+      - 'apps/server/scripts/build-docs-index.ts'
       - 'apps/server/package.json'
+      - 'packages/core/**'
+      - 'firmware/**'
       - 'plugins/devicesdk/skills/**'
+      - 'turbo.json'
       - '.github/workflows/website-deploy.yml'
       - 'package.json'
       - 'pnpm-lock.yaml'
@@ -18,7 +22,7 @@ on:
 
 concurrency:
   group: website-deploy-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 permissions:
   contents: read

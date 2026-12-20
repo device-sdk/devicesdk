@@ -11,7 +11,7 @@ produce the API reference (`apps/server/src/**`, `apps/server/scripts/generate-o
 `apps/server/package.json`), the published skills (`plugins/devicesdk/skills/**`),
 the workflow itself or the shared root config files. It can also be run with
 `workflow_dispatch`. The build runs `@devicesdk/server#build` (OpenAPI) before
-the website build/deploy via Turbo; concurrency cancels superseded runs.
+the website build/deploy via Turbo; concurrency lets an in-progress deploy finish (`cancel-in-progress: false`).
 
 ## Tech stack
 

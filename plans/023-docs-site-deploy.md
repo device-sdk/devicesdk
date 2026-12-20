@@ -14,23 +14,26 @@ continua disponivel.
 ## Desenho
 
 - **Deploy Docs** (`apps/docs` -> Cloudflare Worker `devicesdk-docs`):
-  - `push` para `main` com paths: `apps/docs/**`, workflow, e configuracao
-    partilhada (`package.json`, `pnpm-lock.yaml`, `pnpm-workspace.yaml`,
-    `.nvmrc`).
+  - `push` para `main` com paths: `apps/docs/**`, `turbo.json`, workflow, e
+    configuracao partilhada (`package.json`, `pnpm-lock.yaml`,
+    `pnpm-workspace.yaml`, `.nvmrc`).
   - `workflow_dispatch` manual sem alteracoes.
-  - `concurrency: docs-deploy-${{ github.ref }}`, `cancel-in-progress: true`.
+  - `concurrency: docs-deploy-${{ github.ref }}`, `cancel-in-progress: false` (um deploy
+  em curso termina; pedidos pendentes sao substituidos).
   - `permissions: contents: read` (deploy usa secrets Cloudflare apenas).
   - Build (`turbo run build --filter @devicesdk/docs`) antes do deploy
     (`pnpm --filter @devicesdk/docs run deploy`).
 - **Deploy Website** (`apps/website` -> Cloudflare Worker `devicesdk-website`):
   - `push` para `main` com paths: `apps/website/**`, fontes que mudam o
     OpenAPI consumido pelo site (`apps/server/src/**`,
-    `apps/server/scripts/generate-openapi.ts`, `apps/server/package.json`),
-    skills publicadas pelo site (`plugins/devicesdk/skills/**`), workflow e
-    configuracao partilhada (root package/lock/workspace e `.nvmrc`).
+    `apps/server/scripts/generate-openapi.ts`,
+    `apps/server/scripts/build-docs-index.ts`, `apps/server/package.json`),
+    `packages/core/**`, `firmware/**`, `plugins/devicesdk/skills/**`,
+    `turbo.json`, workflow e configuracao partilhada (root package/lock/workspace
+    e `.nvmrc`).
   - `workflow_dispatch` manual.
   - `concurrency: website-deploy-${{ github.ref }}`, `cancel-in-progress:
-    true`; `permissions: contents: read`.
+    false` (deploy em curso termina); `permissions: contents: read`.
   - `turbo run build --filter @devicesdk/website` constroi primeiro a
     dependencia `@devicesdk/server#build` (OpenAPI) definida no `turbo.json`;
     o deploy so corre depois do build.

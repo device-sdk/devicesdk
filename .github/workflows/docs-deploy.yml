@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - 'apps/docs/**'
+      - 'turbo.json'
       - '.github/workflows/docs-deploy.yml'
       - 'package.json'
       - 'pnpm-lock.yaml'
@@ -14,7 +15,7 @@ on:
 
 concurrency:
   group: docs-deploy-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 permissions:
   contents: read

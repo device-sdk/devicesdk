@@ -13,8 +13,8 @@ This app hosts the DeviceSDK documentation site at `https://docs.devicesdk.com` 
   `/quickstart/` style paths.
 - **Deploy is automatic on main.** `.github/workflows/docs-deploy.yml` builds
   and deploys on every push to `main` touching `apps/docs/**` (or the shared
-  root config/workflow paths), and on manual dispatch. Superseded runs are
-  cancelled by concurrency.
+  root config/workflow paths), and on manual dispatch. In-progress deploys
+  are allowed to finish (`cancel-in-progress: false`).
 
 ## File layout
 

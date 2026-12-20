@@ -8,6 +8,80 @@ sidebar:
 
 The `devicesdk` CLI is the main way to create projects, deploy scripts, flash firmware, and inspect devices.
 
+## Command index
+
+Every command and subcommand supports `--json` (or `DEVICESDK_OUTPUT=json` for
+the whole session); see [Machine-readable output](#machine-readable-output).
+Group commands (`env`, `backup`, `ota`, `tls`) have no action of their own -
+run one of their subcommands.
+
+### Authentication and projects
+
+| Command | Description | `--json` | Reference |
+|---|---|---|---|
+| `devicesdk login` | Authenticate against a self-hosted server (mDNS discovery, or `--host <url>`) | Sim (`--json`) | [login](/cli/login/) |
+| `devicesdk logout` | Remove the stored host and tokens | Sim (`--json`) | [logout](/cli/login/#logout) |
+| `devicesdk whoami` | Show the authenticated user | Sim (`--json`) | [whoami](/cli/login/#whoami) |
+| `devicesdk init [project-id]` | Scaffold a project (`devicesdk.ts`, sample device, `AGENTS.md`, `.mcp.json`, `opencode.json`; `--json` needs explicit id and `--yes`) | Sim (`--json`) | [init](/cli/init/) |
+
+### Develop, deploy and inspect
+
+| Command | Description | `--json` | Reference |
+|---|---|---|---|
+| `devicesdk dev` | Run the local simulator and dev server with live reload | Sim (`--json`) | [dev](/cli/dev/) |
+| `devicesdk build` | Bundle device entrypoints into `.devicesdk/build/` and regenerate `devicesdk-env.d.ts` | Sim (`--json`) | [build](/cli/build/) |
+| `devicesdk test [device]` | Typecheck and run scripts in the headless harness (smoke or scenario, no hardware) | Sim (`--json`) | [test](/cli/test/) |
+| `devicesdk deploy` | Typecheck, upload and activate a script version | Sim (`--json`) | [deploy](/cli/deploy/) |
+| `devicesdk rollback <device>` | Activate the previous or a specific (`--version <id>`) deployed script version | Sim (`--json`) | [rollback](/cli/deploy/#rollback) |
+| `devicesdk logs [project-id] [device-id]` | View or tail persisted device logs (`--tail`, `--level`, `-n`) | Sim (`--json`) | [logs](/cli/logs/) |
+| `devicesdk flash <device-id>` | Download and flash Pico or ESP32 firmware, patching config/trust slots | Sim (`--json`) | [flash](/cli/flash/) |
+| `devicesdk status` | Live connection status for the devices in a project | Sim (`--json`) | [status](/cli/status/) |
+| `devicesdk state [device-id] [entity]` | Read last-known entity values, history or a live tail | Sim (`--json`) | [state](/cli/state/) |
+| `devicesdk inspect <device-id>` | Interactive hardware command REPL (or non-interactive with `--json --command`) | Sim (`--json`) | [inspect](/cli/inspect/) |
+
+### Environment variables
+
+| Command | Description | `--json` | Reference |
+|---|---|---|---|
+| `devicesdk env` | Manage project-scoped environment variables (values are never returned) | Subcomandos (`--json`) | [env](/cli/env/) |
+| `devicesdk env set <pairs...>` | Set one or more `KEY=VALUE` variables | Sim (`--json`) | [env set](/cli/env/#env-set) |
+| `devicesdk env list` | List variable keys for the project (never values) | Sim (`--json`) | [env list](/cli/env/#env-list) |
+| `devicesdk env unset <key>` | Remove a project environment variable | Sim (`--json`) | [env unset](/cli/env/#env-unset) |
+
+### Backups
+
+| Command | Description | `--json` | Reference |
+|---|---|---|---|
+| `devicesdk backup` | Full server backup commands; restore is offline on the server host (`bun run restore`) | Subcomandos (`--json`) | [backup](/cli/backup/) |
+| `devicesdk backup create` | Create a server archive (optionally encrypted with `--passphrase-file`) | Sim (`--json`) | [backup create](/cli/backup/#backup-create) |
+| `devicesdk backup list` | List stored archives and their metadata | Sim (`--json`) | [backup list](/cli/backup/#backup-list) |
+| `devicesdk backup download <id>` | Stream and SHA-256-verify one archive (`--out <path>`) | Sim (`--json`) | [backup download](/cli/backup/#backup-download) |
+| `devicesdk backup verify <file>` | Verify an archive locally (manifest, checksums, passphrase) | Sim (`--json`) | [backup verify](/cli/backup/#backup-verify) |
+
+### Signed OTA (ESP32 8 MB)
+
+| Command | Description | `--json` | Reference |
+|---|---|---|---|
+| `devicesdk ota` | OTA signing keys, trust history, signed releases and install offers | Subcomandos (`--json`) | [ota](/cli/ota/) |
+| `devicesdk ota keys` | List the active and standby signing public keys and `trust_seq` | Sim (`--json`) | [ota keys](/cli/ota/#ota-keys) |
+| `devicesdk ota trust` | List signed `trust_update` history | Sim (`--json`) | [ota trust](/cli/ota/#ota-trust) |
+| `devicesdk ota releases` | List signed OTA manifests | Sim (`--json`) | [ota releases](/cli/ota/#ota-releases) |
+| `devicesdk ota sign <target>` | Sign a cached app image (`--build <n> --file <path>`; admin, attestation required) | Sim (`--json`) | [ota sign](/cli/ota/#ota-sign) |
+| `devicesdk ota export-standby` | Export the standby signing key once, encrypted (`--passphrase-file`, `--out`) | Sim (`--json`) | [ota export-standby](/cli/ota/#ota-export-standby) |
+| `devicesdk ota update <project> <device>` | Send a signed OTA offer to one connected device (dry run unless `--yes`; explicit `--build` is admin) | Sim (`--json`) | [ota update](/cli/ota/#ota-update) |
+| `devicesdk ota status <project> <device>` | Show the latest OTA attempt for a device | Sim (`--json`) | [ota status](/cli/ota/#ota-status) |
+| `devicesdk ota plan <project> <device>` | Validate and prepare an OTA install (`--confirm` sends the offer; explicit `--build` is admin) | Sim (`--json`) | [ota plan](/cli/ota/#ota-plan) |
+
+### TLS identity and CA
+
+| Command | Description | `--json` | Reference |
+|---|---|---|---|
+| `devicesdk tls` | Inspect the server TLS identity, verify/pin its CA (TOFU) and export the standby CA | Subcomandos (`--json`) | [tls](/cli/tls/) |
+| `devicesdk tls status` | Verify the chain, show TLS status/SANs/fingerprint and pin the CA (`--insecure` skips pin comparison) | Sim (`--json`) | [tls status](/cli/tls/#tls-status) |
+| `devicesdk tls fingerprint` | Print the verified server CA fingerprint (and pin it) | Sim (`--json`) | [tls fingerprint](/cli/tls/#tls-fingerprint) |
+| `devicesdk tls export-standby` | Export the standby CA private key once, encrypted (`--passphrase-file`, `--out`) | Sim (`--json`) | [tls export-standby](/cli/tls/#tls-export-standby) |
+| `devicesdk tls confirm-standby` | Confirm a written standby CA export (`--file`, `--passphrase-file`) | Sim (`--json`) | [tls confirm-standby](/cli/tls/#tls-confirm-standby) |
+
 ## Installation
 
 Install the CLI via npm:

@@ -1,0 +1,53 @@
+---
+title: devicesdk tls
+description: Inspect the server TLS identity, verify and pin its CA, and manage the standby CA export
+sidebar:
+  order: 999
+---
+
+Production DeviceSDK servers serve HTTPS/WSS with a self-signed CA, and devices pin that CA (never the leaf). `devicesdk tls` verifies the chain before any authenticated request, records the CA fingerprint in `~/.devicesdk/known_hosts.json` (mode `0600`, TOFU) and manages the encrypted standby CA export. See [self-hosting → TLS with a pinned CA](/guides/self-hosting/#tls-with-a-pinned-ca-p4).
+
+All subcommands accept `--json` and emit the standard CLI envelope. Server routes are `admin`.
+
+## `tls status`
+
+Connect to the configured server, read the peer chain without trusting it, verify the leaf against the presented self-signed CA and pin the CA fingerprint before the authenticated status request:
+
+```bash
+devicesdk tls status
+devicesdk tls status --json
+```
+
+The command prints whether TLS and plaintext are enabled, the leaf and CA fingerprints, leaf expiry and SANs, and whether an operator pinned CA is active. A different CA fingerprint on the same host:port fails with an error; `--insecure` skips only the pin check for a deliberate rotation. A leaf-only server (no presented CA) is refused.
+
+## `tls fingerprint`
+
+Verify the peer chain and print the CA fingerprint (and record the TOFU pin):
+
+```bash
+devicesdk tls fingerprint
+devicesdk tls fingerprint --json
+```
+
+## `tls export-standby`
+
+Export the standby CA private key once, encrypted with scrypt/AES-256-GCM (passphrase at least 12 characters):
+
+```bash
+devicesdk tls export-standby --passphrase-file ~/.tls-pass --out ./tls-standby.json
+```
+
+The file is written mode `0600`, checked locally by decrypting it, then confirmed to the server, which deletes its copy only after that proof. Keep it offline with the passphrase.
+
+## `tls confirm-standby`
+
+Confirm a standby CA export that was written locally but not yet acknowledged by the server:
+
+```bash
+devicesdk tls confirm-standby --file ./tls-standby.json --passphrase-file ~/.tls-pass
+```
+
+## Related
+
+- [Self-hosting: TLS with a pinned CA](/guides/self-hosting/#tls-with-a-pinned-ca-p4)
+- [CLI command index](/cli/)

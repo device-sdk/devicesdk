@@ -37,7 +37,11 @@ devicesdk login --host http://192.168.1.42:8080       # by IP
 
 `devicesdk login` opens your browser to run a device-code flow against **your** server, then writes the access/refresh token pair **and the host** to `~/.devicesdk/credentials.json` (file mode `0600`). Subsequent CLI calls reuse the saved host and tokens automatically; the access token rotates on its own via the refresh token.
 
+## logout
+
 `devicesdk logout` removes `~/.devicesdk/credentials.json` and revokes the refresh token server-side.
+
+## whoami
 
 `devicesdk whoami` prints the currently-authenticated user. Pass `--json` for machine-readable output:
 

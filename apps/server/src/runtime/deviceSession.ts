@@ -544,7 +544,11 @@ export class DeviceSession {
 				// inferred on reconnect. An explicit failure result therefore
 				// always means the running image was kept.
 				const status = ok ? "committed" : "failed";
-				if (attempt.status === "committed" && !ok) {
+				if (
+					attempt.status === "committed" &&
+					attempt.result_code !== "superseded" &&
+					!ok
+				) {
 					this.persistLog(
 						"warn",
 						`Ignoring stale OTA failure after commit${code ? `: ${code}` : ""}`,
@@ -1090,7 +1094,9 @@ export class DeviceSession {
 			// or a commit that was already delivered): treat it as committed
 			// instead of leaving the attempt stuck until the TTL.
 			if (attempt.status === "verifying" || attempt.status === "offered") {
-				markOtaAttempt(this.deps.db, attempt.id, "committed");
+				markOtaAttempt(this.deps.db, attempt.id, "committed", {
+					resultCode: "superseded",
+				});
 				this.deps.logger.info("OTA attempt committed on reconnect", {
 					deviceId: this.deviceId,
 					build: attempt.build,

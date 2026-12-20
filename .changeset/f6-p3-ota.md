@@ -25,6 +25,10 @@ OTA client and signed install (P3 of plans/017).
   bad build the device can repeat install/rollback until the offer is stopped.
   OTA attempts expire after 15 minutes, and a dropped download may be retried
   up to five times with the same nonce while the attempt stays active.
+- USB downloads clear the ESP32 unpatched-image marker only for ESP32 images
+  (Pico never touches it); a marker-less ESP32 asset is refused with 400
+  `firmware_predates_config_marker`. Config NVS seeding/refresh writes the hash
+  only when every field committed and rolls back partial writes.
 - Server: signed app image endpoint with nonce/one active attempt, bounded
   download retries, attempt state/results, commit on reconnect, rollback
   detection, rate limit and audit; `POST /ota` sends the offer (`hardware`+confirm, `admin` for build).

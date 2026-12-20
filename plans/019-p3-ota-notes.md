@@ -118,9 +118,58 @@
   any field via a SHA-256 hash; OTA images never overwrite config.
 - The hardware-only sha test uses `DEVICESDK_OTA_CORRUPT_DOWNLOAD_FILE`; the
   hook is gated on `NODE_ENV=test` and a second download with production
-  `NODE_ENV` is asserted intact in the server tests.
+  `NODE_ENV` is asserted intact in the server tests. A marker-less ESP32 asset
+  is refused with 400 `firmware_predates_config_marker`; Pico UF2s never touch
+  that marker.
+- `app_main` stack high-water mark on the C61: **1188 bytes free** of the 3584
+  byte main task stack (~2396 used) after the config snapshot/hash work. ESP32
+  and C3 use the same 3584-byte main stack and identical config code; they were
+  not measured on hardware, so expect a similar ~1.1 KB margin (verify with
+  `CONFIG_DEVICESDK_HEARTBEAT_INTERVAL_S`/the boot log on those boards).
+- An offer/reconnect with the same build first marks `committed` with result
+  code `superseded` (manual USB flash); a real `ota_result` failure then
+  overrides it to `failed`, while no result leaves it committed instead of
+  stuck in `verifying` until the TTL.
 - Download is single-attempt: the first request moves `offered` to
   `downloading`, retries of the same nonce are allowed while the attempt is
   active (up to 5 requests, within the 15-minute TTL) so a dropped TLS
   connection can resume, and any later/new request is rejected. Responses use
   `Cache-Control: no-store` and the status endpoint never exposes the nonce.
+
+
+## Extra round: full C61 hardware matrix (2026-12-20)
+
+Tested on the C61 (8 MB, USB backup `pre-p3-20261220T140810Z.bin`) against the
+local TLS server with the P4 leaf+CA chain and test attestation hook:
+
+- Signed OTA build1 -> build2: `ota_begin` 12.06 s -> installed 25.65 s
+  (13.6 s download), heap at download start 52,964/29,696 B (free/largest),
+  commit + floor 2 on reconnect. Post-TLS heap ~16.4 KB/13.3 KB.
+- Negatives refused with real `ota_result`: flipped signature (manifest_invalid),
+  corrupted stream (sha256 mismatch -> download_failed), build 1 lower and
+  build 2 equal to running (anti-downgrade refused; equal offer overrides the
+  `superseded` commit to `failed`).
+- Network cut mid-download (server stopped): device stayed on build2; after
+  server restart it reconnected and a fresh offer completed build5, floor 5.
+- Forced rollback build6 (server commit suppressed): PENDING_VERIFY, no
+  mark_valid, `OTA commit timeout; rolling back` at 600,652 ms, back to build5
+  (floor stayed 5).
+- No-connect rollback build7 (patched bad host, no WebSocket): PENDING_VERIFY,
+  zero WS connections, rollback at 600,662 ms to build5.
+- Config refresh: rotated token + patched app refreshed NVS and connected with
+  the new token; an unpatched OTA app then logged `config loaded from NVS` and
+  connected with the same token (NVS not overwritten). Only the token could be
+  rotated on this single-AP setup; SSID changes are covered by the hash gtest
+  and use the same path.
+- Marker-less ESP32 merged image: download refused with 400
+  `firmware_predates_config_marker` and actionable message.
+- Wrong CA image (server B CA, host A): `Failed to verify peer certificate`
+  (TLS handshake refused).
+- Soak: 21 min continuous WSS capture, 1 connection, 0 disconnects/errors;
+  heap at connect 42,196/40,960 before and 16,436/13,312 after, stable at end.
+- Board finished clean: unpatched 8 MB image, NVS erased, no CA/credentials.
+
+Still not tested on hardware: ESP32/C3 builds (heap/TLS/OTA), changing the
+Wi-Fi SSID on a second AP, and a panic/WDT bootloader rollback (the timer and
+commit-suppressed paths were exercised; bootloader rollback remains covered by
+the sdkconfig check and firmware design).

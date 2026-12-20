@@ -667,6 +667,7 @@ describe("OTA attempts: download, results and recovery", () => {
 			capabilities: ["ota"],
 			flashSize: 8_388_608,
 			buildSeq: 150,
+			firmwareVersion: "0.3.3+0000000150",
 			deviceType: "esp32c61",
 		});
 		await Bun.sleep(120);
@@ -687,6 +688,7 @@ describe("OTA attempts: download, results and recovery", () => {
 			capabilities: ["ota"],
 			flashSize: 8_388_608,
 			buildSeq: 160,
+			firmwareVersion: "0.3.3+0000000160",
 			deviceType: "esp32c61",
 		});
 		const commit = await first.nextCommand();
@@ -701,6 +703,7 @@ describe("OTA attempts: download, results and recovery", () => {
 			capabilities: ["ota"],
 			flashSize: 8_388_608,
 			buildSeq: 160,
+			firmwareVersion: "0.3.3+0000000160",
 			deviceType: "esp32c61",
 		});
 		await Bun.sleep(120);
@@ -711,8 +714,40 @@ describe("OTA attempts: download, results and recovery", () => {
 		await second.close();
 	});
 
+	test("an equal-build refusal overrides the manual-flash superseded commit", async () => {
+		const { setup, device, row, slug } = await offerOta("ota-equal", 165, 164);
+		const token = await deviceToken(slug, setup.auth.token);
+		await device.close();
+		const flashed = await srv.connectDevice(token, slug, "c61");
+		flashed.sendConnected({
+			capabilities: ["ota"],
+			flashSize: 8_388_608,
+			buildSeq: 165,
+			firmwareVersion: "0.3.3+0000000165",
+			deviceType: "esp32c61",
+		});
+		flashed.send({
+			type: "ota_result",
+			payload: {
+				ok: false,
+				code: "manifest_invalid",
+				build: 165,
+				nonce: row.nonce,
+			},
+		});
+		await Bun.sleep(150);
+		const state = srv.db
+			.query("SELECT status, result_code FROM ota_attempts WHERE id = ?1")
+			.get(row.id) as { status: string; result_code: string };
+		expect(state).toEqual({
+			status: "failed",
+			result_code: "manifest_invalid",
+		});
+		await flashed.close();
+	});
+
 	test("expired attempts are failed by the TTL and the partial index is unique", async () => {
-		const { setup, row, slug } = await offerOta("ota-ttl", 100, 99);
+		const { setup, row, slug } = await offerOta("ota-ttl", 170, 169);
 		srv.db
 			.query("UPDATE ota_attempts SET created_at = ?1 WHERE id = ?2")
 			.run(Date.now() - 16 * 60 * 1000, row.id);
@@ -749,9 +784,9 @@ describe("OTA attempts: download, results and recovery", () => {
 	});
 
 	test("OTA routes are rate limited per client and path", async () => {
-		const { setup } = await offerOta("ota-rate", 110, 109);
+		const { setup } = await offerOta("ota-rate", 180, 179);
 		const token = await deviceToken("ota-rate", setup.auth.token);
-		const path = "/v1/projects/ota-rate/devices/c61/ota/110";
+		const path = "/v1/projects/ota-rate/devices/c61/ota/180";
 		const ip = "203.0.113.77";
 		let last = 0;
 		for (let i = 0; i < 21; i++) {
@@ -776,7 +811,7 @@ describe("OTA integrity and result ordering", () => {
 					token: scaf.auth.token,
 					body: {
 						target,
-						build: 130,
+						build: 190,
 						sha256: artifact.sha256,
 						size: artifact.size,
 					},
@@ -802,7 +837,7 @@ describe("OTA integrity and result ordering", () => {
 		device.sendConnected({
 			capabilities: ["ota"],
 			flashSize: 8_388_608,
-			buildSeq: 129,
+			buildSeq: 189,
 			deviceType: "esp32c61",
 		});
 		await Bun.sleep(100);
@@ -827,7 +862,7 @@ describe("OTA integrity and result ordering", () => {
 		const previous = process.env.NODE_ENV;
 		process.env.DEVICESDK_OTA_CORRUPT_DOWNLOAD_FILE = flag;
 		process.env.NODE_ENV = "test";
-		const path = `${srv.baseUrl}/v1/projects/ota-corrupt/devices/c61/ota/130`;
+		const path = `${srv.baseUrl}/v1/projects/ota-corrupt/devices/c61/ota/190`;
 		const res = await srv.server.fetch(
 			new Request(path, {
 				headers: {
@@ -865,7 +900,7 @@ describe("OTA integrity and result ordering", () => {
 			token: scaf.auth.token,
 			body: {
 				target,
-				build: 140,
+				build: 200,
 				sha256: artifact.sha256,
 				size: artifact.size,
 			},
@@ -881,7 +916,7 @@ describe("OTA integrity and result ordering", () => {
 		device.sendConnected({
 			capabilities: ["ota"],
 			flashSize: 8_388_608,
-			buildSeq: 139,
+			buildSeq: 199,
 			deviceType: "esp32c61",
 		});
 		await Bun.sleep(100);
@@ -900,7 +935,7 @@ describe("OTA integrity and result ordering", () => {
 			.run(row.id);
 		device.send({
 			type: "ota_result",
-			payload: { ok: false, code: "late", build: 139, nonce: row.nonce },
+			payload: { ok: false, code: "late", build: 199, nonce: row.nonce },
 		});
 		await Bun.sleep(100);
 		const state = srv.db

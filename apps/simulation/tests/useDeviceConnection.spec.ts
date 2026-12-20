@@ -1,3 +1,4 @@
+import { parseDeviceHandshake } from "@devicesdk/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { effectScope } from "vue";
 import { useDeviceConnection } from "../src/composables/useDeviceConnection";
@@ -75,6 +76,17 @@ describe("useDeviceConnection", () => {
 			FakeWebSocket.instances[0]?.emitOpen();
 			expect(conn.status.value).toBe("connected");
 			expect(conn.reconnecting.value).toBe(false);
+			const frame = JSON.parse(FakeWebSocket.instances[0]?.sent[0] ?? "{}") as {
+				type: string;
+				payload: unknown;
+			};
+			expect(frame.type).toBe("device_connected");
+			const parsed = parseDeviceHandshake(frame.payload);
+			expect(parsed.ok).toBe(true);
+			if (parsed.ok) {
+				expect(parsed.matrix.deviceType).toBe("esp32c61");
+				expect(parsed.matrix.capabilities.length).toBeGreaterThan(0);
+			}
 		});
 		scope.stop();
 	});

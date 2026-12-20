@@ -62,8 +62,11 @@ Do not publish or attach those streams without reviewing them.
   worker down (then it is restarted). A blocked worker loses in-memory KV.
 - KV/state/logs are in-memory per worker lifetime; a reload restarts the worker
   and resets KV (the production server persists it in SQLite).
-- The simulated firmware still answers the UI's hardware model; capabilities
-  announced by the UI gate commands exactly like the server.
+- The simulated firmware sends the same mandatory `device_connected` handshake
+  as real firmware (`protocol`, `firmware_version`, `device_type`,
+  `capabilities`, `limits`). Incomplete or mismatched handshakes are rejected
+  with close code `4400` and the same reflash message as the server; the
+  capabilities announced by the UI gate commands like the server.
 - Real hardware peripherals not covered by the UI model (notably PIO/WS2812
   strips) are not simulated; deploy and flash a real board for those.
 

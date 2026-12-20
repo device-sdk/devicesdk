@@ -3,6 +3,10 @@ import { createServer, type Server } from "node:http";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { Worker } from "node:worker_threads";
+import {
+	parseDeviceHandshake,
+	WS_CLOSE_FIRMWARE_TOO_OLD,
+} from "@devicesdk/core";
 import { type WebSocket, WebSocketServer } from "ws";
 
 /**
@@ -407,14 +411,21 @@ export class DevEngineServer {
 			if (typeof frame.type !== "string") return;
 
 			if (frame.type === "device_connected" && !connection.connected) {
-				const payload = (frame.payload ?? {}) as {
-					capabilities?: unknown;
-				};
-				connection.capabilities = Array.isArray(payload.capabilities)
-					? payload.capabilities.filter(
-							(value): value is string => typeof value === "string",
-						)
-					: undefined;
+				if (this.connections.get(deviceId) !== connection) return;
+				const parsed = parseDeviceHandshake(frame.payload);
+				if (!parsed.ok) {
+					this.options.logger.warn(parsed.message);
+					try {
+						ws.close(
+							WS_CLOSE_FIRMWARE_TOO_OLD,
+							parsed.message.slice(0, 120) || "firmware too old: reflash",
+						);
+					} catch {
+						/* socket already closing/closed */
+					}
+					return;
+				}
+				connection.capabilities = [...parsed.matrix.capabilities];
 				connection.connected = true;
 				this.connectDevice(connection);
 				return;

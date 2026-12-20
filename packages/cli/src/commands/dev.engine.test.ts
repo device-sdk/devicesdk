@@ -3,7 +3,7 @@ import http from "node:http";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
-import { DEVICE_COMMAND_TYPES } from "@devicesdk/core";
+import { buildDeviceConnectedFrame } from "@devicesdk/core";
 import { afterEach, describe, expect, it } from "vitest";
 import { WebSocket } from "ws";
 import {
@@ -92,16 +92,13 @@ async function startServer(
 }
 
 function connectedFrame(): string {
-	return JSON.stringify({
-		type: "device_connected",
-		payload: {
-			protocol: 1,
-			firmware_version: "0.4.0-simulator",
-			device_type: "esp32c61",
-			capabilities: [...DEVICE_COMMAND_TYPES],
-			limits: { max_frame_bytes: 4608, max_command_payload_bytes: 4096 },
-		},
-	});
+	return JSON.stringify(
+		buildDeviceConnectedFrame({
+			id: "init",
+			firmwareVersion: "0.4.0-simulator",
+			deviceType: "esp32c61",
+		}),
+	);
 }
 
 function openDevice(port: number, deviceId = "demo"): Promise<WebSocket> {
@@ -512,6 +509,101 @@ ${withGlobal ? 'setInterval(() => { if ((globalThis as any).__devGlobalError) th
 				),
 			5_000,
 		);
+	}, 20_000);
+
+	it("rejects incomplete handshakes with the server close code and reflash message", async () => {
+		const dir = await tempDir("dev-handshake-");
+		const assets = path.join(dir, "assets");
+		await fs.mkdir(assets, { recursive: true });
+		await fs.writeFile(path.join(assets, "index.html"), "<h1>sim</h1>");
+		const entry = path.join(dir, "device.ts");
+		await fs.writeFile(
+			entry,
+			`export class HandshakeDemo {
+	env: any;
+	constructor(_ctx: unknown, env: unknown) { this.env = env; }
+	async onDeviceConnect() { console.log("handshake-connected"); }
+}`,
+		);
+		await fs.mkdir(path.join(dir, ".devicesdk"), { recursive: true });
+		const bundle = await buildDevWorkerBundle(
+			deviceOptions(dir, "HandshakeDemo", entry),
+		);
+		const { port } = await startServer(assets, bundle);
+		const validPayload = {
+			protocol: 1,
+			firmware_version: "0.4.0-simulator",
+			device_type: "esp32c61",
+			capabilities: ["reboot"],
+			limits: { max_frame_bytes: 4608, max_command_payload_bytes: 4096 },
+		};
+		const cases: Array<{
+			name: string;
+			payload: Record<string, unknown>;
+			reason: RegExp;
+		}> = [
+			{
+				name: "missing limits",
+				payload: {
+					protocol: validPayload.protocol,
+					firmware_version: validPayload.firmware_version,
+					device_type: validPayload.device_type,
+					capabilities: validPayload.capabilities,
+				},
+				reason: /invalid firmware handshake/,
+			},
+			{
+				name: "missing firmware_version",
+				payload: {
+					protocol: validPayload.protocol,
+					device_type: validPayload.device_type,
+					capabilities: validPayload.capabilities,
+					limits: validPayload.limits,
+				},
+				reason: /invalid firmware handshake/,
+			},
+			{
+				name: "missing protocol and capabilities",
+				payload: { device_type: "esp32c61" },
+				reason: /firmware too old/,
+			},
+			{
+				name: "protocol mismatch",
+				payload: { ...validPayload, protocol: 99 },
+				reason: /protocol mismatch/,
+			},
+		];
+
+		for (const entryCase of cases) {
+			const closed = await new Promise<{ code: number; reason: string }>(
+				(resolve, reject) => {
+					const ws = new WebSocket(`ws://127.0.0.1:${port}/ws/demo`);
+					sockets.push(ws);
+					ws.once("open", () => {
+						ws.send(
+							JSON.stringify({
+								type: "device_connected",
+								payload: entryCase.payload,
+							}),
+						);
+					});
+					ws.once("close", (code, reason) =>
+						resolve({ code, reason: reason.toString() }),
+					);
+					ws.once("error", reject);
+				},
+			);
+			expect(closed.code, entryCase.name).toBe(4400);
+			expect(closed.reason, entryCase.name).toMatch(entryCase.reason);
+			expect(closed.reason, entryCase.name).toContain("reflash");
+		}
+		expect(
+			events.filter(
+				(event) =>
+					event.event === "dev_log" &&
+					String(event.data.message).includes("handshake-connected"),
+			),
+		).toEqual([]);
 	}, 20_000);
 
 	it("ignores the close of a replaced UI socket", async () => {

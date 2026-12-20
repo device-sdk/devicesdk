@@ -9,6 +9,7 @@
 export * from "./commands.js";
 export * from "./entrypoint.js";
 export * from "./ha.js";
+export * from "./handshake.js";
 export * from "./identity.js";
 export * from "./logFormat.js";
 export * from "./responses.js";

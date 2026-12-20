@@ -152,7 +152,7 @@ This uploads your built script bundle to your server, which stores it under `DAT
 
 ### Can I rollback a deployment?
 
-Yes. Rollback to any previous version via the dashboard.
+Yes. From the CLI run `devicesdk rollback <device>` to activate the version created before the currently deployed one, or `devicesdk rollback <device> --version <id>` to activate a specific version. You can also rollback via the dashboard.
 
 ### How many devices can I have?
 

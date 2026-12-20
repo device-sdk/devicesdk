@@ -311,6 +311,7 @@ When the user says "the device", clarify whether they mean the *script*
 | \`devicesdk build\` | Bundle device scripts into \`.devicesdk/build\` and regenerate \`devicesdk-env.d.ts\` |
 | \`devicesdk test [device]\` | Run device scripts in the headless harness (smoke + optional scenario) |
 | \`devicesdk deploy\` | Push the build to your DeviceSDK server |
+| \`devicesdk rollback <device>\` | Roll back to the previous deployed version (or \`--version <id>\`) |
 | \`devicesdk flash <device>\` | Flash matching firmware onto a connected board |
 | \`devicesdk logs <device> --tail\` | Stream live logs (project from devicesdk.ts) |
 | \`devicesdk inspect <device>\` | Interactive hardware inspection |

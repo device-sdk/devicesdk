@@ -93,7 +93,26 @@ Deploy to a subset of devices first, then expand (via the dashboard).
 
 ## Rollback
 
-Need to revert? Rollback in the dashboard:
+Need to revert? The CLI activates a previously uploaded version without
+re-uploading it:
+
+```bash
+# Return to the version created immediately before the currently deployed one
+devicesdk rollback sensor-1
+
+# Activate a specific version (older or newer)
+devicesdk rollback sensor-1 --version <version-id>
+```
+
+`rollback` reads the project from `devicesdk.ts` (override with `--project` and
+`-c, --config`) and reports whether a connected device was rebooted to load the
+selected version. Without `--version`, it fails with an actionable hint when
+there is no version older than the current one - pass a version id from the
+dashboard's *Versions* tab instead. With `--json` it writes the standard
+envelope (`data.versionId`, `data.previousVersionId`, `data.deviceRebooted`,
+`data.rebootReason`).
+
+You can also roll back in the dashboard:
 1. View version history
 2. Select previous version
 3. Click "Rollback"
@@ -180,7 +199,10 @@ Check the dashboard for deployment status and error details. If a deployment app
 
 **Need to rollback?**
 
-Open the device in the dashboard and select a previous version to redeploy. From the CLI, check out the source for the version you want and run `devicesdk deploy` again - each deploy creates a new version, so re-deploying known-good code is the CLI rollback path.
+Run `devicesdk rollback <device>` to activate the version created before the
+currently deployed one, or pass `--version <version-id>` to pick a specific
+version. You can also open the device in the dashboard and select a previous
+version to redeploy.
 
 ## Best Practices
 

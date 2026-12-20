@@ -90,11 +90,19 @@ export async function deployScriptVersion(
 	projectId: string,
 	deviceId: string,
 	versionId: string,
-): Promise<{ version_id: string; device_id: string; deployed_at: number }> {
+): Promise<{
+	version_id: string;
+	device_id: string;
+	deployed_at: number;
+	device_rebooted: boolean;
+	reboot_reason: string;
+}> {
 	return request<{
 		version_id: string;
 		device_id: string;
 		deployed_at: number;
+		device_rebooted: boolean;
+		reboot_reason: string;
 	}>(
 		`/v1/projects/${projectId}/devices/${deviceId}/script/versions/${versionId}/deploy`,
 		{ method: "POST" },

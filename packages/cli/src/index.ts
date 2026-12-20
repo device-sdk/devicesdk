@@ -23,6 +23,7 @@ import inspect from "./commands/inspect.js";
 import login from "./commands/login.js";
 import logout from "./commands/logout.js";
 import logs from "./commands/logs.js";
+import rollback from "./commands/rollback.js";
 import state from "./commands/state.js";
 import status from "./commands/status.js";
 import testCommand from "./commands/test.js";
@@ -85,6 +86,9 @@ program
 		"CLI tool for developing and deploying DeviceSDK IoT applications",
 	)
 	.version(pkg.version)
+	// Let subcommands own options that share a name with a root option
+	// (`rollback --version <id>` vs the root `--version` flag).
+	.enablePositionalOptions()
 	.addHelpText(
 		"after",
 		`
@@ -283,6 +287,32 @@ Examples:
   $ devicesdk deploy --json | jq '.data.versions[].versionId'`,
 	)
 	.action(deploy);
+
+program
+	.command("rollback <device>")
+	.description("Roll back a device script to a previous deployed version")
+	.option(
+		"--version <id>",
+		"Version id to activate (default: the version before the currently deployed one)",
+	)
+	.option("-p, --project <id>", "Project ID (overrides devicesdk.ts)")
+	.option("-c, --config <path>", "Path to the devicesdk.ts config file")
+	.option("--json", "Emit a machine-readable JSON document and exit")
+	.addHelpText(
+		"after",
+		`
+Without --version the command activates the version created immediately before
+the one currently deployed on the device. Use --version <id> to activate any
+version from the dashboard's Versions tab.
+
+Examples:
+  $ devicesdk rollback sensor-1
+  $ devicesdk rollback sensor-1 --version 2f4c9a1e-...
+  $ devicesdk rollback sensor-1 --project my-project --json
+
+More: https://docs.devicesdk.com/cli/deploy/#rollback`,
+	)
+	.action((device, options) => rollback(device, options));
 
 program
 	.command("logs [project-id] [device-id]")

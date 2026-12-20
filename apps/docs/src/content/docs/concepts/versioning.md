@@ -63,6 +63,16 @@ devicesdk deploy
 
 Need to revert to a previous version?
 
+### Via CLI
+
+```bash
+# Activate the version created before the currently deployed one
+devicesdk rollback sensor-1
+
+# Activate a specific version
+devicesdk rollback sensor-1 --version <version-id>
+```
+
 ### Via Dashboard
 
 1. Navigate to version history

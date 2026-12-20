@@ -15,7 +15,9 @@ let srv: TestServer;
 let srvNoProxy: TestServer;
 
 beforeAll(async () => {
-	srv = await TestServer.start();
+	// MCP Host validation only admits known hosts; opt this synthetic LAN name
+	// in explicitly (the same MCP_ALLOWED_HOSTS an operator sets for custom DNS).
+	srv = await TestServer.start({ MCP_ALLOWED_HOSTS: LAN_HOST });
 	// Same app, but X-Forwarded-Proto must be ignored.
 	srvNoProxy = await TestServer.start({ TRUST_PROXY: "false" });
 });

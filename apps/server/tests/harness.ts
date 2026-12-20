@@ -483,12 +483,15 @@ export class TestServer {
 		}
 		if (opts.token) headers.Authorization = `Bearer ${opts.token}`;
 		let bodyInit: string | undefined;
+		const hasContentType = Object.keys(headers).some(
+			(key) => key.toLowerCase() === "content-type",
+		);
 		if (opts.rawBody !== undefined) {
 			bodyInit = opts.rawBody;
-			headers["Content-Type"] ??= "application/json";
+			if (!hasContentType) headers["Content-Type"] = "application/json";
 		} else if (opts.body !== undefined) {
 			bodyInit = JSON.stringify(opts.body);
-			headers["Content-Type"] ??= "application/json";
+			if (!hasContentType) headers["Content-Type"] = "application/json";
 		}
 		const res = await this.server.fetch(
 			new Request(url, { method, headers, body: bodyInit }),

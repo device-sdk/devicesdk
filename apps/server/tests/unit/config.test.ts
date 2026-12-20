@@ -112,3 +112,53 @@ describe("loadConfig METRICS_TOKEN", () => {
 		).toThrow(/Invalid METRICS_TOKEN_FILE/);
 	});
 });
+
+describe("loadConfig MCP v2 settings (plans/024)", () => {
+	test("MCP_LEGACY_CLIENTS defaults to stateless, accepts reject", () => {
+		expect(loadConfig({}).mcpLegacyClients).toBe("stateless");
+		expect(
+			loadConfig({ MCP_LEGACY_CLIENTS: "stateless" }).mcpLegacyClients,
+		).toBe("stateless");
+		expect(loadConfig({ MCP_LEGACY_CLIENTS: "REJECT" }).mcpLegacyClients).toBe(
+			"reject",
+		);
+	});
+
+	test("rejects an unknown MCP_LEGACY_CLIENTS value at boot", () => {
+		expect(() => loadConfig({ MCP_LEGACY_CLIENTS: "serve" })).toThrow(
+			/Invalid MCP_LEGACY_CLIENTS "serve": expected stateless or reject/,
+		);
+	});
+
+	test("MCP allowed hosts include local names and extend with MCP_ALLOWED_HOSTS", () => {
+		const defaults = loadConfig({ MDNS_HOSTNAME: "mydev" }).mcpAllowedHosts;
+		expect(defaults).toEqual(
+			expect.arrayContaining([
+				"localhost",
+				"127.0.0.1",
+				"[::1]",
+				"mydev.local",
+			]),
+		);
+		const custom = loadConfig({
+			MCP_ALLOWED_HOSTS: "Proxy.Example.Test, ::1, [2001:db8::1]",
+		}).mcpAllowedHosts;
+		expect(custom).toEqual(
+			expect.arrayContaining(["proxy.example.test", "[::1]", "[2001:db8::1]"]),
+		);
+		// Defaults stay present so loopback always works.
+		expect(custom).toContain("localhost");
+	});
+
+	test("rejects malformed MCP_ALLOWED_HOSTS entries at boot", () => {
+		expect(() =>
+			loadConfig({ MCP_ALLOWED_HOSTS: "https://proxy.example.test" }),
+		).toThrow(/Invalid MCP_ALLOWED_HOSTS/);
+		expect(() =>
+			loadConfig({ MCP_ALLOWED_HOSTS: "proxy.example.test:8080" }),
+		).toThrow(/no port/);
+		expect(() => loadConfig({ MCP_ALLOWED_HOSTS: "a.test/b" })).toThrow(
+			/Invalid MCP_ALLOWED_HOSTS/,
+		);
+	});
+});

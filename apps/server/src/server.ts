@@ -46,6 +46,9 @@ import { websocket } from "./ws";
 
 const config = loadConfig();
 const logger: ServerLogger = createLogger(config);
+logger.info("MCP allowed hosts (startup snapshot)", {
+	hosts: config.mcpAllowedHosts,
+});
 
 mkdirSync(config.dataDir, { recursive: true, mode: 0o700 });
 try {

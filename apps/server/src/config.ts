@@ -98,10 +98,16 @@ export interface ServerConfig {
 	 */
 	mcpLegacyClients: McpLegacyClients;
 	/**
+	 * Optional externally visible base URL (PUBLIC_URL) used to admit the
+	 * deployment's public hostname in the `/mcp` Host/Origin allowlist.
+	 */
+	publicUrl: string | null;
+	/**
 	 * Hostnames accepted in the `Host` and `Origin` headers on `/mcp`
-	 * (DNS-rebinding / cross-origin protection). Defaults to loopback, the
-	 * mDNS name, the OS hostname and local interface addresses; extend with
-	 * MCP_ALLOWED_HOSTS for a reverse-proxy or custom DNS hostname.
+	 * (DNS-rebinding / cross-origin protection). Snapshot computed once at
+	 * startup: loopback, the mDNS name, the OS hostname, local interface
+	 * addresses, the PUBLIC_URL hostname and MCP_ALLOWED_HOSTS. Restart after
+	 * network/DNS changes or list the hostname explicitly.
 	 */
 	mcpAllowedHosts: string[];
 	/** devicesdk_simulate execution policy (see SIMULATE_SANDBOX). */
@@ -152,6 +158,33 @@ function parseSimulateMode(raw: string | undefined): SimulateSandboxMode {
 	);
 }
 
+function parsePublicUrl(raw: string | undefined): {
+	url: string | null;
+	hostname: string | null;
+} {
+	const value = raw?.trim();
+	if (!value) return { url: null, hostname: null };
+	let parsed: URL;
+	try {
+		parsed = new URL(value);
+	} catch {
+		throw new Error(
+			`Invalid PUBLIC_URL "${raw}": expected an absolute http(s) URL`,
+		);
+	}
+	if (
+		(parsed.protocol !== "http:" && parsed.protocol !== "https:") ||
+		!parsed.hostname ||
+		parsed.username ||
+		parsed.password
+	) {
+		throw new Error(
+			`Invalid PUBLIC_URL "${raw}": expected an absolute http(s) URL without credentials`,
+		);
+	}
+	return { url: value, hostname: parsed.hostname.toLowerCase() };
+}
+
 function parseMcpLegacyClients(raw: string | undefined): McpLegacyClients {
 	const value = (raw ?? "stateless").trim().toLowerCase();
 	if (value === "stateless" || value === "reject") return value;
@@ -168,9 +201,14 @@ function parseMcpLegacyClients(raw: string | undefined): McpLegacyClients {
 export function parseMcpAllowedHosts(
 	raw: string | undefined,
 	mdnsHostname: string,
+	publicHost?: string | null,
 ): string[] {
+	// Computed once at startup; network interface changes need a restart or an
+	// explicit MCP_ALLOWED_HOSTS entry. Literal IP Hosts are accepted by the
+	// route independently (DNS rebinding needs a DNS name).
 	const hosts = new Set<string>(["localhost", "127.0.0.1", "[::1]"]);
 	hosts.add(`${mdnsHostname}.local`.toLowerCase());
+	if (publicHost) hosts.add(publicHost.toLowerCase());
 	const hostname = osHostname().trim().toLowerCase();
 	if (hostname) {
 		hosts.add(hostname);
@@ -297,6 +335,7 @@ export function loadConfig(
 			"TLS_ENABLED=false is only allowed in development; set DEVICESDK_ALLOW_PLAINTEXT=1 explicitly for a lab server",
 		);
 	}
+	const publicUrl = parsePublicUrl(env.PUBLIC_URL);
 	return {
 		port: parsePort(env.PORT),
 		dataDir,
@@ -342,9 +381,11 @@ export function loadConfig(
 			inlineEnabled: parseBool(env.SIMULATE_INLINE, true),
 		},
 		mcpLegacyClients: parseMcpLegacyClients(env.MCP_LEGACY_CLIENTS),
+		publicUrl: publicUrl.url,
 		mcpAllowedHosts: parseMcpAllowedHosts(
 			env.MCP_ALLOWED_HOSTS,
 			env.MDNS_HOSTNAME || "devicesdk",
+			publicUrl.hostname,
 		),
 		mcpRateLimits: {
 			requestsPerMinute: parseCount(

@@ -1,3 +1,4 @@
+import { isIP } from "node:net";
 import {
 	createMcpHandler,
 	isLegacyRequest,
@@ -106,61 +107,219 @@ function buildLoopback(appLike: AppRequester, c: AppContext): LoopbackFn {
 }
 
 /**
- * The v2 entry defaults to a 4 MiB request-body cap, below the 4 MiB raw
- * script budget of devicesdk_deploy_batch once JSON plus a few oversized
- * entries are involved (the tool itself reports the exact `invalid_request`
- * envelope for over-limit batches). Keep a bounded but larger cap.
+ * Request-body cap for POST /mcp. The v2 handler defaults to 4 MiB
+ * (4,194,304 bytes), but devicesdk_deploy_batch accepts up to 4 MiB of raw
+ * script bytes before JSON encoding and sibling fields, so a legitimately
+ * over-budget batch can exceed 4 MiB. A 16 MiB bound keeps the tool-level
+ * `invalid_request` validation authoritative while still bounding both
+ * Content-Length-declared and chunked/streamed bodies; a declared larger
+ * Content-Length is rejected with 413 before isLegacyRequest reads the body.
  */
-const MCP_MAX_REQUEST_BODY_BYTES = 16 * 1024 * 1024;
+export const MCP_MAX_REQUEST_BODY_BYTES = 16 * 1024 * 1024;
+
+/**
+ * Cap for buffering a v2 legacy SSE response before returning its equivalent
+ * JSON body. Tool results are already capped well below this; an oversized
+ * synthetic stream is cancelled instead of buffered without bound.
+ */
+export const MCP_MAX_LEGACY_RESPONSE_BYTES = 8 * 1024 * 1024;
+
+/** Warn once per configured server and hostname when Bearer bypasses the allowlist. */
+const warnedHostsByConfig = new WeakMap<object, Set<string>>();
+
+function warnHostOutsideAllowlist(c: AppContext, hostname: string): void {
+	let warned = warnedHostsByConfig.get(c.env.config);
+	if (!warned) {
+		warned = new Set<string>();
+		warnedHostsByConfig.set(c.env.config, warned);
+	}
+	if (warned.has(hostname)) return;
+	warned.add(hostname);
+	serverLogger.warn(
+		`MCP Bearer request accepted for Host outside allowlist: ${hostname}`,
+		{ host: hostname },
+	);
+}
+
+function parseHostHeader(
+	hostHeader: string,
+): { hostname: string; host: string } | null {
+	const trimmed = hostHeader.trim();
+	if (!trimmed || /[\s/@?#]/.test(trimmed)) return null;
+	try {
+		const url = new URL(`http://${trimmed}`);
+		if (url.host.toLowerCase() !== trimmed.toLowerCase()) return null;
+		if (!url.hostname) return null;
+		return {
+			hostname: url.hostname.toLowerCase(),
+			host: url.host.toLowerCase(),
+		};
+	} catch {
+		return null;
+	}
+}
+
+function isLiteralIpHostname(hostname: string): boolean {
+	const raw =
+		hostname.startsWith("[") && hostname.endsWith("]")
+			? hostname.slice(1, -1)
+			: hostname;
+	return isIP(raw) !== 0;
+}
+
+function isBearerAuthorized(request: Request): boolean {
+	return /^Bearer\s+\S+$/i.test(request.headers.get("authorization") ?? "");
+}
+
+function originMatchesHost(
+	originHeader: string,
+	hostInfo: { host: string } | null,
+): boolean {
+	if (!hostInfo) return false;
+	try {
+		const url = new URL(originHeader);
+		if (url.protocol !== "http:" && url.protocol !== "https:") return false;
+		return url.host.toLowerCase() === hostInfo.host;
+	} catch {
+		return false;
+	}
+}
+
+function mcpForbidden(c: AppContext, message: string): Response {
+	return c.json(
+		{
+			jsonrpc: "2.0",
+			error: { code: -32000, message },
+			id: null,
+		},
+		403,
+	);
+}
 
 /**
  * DNS-rebinding / cross-origin guard for `/mcp` (plans/024): the v2 handler
- * itself validates neither `Host` nor `Origin`, so both are checked here
- * against `config.mcpAllowedHosts` (localhost + local names + MCP_ALLOWED_HOSTS).
+ * itself validates neither `Host` nor `Origin`, so both are checked here.
+ *
+ * Host policy:
+ * - allowlisted hosts (startup snapshot + PUBLIC_URL + MCP_ALLOWED_HOSTS) and
+ *   literal IP Hosts are always accepted (DNS rebinding requires a DNS name);
+ * - a request authenticated with `Authorization: Bearer` (API/OAuth/CLI token)
+ *   may use an unlisted Host: the attacker behind DNS rebinding does not have
+ *   the token, so it is accepted and a warning is logged once per hostname
+ *   (hostname only, never the token);
+ * - cookie/session-authenticated requests (no Bearer header) stay strict.
+ *
+ * Origin policy (all eras): a present Origin must be allowlisted or its host
+ * (including port) must match the request Host; otherwise 403.
  * In-process Requests built without a Host header fall back to the URL host;
  * real HTTP requests always carry Host.
  */
 function mcpHostOriginRejection(c: AppContext): Response | undefined {
 	const request = c.req.raw;
 	const hostHeader = request.headers.get("host") ?? new URL(request.url).host;
+	const parsedHost = parseHostHeader(hostHeader);
 	const host = validateHostHeader(hostHeader, c.env.config.mcpAllowedHosts);
 	if (!host.ok) {
-		return c.json(
-			{
-				jsonrpc: "2.0",
-				error: { code: -32000, message: host.message },
-				id: null,
-			},
-			403,
-		);
+		if (!parsedHost) {
+			return mcpForbidden(c, host.message);
+		}
+		if (isLiteralIpHostname(parsedHost.hostname)) {
+			// Literal IPs cannot be DNS-rebinding names; accept them as Hosts.
+		} else if (isBearerAuthorized(request)) {
+			warnHostOutsideAllowlist(c, parsedHost.hostname);
+		} else {
+			return mcpForbidden(c, host.message);
+		}
 	}
-	const origin = validateOriginHeader(
-		request.headers.get("origin"),
-		c.env.config.mcpAllowedHosts,
-	);
-	if (!origin.ok) {
-		return c.json(
-			{
-				jsonrpc: "2.0",
-				error: { code: -32000, message: origin.message },
-				id: null,
-			},
-			403,
+	const originHeader = request.headers.get("origin");
+	if (
+		originHeader !== undefined &&
+		originHeader !== null &&
+		originHeader !== ""
+	) {
+		const origin = validateOriginHeader(
+			originHeader,
+			c.env.config.mcpAllowedHosts,
 		);
+		if (!origin.ok && !originMatchesHost(originHeader, parsedHost)) {
+			return mcpForbidden(c, origin.message);
+		}
 	}
 	return undefined;
+}
+
+function mcpPayloadTooLarge(c: AppContext): Response {
+	return c.json(
+		{
+			jsonrpc: "2.0",
+			error: {
+				code: -32000,
+				message: `Payload Too Large: Request body must not exceed ${MCP_MAX_REQUEST_BODY_BYTES} bytes`,
+			},
+			id: null,
+		},
+		413,
+	);
+}
+
+function legacyResponseTooLarge(): Response {
+	return Response.json(
+		{
+			jsonrpc: "2.0",
+			error: {
+				code: -32000,
+				message: `MCP legacy response exceeds the ${MCP_MAX_LEGACY_RESPONSE_BYTES}-byte JSON buffer limit.`,
+			},
+			id: null,
+		},
+		{ status: 500 },
+	);
 }
 
 /**
  * The v2 legacy fallback streams responses over SSE, while v1 (and this
  * server's documented JSON contract) answered legacy POSTs with a single JSON
- * body. Collect the legacy SSE event(s) and return the same JSON payload the
- * v1 transport produced with `enableJsonResponse: true`.
+ * body. Collect the legacy SSE event(s), bounded by
+ * MCP_MAX_LEGACY_RESPONSE_BYTES, and return the same JSON payload the v1
+ * transport produced with `enableJsonResponse: true`.
  */
-async function legacySseToJson(response: Response): Promise<Response> {
+export async function legacySseToJson(response: Response): Promise<Response> {
 	const contentType = response.headers.get("content-type") ?? "";
 	if (!contentType.includes("text/event-stream")) return response;
-	const text = await response.text();
+	const declared = Number(response.headers.get("content-length"));
+	if (Number.isFinite(declared) && declared > MCP_MAX_LEGACY_RESPONSE_BYTES) {
+		try {
+			await response.body?.cancel();
+		} catch {
+			// Best effort; the oversized stream is discarded either way.
+		}
+		return legacyResponseTooLarge();
+	}
+	let text = "";
+	if (response.body) {
+		const reader = response.body.getReader();
+		const decoder = new TextDecoder();
+		let total = 0;
+		try {
+			for (;;) {
+				const { done, value } = await reader.read();
+				if (done) break;
+				if (!value) continue;
+				total += value.byteLength;
+				if (total > MCP_MAX_LEGACY_RESPONSE_BYTES) {
+					await reader.cancel().catch(() => {});
+					serverLogger.warn("MCP legacy response exceeds JSON buffer limit", {
+						limit_bytes: MCP_MAX_LEGACY_RESPONSE_BYTES,
+					});
+					return legacyResponseTooLarge();
+				}
+				text += decoder.decode(value, { stream: true });
+			}
+			text += decoder.decode();
+		} finally {
+			reader.releaseLock();
+		}
+	}
 	const messages: unknown[] = [];
 	for (const line of text.split("\n")) {
 		if (!line.startsWith("data:")) continue;
@@ -172,7 +331,15 @@ async function legacySseToJson(response: Response): Promise<Response> {
 			// Ignore non-JSON frames; the legacy transport only emits JSON data.
 		}
 	}
-	if (messages.length === 0) return response;
+	if (messages.length === 0) {
+		const headers = new Headers(response.headers);
+		headers.delete("content-length");
+		return new Response(text, {
+			status: response.status,
+			statusText: response.statusText,
+			headers,
+		});
+	}
 	const headers = new Headers(response.headers);
 	headers.set("content-type", "application/json");
 	headers.delete("content-length");
@@ -190,6 +357,15 @@ async function legacySseToJson(response: Response): Promise<Response> {
  */
 export function createMcpPostRoute(appLike: AppRequester) {
 	return async (c: AppContext) => {
+		// Early reject before any body read (and before isLegacyRequest clones).
+		const contentLength = Number(c.req.header("content-length"));
+		if (
+			Number.isFinite(contentLength) &&
+			contentLength > MCP_MAX_REQUEST_BODY_BYTES
+		) {
+			return mcpPayloadTooLarge(c);
+		}
+
 		const auth = c.get("auth");
 		const identity = rateLimitIdentity(auth, c.get("user").id);
 
@@ -232,9 +408,10 @@ export function createMcpPostRoute(appLike: AppRequester) {
 		const legacyClients = c.env.config.mcpLegacyClients;
 		// Decide the era before the handler consumes the body; isLegacyRequest
 		// reads an internal clone so the request stays readable for the handler.
+		const request = c.req.raw;
 		const legacyRequest =
 			legacyClients === "stateless" &&
-			(await isLegacyRequest(c.req.raw, undefined, {
+			(await isLegacyRequest(request, undefined, {
 				maxRequestBodySize: MCP_MAX_REQUEST_BODY_BYTES,
 			}));
 		const handler = createMcpHandler(
@@ -267,7 +444,7 @@ export function createMcpPostRoute(appLike: AppRequester) {
 				},
 			},
 		);
-		const res = await handler.fetch(c.req.raw);
+		const res = await handler.fetch(request);
 		return legacyRequest ? legacySseToJson(res) : res;
 	};
 }

@@ -584,3 +584,85 @@ o gargalo.
 - **A confirmar no HIL:** detalhes do arranque e da consola da placa de
   referencia que so se validam com hardware real.
 - **Home Assistant (001)** e planos **005, 007, 009, 013:** adiados sem data.
+
+## 12. F6 concluido e passos da release (2026-12-20)
+
+### O que foi feito
+
+- **P1a `dc98dcf`** (layouts de flash e base de firmware) e **P1b `bc673ac`**
+  (trust store, NVS/budget) na main.
+- **P2 `8c88d29`**: chaves ECDSA P-256 ativa/standby geradas no servidor,
+  manifestos canonicos assinados, historico de trust, attestation GitHub
+  (workflow de firmware em `refs/heads/main`), exportacao do standby em dois
+  passos com prova de decifragem, backup encriptado obrigatorio quando ha
+  chaves, MCP/CLI e vetores partilhados Node/mbedTLS.
+- **P4 `01fac5c`**: TLS/WSS por omissao com CA auto-assinada fixada nos
+  dispositivos; cadeia leaf+CA ativa; folha de 90 dias rotavel com
+  `stop(true)` e fallback se o bind falhar; CLI `tls status|fingerprint` com
+  TOFU da CA antes de pedidos autenticados; CA de operador substituivel;
+  Pico com 2 slots de CA (com pin: operador+ativa; sem pin: ativa+standby);
+  `ca_cert.cpp` unico; heap guard configuravel e degradado; `TLS_PINNED_CA_FILE`
+  troca o slot do operador (devices instalados mantem a CA antiga ate reflash).
+- **P3 `ddec3af`**: OTA assinada ponta a ponta no ESP32 8 MB: `ota_begin` por
+  WS, HTTPS com CA fixada e `X-OTA-Nonce`, manifesto canonico/ECDSA validado
+  antes da rede, SHA-256 em streaming, build/min_build/anti-downgrade, nonce em
+  NVS antes de `set_boot`, `PENDING_VERIFY` + `ota_commit` -> `mark_valid` e
+  piso, rollback por timer de 10 min desde o arranque, `ota_result` real,
+  tentativas com TTL de 15 min/409 e rate limit; config em NVS para imagens OTA
+  nao patchadas, marcador `DEVICESDK_UNPATCHED_IMG` so ESP32 (imagem antiga
+  recusada com 400 `firmware_predates_config_marker`), `config_store` com
+  rollback do hash; `CONFIG_ESP_MAIN_TASK_STACK_SIZE=5120` nos 3 targets;
+  heap guard antes do HTTPS OTA; migracao `0041_ota_attempts.sql`; MCP/CLI
+  `ota update|status`.
+- Testes finais na main: server 924, CLI 362, core, gtest ESP 226/229, Pico
+  199, pytest 90, tsc/biome, builds dos 3 targets + check-sdkconfig. C61 8 MB
+  re-provada: OTA 1->2 em 13,3 s (commit/piso 2), assinatura/SHA/build menor e
+  igual recusados, corte de rede com retoma, rollback forcado (600,65 s) e sem
+  WS (600,66 s), config USB atualizada e OTA unpatched sem alterar NVS, CA
+  errada recusada, soak 20m41s. Stack `app_main` C61: 2724 B livres de 5120.
+  ESP32/C3 e Pico em hardware continuam por medir (ver abaixo).
+
+### Passos da release
+
+- Incrementar `firmware/BUILD_SEQ` no PR de release; a versao tem de avancar
+  para imagens novas.
+- **Attestation:** so releases de firmware produzidas depois da P2 sao
+  assinaveis; o workflow de firmware tem de correr em `refs/heads/main` (o
+  signer verifica attestation desse ref). Releases antigas nao podem ser
+  assinadas.
+- **Nomes de assets novos:** `<target>-<size>-client.bin` (ex.:
+  `esp32c61-8mb-client.bin`, `esp32-4mb-client.bin`) e
+  `<target>-<size>-app.bin` para OTA, com sidecars `.json` e `SHA256SUMS`.
+- **UF2 antigos do Pico** sem os dois slots de CA deixam de ser descarregaveis:
+  400 `uf2_ca_slots` com mensagem acionavel; rebuild/redownload obrigatorio.
+- **ESP32 sem o marcador** `DEVICESDK_UNPATCHED_IMG` e recusado no download
+  (400 `firmware_predates_config_marker`); nao ha compatibilidade legacy.
+- **4 MB sem OTA:** ESP32/C3 4 MB continuam apenas USB; OTA so no layout 8 MB
+  com A/B.
+- **WSS obrigatorio em producao:** `ws://` so com
+  `CONFIG_DEVICESDK_ALLOW_PLAINTEXT`/`DEVICESDK_ALLOW_PLAINTEXT=1` explicito;
+  dispositivos antigos precisam de reflash USB com a CA fixada.
+- **Backups com chaves OTA/TLS exigem passphrase** (scrypt/AES-GCM); sem
+  passphrase o backup falha com `passphrase_required`.
+- **Runners self-hosted `mediabox-*`** tem de estar online para CI e release de
+  firmware; sem eles os workflows de firmware ficam em fila.
+- Migracao `0041_ota_attempts.sql`: bases de desenvolvimento com rascunhos
+  antigos da 0041 devem ser recriadas; nao ha 0042.
+
+### O que falta
+
+- Pico em hardware com TLS/telemetria (sem placa/toolchain arm neste host;
+  compile/CI apenas).
+- ESP32 e ESP32-C3 em hardware: heap/stack/TLS/OTA por medir; limites Kconfig
+  por validar.
+- Corte de energia fisico a meio de escrita NVS/download (so corte de rede
+  logico foi testado).
+- Soak TLS longo (>20 min) e soak de OTA repetido.
+- Mudanca de SSID em hardware (so token foi rodado; SSID coberto por gtest).
+- Rotacao da chave OTA e da CA via `trust_update` (desenho existe; fluxo
+  completo por exercitar).
+- Rollout OTA por frota e recuperacao em massa.
+- SSH pelo tunel (nao testado).
+- Home Assistant (adiado).
+- Restore num `DATA_DIR` de producao real (procedimento revisto/aprovacao).
+- #270 congelado ate ordem do dono; nao fazer release sem autorizacao.

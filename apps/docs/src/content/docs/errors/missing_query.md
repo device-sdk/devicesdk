@@ -7,8 +7,8 @@ sidebar:
 
 ## What it means
 
-A docs search or read call reached the docs index without a usable `query`
-string (empty or only whitespace). No search ran and nothing was modified.
+A docs search call reached the docs index without a usable `query` string
+(empty or only whitespace). No search ran and nothing was modified.
 
 ## How to fix it
 
@@ -24,7 +24,7 @@ known page directly, use `devicesdk_docs_read` with its `path` instead.
   "error": {
     "code": "missing_query",
     "message": "query is required",
-    "hint": "Pass a short natural-language or identifier query, e.g. \"set gpio pin high\".",
+    "hint": "Pass a non-empty search query.",
     "docs": "https://docs.devicesdk.com/errors/missing_query/",
     "retryable": false
   }

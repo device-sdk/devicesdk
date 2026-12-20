@@ -27,7 +27,7 @@ The error `details.suggestions` may list close anchors when one is similar.
   "error": {
     "code": "anchor_not_found",
     "message": "No section \"backup\" in /cli/backup/",
-    "hint": "Pick one of the suggested anchors, or read the whole page by omitting anchor.",
+    "hint": "That heading anchor does not exist on the page. Use an anchor from devicesdk_docs_search, or read the whole page by omitting `anchor`.",
     "docs": "https://docs.devicesdk.com/errors/anchor_not_found/",
     "retryable": false
   }

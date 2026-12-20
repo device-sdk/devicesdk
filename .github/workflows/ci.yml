@@ -180,10 +180,12 @@ jobs:
       - name: Build and test examples offline
         run: |
           set -euo pipefail
+          # pnpm install runs before the CLI dist exists, so the workspace bin
+          # links are not created yet; invoke the built entrypoint directly.
           for dir in examples/*; do
             [ -f "$dir/devicesdk.ts" ] || continue
             echo "::group::$dir"
-            (cd "$dir" && pnpm exec devicesdk build && pnpm exec devicesdk test)
+            (cd "$dir" && node ../../packages/cli/dist/index.js build && node ../../packages/cli/dist/index.js test)
             echo "::endgroup::"
           done
 

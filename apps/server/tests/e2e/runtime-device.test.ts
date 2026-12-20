@@ -609,10 +609,52 @@ describe("device session runtime", () => {
 	test("two device_connected frames chain without an already-connected error", async () => {
 		const token = await setupRig("duphs");
 		const device = await srv.connectDevice(token, "duphs", "dev");
+		const deviceId = (
+			srv.db
+				.query(
+					`SELECT d.id AS id FROM devices d JOIN projects p ON p.id = d.project_id
+					 WHERE p.project_slug = 'duphs' AND d.device_slug = 'dev'`,
+				)
+				.get() as { id: string }
+		).id;
+		const readLifecycle = () =>
+			(
+				srv.db
+					.query(
+						`SELECT message FROM device_logs
+						 WHERE device_id = ?1 AND level = 'log'
+						   AND message IN ('["connected"]', '["disconnected"]')
+						 ORDER BY created_at, rowid`,
+					)
+					.all(deviceId) as { message: string }[]
+			).map((row) => row.message);
+		const waitUntil = async (predicate: () => boolean, what: string) => {
+			const deadline = Date.now() + 5_000;
+			while (Date.now() < deadline) {
+				if (predicate()) return;
+				await Bun.sleep(25);
+			}
+			throw new Error(`timed out waiting for ${what}`);
+		};
+
 		device.sendConnected();
-		await Bun.sleep(200);
+		// Wait for the first onDeviceConnect to run instead of sleeping a fixed
+		// interval: script loading can take longer under load/coverage, and
+		// sending the second frame too early turns the test into a race.
+		await waitUntil(
+			() => readLifecycle().includes('["connected"]'),
+			"first onDeviceConnect log",
+		);
+
 		const stopAck = device.startAutoAck();
 		device.sendConnected();
+		// Wait for the chained handshake to enter its reconnect transition
+		// before issuing the endpoint command, so the command really exercises
+		// serialization behind the chained connect.
+		await waitUntil(
+			() => readLifecycle().length >= 2,
+			"reconnect transition (disconnect log)",
+		);
 		// An endpoint command issued during the reconnect/connect transition
 		// must be serialized behind the chained handshake.
 		const res = await srv.post("/v1/projects/duphs/devices/dev/command", {
@@ -624,30 +666,13 @@ describe("device session runtime", () => {
 		expect(res.status).toBe(200);
 		stopAck();
 
-		const deviceId = (
-			srv.db
-				.query(
-					`SELECT d.id AS id FROM devices d JOIN projects p ON p.id = d.project_id
-					 WHERE p.project_slug = 'duphs' AND d.device_slug = 'dev'`,
-				)
-				.get() as { id: string }
-		).id;
-		const deadline = Date.now() + 5_000;
-		let lifecycle: string[] = [];
-		while (Date.now() < deadline) {
-			const rows = srv.db
-				.query(
-					`SELECT message FROM device_logs
-					 WHERE device_id = ?1 AND level = 'log'
-					   AND message IN ('["connected"]', '["disconnected"]')
-					 ORDER BY created_at, rowid`,
-				)
-				.all(deviceId) as { message: string }[];
-			lifecycle = rows.map((row) => row.message);
-			if (lifecycle.length >= 3) break;
-			await Bun.sleep(50);
-		}
+		await waitUntil(
+			() => readLifecycle().length >= 3,
+			"chained reconnect (second connect log)",
+		);
 		// Order, not counts: first connect, replacement disconnect, reconnect.
+		// rowid is the insertion-order tie-breaker when two logs share a ms.
+		const lifecycle = readLifecycle();
 		expect(lifecycle).toEqual([
 			'["connected"]',
 			'["disconnected"]',

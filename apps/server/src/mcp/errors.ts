@@ -70,7 +70,7 @@ const ERROR_SPECS: Record<McpErrorCode, ErrorSpec> = {
 	},
 	anchor_not_found: {
 		retryable: false,
-		docs: `${SITE}/errors/not_found/`,
+		docs: `${SITE}/errors/anchor_not_found/`,
 		hint: "That heading anchor does not exist on the page. Use an anchor from devicesdk_docs_search, or read the whole page by omitting `anchor`.",
 	},
 	conflict: {
@@ -150,12 +150,12 @@ const ERROR_SPECS: Record<McpErrorCode, ErrorSpec> = {
 	},
 	docs_index_missing: {
 		retryable: false,
-		docs: `${SITE}/mcp/`,
+		docs: `${SITE}/errors/docs_index_missing/`,
 		hint: "The server has no docs index. Run the server build (`pnpm build` or `bun run scripts/build-docs-index.ts` in apps/server) or set DOCS_INDEX_PATH, then restart the server.",
 	},
 	missing_query: {
 		retryable: false,
-		docs: `${SITE}/mcp/`,
+		docs: `${SITE}/errors/missing_query/`,
 		hint: "Pass a non-empty search query.",
 	},
 	internal_error: {

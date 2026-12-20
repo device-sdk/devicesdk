@@ -34,6 +34,7 @@ catch (err) {
 - [`invalid_request`](./invalid_request/) - arguments failed validation; nothing changed
 - [`invalid_slug`](./invalid_slug/) - an internal UUID where a project/device slug was expected
 - [`not_found`](./not_found/) - the project, device, version or env key does not exist
+- [`anchor_not_found`](./anchor_not_found/) - the docs page exists, but that heading anchor does not
 - [`conflict`](./conflict/) - the resource changed mid-request; re-read and retry
 - [`device_offline`](./device_offline/) - the device is not connected
 - [`unavailable`](./unavailable/) - a backend/device-service failure (retryable, not a device statement)
@@ -42,6 +43,12 @@ catch (err) {
 - [`firmware_too_old`](./firmware_too_old/) - firmware predates the capabilities handshake; reflash
 - [`command_not_supported`](./command_not_supported/) - the connected firmware does not implement the command
 - [`rate_limited`](./rate_limited/) - too many MCP tool calls per token and class
+- [`simulation_disabled`](./simulation_disabled/) - the operator turned off `devicesdk_simulate`
+- [`simulation_inline_disabled`](./simulation_inline_disabled/) - inline simulation scripts are not allowed without a sandbox
+- [`simulation_timeout`](./simulation_timeout/) - the simulated script hit the hard timeout and was killed
+- [`simulation_failed`](./simulation_failed/) - the simulation process crashed or could not complete
+- [`docs_index_missing`](./docs_index_missing/) - the server has no local docs search index
+- [`missing_query`](./missing_query/) - `devicesdk_docs_search` was called with an empty query
 - [`internal_error`](./internal_error/) - the server failed after validation
 
 MCP tool calls wrap these in one envelope (`{success: false, error: {code, message, hint, docs, retryable, details}}`); see the [MCP guide](/mcp/#errors) for the exact shape.

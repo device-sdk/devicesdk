@@ -1,4 +1,6 @@
 import { describe, expect, test } from "bun:test";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
 import {
 	errorEnvelope,
 	errorFromRest,
@@ -6,9 +8,24 @@ import {
 	invalidSlugSegment,
 	isUuidLike,
 	MCP_ERROR_CODES,
+	type McpErrorCode,
 	successResult,
 	toolResultFromLoopback,
 } from "../../src/mcp/errors";
+
+const ERRORS_DOCS_DIR = new URL(
+	"../../../../apps/docs/src/content/docs/errors/",
+	import.meta.url,
+).pathname;
+
+/**
+ * MCP codes whose docs page intentionally keeps the REST error name. The
+ * `token_invalid` envelope already links to `/errors/invalid_token/`, which is
+ * the shared REST/MCP credential error page.
+ */
+const ERROR_PAGE_ALIASES: Partial<Record<McpErrorCode, string>> = {
+	token_invalid: "invalid_token",
+};
 
 /**
  * One mapping table, tested per class (plans/016 F2.1): every REST failure an
@@ -284,6 +301,19 @@ describe("REST response -> MCP error envelope", () => {
 			);
 			expect(typeof envelope.retryable).toBe("boolean");
 			expect(envelope.hint.length).toBeGreaterThan(10);
+		}
+	});
+
+	test("every code has a docs page under apps/docs/src/content/docs/errors", () => {
+		for (const code of MCP_ERROR_CODES) {
+			const page = ERROR_PAGE_ALIASES[code] ?? code;
+			expect(
+				existsSync(join(ERRORS_DOCS_DIR, `${page}.md`)),
+				`${code} needs a docs page at apps/docs/src/content/docs/errors/${page}.md`,
+			).toBe(true);
+			expect(errorEnvelope(code, { message: "x" }).docs).toContain(
+				`/errors/${page}/`,
+			);
 		}
 	});
 });

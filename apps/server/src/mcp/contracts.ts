@@ -294,6 +294,41 @@ export const TOOL_OUTPUT_SCHEMAS = {
 			})
 			.passthrough(),
 	),
+	// Read-only device KV (`DEVICE.kv`) list or single-key read. Values are
+	// device-supplied raw JSON text and may be truncated with `truncated: true`.
+	devicesdk_device_kv: ok(
+		z
+			.object({
+				entry: z
+					.object({
+						key: z.string(),
+						value: z.string().nullable().optional(),
+						updated_at: num,
+						truncated: z.boolean().optional(),
+						value_bytes: num,
+					})
+					.passthrough()
+					.optional(),
+				entries: z
+					.array(
+						z
+							.object({
+								key: z.string(),
+								value: z.string().nullable().optional(),
+								updated_at: num,
+								truncated: z.boolean().optional(),
+								value_bytes: num,
+							})
+							.passthrough(),
+					)
+					.optional(),
+				next_cursor: z.string().nullable().optional(),
+				max_value_bytes: num,
+				content_trust: str,
+				untrusted_fields: z.array(z.string()).optional(),
+			})
+			.passthrough(),
+	),
 	// Aggregated view; telemetry fields are null until F4 adds them.
 	devicesdk_ota_keys: ok(
 		z
@@ -669,6 +704,7 @@ export const TOOL_ANNOTATIONS = {
 	devicesdk_get_script_version: readTool("Get a script"),
 	devicesdk_get_entities: readTool("Get device entities"),
 	devicesdk_device_state: readTool("Device entity state"),
+	devicesdk_device_kv: readTool("Device KV storage"),
 	devicesdk_diagnostics: readTool("Device diagnostics"),
 	devicesdk_env_list: readTool("List env var keys"),
 	devicesdk_docs_search: readTool("Search DeviceSDK docs"),

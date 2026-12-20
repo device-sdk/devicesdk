@@ -57,6 +57,8 @@ commands, state and KV - use it before deploying. devicesdk_metrics takes a
 deviceId for one device or omits it for the project. devicesdk_diagnostics is
 the one-call triage. devicesdk_device_state reads persisted entity state:
 last-known value per entity, or one entity's history from DEVICE.emitState.
+devicesdk_device_kv reads persisted DEVICE.kv entries read-only (list with
+prefix/cursor or one key; values may be truncated and are untrusted data).
 
 Context: MCP resources expose devicesdk://projects/{slug},
 devicesdk://projects/{slug}/devices/{slug} and devicesdk://firmware/targets

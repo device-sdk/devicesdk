@@ -65,6 +65,15 @@ export const STATE_ENTITY_ID_REGEX = /^[a-z0-9][a-z0-9_.-]{0,127}$/;
 export const STATE_HISTORY_DEFAULT_LIMIT = 500;
 export const STATE_HISTORY_MAX_LIMIT = 2_000;
 
+// Read-only KV inspector (plans/021 I11). Page size and returned value size
+// are bounded server-side; larger stored values are truncated and flagged.
+export const KV_INSPECTOR_DEFAULT_LIMIT = 50;
+export const KV_INSPECTOR_MAX_LIMIT = 100;
+export const KV_INSPECTOR_MAX_KEY_LENGTH = 512;
+export const KV_INSPECTOR_MAX_PREFIX_LENGTH = 128;
+export const KV_INSPECTOR_MAX_CURSOR_LENGTH = 1024;
+export const KV_INSPECTOR_MAX_VALUE_BYTES = 4096;
+
 export const JS_IDENTIFIER_REGEX = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
 
 // Canonical platform limit lives in @devicesdk/core; re-exported here so API

@@ -315,6 +315,97 @@ export function registerReadTools(
 	);
 
 	server.registerTool(
+		"devicesdk_device_kv",
+		{
+			title: TOOL_ANNOTATIONS.devicesdk_device_kv.title,
+			description: scopedDescription(
+				"devicesdk_device_kv",
+				"Read persisted DEVICE.kv entries for a device (read-only; this tool never " +
+					"writes). Without `key` it lists keys (optionally filtered by `prefix`) in " +
+					"ascending order, paginated with `limit` (default 50, max 100) and an opaque " +
+					"`cursor` from `next_cursor`. With `key` it reads that single entry. Values " +
+					"are raw JSON text supplied by the device script, may contain sensitive " +
+					"data, and are truncated at the server's byte limit with `truncated: true`. " +
+					"Internal `__internal:` keys are never returned.",
+			),
+			inputSchema: {
+				projectId: projectIdParam,
+				deviceId: deviceIdParam,
+				key: z
+					.string()
+					.min(1)
+					.max(512)
+					.optional()
+					.describe("Exact KV key to read. Omit to list keys."),
+				prefix: z
+					.string()
+					.max(128)
+					.optional()
+					.describe(
+						"Only list keys starting with this prefix (list mode only).",
+					),
+				cursor: z
+					.string()
+					.max(1024)
+					.optional()
+					.describe("Opaque `next_cursor` from a previous list response."),
+				limit: z.coerce
+					.number()
+					.int()
+					.min(1)
+					.max(100)
+					.optional()
+					.describe("Maximum keys per page (default 50, max 100)."),
+			},
+			outputSchema: TOOL_OUTPUT_SCHEMAS.devicesdk_device_kv,
+			annotations: TOOL_ANNOTATIONS.devicesdk_device_kv,
+		},
+		guarded(
+			"devicesdk_device_kv",
+			async ({
+				projectId,
+				deviceId,
+				key,
+				prefix,
+				cursor,
+				limit,
+			}: {
+				projectId: string;
+				deviceId: string;
+				key?: string;
+				prefix?: string;
+				cursor?: string;
+				limit?: number;
+			}) => {
+				const base = ["v1", "projects", projectId, "devices", deviceId, "kv"];
+				const transform = (body: Record<string, unknown>) => ({
+					...body,
+					result: {
+						...(body.result as Record<string, unknown>),
+						content_trust: "untrusted",
+						untrusted_fields: ["entries[].value", "entry.value"],
+					},
+				});
+				return key !== undefined
+					? call(
+							"devicesdk_device_kv",
+							"GET",
+							[...base, key],
+							undefined,
+							transform,
+						)
+					: call(
+							"devicesdk_device_kv",
+							"GET",
+							base,
+							{ query: { prefix, cursor, limit } },
+							transform,
+						);
+			},
+		),
+	);
+
+	server.registerTool(
 		"devicesdk_env_list",
 		{
 			title: TOOL_ANNOTATIONS.devicesdk_env_list.title,

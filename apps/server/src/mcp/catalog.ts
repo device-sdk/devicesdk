@@ -37,6 +37,7 @@ export const TOOL_SCOPES = {
 	devicesdk_get_script_version: "read",
 	devicesdk_get_entities: "read",
 	devicesdk_device_state: "read",
+	devicesdk_device_kv: "read",
 	devicesdk_diagnostics: "read",
 	devicesdk_env_list: "read",
 	devicesdk_env_set: "write",
@@ -150,6 +151,10 @@ export const TOOL_ROUTES = {
 	devicesdk_device_state: {
 		method: "GET",
 		path: "/v1/projects/:projectId/devices/:deviceId/state",
+	},
+	devicesdk_device_kv: {
+		method: "GET",
+		path: "/v1/projects/:projectId/devices/:deviceId/kv",
 	},
 	devicesdk_diagnostics: {
 		method: "GET",
@@ -267,6 +272,13 @@ export const TOOL_EXTRA_ROUTES = {
 		{
 			method: "GET",
 			path: "/v1/projects/:projectId/devices/:deviceId/state/:entity",
+			policy: "read",
+		},
+	],
+	devicesdk_device_kv: [
+		{
+			method: "GET",
+			path: "/v1/projects/:projectId/devices/:deviceId/kv/:key",
 			policy: "read",
 		},
 	],

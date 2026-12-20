@@ -166,6 +166,13 @@ export type tableOauthAuthCodes = {
 	scope?: string | null;
 };
 
+export type tableDeviceKv = {
+	device_id: string;
+	key: string;
+	value: string | null;
+	updated_at: number;
+};
+
 export type tableProjectEnvVars = {
 	id: string;
 	project_id: string;

@@ -1,8 +1,14 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import pkg from "../../package.json" with { type: "json" };
 import { resetBackupFailureCount } from "../../src/foundation/backupMetrics";
+import {
+	getPrometheusMetricsBody,
+	PROMETHEUS_CACHE_TTL_MS,
+	resetPrometheusMetricsCache,
+} from "../../src/foundation/prometheus";
 import { TestServer, type TestUser } from "../harness";
 
 const METRICS_TOKEN = "metrics-e2e-secret-token";
@@ -58,6 +64,41 @@ describe("Prometheus /metrics", () => {
 			expect(withToken.text).not.toContain("devicesdk_build_info");
 		} finally {
 			await srv.stop();
+		}
+	});
+
+	test("a blank METRICS_TOKEN uses a valid token file; an empty file disables it", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "dsdk-metrics-e2e-"));
+		try {
+			const emptyFile = join(dir, "empty");
+			writeFileSync(emptyFile, "  \n");
+			const disabled = await TestServer.start({
+				METRICS_TOKEN_FILE: emptyFile,
+			});
+			try {
+				expect((await disabled.get("/metrics")).status).toBe(404);
+			} finally {
+				await disabled.stop();
+			}
+
+			const tokenFile = join(dir, "token");
+			writeFileSync(tokenFile, "file-metrics-token\n");
+			const enabled = await TestServer.start({
+				METRICS_TOKEN: "   ",
+				METRICS_TOKEN_FILE: tokenFile,
+			});
+			try {
+				expect((await enabled.get("/metrics")).status).toBe(401);
+				const res = await enabled.get("/metrics", {
+					token: "file-metrics-token",
+				});
+				expect(res.status).toBe(200);
+				expect(res.text).toContain("devicesdk_build_info");
+			} finally {
+				await enabled.stop();
+			}
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
 		}
 	});
 });
@@ -152,6 +193,19 @@ describe("Prometheus /metrics enabled", () => {
 		// A normal user session/API token is not accepted either.
 		const userToken = await srv.get("/metrics", { token: owner.token });
 		expect(userToken.status).toBe(401);
+
+		// HEAD without a token is 401 with no data/body.
+		const head = await srv.request("HEAD", "/metrics");
+		expect(head.status).toBe(401);
+		expect(head.text).toBe("");
+		expect(head.headers.get("www-authenticate")).toBe('Bearer realm="metrics"');
+
+		// Trailing slash is not the metrics endpoint and exposes no metrics.
+		const slash = await srv.get("/metrics/", { token: METRICS_TOKEN });
+		expect(slash.text).not.toContain("devicesdk_build_info");
+		expect(slash.headers.get("content-type") ?? "").not.toContain(
+			"version=0.0.4",
+		);
 	});
 
 	test("serves valid Prometheus 0.0.4 text with aggregate and operational metrics", async () => {
@@ -189,7 +243,43 @@ describe("Prometheus /metrics enabled", () => {
 		expect(body).not.toContain(deviceSlug);
 	});
 
+	test("caches the rendered body for 10s only after authentication", async () => {
+		resetPrometheusMetricsCache(srv.db);
+		const first = await srv.get("/metrics", { token: METRICS_TOKEN });
+		expect(metricValue(first.text, "devicesdk_devices_total")).toBe(1);
+
+		// A new device is not visible until the 10s cache entry is invalidated.
+		await srv.post(`/v1/projects/${projectSlug}/devices`, {
+			token: owner.token,
+			body: { device_id: "pdev2", name: "Second" },
+		});
+		const cached = await srv.get("/metrics", { token: METRICS_TOKEN });
+		expect(metricValue(cached.text, "devicesdk_devices_total")).toBe(1);
+
+		// A wrong token still gets 401 and never sees the cached metrics.
+		const wrong = await srv.get("/metrics", { token: "wrong-token" });
+		expect(wrong.status).toBe(401);
+		expect(wrong.text).not.toContain("devicesdk_build_info");
+
+		resetPrometheusMetricsCache(srv.db);
+		const fresh = await srv.get("/metrics", { token: METRICS_TOKEN });
+		expect(metricValue(fresh.text, "devicesdk_devices_total")).toBe(2);
+
+		// After the TTL elapses (simulated with an injected clock) the body is
+		// rendered again and sees another newly created device.
+		await srv.post(`/v1/projects/${projectSlug}/devices`, {
+			token: owner.token,
+			body: { device_id: "pdev3", name: "Third" },
+		});
+		const expiredBody = await getPrometheusMetricsBody(
+			{ db: srv.db, config: srv.services.config, version: pkg.version },
+			Date.now() + PROMETHEUS_CACHE_TTL_MS + 1,
+		);
+		expect(metricValue(expiredBody, "devicesdk_devices_total")).toBe(3);
+	});
+
 	test("tracks backup last success and failures", async () => {
+		resetPrometheusMetricsCache(srv.db);
 		const before = await srv.get("/metrics", { token: METRICS_TOKEN });
 		expect(
 			metricValue(
@@ -209,6 +299,7 @@ describe("Prometheus /metrics enabled", () => {
 			}
 		).result.backup;
 
+		resetPrometheusMetricsCache(srv.db);
 		const afterSuccess = await srv.get("/metrics", { token: METRICS_TOKEN });
 		expect(
 			metricValue(
@@ -229,6 +320,7 @@ describe("Prometheus /metrics enabled", () => {
 		});
 		expect(failed.status).toBe(400);
 
+		resetPrometheusMetricsCache(srv.db);
 		const afterFailure = await srv.get("/metrics", { token: METRICS_TOKEN });
 		expect(
 			metricValue(afterFailure.text, "devicesdk_backup_failures_total"),

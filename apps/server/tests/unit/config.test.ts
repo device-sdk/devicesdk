@@ -79,9 +79,31 @@ describe("loadConfig METRICS_TOKEN", () => {
 				loadConfig({ METRICS_TOKEN: "env-secret", METRICS_TOKEN_FILE: file })
 					.metricsToken,
 			).toBe("env-secret");
+			// A blank METRICS_TOKEN falls back to the file.
+			expect(
+				loadConfig({ METRICS_TOKEN: "   ", METRICS_TOKEN_FILE: file })
+					.metricsToken,
+			).toBe("file-secret");
 		} finally {
 			rmSync(dir, { recursive: true, force: true });
 		}
+	});
+
+	test("an empty METRICS_TOKEN_FILE disables metrics", () => {
+		const dir = mkdtempSync(join(tmpdir(), "dsdk-metrics-token-"));
+		try {
+			const file = join(dir, "empty");
+			writeFileSync(file, "  \n");
+			expect(loadConfig({ METRICS_TOKEN_FILE: file }).metricsToken).toBeNull();
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	test("rejects tokens containing whitespace", () => {
+		expect(() => loadConfig({ METRICS_TOKEN: "two words" })).toThrow(
+			/must not contain whitespace/,
+		);
 	});
 
 	test("rejects an unreadable METRICS_TOKEN_FILE at boot", () => {

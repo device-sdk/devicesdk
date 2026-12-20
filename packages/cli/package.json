@@ -44,9 +44,12 @@
 		"directory": "packages/cli"
 	},
 	"type": "module",
+	"engines": {
+		"node": ">=22"
+	},
 	"scripts": {
 		"build": "rm -rf dist/ && tsc && pnpm run copy-assets",
-		"copy-assets": "mkdir -p dist/simulator/assets && cp -r ../../apps/simulation/dist/. dist/simulator/assets/",
+		"copy-assets": "test -d ../../apps/simulation/dist || { echo 'Simulator assets missing: run pnpm --filter @devicesdk/simulation build first.' >&2; exit 1; }; rm -rf dist/simulator/assets && mkdir -p dist/simulator/assets && cp -r ../../apps/simulation/dist/. dist/simulator/assets/",
 		"start": "tsx src/index.ts",
 		"dev": "tsx src/index.ts",
 		"test": "tsc && vitest run",

@@ -92,6 +92,9 @@
 		"directory": "packages/core"
 	},
 	"type": "module",
+	"engines": {
+		"node": ">=22"
+	},
 	"scripts": {
 		"build": "tsc",
 		"check-types": "tsc --noEmit && tsc --noEmit -p tests/tsconfig.json",

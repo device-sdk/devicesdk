@@ -13,7 +13,7 @@ description: The devicesdk CLI (npm i -g @devicesdk/cli) builds, tests, deploys,
 - `devicesdk test [device]` - run scripts in the headless harness with typecheck, without hardware. Supports `--json`, `--skip-typecheck`, and `--timeout`.
 - `devicesdk deploy [--device <slug>] [--dry-run] [--message <text>]` - typecheck, upload, and activate a new version. `--skip-typecheck` exists but should not be used without a reason.
 - `devicesdk rollback <device> [--version <id>] [--project <id>] [--json]` - activate the version created before the currently deployed one, or a specific version with `--version <id>`, and report whether the device was rebooted.
-- `devicesdk ota keys|trust|releases|sign|export-standby|plan` - OTA signing keys, trust history, signed releases, standby export and install planning (admin for keys/sign/export; `plan` needs `hardware` scope).
+- `devicesdk ota keys|trust|releases|sign|export-standby|plan|update|status` - OTA signing keys, trust history, signed releases, standby export, install planning (`plan` needs `hardware` scope; `update` is a dry run unless `--yes`), and latest attempt status (`admin` for keys/sign/export).
 - `devicesdk tls status|fingerprint|export-standby|confirm-standby` - inspect and TOFU-pin the server's self-signed TLS CA (`status` verifies the chain before any authenticated call), export/confirm the standby CA key.
 - `devicesdk flash <device> [--host <host:port>]` - flash Pico (BOOTSEL volume) or ESP32.
 - `devicesdk logs [project] [device] [--tail] [--json]` - view or stream logs.

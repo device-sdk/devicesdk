@@ -46,11 +46,12 @@
   attempts quiet for more than 60 s, so a queued `ota_result` wins.
 - Rollback timeout is 10 minutes from boot (documented trade-off: tolerates a
   short server outage, still bounds a bad image).
-- `0041_ota_attempts.sql` exists only on this stacked branch (main has up to
-  0039), so it was amended with the status CHECK, the partial unique active
-  index and the `requests` counter instead of adding 0042. Development
-  databases created with an earlier draft of 0041 must be recreated (drop the
-  DB or the `ota_attempts` table); there is no 0042 migration.
+- Main already carries `0040_ota_signing.sql` (P2); `0041_ota_attempts.sql` is
+  the next free migration and is introduced by P3 with the status CHECK, the
+  partial unique active index and the `requests` counter (amended in place
+  before release, not followed by 0042). Development databases created with an
+  earlier draft of 0041 must be recreated (drop the DB or the `ota_attempts`
+  table); there is no 0042 migration.
 - New server tests cover nonce/device binding, retry cap, `ota_result`
   matching/truncation, TTL expiry, the partial index and the route rate limit.
 - gtest covers the pure offer/manifest field match, target/device-type match,

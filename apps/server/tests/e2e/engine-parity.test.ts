@@ -889,16 +889,7 @@ describe("device engine parity with the production server runtime", () => {
 		}
 	});
 
-	// KNOWN PRODUCT DIVERGENCE (reported, not fixed here: this task is limited
-	// to apps/server/tests/**): after engine.dispose(), DeviceEngine's console
-	// capture calls options.sink.log directly, bypassing the disposed guard in
-	// DeviceEngine.persistLog. The server hides this because DeviceSession's
-	// sink adapter routes console logs through DeviceSession.persistLog (which
-	// checks disposed), but the harness MemorySink records the late
-	// "cron-error"/"cron-end" console.log lines. KV/state late writes are
-	// suppressed in both. Re-enable once the engine capture or the harness sink
-	// honours disposed.
-	test.skip("dispose during cron suppresses late log/KV/state writes in both runtimes", async () => {
+	test("dispose during cron suppresses late log/KV/state writes in both runtimes", async () => {
 		const s = await deployScript(
 			"parity-dispose-cron",
 			DISPOSE_CRON_SCRIPT,

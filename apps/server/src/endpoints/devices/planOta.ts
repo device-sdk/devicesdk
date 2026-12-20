@@ -190,14 +190,31 @@ export class PlanDeviceOta extends BaseRoute {
 		};
 		const nonce = randomBytes(16).toString("hex");
 		const path = `/v1/projects/${projectId}/devices/${deviceId}/ota/${row.build}`;
-		const attempt = createOtaAttempt(c.env.qb.db, {
-			deviceId: device.id,
-			target,
-			build: row.build,
-			nonce,
-			manifest: row.manifest,
-			signature: row.signature,
-		});
+		let attempt: ReturnType<typeof createOtaAttempt>;
+		try {
+			attempt = createOtaAttempt(c.env.qb.db, {
+				deviceId: device.id,
+				target,
+				build: row.build,
+				nonce,
+				manifest: row.manifest,
+				signature: row.signature,
+			});
+		} catch (error) {
+			if (
+				String((error as Error).message).includes("UNIQUE constraint failed")
+			) {
+				return c.json(
+					{
+						success: false,
+						error: "This device already has an OTA attempt in progress.",
+						code: "ota_in_progress",
+					},
+					409,
+				);
+			}
+			throw error;
+		}
 		const sent = c.env.DEVICE.get(project.id, device.id).sendOtaBegin({
 			manifest: row.manifest,
 			signature: row.signature,

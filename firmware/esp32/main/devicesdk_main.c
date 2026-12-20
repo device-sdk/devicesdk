@@ -1241,6 +1241,10 @@ static bool ota_download_and_install(void) {
         ESP_LOGE(TAG, "OTA: no OTA partition or no pinned CA");
         return false;
     }
+    // TLS + streaming SHA-256 need headroom; refuse before allocating the
+    // HTTPS client instead of failing mid-handshake (guard may restart or
+    // degrade according to its NVS counter).
+    if (!heap_guard("OTA download")) return false;
     char url[320];
     snprintf(url, sizeof(url), "https://%s%s", api_host, s_ota_path);
     esp_http_client_config_t cfg = {

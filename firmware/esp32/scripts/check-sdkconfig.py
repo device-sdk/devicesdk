@@ -27,6 +27,16 @@ def require(key, expected):
         errors.append(f"{key}={actual}, expected {expected}")
 
 
+def require_at_least(key, minimum):
+    actual = values.get(key, "<unset>")
+    try:
+        ok = int(actual) >= minimum
+    except ValueError:
+        ok = False
+    if not ok:
+        errors.append(f"{key}={actual}, expected >= {minimum}")
+
+
 def forbid_enabled(key):
     if values.get(key) == "y":
         errors.append(f"{key}=y must stay disabled (plans/017)")
@@ -44,6 +54,8 @@ for key in (
     "CONFIG_MBEDTLS_HAVE_TIME_DATE",
 ):
     forbid_enabled(key)
+
+require_at_least("CONFIG_ESP_MAIN_TASK_STACK_SIZE", 5120)
 
 if size == "8mb":
     require("CONFIG_ESPTOOLPY_FLASHSIZE", '"8MB"')

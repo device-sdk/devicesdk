@@ -4,7 +4,12 @@ import { z } from "zod";
 import { deviceTokenDenied } from "../../foundation/auth";
 import { BaseRoute } from "../../foundation/baseRoute";
 import { logger } from "../../foundation/logger";
-import { attemptByNonce, beginOtaDownload } from "../../foundation/otaAttempts";
+import {
+	ATTEMPT_TTL_MS,
+	attemptByNonce,
+	beginOtaDownload,
+	markOtaAttempt,
+} from "../../foundation/otaAttempts";
 import type { AppContext, tableDevices, tableProjects } from "../../types";
 
 /** Signed OTA app image; the device authenticates with its device token. */
@@ -80,6 +85,22 @@ export class DownloadOta extends BaseRoute {
 		const attempt = attemptByNonce(c.env.qb.db, device.id, nonce);
 		if (!attempt || attempt.build !== build) {
 			return c.json({ success: false, error: "OTA attempt not found" }, 404);
+		}
+		if (
+			["offered", "downloading", "verifying"].includes(attempt.status) &&
+			Date.now() - attempt.created_at > ATTEMPT_TTL_MS
+		) {
+			markOtaAttempt(c.env.qb.db, attempt.id, "failed", {
+				resultCode: "timeout",
+			});
+			return c.json(
+				{
+					success: false,
+					error: "OTA attempt expired; request a new offer.",
+					code: "ota_expired",
+				},
+				409,
+			);
 		}
 		if (attempt.status !== "offered" && attempt.status !== "downloading") {
 			return c.json(

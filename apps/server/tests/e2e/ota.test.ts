@@ -746,6 +746,53 @@ describe("OTA attempts: download, results and recovery", () => {
 		await flashed.close();
 	});
 
+	test("the 15-minute TTL is enforced by the download route", async () => {
+		const { setup, row, slug } = await offerOta("ota-dl-ttl", 166, 165);
+		const token = await deviceToken(slug, setup.auth.token);
+		srv.db
+			.query("UPDATE ota_attempts SET created_at = ?1 WHERE id = ?2")
+			.run(Date.now() - 16 * 60 * 1000, row.id);
+		const res = await srv.get(`/v1/projects/${slug}/devices/c61/ota/166`, {
+			token,
+			headers: { "x-ota-nonce": row.nonce },
+		});
+		expect(res.status).toBe(409);
+		expect((res.body as { code?: string }).code).toBe("ota_expired");
+		const state = srv.db
+			.query("SELECT status, result_code FROM ota_attempts WHERE id = ?1")
+			.get(row.id) as { status: string; result_code: string };
+		expect(state).toEqual({ status: "failed", result_code: "timeout" });
+	});
+
+	test("two concurrent offers return one 200 and one 409 ota_in_progress", async () => {
+		const { setup, slug } = await offerOta("ota-race-offer", 168, 167);
+		srv.db
+			.query(
+				"UPDATE ota_attempts SET status = 'failed', result_code = 'race_setup' WHERE STATUS IN ('offered','downloading','verifying')",
+			)
+			.run();
+		const [a, b] = await Promise.all([
+			srv.post(`/v1/projects/${slug}/devices/c61/ota`, {
+				token: setup.auth.token,
+				body: { confirm: true },
+			}),
+			srv.post(`/v1/projects/${slug}/devices/c61/ota`, {
+				token: setup.auth.token,
+				body: { confirm: true },
+			}),
+		]);
+		const statuses = [a.status, b.status].sort((x, y) => x - y);
+		expect(statuses).toEqual([200, 409]);
+		const conflict = a.status === 409 ? a : b;
+		expect((conflict.body as { code?: string }).code).toBe("ota_in_progress");
+		const count = srv.db
+			.query(
+				"SELECT COUNT(*) AS n FROM ota_attempts a JOIN devices d ON d.id = a.device_id JOIN projects p ON p.id = d.project_id WHERE p.project_slug = ?1 AND a.status IN ('offered','downloading','verifying')",
+			)
+			.get(slug) as { n: number };
+		expect(count.n).toBe(1);
+	});
+
 	test("expired attempts are failed by the TTL and the partial index is unique", async () => {
 		const { setup, row, slug } = await offerOta("ota-ttl", 170, 169);
 		srv.db

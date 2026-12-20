@@ -7,7 +7,8 @@
   slot. SHA-256 is streamed while writing the inactive partition.
 - Config is in NVS (`devcfg`): a patched USB image seeds it; an unpatched OTA
   image loads it. Trust also remains in NVS. A new patched USB image refreshes
-  the config only when the compiled token differs.
+  the config only when the SHA-256 of the six fields (token, SSID, password,
+  host, project, device) differs; unpatched OTA images never seed or refresh.
 - Install order: signature/manifest -> HTTPS -> size/sha -> `esp_ota_end` ->
   image `esp_app_desc` build_seq/anti-downgrade -> nonce in NVS ->
   `esp_ota_set_boot_partition` -> reboot. A dropped download never writes the

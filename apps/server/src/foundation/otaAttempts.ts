@@ -16,7 +16,7 @@ export interface OtaAttemptRow {
 	updated_at: number;
 }
 
-const ATTEMPT_TTL_MS = 15 * 60 * 1000;
+export const ATTEMPT_TTL_MS = 15 * 60 * 1000;
 export const MAX_DOWNLOAD_REQUESTS = 5;
 
 export function activeOtaAttempt(

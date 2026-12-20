@@ -7,6 +7,9 @@ CONFIG_ESP_TLS_USING_MBEDTLS=y
 # Dates are ignored: devices have no RTC/SNTP (rotation, not revocation).
 # CONFIG_MBEDTLS_HAVE_TIME_DATE is not set
 CONFIG_WS_BUFFER_SIZE=2048
+# app_main snapshots six config strings + a 512-byte hash input and runs the
+# TLS/OTA setup; keep >=5 KiB (the IDF default 4 KiB leaves little margin).
+CONFIG_ESP_MAIN_TASK_STACK_SIZE=5120
 # Resolve `<server>.local` over mDNS so devices flashed with e.g.
 # `devicesdk.local:8080` reach the self-hosted server without a static IP.
 # This routes one-shot `.local` lookups through the standard lwIP resolver

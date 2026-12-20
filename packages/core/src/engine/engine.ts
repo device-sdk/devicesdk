@@ -94,8 +94,10 @@ interface PendingCommand {
 	timer: ReturnType<typeof setTimeout>;
 }
 
-const DEFAULT_COMMAND_TIMEOUT_MS = 5000;
-const DEFAULT_MAX_PENDING_COMMANDS = 100;
+/** Default awaited-command timeout shared with adapter fallbacks. */
+export const DEFAULT_COMMAND_TIMEOUT_MS = 5000;
+/** Default pending-style command queue cap shared with adapter fallbacks. */
+export const DEFAULT_MAX_PENDING_COMMANDS = 100;
 
 /**
  * Device engine: the shared session semantics for one device script.

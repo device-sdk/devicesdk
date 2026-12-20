@@ -25,6 +25,8 @@ export {
 	cronTimerDelay,
 } from "./cronTimer.js";
 export {
+	DEFAULT_COMMAND_TIMEOUT_MS,
+	DEFAULT_MAX_PENDING_COMMANDS,
 	DeviceEngine,
 	type EngineHooks,
 	type EngineOptions,

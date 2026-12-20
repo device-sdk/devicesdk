@@ -3,6 +3,7 @@ import {
 	armCronTimer,
 	assertRpcCallDepth,
 	type CronTimerHandle,
+	DEFAULT_COMMAND_TIMEOUT_MS,
 	DeviceEngine,
 	type EngineEntrypoint,
 	type EngineSink,
@@ -215,7 +216,7 @@ export function startDevWorker(options: DevWorkerOptions): void {
 				capabilities: raw.capabilities
 					? new Set(raw.capabilities as never[])
 					: null,
-				commandTimeoutMs: 5_000,
+				commandTimeoutMs: DEFAULT_COMMAND_TIMEOUT_MS,
 				echoConsole: false,
 			});
 			engines.set(deviceId, engine);

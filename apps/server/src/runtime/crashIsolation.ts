@@ -1,4 +1,8 @@
-import { LOG_MESSAGE_MAX_LENGTH } from "../foundation/consts";
+import {
+	LOG_MESSAGE_MAX_LENGTH,
+	SCRIPT_ERROR_MAX_PER_WINDOW,
+	SCRIPT_ERROR_WINDOW_MS,
+} from "../foundation/consts";
 import { getActiveLogSink, type LogSink } from "./consoleCapture";
 
 /**
@@ -46,10 +50,8 @@ export interface CrashIsolationHandle {
 }
 
 // A script that throws on every tick (e.g. a broken setInterval) must not fill
-// device_logs: at most this many error lines per sink per window, plus one
-// suppression summary when the next window opens.
-const MAX_ERRORS_PER_WINDOW = 10;
-const ERROR_WINDOW_MS = 1000;
+// device_logs: at most SCRIPT_ERROR_MAX_PER_WINDOW error lines per sink per
+// window, plus one suppression summary when the next window opens.
 
 interface SinkErrorWindow {
 	windowStart: number;
@@ -96,7 +98,7 @@ function persistScriptError(
 ): PersistResult {
 	const now = Date.now();
 	let window = sinkErrorWindows.get(sink);
-	if (!window || now - window.windowStart >= ERROR_WINDOW_MS) {
+	if (!window || now - window.windowStart >= SCRIPT_ERROR_WINDOW_MS) {
 		const suppressed = window?.suppressed ?? 0;
 		window = { windowStart: now, count: 0, suppressed: 0 };
 		sinkErrorWindows.set(sink, window);
@@ -112,7 +114,7 @@ function persistScriptError(
 		}
 	}
 
-	if (window.count >= MAX_ERRORS_PER_WINDOW) {
+	if (window.count >= SCRIPT_ERROR_MAX_PER_WINDOW) {
 		window.suppressed++;
 		return "suppressed";
 	}

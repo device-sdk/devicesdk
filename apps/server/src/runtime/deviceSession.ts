@@ -12,6 +12,8 @@ import type { EngineBridge } from "@devicesdk/core/engine";
 import {
 	assertUserKey,
 	CRON_STORAGE_KEY,
+	DEFAULT_COMMAND_TIMEOUT_MS,
+	DEFAULT_MAX_PENDING_COMMANDS,
 	DeviceEngine,
 	type EngineSink,
 	type EngineStorage,
@@ -1243,7 +1245,7 @@ export class DeviceSession {
 				reject(new Error("No active session"));
 				return;
 			}
-			if (this.directCommands.size >= 100) {
+			if (this.directCommands.size >= DEFAULT_MAX_PENDING_COMMANDS) {
 				reject(new Error("command queue full"));
 				return;
 			}
@@ -1253,10 +1255,10 @@ export class DeviceSession {
 					this.directCommands.delete(full.id);
 					reject(
 						new Error(
-							`Timeout: No response from device for command '${command.type}' with id '${full.id}' within 5 seconds.`,
+							`Timeout: No response from device for command '${command.type}' with id '${full.id}' within ${DEFAULT_COMMAND_TIMEOUT_MS / 1000} seconds.`,
 						),
 					);
-				}, 5000),
+				}, DEFAULT_COMMAND_TIMEOUT_MS),
 			);
 			this.directCommands.set(full.id, { resolve, reject, timer });
 			try {

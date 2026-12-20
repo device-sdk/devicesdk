@@ -117,9 +117,11 @@ async function startServer(dataDir: string): Promise<Child> {
 
 async function runCli(home: string, token: string) {
 	try {
+		// The published CLI runs on Node (bin shebang); Node exposes the full
+		// TLS chain via getPeerCertificate(true), unlike older Bun runtimes.
 		const { stdout, stderr } = await execFileAsync(
-			bun,
-			["src/index.ts", "tls", "status"],
+			process.execPath,
+			["--import", "tsx", "src/index.ts", "tls", "status"],
 			{
 				cwd: cliDir,
 				env: {
@@ -259,9 +261,11 @@ describe("CLI TLS peer without a CA chain", () => {
 
 async function runCliAgainst(api: string, home: string, token: string) {
 	try {
+		// The published CLI runs on Node (bin shebang); Node exposes the full
+		// TLS chain via getPeerCertificate(true), unlike older Bun runtimes.
 		const { stdout, stderr } = await execFileAsync(
-			bun,
-			["src/index.ts", "tls", "status"],
+			process.execPath,
+			["--import", "tsx", "src/index.ts", "tls", "status"],
 			{
 				cwd: cliDir,
 				env: {

@@ -38,9 +38,9 @@ async function peerChain(url: string): Promise<PeerChain | null> {
 			{
 				host: parsed.hostname,
 				port: Number(parsed.port || 443),
-				servername: isIP(parsed.hostname) ? undefined : parsed.hostname,
+				...(isIP(parsed.hostname) ? {} : { servername: parsed.hostname }),
 				rejectUnauthorized: false,
-				timeout: 5000,
+				timeout: 10_000,
 			},
 			() => {
 				const chain: InstanceType<typeof X509Certificate>[] = [];
@@ -72,7 +72,7 @@ async function peerChain(url: string): Promise<PeerChain | null> {
 				resolve(output);
 			},
 		);
-		socket.setTimeout(5000, () => {
+		socket.setTimeout(10_000, () => {
 			socket.destroy();
 			resolve(null);
 		});
@@ -95,10 +95,10 @@ async function verifyPeerChain(
 			{
 				host: parsed.hostname,
 				port: Number(parsed.port || 443),
-				servername: isIP(parsed.hostname) ? undefined : parsed.hostname,
+				...(isIP(parsed.hostname) ? {} : { servername: parsed.hostname }),
 				ca: caPem,
 				rejectUnauthorized: true,
-				timeout: 5000,
+				timeout: 10_000,
 			},
 			() => {
 				const leaf = socket.getPeerCertificate();
@@ -110,7 +110,7 @@ async function verifyPeerChain(
 				resolve(ok);
 			},
 		);
-		socket.setTimeout(5000, () => {
+		socket.setTimeout(10_000, () => {
 			socket.destroy();
 			resolve(false);
 		});
@@ -209,7 +209,7 @@ async function verifiedTlsStatus(
 				method: "GET",
 				ca: caPem,
 				rejectUnauthorized: true,
-				servername: isIP(url.hostname) ? undefined : url.hostname,
+				...(isIP(url.hostname) ? {} : { servername: url.hostname }),
 				headers: { Authorization: `Bearer ${token}` },
 				timeout: 10_000,
 			},

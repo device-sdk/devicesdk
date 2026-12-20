@@ -399,6 +399,69 @@ export interface UpdateDeviceInput {
   description?: string | undefined;
 }
 
+// ============================================================================
+// Device KV Inspector (read-only)
+// ============================================================================
+
+export interface KvEntry {
+  key: string;
+  value: string | null;
+  updated_at: number;
+  truncated: boolean;
+  value_bytes: number;
+}
+
+export interface KvListResponse {
+  entries: KvEntry[];
+  next_cursor: string | null;
+  max_value_bytes: number;
+}
+
+export interface KvListOptions {
+  prefix?: string | undefined;
+  cursor?: string | undefined;
+  limit?: number | undefined;
+}
+
+export const kvService = {
+  async list(
+    projectId: string,
+    deviceId: string,
+    options: KvListOptions = {},
+    signal?: AbortSignal,
+  ): Promise<KvListResponse> {
+    const params = new URLSearchParams();
+    if (options.prefix) params.set('prefix', options.prefix);
+    if (options.cursor) params.set('cursor', options.cursor);
+    if (options.limit != null) params.set('limit', String(options.limit));
+    const qs = params.toString();
+    const data = await api.call<ApiResponse<KvListResponse>>(
+      `/v1/projects/${projectId}/devices/${deviceId}/kv${qs ? `?${qs}` : ''}`,
+      signal ? { signal } : undefined,
+    );
+    if (!data || !data.success) {
+      throw new Error('Failed to fetch device KV entries');
+    }
+    return data.result;
+  },
+
+  async get(
+    projectId: string,
+    deviceId: string,
+    key: string,
+    signal?: AbortSignal,
+  ): Promise<KvEntry> {
+    const data = await api.call<ApiResponse<{ entry: KvEntry; max_value_bytes: number }>>(
+      `/v1/projects/${projectId}/devices/${deviceId}/kv/${encodeURIComponent(key)}`,
+      signal ? { signal } : undefined,
+    );
+    if (!data || !data.success) {
+      throw new Error('Failed to fetch KV entry');
+    }
+    return data.result.entry;
+  },
+};
+
 export const deviceService = {
   async getAll(projectId: string, signal?: AbortSignal): Promise<Device[]> {
     return fetchAllPages<Device>(`/v1/projects/${projectId}/devices`, signal);

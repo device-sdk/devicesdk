@@ -253,9 +253,13 @@ antes de F2.4 fechar.
 | F5.3 | CIMD e auth | CIMD preferido; RFC 9728/8707/9207; OAuth so com HTTPS (F1.4) | `oauth/`, docs | Discovery valida; resource/iss; sem DCR obrigatorio | M | Medio |
 | F5.4 | Elicitation e extensoes | Elicitation como UX (nao controlo); Tasks/Skills over MCP opcionais | `mcp/` | Acoes fisicas continuam a exigir scope; elicitation nao e a unica barreira | M | Medio |
 
-**Sem fallback legacy:** o SDK v2 nao precisa de manter um servidor v1 ao lado.
-Ha **um** registo de tools; clientes v1 podem partir (nao ha utilizadores). O
-spike F5.1 valida apenas stack e Chanfana.
+**Sem fallback legacy (superado pelo operador em 2026-12-20):** o texto
+original dizia que clientes v1 podiam partir. O operador exigiu
+retrocompatibilidade; a decisao em vigor esta em `plans/024-mcp-v2.md`:
+dual-era por omissao (`MCP_LEGACY_CLIENTS=stateless`), com
+`MCP_LEGACY_CLIENTS=reject` para um endpoint moderno estrito. Ha **um**
+registo de tools para as duas eras. O spike F5.1 validou stack, Chanfana e
+`@modelcontextprotocol/server` 2.x em Bun.
 
 ### F6. Backup + OTA + TLS (3-4 semanas)
 

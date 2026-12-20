@@ -42,6 +42,8 @@ export interface DeviceHubDeps {
 	db: Database;
 	scripts: FsBlobStore;
 	logger: ServerLogger;
+	/** Key for decrypting secret project env vars (derived from apiTokenSecret). */
+	apiTokenSecret?: string;
 	/** connected_seconds accrual interval; overridable for tests. */
 	usageTickMs?: number;
 }
@@ -74,6 +76,7 @@ export class DeviceHub {
 				db: this.deps.db,
 				scripts: this.deps.scripts,
 				logger: this.deps.logger,
+				apiTokenSecret: this.deps.apiTokenSecret,
 				usageTickMs: this.deps.usageTickMs,
 				makeBridge: (meta) =>
 					makeBridge(

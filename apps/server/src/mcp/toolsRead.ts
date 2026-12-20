@@ -321,7 +321,8 @@ export function registerReadTools(
 			description: scopedDescription(
 				"devicesdk_env_list",
 				"List environment variable keys set on a project. Values are never returned by " +
-					"the API (for security) - only keys and their last-updated timestamps.",
+					"the API (for security) - only keys, their last-updated timestamps and whether " +
+					"each variable is marked secret.",
 			),
 			inputSchema: { projectId: projectIdParam },
 			outputSchema: TOOL_OUTPUT_SCHEMAS.devicesdk_env_list,

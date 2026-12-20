@@ -217,7 +217,12 @@ void syncFirmware(
 ).catch((err) => logger.error(err, "Firmware sync failed"));
 
 // --- device runtime ---
-const hub = new DeviceHub({ db, scripts, logger });
+const hub = new DeviceHub({
+	db,
+	scripts,
+	logger,
+	apiTokenSecret: config.apiTokenSecret,
+});
 hub.resetConnectionState();
 
 const services: Env = {

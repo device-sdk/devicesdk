@@ -399,6 +399,7 @@ export class TestServer {
 			db,
 			scripts,
 			logger,
+			apiTokenSecret: config.apiTokenSecret,
 			...(Number.isInteger(usageTickMs) && usageTickMs > 0
 				? { usageTickMs }
 				: {}),

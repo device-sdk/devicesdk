@@ -171,6 +171,8 @@ export type tableProjectEnvVars = {
 	project_id: string;
 	key: string;
 	value: string;
+	/** 1 when the value is encrypted at rest and never returned by the API. */
+	secret: number;
 	created_at: number;
 	updated_at: number;
 };

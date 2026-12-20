@@ -25,6 +25,10 @@ OTA client and signed install (P3 of plans/017).
   bad build the device can repeat install/rollback until the offer is stopped.
   OTA attempts expire after 15 minutes, and a dropped download may be retried
   up to five times with the same nonce while the attempt stays active.
+- ESP32 main task stack is 5120 bytes on all targets (enforced by
+  `check-sdkconfig.py`) and the heap guard runs before the OTA HTTPS download;
+  concurrent `POST /ota` returns 409 `ota_in_progress` and the download route
+  enforces the 15-minute attempt TTL (`409 ota_expired`).
 - USB downloads clear the ESP32 unpatched-image marker only for ESP32 images
   (Pico never touches it); a marker-less ESP32 asset is refused with 400
   `firmware_predates_config_marker`. Config NVS seeding/refresh writes the hash

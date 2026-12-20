@@ -122,11 +122,17 @@
   `NODE_ENV` is asserted intact in the server tests. A marker-less ESP32 asset
   is refused with 400 `firmware_predates_config_marker`; Pico UF2s never touch
   that marker.
-- `app_main` stack high-water mark on the C61: **1188 bytes free** of the 3584
-  byte main task stack (~2396 used) after the config snapshot/hash work. ESP32
-  and C3 use the same 3584-byte main stack and identical config code; they were
-  not measured on hardware, so expect a similar ~1.1 KB margin (verify with
-  `CONFIG_DEVICESDK_HEARTBEAT_INTERVAL_S`/the boot log on those boards).
+- `CONFIG_ESP_MAIN_TASK_STACK_SIZE` is raised to **5120** on all three targets
+  (enforced by `check-sdkconfig.py`). On the C61 `app_main` now reports
+  **2724 bytes free** (~2396 used) after the config snapshot/hash work; ESP32
+  and C3 use the same 5120-byte stack and identical config code but were not
+  measured on hardware (verify with the boot log / heartbeat on those boards).
+- Extra edge fixes: `heap_guard("OTA download")` runs before allocating the
+  HTTPS client; two concurrent `POST /ota` calls return one 200 and one 409
+  `ota_in_progress` (unique-index race mapped); the download route enforces the
+  15-minute attempt TTL (`409 ota_expired`); the initial note now states the
+  USB refresh hash covers all six fields. Restored the Pico legacy-UF2 400 test
+  and added an assertion that Pico keeps the config marker intact.
 - An offer/reconnect with the same build first marks `committed` with result
   code `superseded` (manual USB flash); a real `ota_result` failure then
   overrides it to `failed`, while no result leaves it committed instead of
@@ -138,14 +144,15 @@
   `Cache-Control: no-store` and the status endpoint never exposes the nonce.
 
 
-## Extra round: full C61 hardware matrix (2026-12-20)
+## Extra round: full C61 hardware matrix (2026-12-20, after main-stack change)
 
 Tested on the C61 (8 MB, USB backup `pre-p3-20261220T140810Z.bin`) against the
 local TLS server with the P4 leaf+CA chain and test attestation hook:
 
-- Signed OTA build1 -> build2: `ota_begin` 12.06 s -> installed 25.65 s
-  (13.6 s download), heap at download start 52,964/29,696 B (free/largest),
-  commit + floor 2 on reconnect. Post-TLS heap ~16.4 KB/13.3 KB.
+- Signed OTA build1 -> build2: `ota_begin` 11.97 s -> installed 25.31 s
+  (13.34 s download), heap at download start 52,848/30,720 B (free/largest),
+  commit + floor 2 on reconnect. Post-TLS heap ~16.4 KB/14.8 KB.
+  `app_main` stack HWM: 2724 B free of the new 5120 B stack.
 - Negatives refused with real `ota_result`: flipped signature (manifest_invalid),
   corrupted stream (sha256 mismatch -> download_failed), build 1 lower and
   build 2 equal to running (anti-downgrade refused; equal offer overrides the
@@ -156,7 +163,7 @@ local TLS server with the P4 leaf+CA chain and test attestation hook:
   mark_valid, `OTA commit timeout; rolling back` at 600,652 ms, back to build5
   (floor stayed 5).
 - No-connect rollback build7 (patched bad host, no WebSocket): PENDING_VERIFY,
-  zero WS connections, rollback at 600,662 ms to build5.
+  zero WS connections, rollback at 600,663 ms to build5.
 - Config refresh: rotated token + patched app refreshed NVS and connected with
   the new token; an unpatched OTA app then logged `config loaded from NVS` and
   connected with the same token (NVS not overwritten). Only the token could be
@@ -166,8 +173,8 @@ local TLS server with the P4 leaf+CA chain and test attestation hook:
   `firmware_predates_config_marker` and actionable message.
 - Wrong CA image (server B CA, host A): `Failed to verify peer certificate`
   (TLS handshake refused).
-- Soak: 21 min continuous WSS capture, 1 connection, 0 disconnects/errors;
-  heap at connect 42,196/40,960 before and 16,436/13,312 after, stable at end.
+- Soak: 20m41s continuous WSS capture, 1 connection, 0 disconnects/errors;
+  heap at connect 40,648/38,912 before and 16,396/14,848 after, stable at end.
 - Board finished clean: unpatched 8 MB image, NVS erased, no CA/credentials.
 
 Still not tested on hardware: ESP32/C3 builds (heap/TLS/OTA), changing the

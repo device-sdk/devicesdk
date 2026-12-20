@@ -10,6 +10,9 @@ import {
 	encryptEnvValue,
 	isEncryptedEnvValue,
 } from "../../src/foundation/envSecrets";
+import type { ServerLogger } from "../../src/foundation/logger";
+import { DeviceSession } from "../../src/runtime/deviceSession";
+import { FsBlobStore } from "../../src/storage/fsBlobStore";
 
 const MIGRATIONS_DIR = fileURLToPath(
 	new URL("../../migrations", import.meta.url),
@@ -29,21 +32,97 @@ describe("env secret encryption", () => {
 	test("round-trips values with random IVs and never embeds plaintext", () => {
 		const key = "test-api-token-secret";
 		const plaintext = "s3cret-value-com-acentos-ção";
-		const first = encryptEnvValue(plaintext, key);
-		const second = encryptEnvValue(plaintext, key);
+		const first = encryptEnvValue(plaintext, key, "proj-1", "API_KEY");
+		const second = encryptEnvValue(plaintext, key, "proj-1", "API_KEY");
 		expect(first).not.toBe(second);
 		expect(isEncryptedEnvValue(first)).toBe(true);
+		expect(first.startsWith("enc:v1:")).toBe(true);
 		expect(first).not.toContain(plaintext);
-		expect(decryptEnvValue(first, key)).toBe(plaintext);
-		expect(decryptEnvValue(second, key)).toBe(plaintext);
+		expect(decryptEnvValue(first, key, "proj-1", "API_KEY")).toBe(plaintext);
+		expect(decryptEnvValue(second, key, "proj-1", "API_KEY")).toBe(plaintext);
 	});
 
 	test("rejects a wrong key and leaves non-encrypted values untouched", () => {
-		const encrypted = encryptEnvValue("hidden", "key-one");
-		expect(() => decryptEnvValue(encrypted, "key-two")).toThrow(
+		const encrypted = encryptEnvValue("hidden", "key-one", "proj-1", "KEY");
+		expect(() =>
+			decryptEnvValue(encrypted, "key-two", "proj-1", "KEY"),
+		).toThrow(/Failed to decrypt/);
+		expect(decryptEnvValue("plain-legacy", "key-one", "proj-1", "KEY")).toBe(
+			"plain-legacy",
+		);
+	});
+
+	test("binds ciphertext to project and key (swapping rows fails)", () => {
+		const secret = "test-api-token-secret";
+		const first = encryptEnvValue("value-a", secret, "proj-1", "KEY_A");
+		const second = encryptEnvValue("value-b", secret, "proj-1", "KEY_B");
+		// Ciphertext from KEY_A replayed under KEY_B (or another project) fails.
+		expect(() => decryptEnvValue(first, secret, "proj-1", "KEY_B")).toThrow(
 			/Failed to decrypt/,
 		);
-		expect(decryptEnvValue("plain-legacy", "key-one")).toBe("plain-legacy");
+		expect(() => decryptEnvValue(first, secret, "proj-2", "KEY_A")).toThrow(
+			/Failed to decrypt/,
+		);
+		expect(decryptEnvValue(second, secret, "proj-1", "KEY_B")).toBe("value-b");
+	});
+
+	test("readEnvVars skips only the secret row that fails to decrypt", () => {
+		const db = new Database(":memory:");
+		try {
+			db.exec(
+				"CREATE TABLE project_env_vars (id TEXT, project_id TEXT, key TEXT, value TEXT, secret INTEGER, created_at INTEGER, updated_at INTEGER)",
+			);
+			db.exec(
+				"CREATE TABLE devices (id TEXT, protocol INTEGER, capabilities TEXT, limits TEXT, firmware_version TEXT, device_type TEXT, last_error_message TEXT, last_error_kind TEXT, last_error_at INTEGER)",
+			);
+			const secret = "test-api-token-secret";
+			const good = encryptEnvValue("good-value", secret, "proj-1", "GOOD");
+			const broken = encryptEnvValue("broken-value", secret, "proj-1", "BAD");
+			const parts = broken.split(":");
+			const tamperedData = parts[3]?.startsWith("A")
+				? `B${parts[3].slice(1)}`
+				: `A${parts[3]?.slice(1)}`;
+			const tampered = [...parts.slice(0, 3), tamperedData].join(":");
+			db.query(
+				"INSERT INTO project_env_vars VALUES (?1, ?2, ?3, ?4, ?5, 1, 1)",
+			).run("1", "proj-1", "PUBLIC", "public-value", 0);
+			db.query(
+				"INSERT INTO project_env_vars VALUES (?1, ?2, ?3, ?4, ?5, 1, 1)",
+			).run("2", "proj-1", "GOOD", good, 1);
+			db.query(
+				"INSERT INTO project_env_vars VALUES (?1, ?2, ?3, ?4, ?5, 1, 1)",
+			).run("3", "proj-1", "BAD", tampered, 1);
+
+			const warnings: { message: string; context?: unknown }[] = [];
+			const logger = {
+				warn: (message: string, context?: Record<string, unknown>) =>
+					warnings.push({ message, context }),
+			} as unknown as ServerLogger;
+			const session = new DeviceSession("proj-1", "dev-1", {
+				db,
+				scripts: new FsBlobStore(join(dir, "scripts")),
+				logger,
+				apiTokenSecret: secret,
+				makeBridge: () => async () => {
+					throw new Error("bridge not used");
+				},
+			});
+			const vars = (
+				session as unknown as {
+					readEnvVars(projectId: string): Record<string, string>;
+				}
+			).readEnvVars("proj-1");
+
+			expect(vars).toEqual({ PUBLIC: "public-value", GOOD: "good-value" });
+			expect(warnings).toHaveLength(1);
+			expect(warnings[0]?.message).toContain("omitting");
+			expect(warnings[0]?.context).toEqual({ key: "BAD" });
+			const serialized = JSON.stringify(warnings);
+			expect(serialized).not.toContain("broken-value");
+			expect(serialized).not.toContain(good);
+		} finally {
+			db.close();
+		}
 	});
 });
 

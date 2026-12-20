@@ -987,17 +987,31 @@ export class DeviceSession {
 				"SELECT key, value, secret FROM project_env_vars WHERE project_id = ?1",
 			)
 			.all(projectId) as { key: string; value: string; secret: number }[];
-		return Object.fromEntries(
-			rows.map((r) => {
-				if (!r.secret) return [r.key, r.value];
+		const vars: Record<string, string> = {};
+		for (const r of rows) {
+			if (!r.secret) {
+				vars[r.key] = r.value;
+				continue;
+			}
+			try {
 				if (!this.deps.apiTokenSecret) {
-					throw new Error(
-						"Cannot decrypt secret env var: API token secret is unavailable",
-					);
+					throw new Error("API token secret is unavailable");
 				}
-				return [r.key, decryptEnvValue(r.value, this.deps.apiTokenSecret)];
-			}),
-		);
+				vars[r.key] = decryptEnvValue(
+					r.value,
+					this.deps.apiTokenSecret,
+					projectId,
+					r.key,
+				);
+			} catch {
+				// One unreadable secret must not hide every other variable from
+				// the device; log only the key name, never the stored value.
+				this.deps.logger.warn("Failed to decrypt secret env var; omitting it", {
+					key: r.key,
+				});
+			}
+		}
+		return vars;
 	}
 
 	/** Matrix-only capability gate (same error shape the sender always used). */

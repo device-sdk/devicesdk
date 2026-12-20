@@ -191,7 +191,12 @@ export class SetEnvVars extends BaseRoute {
 			const secret = resolvesSecret(entry.key, entry.explicitSecret);
 			if (secret) secretKeys.push(entry.key);
 			const stored = secret
-				? encryptEnvValue(entry.value, c.env.config.apiTokenSecret)
+				? encryptEnvValue(
+						entry.value,
+						c.env.config.apiTokenSecret,
+						project.id,
+						entry.key,
+					)
 				: entry.value;
 			return c.env.DB.prepare(
 				`INSERT INTO project_env_vars (id, project_id, key, value, secret, created_at, updated_at)

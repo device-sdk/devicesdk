@@ -34,7 +34,9 @@ and file totals. One backup runs at a time; a second request fails with
 `backup_in_progress`. Once the server has created OTA signing keys on first boot,
 an unencrypted backup is refused with 400 `passphrase_required`; pass
 `--passphrase-file` (at least 12 characters). Without OTA keys, an unencrypted archive
-is still a secret, so only copy it off-site after encrypting it.
+is still a secret, so only copy it off-site after encrypting it. The archive contains
+`.api-token-secret`, which is also the key material for encrypted secret env vars: a
+backup can decrypt those values even though the database stores only ciphertext.
 
 Pruning is controlled by the server's `BACKUP_KEEP` (default 10; `0` keeps everything).
 

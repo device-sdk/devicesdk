@@ -19,7 +19,8 @@ export class ListEnvVars extends BaseRoute {
 		},
 		responses: {
 			"200": {
-				description: "Returns list of env var keys (values are never returned)",
+				description:
+					"Returns list of env var keys with secret flag (values are never returned)",
 				...contentJson(
 					z.object({
 						success: z.boolean(),
@@ -28,6 +29,7 @@ export class ListEnvVars extends BaseRoute {
 								z.object({
 									key: z.string(),
 									updated_at: z.number(),
+									secret: z.boolean(),
 								}),
 							),
 						}),
@@ -64,7 +66,7 @@ export class ListEnvVars extends BaseRoute {
 		const { results: rows } = await qb
 			.fetchAll<tableProjectEnvVars>({
 				tableName: "project_env_vars",
-				fields: ["key", "updated_at"],
+				fields: ["key", "updated_at", "secret"],
 				where: {
 					conditions: ["project_id = ?1"],
 					params: [project.id],
@@ -78,6 +80,7 @@ export class ListEnvVars extends BaseRoute {
 				vars: (rows ?? []).map((r: tableProjectEnvVars) => ({
 					key: r.key,
 					updated_at: r.updated_at,
+					secret: Boolean(r.secret),
 				})),
 			},
 		});

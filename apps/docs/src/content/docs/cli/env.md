@@ -38,6 +38,11 @@ devicesdk env unset DISCORD_WEBHOOK --json
 
 Changes are picked up by the device on the next reconnect or reboot; a deploy restarts connected devices and picks them up.
 
+Values are always write-only: the CLI never prints or persists a stored value.
+To mark a key as secret, use the dashboard's project settings or the REST API /
+MCP `devicesdk_env_set` with the `secret` flag; the CLI `env` commands send the
+plain `{ vars }` payload and preserve an existing secret flag on update.
+
 ## Related
 
 - [Environment variables](/concepts/env-vars/)

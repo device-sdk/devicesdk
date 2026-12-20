@@ -31,6 +31,7 @@ import {
 	WS_CLOSE_FIRMWARE_TOO_OLD,
 	WS_CLOSE_REPLACED,
 } from "../foundation/consts";
+import { decryptEnvValue } from "../foundation/envSecrets";
 import {
 	commandNotSupportedError,
 	type FirmwareCapabilityMatrix,
@@ -94,6 +95,8 @@ export interface SessionDeps {
 	db: Database;
 	scripts: FsBlobStore;
 	logger: ServerLogger;
+	/** Key for decrypting secret project env vars (derived from apiTokenSecret). */
+	apiTokenSecret?: string;
 	/** Inter-device RPC dispatcher bound to this session's project scope. */
 	makeBridge: (meta: DeviceMeta) => EngineBridge;
 	/** connected_seconds accrual interval; overridable for tests. */
@@ -980,9 +983,35 @@ export class DeviceSession {
 
 	private readEnvVars(projectId: string): Record<string, string> {
 		const rows = this.deps.db
-			.query("SELECT key, value FROM project_env_vars WHERE project_id = ?1")
-			.all(projectId) as { key: string; value: string }[];
-		return Object.fromEntries(rows.map((r) => [r.key, r.value]));
+			.query(
+				"SELECT key, value, secret FROM project_env_vars WHERE project_id = ?1",
+			)
+			.all(projectId) as { key: string; value: string; secret: number }[];
+		const vars: Record<string, string> = {};
+		for (const r of rows) {
+			if (!r.secret) {
+				vars[r.key] = r.value;
+				continue;
+			}
+			try {
+				if (!this.deps.apiTokenSecret) {
+					throw new Error("API token secret is unavailable");
+				}
+				vars[r.key] = decryptEnvValue(
+					r.value,
+					this.deps.apiTokenSecret,
+					projectId,
+					r.key,
+				);
+			} catch {
+				// One unreadable secret must not hide every other variable from
+				// the device; log only the key name, never the stored value.
+				this.deps.logger.warn("Failed to decrypt secret env var; omitting it", {
+					key: r.key,
+				});
+			}
+		}
+		return vars;
 	}
 
 	/** Matrix-only capability gate (same error shape the sender always used). */

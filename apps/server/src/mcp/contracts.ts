@@ -395,6 +395,7 @@ export const TOOL_OUTPUT_SCHEMAS = {
 							.object({
 								key: z.string(),
 								updated_at: z.number().optional(),
+								secret: z.boolean().optional(),
 							})
 							.passthrough(),
 					)
@@ -403,7 +404,13 @@ export const TOOL_OUTPUT_SCHEMAS = {
 			.passthrough(),
 	),
 	devicesdk_env_set: ok(
-		z.object({ count: z.number().optional() }).passthrough(),
+		z
+			.object({
+				count: z.number().optional(),
+				keys: z.array(z.string()).optional(),
+				secret_keys: z.array(z.string()).optional(),
+			})
+			.passthrough(),
 	),
 	devicesdk_env_delete: ok(
 		z

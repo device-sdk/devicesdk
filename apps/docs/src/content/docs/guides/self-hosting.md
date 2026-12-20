@@ -69,7 +69,7 @@ mkdir -p data && sudo chown -R 1000:1000 data
 | `DEVICESDK_ALLOW_PLAINTEXT` | `false` | Explicit opt-in to plaintext HTTP/WS; there is no automatic WSS→WS fallback |
 | `TLS_PINNED_CA_FILE` | empty | Path to one operator CA certificate (PEM) used as the pinned CA slot when a proxy terminates TLS; changing it replaces the operator slot |
 | `TLS_ROTATION_INTERVAL_MS` | `43200000` (12 h) | How often the listener checks leaf expiry/SAN changes and rotates the 90-day leaf |
-| `API_TOKEN_SECRET` | auto-generated | HMAC secret for token hashing. Auto-generated and persisted to `DATA_DIR/.api-token-secret` on first start; override for multi-instance or reproducible deployments |
+| `API_TOKEN_SECRET` | auto-generated | HMAC secret for token hashing and key derivation for secret env vars. Auto-generated and persisted to `DATA_DIR/.api-token-secret` on first start; override for multi-instance or reproducible deployments. Rotating it invalidates tokens and requires re-entering secret env vars |
 | `MDNS_ENABLED` | `true` | Advertise server over mDNS for device auto-discovery |
 | `MDNS_HOSTNAME` | `devicesdk` | mDNS short hostname (devices reach `devicesdk.local`) |
 | `LOG_FILE` | `DATA_DIR/server.log` | Server log path |
@@ -247,6 +247,10 @@ created `.ota-signing-key` (on first boot), an unencrypted backup is **refused**
 `passphrase_required`; pass a passphrase with `--passphrase-file` (CLI) or `passphrase`
 (REST). Because it contains password/token hashes, env-var values, keys and your device
 scripts, **treat it as a secret**: keep it mode `0600` and keep off-site copies encrypted.
+In particular, `.api-token-secret` is the key material for encrypted secret env vars, so an
+archive holds both the ciphertexts and the key that decrypts them: anyone with the backup
+can recover those secrets. Encryption of the archive is strongly recommended whenever it
+leaves the host.
 
 ### Create, list, download, verify
 

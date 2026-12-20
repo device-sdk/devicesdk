@@ -181,6 +181,67 @@ describe("device session runtime", () => {
 		await device.close();
 	});
 
+	test("secret env vars reach the device runtime with the real value", async () => {
+		const auth = await srv.register({
+			email: `secret-vars-${crypto.randomUUID()}@example.com`,
+		});
+		await srv.post("/v1/projects", {
+			token: auth.token,
+			body: { project_slug: "secretvars" },
+		});
+		await srv.post("/v1/projects/secretvars/devices", {
+			token: auth.token,
+			body: { device_id: "dev" },
+		});
+		const secret = "runtime-secret-value-55d1";
+		await srv.put("/v1/projects/secretvars/devices/dev/script", {
+			token: auth.token,
+			body: {
+				entrypoint: "VarsRig",
+				script: `
+export class VarsRig {
+	constructor(ctx, env) { this.env = env; }
+	async onMessage() {
+		const one = await this.env.VARS.get("DEVICE_SECRET");
+		const all = await this.env.VARS.getAll();
+		console.log("secret-check", one === ${JSON.stringify(secret)}, all.DEVICE_SECRET === ${JSON.stringify(secret)});
+	}
+}`,
+			},
+		});
+		await srv.put("/v1/projects/secretvars/env", {
+			token: auth.token,
+			body: { vars: { DEVICE_SECRET: secret }, secret: true },
+		});
+
+		const watcher = await srv.connectWatcher(auth.token, "secretvars", "dev", {
+			backfillLimit: 20,
+		});
+		const device = await srv.connectDevice(auth.token, "secretvars", "dev");
+		device.startAutoAck();
+		device.sendConnected();
+		await watcher.waitFor(
+			(e) =>
+				e.event === "status" && (e.data as { connected: boolean }).connected,
+		);
+		device.send({ type: "check", payload: {} });
+		const log = await watcher.waitFor(
+			(e) =>
+				e.event === "log" &&
+				typeof (e.data as { message: string }).message === "string" &&
+				(e.data as { message: string }).message.includes("secret-check"),
+		);
+		const message = (log.data as { message: string }).message;
+		expect(message).toContain('"secret-check",true,true');
+		expect(message).not.toContain(secret);
+		const logged = srv.db.query("SELECT message FROM device_logs").all() as {
+			message: string;
+		}[];
+		expect(logged.some((row) => row.message.includes(secret))).toBe(false);
+		watcher.close();
+		await device.close();
+	});
+
 	test("capabilities handshake persists the matrix and reaches status + watchers", async () => {
 		const token = await setupRig("fwhandshake");
 

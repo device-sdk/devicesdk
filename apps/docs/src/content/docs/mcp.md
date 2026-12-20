@@ -156,8 +156,8 @@ reverse proxy. There is no environment variable to force OAuth over insecure HTT
 | `devicesdk_get_entities` | Read the Home Assistant entity declarations a device published. |
 | `devicesdk_device_state` | Read persisted entity state: last-known value per entity, or one entity's history (`since`, `until`, `limit`, `cursor`; newest rows unless `since` is set). |
 | `devicesdk_diagnostics` | One-call triage: connection, capabilities, deployed version, the 10 latest error lines, the 10 latest warning lines, metrics and handshake telemetry (5 REST reads, 5 read units). |
-| `devicesdk_env_list` | List env var keys for a project. The API never returns values, so neither does this tool. |
-| `devicesdk_env_set` | Set one or more env vars on a project. |
+| `devicesdk_env_list` | List env var keys for a project with their `secret` flag. The API never returns values, so neither does this tool. |
+| `devicesdk_env_set` | Set one or more env vars on a project; optional `secret` flag (boolean, key list or per-key map) encrypts them at rest and masks them everywhere. |
 | `devicesdk_env_delete` | Delete a single env var. |
 | `devicesdk_upload_script` | Upload a new script version and deploy it immediately (restarts a connected device; `confirm`/`dry_run`). |
 | `devicesdk_simulate` | Run the deployed script (always) or a new bundle (only when the OS sandbox is usable) in a headless harness. Returns logs, commands it would send, emitted state, KV and per-step errors; the process is killed on timeout. |

@@ -57,13 +57,24 @@ export function registerWriteTools(
 			description: scopedDescription(
 				"devicesdk_env_set",
 				"Set one or more environment variables on a project. Values become visible to " +
-					"the device script via this.env.VARS.get(key).",
+					"the device script via this.env.VARS.get(key). Mark values secret with the " +
+					"`secret` flag: secret values are encrypted at rest and never returned by the API.",
 			),
 			inputSchema: {
 				projectId: projectIdParam,
 				vars: z
 					.record(z.string(), z.string())
 					.describe("Map of KEY (uppercase, digits, underscores) to value."),
+				secret: z
+					.union([
+						z.boolean(),
+						z.array(z.string()),
+						z.record(z.string(), z.boolean()),
+					])
+					.optional()
+					.describe(
+						"Mark vars secret: true/false for all vars in this call, an array of keys, or a per-key map.",
+					),
 			},
 			outputSchema: TOOL_OUTPUT_SCHEMAS.devicesdk_env_set,
 			annotations: TOOL_ANNOTATIONS.devicesdk_env_set,
@@ -73,12 +84,14 @@ export function registerWriteTools(
 			async ({
 				projectId,
 				vars,
+				secret,
 			}: {
 				projectId: string;
 				vars: Record<string, string>;
+				secret?: boolean | string[] | Record<string, boolean>;
 			}) =>
 				call("devicesdk_env_set", "PUT", ["v1", "projects", projectId, "env"], {
-					body: { vars },
+					body: { vars, ...(secret !== undefined ? { secret } : {}) },
 				}),
 		),
 	);

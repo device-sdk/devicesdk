@@ -333,6 +333,58 @@ export const projectService = {
 };
 
 // ============================================================================
+// Environment Variable Endpoints
+// ============================================================================
+
+export interface EnvVarSummary {
+  key: string;
+  updated_at: number;
+  secret: boolean;
+}
+
+export type EnvSecretFlag = boolean | string[] | Record<string, boolean>;
+
+export const envVarService = {
+  async list(projectId: string, signal?: AbortSignal): Promise<EnvVarSummary[]> {
+    const data = await api.call<ApiResponse<{ vars: EnvVarSummary[] }>>(
+      `/v1/projects/${projectId}/env`,
+      signal ? { signal } : undefined,
+    );
+    if (!data || !data.success) {
+      throw new Error('Failed to fetch environment variables');
+    }
+    return data.result.vars;
+  },
+
+  async set(
+    projectId: string,
+    vars: Record<string, string>,
+    secret?: EnvSecretFlag,
+  ): Promise<{ count: number; keys: string[]; secret_keys: string[] }> {
+    const data = await api.call<
+      ApiResponse<{ count: number; keys: string[]; secret_keys: string[] }>
+    >(`/v1/projects/${projectId}/env`, {
+      method: 'PUT',
+      body: JSON.stringify({ vars, ...(secret !== undefined ? { secret } : {}) }),
+    });
+    if (!data || !data.success) {
+      throw new Error('Failed to save environment variable');
+    }
+    return data.result;
+  },
+
+  async delete(projectId: string, key: string): Promise<void> {
+    const data = await api.call<ApiResponse<{ deleted: boolean; key: string }>>(
+      `/v1/projects/${projectId}/env/${encodeURIComponent(key)}`,
+      { method: 'DELETE' },
+    );
+    if (!data || !data.success) {
+      throw new Error('Failed to delete environment variable');
+    }
+  },
+};
+
+// ============================================================================
 // Device Endpoints
 // ============================================================================
 

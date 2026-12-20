@@ -232,6 +232,13 @@ If you front the server with the Cloudflare tunnel (this machine's setup),
 requests arrive on loopback, which counts as secure, and the tunnel already
 validates Access/JWT at the edge.
 
+## Monitoring
+
+The optional Prometheus endpoint `/metrics` is disabled by default and uses a
+dedicated bearer token (`METRICS_TOKEN` or `METRICS_TOKEN_FILE`) on the same
+listener; see [Prometheus metrics](/guides/prometheus-metrics/) for
+configuration, scrape examples and the no-new-port/no-firewall-change note.
+
 ## Backup and restore
 
 `devicesdk backup` exports and imports the **whole server**: the SQLite database (including

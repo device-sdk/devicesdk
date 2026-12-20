@@ -85,16 +85,16 @@ Playwright.
 
 ```bash
 # Server unit tests
-pnpm test --filter @devicesdk/server
+pnpm --filter @devicesdk/server test
 
 # CLI unit tests
-pnpm test --filter @devicesdk/cli
+pnpm --filter @devicesdk/cli test
 
 # Dashboard component tests
-pnpm test:unit --filter @devicesdk/dashboard
+pnpm --filter @devicesdk/dashboard test:unit
 
 # Dashboard E2E tests
-pnpm test:e2e --filter @devicesdk/dashboard
+pnpm --filter @devicesdk/dashboard test:e2e
 ```
 
 Add tests alongside the code you change when possible.

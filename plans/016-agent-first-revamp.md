@@ -94,8 +94,8 @@ scopes, tokens de device, handshake, migracoes e o MCP v2.
   entrega de firmware fecha sem checklist do dono.
 - **Validacao:** sem harness hardware-in-the-loop; o ciclo automatizado de
   flash/monitor/teste e a F4.6.
-- **Operacao:** sem backup de apps/dados, sem actions/webhooks, sem alertas,
-  sem `/metrics`, sem secrets mascarados.
+- **Operacao:** sem actions/webhooks, sem alertas, sem `/metrics`, sem secrets
+  mascarados. Backup/restore (F6.1) ja esta entregue.
 
 ### 2.4 Planos 001-015: destino neste plano
 
@@ -267,6 +267,12 @@ ligado em F6.3.
 | F6.2 | OTA ESP32 assinado | Particoes A/B + otadata; imagem Ed25519; chave publica no reflash; marca valido so depois do handshake | `firmware/esp32/`, `esp_ota_*`, `downloadFirmware.ts`, `010` | Imagem nao assinada rejeitada; power-cut no meio nao brick; rollback automatico; factory recuperavel por USB | L | Alto (brick) |
 | F6.3 | TLS com pin da CA | Servidor gera CA + folha; firmware pina **CA**, nao a folha; SNI/hostname; folha rotavel; transicao `ws://` durante uma release **opcional** (aprovada a 2026-12-11) | `firmware/pico/src/ca_cert.h`, `ws_client.cpp`, ESP32, `008` | CA pin funciona apos rotar folha; `ws://` so com env explicito e pode ser dispensado; handshake seguro | L | Alto |
 | F6.4 | Pico sem OTA | Documentar USB como unico caminho | docs, `010` | Sem promessa de OTA no Pico | S | Baixo |
+
+**Estado:** F6.1 (backup/export) **DONE** - implementado em
+`apps/server/src/backup` e `@devicesdk/core/backup`, com restore offline
+(`bun run restore`), CLI `devicesdk backup create|list|download|verify` e docs
+em `apps/docs/src/content/docs/cli/backup.md` e no guia de self-hosting. F6.2,
+F6.3 e F6.4 continuam TODO.
 
 ### F7. Capacidades da app (continuo)
 
@@ -488,7 +494,7 @@ Prioridade por valor (A alto, M medio, B baixo) / esforco.
 | Actions API / webhooks | A | M | F7.1 | desbloqueia HA `number` |
 | Alertas offline/erros | A | M | F7.2 | sem telemetria |
 | Erros de script observaveis | A | S | F3.6 | quick win |
-| Backup/restore | A | M | F6.1 | inclui CA |
+| Backup/restore | A | M | F6.1 (DONE) | inclui CA |
 | Scheduler com timezone | M | M | F7 | hoje UTC e so com device ligado |
 | Crons por projeto | M | M | F7 | |
 | Prometheus `/metrics` | M | S | F7.7 | quase gratis |

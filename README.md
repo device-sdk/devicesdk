@@ -146,6 +146,7 @@ The `@devicesdk/cli` package provides the `devicesdk` command. The server URL is
 | `flash` | Flash firmware onto a Pico W or ESP32 |
 | `logs` | View and stream device logs (`--tail` for real-time) |
 | `status` | Show live connection status for devices in a project |
+| `backup` | Create, list, download and verify full server backups (restore runs offline on the server host; see the [backup reference](https://docs.devicesdk.com/cli/backup/)) |
 
 Every command supports `--json` (`DEVICESDK_OUTPUT=json` for a whole session):
 stdout becomes a single `{ok, command, data}` (or `{ok, command, error}`)
@@ -209,7 +210,7 @@ won't block `pnpm build`.
 - [Quickstart](https://docs.devicesdk.com/quickstart/)
 - [CLI Reference](https://docs.devicesdk.com/cli/)
 - [Platform Architecture](https://docs.devicesdk.com/concepts/architecture/)
-- [Roadmap](ROADMAP.md): Home Assistant integration is the flagship next step
+- [Roadmap](ROADMAP.md): direction, including the deferred Home Assistant integration. The current focus is the agent-first revamp described in [plans/016-agent-first-revamp.md](plans/016-agent-first-revamp.md); backup/restore is already available (`devicesdk backup`, [docs](https://docs.devicesdk.com/cli/backup/)).
 
 ## License
 

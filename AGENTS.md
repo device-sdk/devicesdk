@@ -38,10 +38,10 @@ pnpm check-types --filter @devicesdk/website  # tsc --noEmit
 cd apps/server && bun run scripts/generate-openapi.ts   # regen openapi.json
 
 # Tests
-pnpm test --filter @devicesdk/server          # server unit tests (bun test)
-pnpm test --filter @devicesdk/cli             # CLI unit tests (vitest)
-pnpm test:unit --filter @devicesdk/dashboard  # Vitest component tests
-pnpm test:e2e --filter @devicesdk/dashboard   # Playwright E2E
+pnpm --filter @devicesdk/server test          # server unit tests (bun test)
+pnpm --filter @devicesdk/cli test             # CLI unit tests (vitest)
+pnpm --filter @devicesdk/dashboard test:unit  # Vitest component tests
+pnpm --filter @devicesdk/dashboard test:e2e   # Playwright E2E
 
 # Docker
 docker build -t devicesdk .

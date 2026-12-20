@@ -10,10 +10,12 @@ nothing here is a commitment.
 
 ## Home Assistant integration
 
-The flagship integration. The server already persists Home Assistant entity
-declarations per device (`HaEntityDeclaration` in `@devicesdk/core`, the
-`device_entity_configs` table, and `GET/PUT .../entities`) and streams
-`state` frames over the watch WebSocket - the groundwork is in place.
+Planned, deferred without a date (see `plans/016-agent-first-revamp.md`; the
+current focus is the agent-first revamp). The server already persists Home
+Assistant entity declarations per device (`HaEntityDeclaration` in
+`@devicesdk/core`, the `device_entity_configs` table, and `GET/PUT .../entities`)
+and streams `state` frames over the watch WebSocket - the groundwork is in
+place.
 
 - **HACS custom integration** that points at a DeviceSDK server URL + API
   token, discovers projects/devices via the REST API, creates HA entities
@@ -48,7 +50,10 @@ shared `@devicesdk/core/engine`, and the simulator binary dependency is gone.
 
 ## Server
 
-- Backup/restore: one-command export/import of /data (SQLite + scripts).
+- Backup/restore - _shipped:_ `devicesdk backup create|list|download|verify`
+  for full server archives (SQLite snapshot via `VACUUM INTO`, scripts and
+  secrets) and offline `bun run restore` on the server host; see the
+  [CLI backup reference](https://docs.devicesdk.com/cli/backup/).
 - Optional HTTPS with self-signed or ACME certificates for installs exposed
   beyond the LAN.
 - Prometheus-compatible /metrics endpoint.

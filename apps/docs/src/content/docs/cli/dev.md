@@ -66,7 +66,15 @@ Do not publish or attach those streams without reviewing them.
   as real firmware (`protocol`, `firmware_version`, `device_type`,
   `capabilities`, `limits`). Incomplete or mismatched handshakes are rejected
   with close code `4400` and the same reflash message as the server; the
-  capabilities announced by the UI gate commands like the server.
+  capabilities announced by the UI gate commands like the server. Custom dev
+  clients must send the full handshake payload (for example with
+  `buildDeviceConnectedFrame`) rather than only `capabilities`.
+- The simulator answers stateless commands with the same deterministic defaults
+  as the headless harness: `21.5°C` temperature, `45%` relative humidity, an
+  analog midpoint of `2048`, the canned DS18B20 ROM
+  `28FF641E8D3C4A41`, and no random jitter. It also handles `set_pin_config`
+  and announces it in `capabilities`; stateful GPIO, PWM, UART and display
+  commands remain interactive.
 - Real hardware peripherals not covered by the UI model (notably PIO/WS2812
   strips) are not simulated; deploy and flash a real board for those.
 

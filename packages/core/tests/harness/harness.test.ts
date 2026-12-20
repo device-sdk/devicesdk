@@ -218,7 +218,7 @@ describe("createHarness", () => {
 		await expect(h.call("hang")).rejects.toBeInstanceOf(HarnessTimeoutError);
 	});
 
-	test("FakeDevice applies the same argument validation as the server", async () => {
+	test("harness applies the same argument validation as the server", async () => {
 		const h = await harness();
 		await h.connect();
 		await expect(h.call("invalidPin")).rejects.toMatchObject({

@@ -11,7 +11,6 @@ export { isValidCronExpression, nextCronTime } from "./cron.js";
 export {
 	ALL_HARNESS_COMMANDS,
 	defaultResponse,
-	FakeDevice,
 } from "./fakeDevice.js";
 export {
 	BLOCKED_METHODS,

@@ -102,8 +102,42 @@ Running `devicesdk deploy` triggers a reboot, so a deploy automatically picks up
 
 To update variables without redeploying your script, update them with the CLI and then power-cycle your device or use `devicesdk deploy` to trigger a reboot.
 
+## Secret variables
+
+Mark a variable as **secret** when setting it: the server stores its value
+encrypted at rest (AES-256-GCM), never returns it in clear, and the dashboard
+shows only a masked marker and a `Secret` badge. Device scripts still read the
+real value through `this.env.VARS`.
+
+With the REST API (or the `devicesdk_env_set` MCP tool), pass the `secret` flag
+alongside `vars`:
+
+```bash
+# Mark one key secret (array of keys), all vars in the call (boolean), or
+# choose per key with an object such as {"API_KEY": true}.
+curl -X PUT "$HOST/v1/projects/my-project/env" \
+  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"vars":{"API_KEY":"abc123","REGION":"eu-west"},"secret":["API_KEY"]}'
+```
+
+`GET /v1/projects/:projectId/env` returns only `key`, `updated_at` and
+`secret`; values are never part of any response (secret or not). The same
+applies to MCP, CLI `--json` output coming from the server, and server logs.
+
+The dashboard's project **Settings** tab has an Environment Variables panel to
+create, update and delete keys; it transmits values write-only and never
+renders them.
+
+Secret values are encrypted with a key derived from the server's
+`API_TOKEN_SECRET` (persisted in `DATA_DIR/.api-token-secret`). Backups carry
+the encrypted database plus that secret file, so a restore keeps secrets
+usable, while the archive itself contains no plaintext. Rotating
+`API_TOKEN_SECRET` therefore invalidates existing secret env values too - set
+them again after rotating.
+
 ## Security notes
 
 - Variable **values are never returned** by the list API - they are only accessible inside the device script running on the server.
+- Secret values are encrypted at rest and never appear in clear in backups or exports.
 - Variables are stored at the project level; all devices in a project share the same set of variables.
 - Device-level overrides (different values per device) are not supported in the current version.

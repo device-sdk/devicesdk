@@ -69,7 +69,7 @@ mkdir -p data && sudo chown -R 1000:1000 data
 | `DEVICESDK_ALLOW_PLAINTEXT` | `false` | Explicit opt-in to plaintext HTTP/WS; there is no automatic WSS→WS fallback |
 | `TLS_PINNED_CA_FILE` | empty | Path to one operator CA certificate (PEM) used as the pinned CA slot when a proxy terminates TLS; changing it replaces the operator slot |
 | `TLS_ROTATION_INTERVAL_MS` | `43200000` (12 h) | How often the listener checks leaf expiry/SAN changes and rotates the 90-day leaf |
-| `API_TOKEN_SECRET` | auto-generated | HMAC secret for token hashing. Auto-generated and persisted to `DATA_DIR/.api-token-secret` on first start; override for multi-instance or reproducible deployments |
+| `API_TOKEN_SECRET` | auto-generated | HMAC secret for token hashing and key derivation for secret env vars. Auto-generated and persisted to `DATA_DIR/.api-token-secret` on first start; override for multi-instance or reproducible deployments. Rotating it invalidates tokens and requires re-entering secret env vars |
 | `MDNS_ENABLED` | `true` | Advertise server over mDNS for device auto-discovery |
 | `MDNS_HOSTNAME` | `devicesdk` | mDNS short hostname (devices reach `devicesdk.local`) |
 | `LOG_FILE` | `DATA_DIR/server.log` | Server log path |

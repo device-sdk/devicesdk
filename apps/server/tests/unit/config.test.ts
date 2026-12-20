@@ -161,4 +161,30 @@ describe("loadConfig MCP v2 settings (plans/024)", () => {
 			/Invalid MCP_ALLOWED_HOSTS/,
 		);
 	});
+
+	test("PUBLIC_URL adds its hostname to the MCP allowlist", () => {
+		const config = loadConfig({
+			PUBLIC_URL: "https://Public.Example.Test:8443/base",
+		});
+		expect(config.publicUrl).toBe("https://Public.Example.Test:8443/base");
+		expect(config.mcpAllowedHosts).toContain("public.example.test");
+		expect(config.mcpAllowedHosts).toContain("localhost");
+
+		const ipv6 = loadConfig({ PUBLIC_URL: "http://[2001:db8::5]:8080/" });
+		expect(ipv6.mcpAllowedHosts).toContain("[2001:db8::5]");
+
+		expect(loadConfig({ PUBLIC_URL: "   " }).publicUrl).toBeNull();
+	});
+
+	test("rejects malformed PUBLIC_URL at boot", () => {
+		expect(() => loadConfig({ PUBLIC_URL: "not a url" })).toThrow(
+			/Invalid PUBLIC_URL/,
+		);
+		expect(() => loadConfig({ PUBLIC_URL: "ftp://example.test" })).toThrow(
+			/Invalid PUBLIC_URL/,
+		);
+		expect(() =>
+			loadConfig({ PUBLIC_URL: "https://user:pass@example.test" }),
+		).toThrow(/without credentials/);
+	});
 });

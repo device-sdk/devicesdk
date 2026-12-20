@@ -1,4 +1,6 @@
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
+import { logger } from "../../src/foundation/logger";
+import { MCP_MAX_REQUEST_BODY_BYTES } from "../../src/mcp/route";
 import { TOOL_SCOPES } from "../../src/mcp/tools";
 import { TestServer, type TestUser } from "../harness";
 
@@ -332,28 +334,113 @@ describe("modern 2026-07-28 serving", () => {
 });
 
 describe("Host and Origin validation on /mcp", () => {
-	test("rejects a disallowed Host header with 403", async () => {
-		const res = await srv.post("/mcp", {
-			token: owner.token,
-			headers: { ...MODERN_HEADERS, host: "evil.example" },
-			body: modernBody("server/discover"),
-		});
-		expect(res.status).toBe(403);
-		const error = (res.body as RpcResponse).error;
-		expect(error?.code).toBe(-32000);
-		expect(error?.message).toContain("Invalid Host");
+	test("Bearer auth with an unknown public Host is accepted and warns once per hostname", async () => {
+		const host = `bearer-${crypto.randomUUID()}.example.test`;
+		const warnSpy = spyOn(logger, "warn");
+		try {
+			const modern = await srv.post("/mcp", {
+				token: owner.token,
+				headers: { ...modernHeaders("server/discover"), host },
+				body: modernBody("server/discover"),
+			});
+			expect(modern.status).toBe(200);
+
+			// Same host on a legacy request: still accepted, no second warning.
+			const legacy = await srv.post("/mcp", {
+				token: owner.token,
+				headers: { ...BASE_HEADERS, host },
+				body: legacyBody("tools/list"),
+			});
+			expect(legacy.status).toBe(200);
+
+			const hostWarnings = warnSpy.mock.calls.filter((call) =>
+				JSON.stringify(call).includes(host),
+			);
+			expect(hostWarnings).toHaveLength(1);
+			expect(hostWarnings[0]?.[0]).toContain(host);
+			expect(hostWarnings[0]?.[1]).toEqual({ host });
+			// Only the hostname is logged, never the credential.
+			expect(JSON.stringify(hostWarnings[0])).not.toContain(owner.token);
+		} finally {
+			warnSpy.mockRestore();
+		}
 	});
 
-	test("rejects a disallowed Origin header with 403 but accepts localhost", async () => {
+	test("cookie/session auth accepts cookies but stays strict for an unknown Host", async () => {
+		const cookie = `devicesdk-session=${owner.token}`;
+		const allowed = await srv.post("/mcp", {
+			headers: { ...modernHeaders("server/discover"), Cookie: cookie },
+			body: modernBody("server/discover"),
+		});
+		expect(allowed.status).toBe(200);
+
+		const host = `cookie-${crypto.randomUUID()}.example.test`;
+		const denied = await srv.post("/mcp", {
+			headers: { ...modernHeaders("server/discover"), host, Cookie: cookie },
+			body: modernBody("server/discover"),
+		});
+		expect(denied.status).toBe(403);
+		expect((denied.body as RpcResponse).error?.message).toContain(
+			"Invalid Host",
+		);
+
+		const legacyDenied = await srv.post("/mcp", {
+			headers: { ...BASE_HEADERS, host, Cookie: cookie },
+			body: legacyBody("initialize", {
+				protocolVersion: "2025-06-18",
+				capabilities: {},
+				clientInfo: { name: "legacy", version: "1.0.0" },
+			}),
+		});
+		expect(legacyDenied.status).toBe(403);
+	});
+
+	test("Origin must be allowlisted or match Host in both eras", async () => {
 		const bad = await srv.post("/mcp", {
 			token: owner.token,
-			headers: { ...MODERN_HEADERS, origin: "https://evil.example" },
+			headers: {
+				...modernHeaders("server/discover"),
+				origin: "https://evil.example",
+			},
 			body: modernBody("server/discover"),
 		});
 		expect(bad.status).toBe(403);
 		expect((bad.body as RpcResponse).error?.message).toContain(
 			"Invalid Origin",
 		);
+
+		const legacyBad = await srv.post("/mcp", {
+			token: owner.token,
+			headers: { ...BASE_HEADERS, origin: "https://evil.example" },
+			body: legacyBody("tools/list"),
+		});
+		expect(legacyBad.status).toBe(403);
+
+		// An unknown Host admitted by Bearer still rejects a foreign Origin.
+		const host = `origin-${crypto.randomUUID()}.example.test`;
+		const foreignOrigin = await srv.post("/mcp", {
+			token: owner.token,
+			headers: {
+				...modernHeaders("server/discover"),
+				host,
+				origin: "https://evil.example",
+			},
+			body: modernBody("server/discover"),
+		});
+		expect(foreignOrigin.status).toBe(403);
+
+		// Same-origin with the request Host is accepted (Bearer bypasses the
+		// Host allowlist, Origin matches Host).
+		const sameOrigin = await srv.post("/mcp", {
+			token: owner.token,
+			headers: {
+				...modernHeaders("server/discover"),
+				host,
+				origin: `https://${host}`,
+			},
+			body: modernBody("server/discover"),
+		});
+		expect(sameOrigin.status).toBe(200);
 
 		const good = await srv.post("/mcp", {
 			token: owner.token,
@@ -405,6 +492,96 @@ describe("Host and Origin validation on /mcp", () => {
 		} finally {
 			await proxied.stop();
 		}
+	});
+
+	test("PUBLIC_URL admits its configured host for strict cookie auth", async () => {
+		const publicHost = `public-${crypto.randomUUID()}.example.test`;
+		const proxied = await TestServer.start({
+			PUBLIC_URL: `https://${publicHost}:8443/base`,
+		});
+		try {
+			const user = await proxied.register({
+				email: `mcp-public-${crypto.randomUUID()}@example.com`,
+			});
+			const cookie = `devicesdk-session=${user.token}`;
+			const ok = await proxied.post("/mcp", {
+				headers: {
+					...modernHeaders("server/discover"),
+					host: publicHost,
+					origin: `https://${publicHost}:8443`,
+					Cookie: cookie,
+				},
+				body: modernBody("server/discover"),
+			});
+			expect(ok.status).toBe(200);
+
+			const wrongOrigin = await proxied.post("/mcp", {
+				headers: {
+					...modernHeaders("server/discover"),
+					host: publicHost,
+					origin: "https://other.example.test",
+					Cookie: cookie,
+				},
+				body: modernBody("server/discover"),
+			});
+			expect(wrongOrigin.status).toBe(403);
+		} finally {
+			await proxied.stop();
+		}
+	});
+
+	test("literal IP Hosts are accepted even for strict cookie auth", async () => {
+		const cookie = `devicesdk-session=${owner.token}`;
+		for (const host of ["203.0.113.42", "[2001:db8::42]"]) {
+			const res = await srv.post("/mcp", {
+				headers: { ...modernHeaders("server/discover"), host, Cookie: cookie },
+				body: modernBody("server/discover"),
+			});
+			expect({ host, status: res.status }).toEqual({ host, status: 200 });
+
+			const badOrigin = await srv.post("/mcp", {
+				headers: {
+					...modernHeaders("server/discover"),
+					host,
+					origin: "https://evil.example",
+					Cookie: cookie,
+				},
+				body: modernBody("server/discover"),
+			});
+			expect({ host, status: badOrigin.status }).toEqual({
+				host,
+				status: 403,
+			});
+		}
+	});
+});
+
+describe("MCP request body cap", () => {
+	test("rejects a Content-Length above the cap early with 413", async () => {
+		const res = await srv.post("/mcp", {
+			token: owner.token,
+			headers: {
+				...modernHeaders("server/discover"),
+				"content-length": String(MCP_MAX_REQUEST_BODY_BYTES + 1),
+			},
+			body: modernBody("server/discover"),
+		});
+		expect(res.status).toBe(413);
+		const error = (res.body as RpcResponse).error;
+		expect(error?.code).toBe(-32000);
+		expect(error?.message).toContain("Payload Too Large");
+	});
+
+	test("cuts a body without Content-Length at the cap with 413", async () => {
+		const res = await srv.post("/mcp", {
+			token: owner.token,
+			headers: modernHeaders("server/discover"),
+			rawBody: "x".repeat(MCP_MAX_REQUEST_BODY_BYTES + 1),
+		});
+		expect(res.status).toBe(413);
+		const error = (res.body as RpcResponse).error;
+		expect(error?.code).toBe(-32000);
+		expect(error?.message).toContain("Payload Too Large");
 	});
 });
 

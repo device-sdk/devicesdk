@@ -10,6 +10,48 @@ The DeviceSDK server exposes [Model Context Protocol](https://modelcontextprotoc
 
 `/mcp` is stateless (no session to keep alive, no extra process to run) and version-matched to your server - the tools and the docs search index always reflect exactly what your server runs, not whatever the latest npm release happens to say.
 
+## Protocol versions and compatibility
+
+`/mcp` serves two MCP protocol eras from one shared tool, resource and prompt
+registry:
+
+- **Modern MCP 2026-07-28.** No `initialize` handshake or session: clients call
+  `server/discover`, send the per-request `_meta` envelope
+  (`io.modelcontextprotocol/protocolVersion`, `clientInfo`,
+  `clientCapabilities`) plus the standard `MCP-Protocol-Version`, `Mcp-Method`
+  and `Mcp-Name` headers, and receive results with `resultType: "complete"`
+  and cache hints (`ttlMs`, `cacheScope`). `server/discover` advertises
+  `supportedVersions: ["2026-07-28"]`; an unsupported claimed version gets
+  HTTP `400` with JSON-RPC `-32022` naming the supported versions, and a
+  header/body mismatch gets `-32020`.
+- **Legacy MCP 2025-era clients.** `initialize` and envelope-less requests
+  keep working statelessly from the same factory, with the same tool names,
+  scopes, schemas, annotations and rate limits. Legacy POSTs still return a
+  single JSON body; `GET` and `DELETE` on `/mcp` remain `405` (there is no
+  standalone SSE stream or session to terminate).
+
+`MCP_LEGACY_CLIENTS` selects the legacy posture:
+
+| Value | Behaviour |
+| --- | --- |
+| `stateless` (default) | Serve modern 2026-07-28 and legacy 2025-era clients from the same factory |
+| `reject` | Modern-only: legacy `initialize`/envelope-less requests get HTTP `400` and `-32022` (`supported: ["2026-07-28"]`); legacy notifications are acknowledged with `202` and dropped |
+
+### Host and Origin validation
+
+Because `/mcp` is a local/self-hosted endpoint, both `Host` and `Origin` are
+validated before MCP processing (HTTP `403`, JSON-RPC `-32000` on refusal) to
+block DNS-rebinding and cross-origin browser calls. The default allowlist is
+`localhost`, `127.0.0.1`, `[::1]`, `<MDNS_HOSTNAME>.local`, the OS hostname and
+the host's local interface addresses. Requests without an `Origin` header
+(non-browser MCP clients) pass; when an `Origin` is present, its hostname must
+be in the allowlist.
+
+If you reach the server through a reverse proxy or a custom DNS name, add that
+hostname explicitly with `MCP_ALLOWED_HOSTS` (comma-separated hostnames only,
+no scheme or port; defaults stay allowed), for example
+`MCP_ALLOWED_HOSTS=devicesdk.example.com`.
+
 Production servers serve **HTTPS/WSS by default** with a generated self-signed CA under
 `DATA_DIR/tls/`; trust `DATA_DIR/tls/ca.pem` on the MCP host (or put a reverse proxy with a
 publicly trusted certificate in front) and use `https://` URLs. Plain `http://` examples below
@@ -597,8 +639,8 @@ Over budget, the two layers answer differently **on purpose**:
   `details.retry_after_seconds`. The request was understood and the tool did
   not run; there is no `Retry-After` header because the response is not an HTTP
   error.
-- **Request-level bucket** (`/mcp` itself, which also covers `initialize` and
-  `tools/list`): the transport refuses the request with HTTP `429`,
+- **Request-level bucket** (`/mcp` itself, which also covers legacy `initialize`
+  and every `tools/list` / `tools/call`): the transport refuses the request with HTTP `429`,
   a `Retry-After` header and a JSON-RPC error object whose `data` is the same
   envelope. There is no tool result to attach it to.
 
@@ -617,6 +659,8 @@ bucket outright.
 
 - **Every tool call returns 401 / `missing_credentials`.** The OAuth flow hasn't completed, or the token was revoked. Re-trigger your host's OAuth flow, or switch to a dashboard-created API token (see above).
 - **The OAuth consent screen never appears.** See the plain-HTTP note under Authentication above.
+- **`403` with `Invalid Host` or `Invalid Origin` (for example behind a reverse proxy).** Add the hostname clients use to `MCP_ALLOWED_HOSTS` (comma-separated, no scheme or port) and restart the server; loopback and the local mDNS/host names are allowed by default.
+- **`-32022 Unsupported protocol version`.** The server runs with `MCP_LEGACY_CLIENTS=reject` and the client only speaks the 2025-era handshake: upgrade the client to a 2026-07-28-capable version, or set `MCP_LEGACY_CLIENTS=stateless` (the default) to serve both eras.
 - **Tools list shows up empty, or shows stale tools after a server upgrade.** Some hosts cache the tool catalog. Restart the agent / reload the workspace.
 - **`devicesdk_upload_script` fails with a validation error.** It expects already-bundled JavaScript, not raw TypeScript - build first (`devicesdk build`) and pass the bundle content.
 

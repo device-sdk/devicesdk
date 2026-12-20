@@ -77,6 +77,8 @@ mkdir -p data && sudo chown -R 1000:1000 data
 | `BACKUP_KEEP_PRE_RESTORE` | `3` | How many automatic `pre-restore-…` snapshots to keep (`0` keeps all). They have their own budget and never occupy a `BACKUP_KEEP` slot |
 | `SIMULATE_SANDBOX` | `auto` | `devicesdk_simulate` policy: `auto` (inline scripts only when bubblewrap passes its startup self-test), `off` (tool disabled) or `unsafe` (inline scripts run **without** an OS sandbox - explicit opt-in) |
 | `SIMULATE_INLINE` | `true` | Set to `false` to allow only the deployed script, even when a sandbox is available |
+| `MCP_LEGACY_CLIENTS` | `stateless` | MCP `/mcp` legacy posture: `stateless` serves both 2025-era and modern 2026-07-28 clients; `reject` makes `/mcp` modern-only (`-32022` for legacy clients) |
+| `MCP_ALLOWED_HOSTS` | empty | Extra comma-separated hostnames allowed in `/mcp` `Host`/`Origin` headers (reverse-proxy/custom DNS names; hostnames only, no scheme or port). Loopback, `<MDNS_HOSTNAME>.local`, OS hostname and local interface IPs are always allowed |
 
 ### Simulation (`devicesdk_simulate`)
 
@@ -226,7 +228,10 @@ plain-HTTP connection. With `TRUST_PROXY` on, the loopback shortcut also
 requires the first `X-Forwarded-For` address to be loopback (or absent), so a
 local proxy in front of external traffic cannot masquerade as a local client
 by rewriting `Host`. With HTTPS in place the normal OAuth consent flow works
-and `.mcp.json` needs no `Authorization` header.
+and `.mcp.json` needs no `Authorization` header. If the public reverse-proxy
+hostname differs from the defaults (`localhost`, `<MDNS_HOSTNAME>.local`, OS
+hostname and local interface IPs), add it to `MCP_ALLOWED_HOSTS` so `/mcp`
+accepts its `Host`/`Origin` headers.
 
 If you front the server with the Cloudflare tunnel (this machine's setup),
 requests arrive on loopback, which counts as secure, and the tunnel already

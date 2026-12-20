@@ -165,14 +165,24 @@ image never 404s on first boot.
   5 min dedupe heartbeat, 50 writes/s budget); served by `GET .../state` and
   `GET .../state/:entity` (since/until/limit/cursor/downsample).
 - **MCP**: `src/mcp/` - stateless Streamable HTTP MCP server at `POST /mcp`
-  (`@modelcontextprotocol/sdk` + `@hono/mcp`, `sessionIdGenerator: undefined`,
-  `enableJsonResponse: true` - a fresh `McpServer` per request, no
-  `Mcp-Session-Id`, no server-to-client push). Every `devicesdk_*` tool
-  re-enters the REST API in-process (`app.request(path, init, c.env)`,
-  forwarding the caller's own Authorization/Cookie header) instead of
-  duplicating query logic - one source of truth for validation and response
-  shapes. `devicesdk_docs_search` queries a SQLite FTS5 index built at server
-  build time from `apps/docs/src/content/docs/**/*.md`
+  (`@modelcontextprotocol/server` 2.x `createMcpHandler`, fresh `McpServer` per
+  request, no `Mcp-Session-Id`, no server-to-client push). Dual-era by default
+  (`MCP_LEGACY_CLIENTS=stateless`, plans/024): modern 2026-07-28
+  (`server/discover`, per-request `_meta` envelope, `MCP-Protocol-Version`,
+  `Mcp-Method`/`Mcp-Name`, `resultType`, `responseMode: 'json'`) and 2025-era
+  legacy clients from the same factory; legacy POSTs keep returning single
+  JSON bodies (the route converts the v2 legacy SSE result), and
+  `MCP_LEGACY_CLIENTS=reject` makes the endpoint modern-only (`-32022` for
+  legacy `initialize`). Host/Origin are validated in `route.ts` against
+  `config.mcpAllowedHosts` (loopback, `<MDNS_HOSTNAME>.local`, OS hostname,
+  local interface IPs; extend with `MCP_ALLOWED_HOSTS`), returning 403. Every
+  `devicesdk_*` tool re-enters the REST API in-process
+  (`app.request(path, init, c.env)`, forwarding the caller's own
+  Authorization/Cookie header) instead of duplicating query logic - one source
+  of truth for validation and response shapes; scope checks, rate limits (429
+  envelope before the handler), schemas, annotations and Bearer/OAuth auth are
+  unchanged. `devicesdk_docs_search` queries a SQLite FTS5 index built at
+  server build time from `apps/docs/src/content/docs/**/*.md`
   (`scripts/build-docs-index.ts`), not a network call. GET/DELETE /mcp are 405
   (stateless - nothing to resume or terminate).
 - **OAuth**: `src/oauth/` - a minimal OAuth 2.1 authorization server

@@ -1,7 +1,8 @@
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { EXIT } from "./exitCodes";
 import { getConfigDir, loadConfig } from "./utils";
 
 describe("getConfigDir", () => {
@@ -173,6 +174,41 @@ describe("loadConfig", () => {
 			expect(config.devices.device.wifi.ssid).toBe("YOUR_WIFI_SSID");
 			expect(config.devices.device.wifi.password).toBe("YOUR_WIFI_PASSWORD");
 		} finally {
+			await fs.rm(dir, { recursive: true, force: true });
+		}
+	});
+
+	it("rejects scaffold wifi placeholders by default", async () => {
+		const dir = await fs.mkdtemp(path.join(os.tmpdir(), "devicesdk-config-"));
+		const configPath = path.join(dir, "devicesdk.ts");
+		await fs.writeFile(
+			configPath,
+			`export default {
+				projectId: "demo",
+				devices: {
+					device: {
+						className: "Device",
+						main: "./src/device.ts",
+						deviceType: "pico-w",
+						wifi: { ssid: "YOUR_WIFI_SSID", password: "YOUR_WIFI_PASSWORD" },
+					},
+				},
+			};`,
+		);
+		const exitSpy = vi
+			.spyOn(process, "exit")
+			.mockImplementation((code?: number | string | null): never => {
+				throw new Error(`exit:${code ?? 0}`);
+			});
+		const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+		try {
+			await expect(loadConfig(configPath)).rejects.toThrow(/exit:4/);
+			expect(exitSpy).toHaveBeenCalledWith(EXIT.CONFIG_LOAD_FAILED);
+			const output = errorSpy.mock.calls.flat().join("\n");
+			expect(output).toContain("scaffold placeholder");
+		} finally {
+			exitSpy.mockRestore();
+			errorSpy.mockRestore();
 			await fs.rm(dir, { recursive: true, force: true });
 		}
 	});

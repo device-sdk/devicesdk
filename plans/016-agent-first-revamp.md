@@ -111,7 +111,7 @@ scopes, tokens de device, handshake, migracoes e o MCP v2.
 | 008 | TLS por omissao | TODO; decisao antiga | **Absorvido e alterado** em F6.3; alteracao aprovada a 2026-12-11 |
 | 009 | DNS-SD | TODO | **Adiado** sem data |
 | 010 | OTA ESP32 | TODO | **Absorvido** em F6.2, com imagens assinadas |
-| 011 | device-engine | TODO | **Absorvido** em F3.1/F3.9 (primeiro passo, nao o refactor total) |
+| 011 | device-engine | DONE ([report](011-device-engine-convergence-spike-report.md)) | **Absorvido** em F3.1/F3.9 (primeiro passo, nao o refactor total) |
 | 012 | KV inspector | TODO | **Mantido** em F7.3 |
 | 013 | Multi-user | TODO | **Adiado** sem data |
 | 014 | Estado de entidades | TODO | **Antecipado** para F3.5 |
@@ -201,10 +201,12 @@ Depende de F1 (scopes). Nao migrar para v2 aqui.
 | F2.6 | Paridade sensores | `onewire_*`/`dht_*` no enum MCP e na validacao REST, com gate de firmware | `endpoints/devices/sendCommand.ts`, `mcp/tools.ts`, `foundation/firmwareCapabilities.ts` | Comando aceite nos dois canais; firmware antigo -> erro de reflash; teste de contrato | S | Baixo |
 | F2.7 | Resources e prompts | `devicesdk://docs/*`, resumo de projeto/device, prompts `debug-device`, `deploy-script`, `onboard-device` | `mcp/` | Cliente lista resources/prompts; conteudo nao inclui segredos | S | Baixo |
 
-### F3. Ciclo do agente sem hardware (concluida excepto F3.9)
+### F3. Ciclo do agente sem hardware (concluida)
 
 F3.1-F3.8 estao na main, incluindo `devicesdk_simulate` (F3.3). F3.9 (spike do
-device-engine) continua TODO. As fases 2-5 do plano 002 estao concluidas.
+device-engine) esta concluida - o relatorio esta em
+[plans/011-device-engine-convergence-spike-report.md](011-device-engine-convergence-spike-report.md).
+As fases 2-5 do plano 002 estao concluidas.
 
 | ID | Entrega | O que | Ficheiros principais | Criterios de aceitacao | Esf. | Risco |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -216,7 +218,7 @@ device-engine) continua TODO. As fases 2-5 do plano 002 estao concluidas.
 | F3.6 | Erros observaveis | Load/import/onMessage error vao para `device_logs` e estado do device | `deviceSession.ts`, `scriptHost.ts` | Erro aparece no dashboard/CLI e via MCP sem ler o journal | S | Baixo |
 | F3.7 | CLI `--json` total | PARCIAL: `--json` em todos os comandos existentes (login/logout/init/dev/build/flash/inspect/logs/status/env/deploy) e erros JSON; `state`/`test` chegam com F3.2/F3.5 | `packages/cli/src/`, `output.ts`, `exitCodes.ts` | Matriz comando x `--json`; stdout sempre parseavel; exit codes documentados | M | Baixo |
 | F3.8 | AGENTS/init e descoberta | DONE: `init` gera AGENTS.md com catalogo/scopes/`confirm`/prompts/resources e `opencode.json`; README, llms, plugin Claude Code, skills manifest e JSON-LD atualizados | `init.ts`, README, apps/docs, plugins/devicesdk | AGENTS.md gerado aponta `/mcp`; README tem seccao agentes; fase 1 continua rejeitada | M | Baixo |
-| F3.9 | Spike device-engine (011) | Relatorio de extracao, sem refactor de producao | `plans/011` | Inventario e STOP conditions respondidos | M | Baixo |
+| F3.9 | Spike device-engine (011) | **DONE** - [relatorio de convergencia](011-device-engine-convergence-spike-report.md), sem refactor de producao | `plans/011-device-engine-convergence-spike-report.md` | Inventario e STOP conditions respondidos | M | Baixo |
 
 ### F4. Robustez de firmware (3-4 semanas)
 

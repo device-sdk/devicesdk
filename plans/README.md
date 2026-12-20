@@ -32,12 +32,12 @@ done.
 | 008  | TLS by default: TLS-only server listener, pinned self-signed cert in firmware, CLI TOFU pinning | P1 | L | — | TODO |
 | 009  | DNS-SD `_devicesdk._tcp` advertisement + CLI browse discovery | P2 | S-M | — (best before 001) | TODO |
 | 010  | OTA firmware updates for ESP32 (server push, A/B partitions, rollback-safe) | P1 | L | coordinate with 008 | TODO |
-| 011  | Design spike: extract device runtime into packages/device-engine (kill workerd) | P3 | M | — (avoid overlap with 007) | TODO |
+| 011  | Design spike: extract device runtime into packages/device-engine (kill workerd) | P3 | M | — (avoid overlap with 007) | DONE ([report](011-device-engine-convergence-spike-report.md)) |
 | 012  | Device KV inspector: REST list/delete endpoints + dashboard Storage tab | P2 | S | — | TODO |
 | 013  | Design spike: multi-user project sharing (household roles, report-only) | P3 | M | — (coordinate with 003 tokens) | TODO |
 | 014  | Persist entity state: last-known + history + watch backfill + dashboard charts + CLI `state` command | P1 | M | — (best before 001 executes) | TODO |
 | 015  | Flash devices from the dashboard: WebSerial ESP32 + patched UF2 download | P2 | M | — (retest after 008) | TODO |
-| 016  | Agent-first revamp: modern MCP, robust firmware and capabilities | P1 | L | 003, 014 | F0 DONE, F1.1 DONE, F1.3 DONE, F1.2/F1.4 IN PROGRESS, F2 DONE (26 tools, docs search, simulate, CLI --json, WS2812), F3 DONE except F3.9 |
+| 016  | Agent-first revamp: modern MCP, robust firmware and capabilities | P1 | L | 003, 014 | F0 DONE, F1.1 DONE, F1.3 DONE, F1.2/F1.4 IN PROGRESS, F2 DONE (26 tools, docs search, simulate, CLI --json, WS2812), F3 DONE |
 | 017  | OTA assinado e TLS com CA fixada: desenho de F6.2/F6.3 | P1 | L | 016 F6.1 | DESENHO (so documento, implementacao por aprovar) |
 
 Status values: TODO | IN PROGRESS | DONE | BLOCKED (with one-line reason) | REJECTED (with one-line rationale)

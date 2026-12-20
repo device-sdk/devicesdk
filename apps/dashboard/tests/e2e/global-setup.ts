@@ -73,6 +73,9 @@ export default async function globalSetup() {
       PORT: String(API_PORT),
       DATA_DIR,
       ENV: "local",
+      // Plain HTTP is intentional for the localhost E2E harness; since TLS P4
+      // the server refuses plaintext unless this is explicit.
+      DEVICESDK_ALLOW_PLAINTEXT: "1",
       ALLOW_REGISTRATION: "true",
     },
   });

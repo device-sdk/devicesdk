@@ -37,10 +37,12 @@ import pkg from "../../package.json" with { type: "json" };
  *   stopped; `VACUUM INTO` takes a read snapshot and writes a defragmented,
  *   self-contained database, so concurrent writes cannot produce a torn file.
  * - `data/.api-token-secret`: every API/CLI/OAuth token hash, session hash and
- *   device token hash is HMAC-SHA-256 of the token with this secret. Restoring
+ *   device token hash is HMAC-SHA-256 of the token with this secret, and it is
+ *   also the source for the key that encrypts secret project env vars. Restoring
  *   the database without it would invalidate every credential and force a
- *   reflash of every device, so it belongs in the backup (and is another
- *   reason the archive can be encrypted).
+ *   reflash of every device (and make secret env vars undecryptable), so it
+ *   belongs in the backup. The archive therefore contains key material for the
+ *   secret env ciphertexts and must be treated as sensitive (encrypt off-site).
  * - `data/.ota-signing-key` and `data/tls/*`: created by F6.2/F6.3; included
  *   when present so the format does not need to change again.
  * - `scripts/...`: deployed script blobs written by FsBlobStore.

@@ -23,12 +23,18 @@ receber o valor real via `this.env.VARS`.
   preservada; chaves novas sao nao-secretas por omissao. A resposta devolve
   `count`, `keys` e `secret_keys` (nunca valores).
 - **Em repouso**: o valor de uma var secreta e cifrado com AES-256-GCM usando
-  uma chave derivada de `apiTokenSecret` (o `.api-token-secret` ja faz parte
-  dos backups e do restore). O formato guardado e `enc:v1:<iv>:<tag>:<ct>`;
-  valores nao-secretos e linhas pre-existentes ficam em claro. Assim o
-  snapshot SQLite dos backups/exportacoes nao contem o valor em claro, mas o
-  restore e os devices continuam a conseguir recupera-lo. A leitura no runtime
-  (`DeviceSession.readEnvVars`) decifra apenas as linhas `secret = 1`.
+  uma chave HKDF-SHA256 derivada de `apiTokenSecret` (`.api-token-secret`) com
+  label de dominio `devicesdk:env-secret:v1`; `project_id:key` e usado como
+  AAD, ligando o ciphertext a linha. O formato guardado e
+  `enc:v1:<iv>:<tag>:<ct>`; valores nao-secretos e linhas pre-existentes ficam
+  em claro. O snapshot SQLite dos backups/exportacoes nao contem o valor em
+  claro, mas o backup inclui o `.api-token-secret` (material da chave), logo
+  contem ciphertext **e** a chave que os decifra: tem de ser tratado como
+  sensivel e cifrado em copias off-site. O restore e os devices continuam a
+  conseguir recuperar o valor. A leitura no runtime
+  (`DeviceSession.readEnvVars`) decifra apenas as linhas `secret = 1`; se uma
+  linha falhar a decifragem, regista apenas o nome da chave e omite essa
+  variavel sem derrubar as restantes.
 - **Leitura/mascara**: `GET /v1/projects/:projectId/env` continua a devolver
   apenas `key`, `updated_at` e passa a incluir `secret`; nunca devolve `value`
   (nem para vars nao-secretas, mantendo o contrato actual). Dashboard mostra

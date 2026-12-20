@@ -128,16 +128,19 @@ The dashboard's project **Settings** tab has an Environment Variables panel to
 create, update and delete keys; it transmits values write-only and never
 renders them.
 
-Secret values are encrypted with a key derived from the server's
-`API_TOKEN_SECRET` (persisted in `DATA_DIR/.api-token-secret`). Backups carry
-the encrypted database plus that secret file, so a restore keeps secrets
-usable, while the archive itself contains no plaintext. Rotating
-`API_TOKEN_SECRET` therefore invalidates existing secret env values too - set
-them again after rotating.
+Secret values are encrypted with an HKDF-SHA256 key derived from the server's
+`API_TOKEN_SECRET` (persisted in `DATA_DIR/.api-token-secret`), with the
+project and variable key bound as AES-GCM associated data. Backups carry the
+encrypted database **and** that secret file - the key material needed to
+decrypt the ciphertexts - so a restore keeps secrets usable. The archive does
+not contain the plaintext values, but it does contain everything needed to
+recover them: treat every backup as sensitive and keep off-site copies
+encrypted with a passphrase. Rotating `API_TOKEN_SECRET` therefore invalidates
+existing secret env values too - set them again after rotating.
 
 ## Security notes
 
 - Variable **values are never returned** by the list API - they are only accessible inside the device script running on the server.
-- Secret values are encrypted at rest and never appear in clear in backups or exports.
+- Secret values are encrypted at rest; backups contain ciphertext only, but also the server secret file that can decrypt them, so protect the archive like any other credential store.
 - Variables are stored at the project level; all devices in a project share the same set of variables.
 - Device-level overrides (different values per device) are not supported in the current version.

@@ -247,6 +247,10 @@ created `.ota-signing-key` (on first boot), an unencrypted backup is **refused**
 `passphrase_required`; pass a passphrase with `--passphrase-file` (CLI) or `passphrase`
 (REST). Because it contains password/token hashes, env-var values, keys and your device
 scripts, **treat it as a secret**: keep it mode `0600` and keep off-site copies encrypted.
+In particular, `.api-token-secret` is the key material for encrypted secret env vars, so an
+archive holds both the ciphertexts and the key that decrypts them: anyone with the backup
+can recover those secrets. Encryption of the archive is strongly recommended whenever it
+leaves the host.
 
 ### Create, list, download, verify
 

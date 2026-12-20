@@ -80,20 +80,27 @@ runs the relevant linters automatically.
 
 ## Tests
 
-Server tests run on Bun, CLI tests on Vitest, and dashboard tests on Vitest +
-Playwright.
+Server tests run on Bun, CLI and core tests on Vitest, and dashboard component
+tests on Vitest. Dashboard E2E tests use Playwright and require installed
+browsers; they run separately from the unit suite.
 
 ```bash
+# All unit tests across the workspace (no Playwright/browsers)
+pnpm test
+
 # Server unit tests
 pnpm --filter @devicesdk/server test
 
 # CLI unit tests
 pnpm --filter @devicesdk/cli test
 
+# Core unit tests
+pnpm --filter @devicesdk/core test
+
 # Dashboard component tests
 pnpm --filter @devicesdk/dashboard test:unit
 
-# Dashboard E2E tests
+# Dashboard E2E tests (requires Playwright browsers)
 pnpm --filter @devicesdk/dashboard test:e2e
 ```
 

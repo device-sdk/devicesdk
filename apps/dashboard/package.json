@@ -9,7 +9,7 @@
 	"scripts": {
 		"lint": "eslint -c ./eslint.config.js \"./src*/**/*.{ts,js,cjs,mjs,vue}\"",
 		"format": "prettier --write \"**/*.{js,ts,vue,scss,html,md,json}\" --ignore-path .gitignore",
-		"test": "pnpm test:unit && pnpm test:e2e",
+		"test": "pnpm test:unit",
 		"test:unit": "vitest run --config tests/unit/vitest.config.ts",
 		"test:e2e": "playwright test --config tests/e2e/playwright.config.ts",
 		"dev": "quasar dev",

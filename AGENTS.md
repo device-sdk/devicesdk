@@ -38,10 +38,11 @@ pnpm check-types --filter @devicesdk/website  # tsc --noEmit
 cd apps/server && bun run scripts/generate-openapi.ts   # regen openapi.json
 
 # Tests
+pnpm test                                     # all unit tests via Turbo (no Playwright/browsers)
 pnpm --filter @devicesdk/server test          # server unit tests (bun test)
 pnpm --filter @devicesdk/cli test             # CLI unit tests (vitest)
-pnpm --filter @devicesdk/dashboard test:unit  # Vitest component tests
-pnpm --filter @devicesdk/dashboard test:e2e   # Playwright E2E
+pnpm --filter @devicesdk/dashboard test:unit  # Vitest component tests (runs on push and PR in CI)
+pnpm --filter @devicesdk/dashboard test:e2e   # Playwright E2E (PR only in CI, requires browsers)
 
 # Docker
 docker build -t devicesdk .

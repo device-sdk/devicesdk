@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { DeviceSDKApiError } from "../api.js";
+import { EXIT } from "../exitCodes.js";
 import { envList, envSet, envUnset } from "./env.js";
 
 vi.mock("../credentials.js", () => ({
@@ -143,6 +144,64 @@ describe("env commands", () => {
 		expect(output).toContain("1 secret: API_KEY");
 		expect(output).not.toContain("hidden");
 		expect(output).not.toContain("eu-west");
+	});
+
+	it("fails with exit 1 and a JSON error when both secret flags are present", async () => {
+		await expect(
+			envSet(["API_KEY=abc123"], {
+				project: "proj",
+				secret: true,
+				secretConflict: true,
+				json: true,
+			}),
+		).rejects.toThrow(/exit:1/);
+
+		expect(exitSpy).toHaveBeenCalledWith(EXIT.GENERIC);
+		expect(apiMocks.setEnvVars).not.toHaveBeenCalled();
+		expect(envelope()).toMatchObject({
+			ok: false,
+			error: {
+				code: "conflicting_secret_flags",
+				message: "Cannot use --secret and --no-secret together.",
+			},
+		});
+	});
+
+	it("reports the secret state as unknown when the server omits secret_keys", async () => {
+		apiMocks.setEnvVars.mockResolvedValue({
+			count: 1,
+			keys: ["API_KEY"],
+		});
+
+		await envSet(["API_KEY=hidden"], {
+			project: "proj",
+			secret: true,
+			json: true,
+		});
+
+		expect(envelope()).toMatchObject({
+			ok: true,
+			data: {
+				projectId: "proj",
+				count: 1,
+				keys: ["API_KEY"],
+				secretKeys: null,
+			},
+		});
+	});
+
+	it("says the secret state is unknown in human output when secret_keys is missing", async () => {
+		apiMocks.setEnvVars.mockResolvedValue({
+			count: 1,
+			keys: ["API_KEY"],
+		});
+
+		await envSet(["API_KEY=hidden"], { project: "proj", secret: true });
+
+		const output = logSpy.mock.calls.flat().join("\n");
+		expect(output).toContain("secret state unknown");
+		expect(output).not.toContain("0 secret");
+		expect(output).not.toContain("hidden");
 	});
 
 	it("does not echo a mistyped argument in the invalid-pair error", async () => {

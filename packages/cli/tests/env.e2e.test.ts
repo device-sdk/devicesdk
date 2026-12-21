@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import { mkdtemp, rm } from "node:fs/promises";
 import { request as httpRequest } from "node:http";
+import { createServer as createNetServer } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -12,9 +13,26 @@ const here = dirname(fileURLToPath(import.meta.url));
 const cliDir = resolve(here, "..");
 const repoRoot = resolve(cliDir, "../..");
 const bun = process.env.BUN_BINARY ?? "bun";
-const PORT = 28445;
-const API = `http://127.0.0.1:${PORT}`;
 const PROJECT = "env-cli-e2e";
+
+let port = 0;
+let apiUrl = "";
+
+async function getFreePort(): Promise<number> {
+	return new Promise((resolve, reject) => {
+		const server = createNetServer();
+		server.on("error", reject);
+		server.listen(0, "127.0.0.1", () => {
+			const address = server.address();
+			const freePort =
+				typeof address === "object" && address ? address.port : 0;
+			server.close((error) => {
+				if (error) reject(error);
+				else resolve(freePort);
+			});
+		});
+	});
+}
 
 interface Child {
 	stop: () => Promise<void>;
@@ -48,7 +66,7 @@ function httpJson(
 		const req = httpRequest(
 			{
 				host: "127.0.0.1",
-				port: PORT,
+				port,
 				path,
 				method,
 				headers: {
@@ -89,7 +107,7 @@ async function startServer(dataDir: string): Promise<Child> {
 		env: {
 			...process.env,
 			DATA_DIR: dataDir,
-			PORT: String(PORT),
+			PORT: String(port),
 			ENV: "local",
 			TLS_ENABLED: "0",
 			DEVICESDK_ALLOW_PLAINTEXT: "1",
@@ -126,7 +144,7 @@ async function runCli(home: string, token: string, args: string[]) {
 				env: {
 					...process.env,
 					HOME: home,
-					DEVICESDK_API_URL: API,
+					DEVICESDK_API_URL: apiUrl,
 					DEVICESDK_TOKEN: token,
 				},
 				timeout: 20_000,
@@ -165,6 +183,8 @@ describe("CLI env secret flags against a real server", () => {
 	let token = "";
 
 	beforeAll(async () => {
+		port = await getFreePort();
+		apiUrl = `http://127.0.0.1:${port}`;
 		home = await mkdtemp(join(tmpdir(), "dsdk-cli-env-home-"));
 		dataDir = await mkdtemp(join(tmpdir(), "dsdk-cli-env-data-"));
 		server = await startServer(dataDir);
@@ -185,6 +205,38 @@ describe("CLI env secret flags against a real server", () => {
 		await server?.stop();
 		await rm(home, { recursive: true, force: true });
 		await rm(dataDir, { recursive: true, force: true });
+	});
+
+	test.each([
+		["--secret then --no-secret", ["--secret", "--no-secret"]],
+		["--no-secret then --secret", ["--no-secret", "--secret"]],
+	])("rejects %s with exit 1 and a JSON error", async (_name, secretFlags) => {
+		const result = await runCli(home, token, [
+			"env",
+			"set",
+			"API_KEY=abc123",
+			"--project",
+			PROJECT,
+			...secretFlags,
+			"--json",
+		]);
+		expect(result.code).toBe(1);
+		expect(result.stderr).toBe("");
+		const body = JSON.parse(result.stdout.trim()) as {
+			ok: boolean;
+			command: string;
+			error: { code: string; message: string; hint?: string };
+		};
+		expect(body).toMatchObject({
+			ok: false,
+			command: "env set",
+			error: {
+				code: "conflicting_secret_flags",
+				message: "Cannot use --secret and --no-secret together.",
+			},
+		});
+		expect(body.error.hint).toContain("--secret");
+		expect(result.stdout).not.toContain("abc123");
 	});
 
 	test("creates a secret and a normal var, lists flags without values, and preserves on update", async () => {

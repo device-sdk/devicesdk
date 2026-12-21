@@ -541,6 +541,9 @@ const envCmd = program
 	.command("env")
 	.description("Manage project environment variables");
 
+let envSecretSeen = false;
+let envNoSecretSeen = false;
+
 envCmd
 	.command("set <pairs...>")
 	.description("Set one or more env vars (KEY=VALUE format)")
@@ -551,12 +554,18 @@ envCmd
 		"--no-secret",
 		"Mark all vars in this call as non-secret (omit both flags to keep the existing state)",
 	)
+	.on("option:secret", () => {
+		envSecretSeen = true;
+	})
+	.on("option:no-secret", () => {
+		envNoSecretSeen = true;
+	})
 	.option("--json", "Emit a machine-readable JSON document and exit")
 	.addHelpText(
 		"after",
 		`
 Without --secret or --no-secret, new keys are non-secret and existing keys
-keep their current secret flag.
+keep their current secret flag. The two flags are mutually exclusive.
 
 Examples:
   $ devicesdk env set DISCORD_WEBHOOK=https://discord.com/api/webhooks/...
@@ -565,7 +574,12 @@ Examples:
   $ devicesdk env set API_KEY=abc123 DEBUG=true
   $ devicesdk env set API_KEY=abc123 --json`,
 	)
-	.action((pairs, options) => envSet(pairs, options));
+	.action((pairs, options) =>
+		envSet(pairs, {
+			...options,
+			secretConflict: envSecretSeen && envNoSecretSeen,
+		}),
+	);
 
 envCmd
 	.command("list")

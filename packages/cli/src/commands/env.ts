@@ -16,6 +16,8 @@ interface EnvOptions {
 	json?: boolean;
 	/** `--secret` marks all vars secret, `--no-secret` clears it, unset preserves. */
 	secret?: boolean;
+	/** Set by the CLI router when both --secret and --no-secret were passed. */
+	secretConflict?: boolean;
 }
 
 async function resolveProjectId(options: EnvOptions): Promise<string> {
@@ -33,6 +35,23 @@ export async function envSet(
 	const json = isJsonMode(options);
 	const docs = "https://docs.devicesdk.com/concepts/env-vars/";
 	try {
+		if (options.secretConflict) {
+			const msg = "Cannot use --secret and --no-secret together.";
+			const hint =
+				"Pass either --secret or --no-secret (or neither to keep the existing state).";
+			if (json)
+				emitJsonError(msg, {
+					code: "conflicting_secret_flags",
+					hint,
+					docs,
+				});
+			else {
+				console.error(`✗ ${msg}`);
+				console.error(`  ${hint}`);
+			}
+			process.exit(EXIT.GENERIC);
+		}
+
 		if (pairs.length === 0) {
 			const msg = "Provide at least one KEY=VALUE pair.";
 			if (json)
@@ -86,7 +105,9 @@ export async function envSet(
 		});
 		const count = result.count;
 		const keys = result.keys ?? Object.keys(vars);
-		const secretKeys = result.secret_keys ?? [];
+		const secretKeys = Array.isArray(result.secret_keys)
+			? result.secret_keys
+			: null;
 		if (json) {
 			emitJsonSuccess({
 				projectId,
@@ -97,9 +118,11 @@ export async function envSet(
 			return;
 		}
 		const secretNote =
-			secretKeys.length > 0
-				? ` (${secretKeys.length} secret: ${secretKeys.join(", ")})`
-				: "";
+			secretKeys === null
+				? " (secret state unknown: server did not report secret keys)"
+				: secretKeys.length > 0
+					? ` (${secretKeys.length} secret: ${secretKeys.join(", ")})`
+					: "";
 		console.log(
 			`✓ Set ${count} env var${count !== 1 ? "s" : ""} for project "${projectId}"${secretNote}.`,
 		);

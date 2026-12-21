@@ -10,7 +10,11 @@ export interface EnvVarEntry {
 export interface EnvVarSetResult {
 	count: number;
 	keys: string[];
-	secret_keys: string[];
+	/**
+	 * Keys stored as secret. Absent from older servers; when missing the CLI
+	 * reports the secret state as unknown instead of assuming none are secret.
+	 */
+	secret_keys?: string[];
 }
 
 export interface SetEnvVarsOptions {

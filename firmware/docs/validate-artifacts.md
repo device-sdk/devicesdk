@@ -106,11 +106,14 @@ does not read it. It contains no publish, release, tag or deploy path.
 - `publish-release` is restricted to `github.ref == 'refs/heads/main'`.
   Manual `workflow_dispatch` additionally requires the boolean `publish`
   input, which defaults to `false`; pushes to `main` publish as before when
-  `needs-release.publish == 'true'`. The `attest-build-provenance` step in the
-  ESP32 build is also restricted to `refs/heads/main`. On a manual
-  `workflow_dispatch` from `main`, that attestation step still runs even when
-  `publish` is `false`; it only attests the built binaries and is harmless
-  because no release is created or uploaded.
+  `needs-release.publish == 'true'`. The separate host `attest` job (and its
+  `attest-build-provenance` step) is also restricted to `refs/heads/main` and
+  non-PR events. On a manual `workflow_dispatch` from `main`, that job still
+  runs even when `publish` is `false`; it only attests the built binaries and
+  is harmless because no release is created or uploaded. The guard validator
+  requires ESP32 `publish-release` to depend on `build`, `validate-artifacts`,
+  `attest` and `needs-release`, so publishing cannot bypass validation or
+  attestation.
 - Before adding `environment: release` to the publish jobs, the repository
   owner must create a GitHub environment named `release` with required
   reviewers (the checker does not create environments or change repo
@@ -131,11 +134,16 @@ does not read it. It contains no publish, release, tag or deploy path.
   itself). Changes under `packages/*` do not trigger them, so package
   validation only runs on those paths (or a manual dispatch).
 - `firmware-esp32.yml` runs on GitHub-hosted `ubuntu-latest`; its ESP-IDF build
-  jobs use the official `espressif/idf:v5.5.1` container. To save hosted
-  minutes, PRs run only one representative target (`esp32c61-8mb` via
-  `build-quick`), non-release main pushes run only tests, and the full
+  jobs use the official `espressif/idf:v5.5.1` container, pinned by digest. To
+  save hosted minutes, PRs run only one representative target (`esp32c61-8mb`
+  via `build-quick`), non-release main pushes run only tests, and the full
   three-target build plus `validate-artifacts` runs only for pending releases or
-  a `workflow_dispatch`. Run a manual full build without publishing via
+  a `workflow_dispatch`. A separate host `attest` job (no container, main ref
+  only) downloads the uploaded artifact, checks SHA256SUMS and attests the four
+  signable binaries. `publish-release` must depend on `build`,
+  `validate-artifacts`, `attest` and `needs-release`, and re-checks
+  SHA256SUMS before uploading; the guard validator enforces this dependency.
+  Run a manual full build without publishing via
   `gh workflow run firmware-esp32.yml --ref main -f publish=false`.
 
 ### Pico UF2

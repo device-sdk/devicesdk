@@ -337,21 +337,19 @@ The monorepo uses `@changesets/cli` for versioning and release management.
 
 All CI runs on GitHub-hosted `ubuntu-latest` (free for public repos).
 `firmware-esp32.yml` runs its ESP-IDF build jobs (`build-quick` and `build`) in
-the official `espressif/idf:v5.5.1` container, which already ships ESP-IDF
-5.5.1 and the esp32/esp32c3/esp32c61 toolchains. If a workflow needs a missing
-system package, **ask the user to add it to the base image** or install it
-explicitly; GitHub-hosted runners have passwordless sudo, so workflows may
-`apt-get install` what they need (see the pico toolchain step in
+the official `espressif/idf:v5.5.1` container, pinned by digest, which already
+ships ESP-IDF 5.5.1 and the esp32/esp32c3/esp32c61 toolchains. If a workflow
+needs a missing system package, **ask the user to add it to the base image** or
+install it explicitly; GitHub-hosted runners have passwordless sudo, so
+workflows may `apt-get install` what they need (see the pico toolchain step in
 `firmware-pico.yml`). The old out-of-band Proxmox self-hosted runner image
 (`mediabox-*`) no longer exists.
 
 ### Firmware ESP32 CI cost policy
 
-Self-hosted builds of all three ESP32 targets took ~14-22 minutes each
-(measured runs: 31843472616 / build 854 s, 31951626354 / 884 s, 31726859026 /
-987 s, 31643454441 / 1132 s, 31281719489 / 1307 s; PR run 31944986676 / 1069 s),
-and the old workflow paid that on every pull request and push. To cut
-GitHub-hosted minutes:
+The old workflow paid for a full three-target ESP-IDF build on every pull
+request and push, which is expensive on hosted minutes (and the self-hosted
+pool is gone). To cut GitHub-hosted minutes:
 
 - Triggers are path-filtered to `.github/workflows/firmware-esp32.yml`,
   `firmware/esp32/**` and `firmware/scripts/**`.
@@ -362,24 +360,20 @@ GitHub-hosted minutes:
 - Push to `main` without a pending release: only the gate and host/Python tests
   (no ESP-IDF target build); the PR already compiled the representative target.
 - Push to `main` with `needs-release.publish == 'true'` (changeset release
-  version bump), or `workflow_dispatch`: the full three-target `build` job,
-  with `actions/attest-build-provenance` on `refs/heads/main` and
-  `validate-artifacts` afterwards. `workflow_dispatch` is the manual full-build
-  escape hatch; with `publish=false` it builds/validates/attests all three
-  targets without creating a release.
-- `publish-release` keeps the main-ref, non-PR, explicit dispatch-input and
-  `needs-release.publish == 'true'` guards. Never add `environment: release`
-  until the owner creates that protected environment.
+  version bump), or `workflow_dispatch`: the full three-target `build` job;
+  `validate-artifacts` and a separate host `attest` job (no container, main
+  ref only, downloads the uploaded artifact, checks SHA256SUMS and attests the
+  four signable binaries) run after it. `workflow_dispatch` is the manual
+  full-build escape hatch; with `publish=false` it builds/validates/attests all
+  three targets without creating a release.
+- `publish-release` needs `build`, `validate-artifacts`, `attest` and
+  `needs-release`, verifies the downloaded artifact's SHA256SUMS, and keeps the
+  main-ref, non-PR, explicit dispatch-input and `needs-release.publish ==
+  'true'` guards. Never add `environment: release` until the owner creates that
+  protected environment.
 - ESP-IDF and toolchains come from the pinned container image (no per-run
   clone/install); ccache (`.ccache`, 500 MB cap), managed components, gtest
   deps and pip wheels are cached. Every job has `timeout-minutes`.
-
-The reduced `build-quick` command sequence (`esp32c61-8mb`, IDF 5.5.1 with
-preinstalled tools) took 69 s locally on 4 cores, versus the 854-1307 s old
-full self-hosted builds. Expect roughly 5-9 billable minutes per PR (gate/tests
-~1 min each plus the container pull and single-target build) instead of
-~20-24, ~3 minutes per non-release main push, and ~15-25 minutes for a release
-or manual dispatch (full three-target build, validation, attestation, publish).
 
 Run the full three-target build without publishing:
 

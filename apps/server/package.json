@@ -1,6 +1,6 @@
 {
 	"name": "@devicesdk/server",
-	"version": "0.5.3",
+	"version": "1.0.0",
 	"description": "Self-hosted DeviceSDK server (Bun): REST API, device WebSockets, dashboard hosting",
 	"type": "module",
 	"private": true,

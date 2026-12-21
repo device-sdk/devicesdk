@@ -1,5 +1,626 @@
 # @devicesdk/docs
 
+## 0.3.0
+
+### Minor Changes
+
+- 7d64d27: MCP: action control for agents (plans/016 F2.3).
+  - Per-credential MCP rate limits with fixed one-minute windows: one bucket per
+    tool class (`read` 120/min, `write` 30/min, `hardware` 20/min) plus one for
+    every `/mcp` request (240/min), configurable with `MCP_RATE_LIMIT_*_PER_MIN`
+    (0 disables a bucket). Over budget returns `rate_limited` (retryable, with
+    `details.retry_after_seconds`) or HTTP 429 with `Retry-After`.
+  - `devicesdk_send_command` classifies every command (`read`, `actuate`,
+    `disrupt`); disruptive commands (`reboot`, `watchdog_configure`) require
+    `confirm: true` and otherwise return a plan. `dry_run: true` validates
+    connectivity/capabilities and returns the effects without touching the
+    device.
+  - `devicesdk_upload_script` and `devicesdk_deploy_version` return a plan and
+    require `confirm: true` when the device is connected (they restart it);
+    `dry_run` validates the script (syntax, entrypoint, size) or the target
+    version without storing or deploying anything.
+  - Scopes are now also checked inside the tool layer, so plans cannot bypass the
+    scope the REST route would enforce.
+  - The REST `/command` route keeps its scope check and no confirm flag (audited
+    in F2.3): confirm is an agent UX guard, the scope is the control.
+
+- 52e4671: MCP: agent-first tool contracts (plans/016 F2.1, F2.2, F2.6).
+  - `initialize` now returns an `instructions` block: token scopes and how to
+    obtain more, a warning that device data (logs, KV, env values, state) is
+    untrusted input, that physical actions need confirmation, that project/device
+    ids are slugs, and where to read the docs.
+  - Every tool answers with one error envelope
+    `{code, message, hint, docs, retryable, details}` (`isError: true`), mapped
+    from the REST 400/401/403/404/409/429/503/504 responses to stable codes
+    (`insufficient_scope`, `device_offline`, `firmware_too_old`,
+    `command_not_supported`, `handshake_incomplete`, `rate_limited`,
+    `invalid_slug`, `not_found`, ...). Each code links to a new error page.
+  - Every tool now declares `outputSchema`, returns `structuredContent` plus the
+    same JSON as text, and carries complete annotations (`title`, `readOnlyHint`,
+    `destructiveHint`, `idempotentHint`, `openWorldHint`).
+  - `onewire_search`, `onewire_read_temp` and `dht_read` are covered by contract
+    tests on both the MCP tool and REST validation, including the firmware
+    capability gate.
+
+- 0c3e7da: MCP: complete the tool catalogue with the REST-backed lifecycle tools
+  (plans/016 F2.4, catalogue 5.1).
+  - New: `devicesdk_create_project`, `devicesdk_update_project`,
+    `devicesdk_create_device` (result carries the flash instructions),
+    `devicesdk_update_device`, `devicesdk_get_script_version` (a version or the
+    current script), `devicesdk_get_entities`, `devicesdk_deploy_batch`,
+    `devicesdk_device_token_rotate` and `devicesdk_diagnostics`.
+  - Renamed/merged, no aliases: `devicesdk_device_metrics` +
+    `devicesdk_project_metrics` -> `devicesdk_metrics` (deviceId optional);
+    `devicesdk_list_script_versions` -> `devicesdk_list_versions`.
+  - Delete branches (`action: "delete"` on update_project/update_device) and
+    token rotation need the `admin` scope and `confirm: true`; without confirm
+    they return a plan. `deploy_batch` always needs confirm (connected devices
+    restart) and validates every script on `dry_run`.
+  - `devicesdk_diagnostics` aggregates status, capabilities, deployed version,
+    the 10 latest error and 10 latest warning lines and metrics in one call (5
+    REST reads, charged as 5 read units); firmware telemetry (heap, RSSI, uptime,
+    reset reason, queue depth) is null with a note until F4, and `current_script`
+    is null on a device with no deployed script.
+  - `devicesdk_get_script_version` caps script source at 64,000 characters with
+    `characters`/`offset`/`truncated`, and returns a successful
+    `{version_id: null, script: null}` when nothing is deployed instead of a 404.
+  - Device-derived payloads (logs, entities, script source, diagnostics errors and
+    warnings) are marked `content_trust: "untrusted"` with `untrusted_fields`.
+  - `deploy_batch` is bounded (max 100 devices and 4 MB of script per call,
+    validated before parsing) and its entrypoint uses the same JS identifier rule
+    as the REST route; neither it nor token rotation is idempotent, and rotation
+    gets its own low `admin` rate-limit bucket (`MCP_RATE_LIMIT_ADMIN_PER_MIN`).
+  - Delete/rotate plans verify the resource exists when the token can read and
+    spell out the cascade, including best-effort blob cleanup.
+  - Every new tool has an outputSchema, complete annotations, a declared scope
+    and rate-limit class; argument-dependent branches (delete, metrics, script
+    read, diagnostics' extra reads) are covered by the route-scope parity test.
+    `openWorldHint` remains true only for `send_command`.
+
+- b6aa8f7: MCP: bind `confirm` execution to the `dry_run` plan (plans/025).
+  - Plans now return an opaque single-use `plan_token` (5 minute expiry) bound
+    to the authenticated user and credential, the tool name, a canonical hash of
+    the action arguments, and a hash of the relevant state preconditions read at
+    planning time (device snapshot, version entries, project/device content, and
+    compact OTA/backup state: only fields that can change the action, not live
+    progress or unrelated growing lists).
+  - A gated `confirm: true` now requires that `plan_token`; the token is consumed
+    atomically before the REST call (local upload/batch validation runs first).
+    Replays, parallel confirms, expired tokens, tokens from another
+    user/credential/tool, changed arguments and changed state are refused with
+    structured `plan_token_required`, `plan_token_invalid`,
+    `plan_token_expired`, `plan_token_used`, `plan_mismatch` and
+    `plan_state_changed` errors.
+  - **Behaviour change:** clients that previously called a gated `confirm: true`
+    directly (disruptive command, deploy, delete, rotation, backup/OTA admin
+    action, or upload/deploy while the device is connected/unknown) now receive
+    `plan_token_required`. Call `dry_run: true` first, show the plan, then repeat
+    the same arguments with `confirm: true` and the returned `plan_token`.
+    Non-disruptive `send_command` and known-offline upload/deploy with
+    `confirm: true` keep their previous behaviour and need no token. The REST API
+    is unchanged.
+  - Docs (`mcp.md`), error pages, MCP instructions, prompts, output schemas and
+    `devicesdk init`'s generated `AGENTS.md` describe the plan-token flow.
+
+- 367b96d: MCP: project/device resources, firmware target matrix and agent playbooks
+  (plans/016 F2.7, section 5.2).
+  - New resources: `devicesdk://projects/{slug}` (summary + devices),
+    `devicesdk://projects/{slug}/devices/{slug}` (state, firmware, capabilities,
+    deployed version metadata, entities; no env values, tokens or script body)
+    and `devicesdk://firmware/targets` (targets, pinned image assets and the
+    platform command vocabulary, generated from FIRMWARE_FAMILIES,
+    DEVICE_TYPES and DEVICE_COMMAND_TYPES).
+  - Resources check the `read` scope in list and read, spend the read rate-limit
+    bucket, cap output (32k chars, entity list truncation), mark device text as
+    untrusted and read through the caller's own credential, so a URI cannot
+    expose another account.
+  - New prompts `debug-device`, `deploy-script` and `onboard-device`: slug-
+    validated arguments, free text embedded as JSON-quoted data, and only tools
+    that exist in the catalogue (unit-tested against it).
+  - Instructions and the MCP docs cover the new resources and prompts.
+
+- e4f1ae1: Migrate the bundled `/mcp` server to `@modelcontextprotocol/server` 2.x and
+  serve MCP protocol 2026-07-28 next to 2025-era clients (plans/024, F5.2):
+  - `createMcpHandler` now serves modern 2026-07-28 requests (`server/discover`,
+    per-request `_meta` envelope, `MCP-Protocol-Version`, `Mcp-Method`/`Mcp-Name`
+    headers, `resultType`, cache hints) and, by default, the existing stateless
+    2025-era fallback from the same per-request tool/resource/prompt factory.
+    Tool names, scopes, input/output schemas, annotations, rate limits,
+    Bearer/OAuth auth and GET/DELETE `405` are unchanged.
+  - New `MCP_LEGACY_CLIENTS=stateless|reject` (default `stateless`): `reject`
+    makes `/mcp` modern-only and refuses legacy `initialize`/envelope-less
+    requests with HTTP 400 and `-32022` naming the supported version.
+  - `/mcp` validates `Host` and `Origin` (DNS-rebinding/cross-origin guard) in
+    both eras. The startup allowlist covers loopback, `<MDNS_HOSTNAME>.local`,
+    the OS hostname, local interface addresses, the `PUBLIC_URL` hostname and
+    `MCP_ALLOWED_HOSTS`; literal IP Hosts are accepted. Bearer-authenticated
+    requests on unlisted Hosts are accepted with a one-time hostname-only
+    warning; cookie/session auth stays strict; a present Origin must be
+    allowlisted or match Host.
+  - `/mcp` request bodies are capped at 16 MiB (declared `Content-Length` over
+    the cap gets an early `413`; streamed bodies are cut at the cap), and legacy
+    SSE-to-JSON response buffering is capped at 8 MiB.
+  - Replaced `@modelcontextprotocol/sdk` + `@hono/mcp` with
+    `@modelcontextprotocol/server` 2.6.0; legacy POSTs still answer with single
+    JSON bodies (SSE fallback output is converted) and all tools' real-response
+    output-schema validation now runs in both legacy and modern eras. A legacy
+    `initialize`/`tools/list` equivalence test compares against an `origin/main`
+    snapshot.
+  - Docs updated for protocol versions, legacy posture, Host/Origin policy,
+    `PUBLIC_URL`, body limits and the new environment variables.
+
+  > **Behaviour change:** `/mcp` now validates `Host` and `Origin` in all eras.
+  > Cookie/session-authenticated requests must use an allowlisted Host (403
+  > otherwise); Bearer token/OAuth/CLI requests on unlisted Hosts are accepted
+  > with a one-time hostname-only warning; a present Origin must be allowlisted
+  > or match Host. Configure `PUBLIC_URL` and/or `MCP_ALLOWED_HOSTS` for custom
+  > proxy/DNS hostnames. Request bodies over 16 MiB now receive HTTP 413.
+
+### Patch Changes
+
+- a2b8341: Add the DeviceSDK Claude Code plugin and marketplace: seven end-user skills, a
+  `device-doctor` agent, and a safe MCP configuration that prompts for the server
+  URL and an optional scoped API token. Agent skills now live in the plugin and
+  are mirrored into the agentskills.io manifest at build time. Add "Claude Code
+  plugin" and "Agent setup" docs, `SoftwareApplication` and `FAQPage` structured
+  data, and refresh the llms files for the current MCP catalogue.
+- ba06c56: Add an offline agent evaluation harness and fix the DX issues it surfaced:
+  `devicesdk init --no-git` now actually skips `git init` when passed through
+  Commander, `init` gains `--no-install` for offline/CI scaffolding,
+  `devicesdk logs --json` help and docs now describe the standard
+  `{ ok, command, data }` envelope, and `devicesdk backup create --json` returns
+  `passphrase_required` as a structured JSON error with a hint. The CLI also
+  propagates the per-command `--json` flag to the global error boundary so
+  unhandled command errors emit JSON instead of human stderr when `--json` was
+  used without `DEVICESDK_OUTPUT=json`.
+- 147e6bc: Make the CLI agent-friendly end to end: `--json` on every command with a stable
+  `{ok, command, data}` / `{ok, command, error}` stdout envelope, NDJSON events for
+  long-running commands, actionable `hint` fields, non-interactive `login` and
+  `inspect`, and a strict `init --json --yes`. `init` also writes a richer
+  `AGENTS.md` plus an `opencode.json` MCP config, and the docs/website llms files
+  now point at `/mcp`, static tokens, and the CLI JSON contract.
+- 3fd0f92: Add a headless device-script harness and `devicesdk test`, plus a typecheck
+  gate on `build`/`deploy`.
+  - `@devicesdk/core/harness` loads a `devicesdk build` bundle (or a class) with
+    fake `DEVICE`/`DEVICES`/`VARS`, in-memory KV with the `__internal:` rule,
+    programmable command responses and capability gating, emitted-state capture,
+    console capture with levels, a controllable UTC cron clock, and a shared RPC
+    registry with the server's depth limit. Works in both Bun and Node.
+  - `devicesdk test [device]` runs a smoke pass (connect + each cron once) or a
+    `tests/<device>.scenario.ts|json` scenario, with the standard `--json`
+    envelope and a new stable exit code `7` (`test_failed`).
+  - `build`, `deploy` and `test` typecheck the project with the project's own
+    `typescript` before bundling/uploading. Errors include
+    `file:line:column TSxxxx`, are exposed as `error.details.diagnostics` in JSON
+    mode, and fail before any upload. `--skip-typecheck` opts out when the
+    project has no TypeScript toolchain.
+  - `init` now generates a `typecheck`/`test` script, a DOM-enabled tsconfig, an
+    example scenario, and an updated `AGENTS.md`.
+
+- 16d48a3: Add `devicesdk_simulate`: run a device script with no hardware, network or
+  database, and see what it would do.
+  - New MCP tool `devicesdk_simulate` (`write` scope, because it executes code)
+    simulates the deployed script or a new bundle against ordered
+    `connect`/`disconnect`/`message`/`tick`/`call` steps, with optional `vars`,
+    programmable `commandResponses`, `capabilities` and `timeoutMs`. It returns
+    the logs, commands the script would send, emitted state, final KV, per-step
+    errors and duration; every script-produced field is marked
+    `content_trust: "untrusted"`.
+  - Execution policy (`SIMULATE_SANDBOX`, `SIMULATE_INLINE`): `auto` (default)
+    allows inline scripts only when bubblewrap passes a startup self-test, and
+    then runs them under `--unshare-all` (pid/net/ipc/uts/mount), `--die-with-parent`,
+    a cleared environment, a size-capped `/tmp` tmpfs and read-only mounts of only
+    the bun binary, system libraries and the generated harness bundle; there is no
+    `/proc` of the server, no `DATA_DIR`/home/`/srv` and no network. The startup
+    self-test checks those isolation properties, not just startup. Without a
+    usable sandbox (the normal case in Docker), inline is disabled and only the
+    deployed script runs with full OS-user access, as in production. There is no
+    seccomp filter. `off` disables the tool; `unsafe` is an explicit opt-in
+    to run inline code without a sandbox. `SIMULATE_INLINE=false` keeps
+    deployed-only mode.
+  - Every mode uses a separate Bun child process as a session leader: hard
+    timeout (default 5 s, max 15 s), process-group/descendant kill, a cgroup
+    with MemoryMax/MemorySwapMax=0/TasksMax=64 when a user systemd is available
+    (RLIMIT_AS and a per-run `ulimit -u` = current uid tasks + 128 otherwise,
+    with a logged warning), CPU/file/socket limits, a per-run 0700 HOME/TMPDIR
+    removed afterwards, minimal environment, capped output and throwing stubs for
+    `fetch`/`WebSocket`/`XMLHttpRequest`/`EventSource`/`Bun.spawn`.
+  - Child reports are validated with zod and copied field by field; identity and
+    trust fields are set after the child result. stderr is path-redacted. One
+    simulation per credential and two per server; `simulation_disabled` and
+    `simulation_inline_disabled` errors explain the three modes.
+  - Two simulations run concurrently; further calls return `rate_limited`.
+    New error codes `simulation_timeout` and `simulation_failed` are documented.
+  - `@devicesdk/core/harness` exports `executeHarnessStep`, shared by the CLI
+    `devicesdk test` runner and the server tool. `init` AGENTS.md, MCP
+    instructions and the `deploy-script` prompt now point at simulate, and the
+    harness records the timestamp on every command.
+
+- 7e8928b: `devicesdk dev` now runs device scripts on the server's shared engine in a
+  worker thread, replacing the workerd runtime; the simulation UI is served
+  from a local HTTP/WebSocket server.
+  Crons, KV, DEVICES RPC, console/log/state capture and command validation now
+  match `devicesdk test`/`simulate`. A synchronous loop is killed and restarted
+  by the worker watchdog; async throws are contained. `.dev.vars` still feeds `VARS`, and `fetch` uses Node's
+  global fetch. There is no per-device memory isolation and KV is in-memory
+  (reset on reload), documented in the dev guide.
+
+  A blocked script is detected by a worker heartbeat (default 10 s, `--block-timeout`/`DEVICESDK_DEV_BLOCK_TIMEOUT_MS`); the worker is killed and restarted. The dev server binds loopback only and validates Host/Origin.
+
+  `dev_started` now reports `http://127.0.0.1:<port>` (loopback-only bind) instead of `localhost`/all interfaces; requests with a foreign Host/Origin are rejected.
+
+  `@devicesdk/cli` no longer depends on `workerd` or ships the legacy simulator files; a clean CLI-only install drops from ~593 MB to ~476 MB on this repo (the platform binary is no longer downloaded). The remaining `workerd` entries in the monorepo lockfile come only from the optional `wrangler` devDependency used to deploy the docs/website.
+
+- 0d0152a: Device-bound firmware tokens. A device no longer carries an account-wide credential: every firmware download (and the new admin `POST /v1/projects/:project/devices/:device/token`) mints a token bound to that `(project, device)` with a dedicated `device` scope. It authenticates only that device's WebSocket; any other route, another device or another project returns `403 device_token_scope`, and it can never download firmware, rotate tokens, use MCP or approve CLI/OAuth credentials. Rotation and revocation (`POST`/`DELETE .../token`) revoke the previous token and close the live WebSocket immediately; the socket re-checks its token id on open, so a rotation racing the handshake cannot leave a revoked socket connected. Rotation runs in one SQLite transaction (never zero or two valid tokens), and device tokens never expire - rotation/revocation is the lifecycle. A failed firmware download (unpublished image or patch failure) leaves the current token valid because the image is built before the credential is swapped. Deleting the device/project/account also revokes. The `device` scope is never grantable to API tokens or OAuth clients. Breaking: the migration deletes pre-existing account-wide firmware tokens, so firmware flashed before this change must be reflashed (or have its token rotated) to reconnect.
+- 05de74c: Clarify that the Home Assistant integration is not available yet: there is no
+  HACS package or add-on to install, so the guide and recipe now mark the setup
+  as planned instead of presenting it as installable.
+- 3472aa3: Deploy documentation and marketing website automatically on pushes to `main`
+  (path-filtered, concurrency-cancelled, least-privilege `contents: read`), with
+  build before deploy and manual `workflow_dispatch` still available.
+- 756bba5: Clean up the shared engine surface: one `assertRpcCallDepth` helper for the
+  server/harness/CLI bridges, test adapters moved to
+  `@devicesdk/core/engine/testing`, unused exports removed from the engine index,
+  and the duplicated server KV limits deleted. Documentation for the engine,
+  ports, internal seams and the `stripInternal` decision is in
+  `packages/core/docs/engine.md`.
+
+  Breaking internal surface: the public `@devicesdk/core/engine` index no longer re-exports `MemoryKv`, `MemoryStorage`, `MemorySink`, `FakeClock`, `createEngine`, `createWorker`, `makeDevicesProxy`, `currentRpcDepth`, `runWithRpcDepth`, `BLOCKED_METHODS` or `asLogSink`. Test adapters moved to `@devicesdk/core/engine/testing`; the other helpers remain available from their source modules to in-repo adapters. User scripts are unaffected (they import from `@devicesdk/core` / `@devicesdk/core/harness`).
+
+- d4636bb: Document the capabilities handshake (`protocol`/`capabilities`/`limits`), the
+  device status fields it populates, and the `command_not_supported` error that
+  replaces firmware-version gating and the 5 second command timeout.
+- da29404: Document that `devicesdk test` and MCP `devicesdk_simulate` run on the shared device engine (same command, cron, KV, console and RPC semantics as the server). Add a CLI isolated-runner test that exercises engine command validation, fire-and-forget commands, `persistLog` and `emitState`.
+- 86351f8: Behaviour change: when `PUBLIC_URL` is an https URL it is now the canonical
+  OAuth issuer. Every authorization response redirect (success and error, for
+  both DCR and CIMD) includes `iss` (RFC 9207) and authorization-server metadata
+  advertises `authorization_response_iss_parameter_supported: true`, plus
+  `/mcp` discovery headers use the canonical issuer. Installs without an https
+  `PUBLIC_URL` keep the previous behaviour (no `iss`, no announcement, request
+  origin as issuer).
+
+  OAuth Client ID Metadata Documents (CIMD, draft-ietf-oauth-client-id-metadata-document-03),
+  opt-in via `OAUTH_CIMD_ENABLED=true` with an https `PUBLIC_URL` and a required
+  `OAUTH_CIMD_ALLOWED_HOSTS` allowlist:
+  - SSRF-safe metadata fetcher (`node:https.request` with pinned DNS lookup,
+    binary RFC 6890 special-use IP blocking, no redirects, public IPs only, port
+    443, 5 s total timeout, 5120-byte cap, strict JSON content-type, no
+    compression, injected resolver/connector test seams). Proxy environment
+    variables are unsupported: boot fails when `OAUTH_CIMD_ENABLED=true` and any
+    non-empty `HTTP_PROXY`/`HTTPS_PROXY`/`ALL_PROXY` (upper or lower case) is
+    present (`NO_PROXY` is not trusted), and the transport fails closed per
+    request if one appears; this avoids Bun 1.3.14's `node:https` env-proxy
+    routing.
+  - Raw pre-normalization `client_id` validation (https, non-root path, no
+    query/fragment/userinfo/dot segments/literal IP, literal comparison),
+    document validation (no `client_secret*`, no private key material, public
+    auth methods only, grant/response intersection), strict CIMD redirect URIs
+    (https or literal loopback http with RFC 8252 variable port; `localhost`
+    rejected for CIMD while DCR keeps its old policy).
+  - Bounded LRU cache respecting `Cache-Control` (no-store/no-cache never
+    cached, TTL clamped 60 s..24 h, errors never cached, no stale fallback),
+    in-flight deduplication, concurrency and per-URL/per-host/global/per-IP rate
+    limits, and safe error logging (category, hostname, opaque id only).
+  - Consent page shows the client hostname, marks `client_name` unverified and
+    escaped, shows loopback redirect warnings, never renders logos, and requires
+    fresh consent when metadata changes between GET and POST. Fetch/validation
+    failures render an error page without redirecting to the client.
+  - Migration `0043` adds `oauth_clients.kind` (`dcr`/`cimd`, default `dcr`).
+    Minimal CIMD client rows are created only when issuing an authorization code,
+    in the same transaction, never overwriting another kind; metadata documents
+    are not persisted; token exchange does not refetch metadata; janitor keeps
+    clients with valid authorization codes.
+  - `client_id_metadata_document_supported: true` is advertised only while CIMD
+    is enabled. Dynamic Client Registration remains functional for backwards
+    compatibility and is marked deprecated in the docs (MCP 2026-07-28).
+  - Docs: OAuth, MCP, self-hosting and `.env.example` document CIMD, its tuning
+    variables, allowlist syntax and the `iss` behaviour. RFC 8707 `resource`
+    remains deferred as documented debt in `plans/024-mcp-v2.md`.
+
+- 8c4fcd9: Add backup and offline restore for the self-hosted server (plans/016 F6.1).
+  - **Archive format** (`@devicesdk/core/backup`): a single `tar.gz` with a versioned
+    `manifest.json` (format version, schema/migration point, timestamp, row counts,
+    per-file size and SHA-256, plus a checksum over the entry list). Optional
+    AES-256-GCM encryption with a scrypt-derived key. The reader is a strict
+    ustar subset: absolute paths, `..`, backslashes, NUL bytes, symlinks,
+    hardlinks and device/fifo entries are rejected, so an archive can never
+    write outside its staging directory.
+  - **`POST /v1/admin/backup`** (admin scope, rate limited, one at a time)
+    snapshots SQLite with `VACUUM INTO`, collects every deployed script and the
+    token HMAC secret (`.api-token-secret`, so restored tokens, sessions and
+    device credentials keep working) plus the future OTA/TLS secrets, and writes
+    a `0600` archive under `DATA_DIR/backups/`. The firmware cache is excluded.
+    `GET /v1/admin/backups` lists archives and `GET /v1/admin/backups/:id`
+    streams one. Retention is `BACKUP_KEEP` (default 10, `0` keeps all).
+  - **Offline restore** (`bun run restore -- <archive>` in `apps/server`):
+    refuses to run while a server owns `DATA_DIR`, refuses archives from a newer
+    server, verifies every byte into a staging directory, runs
+    `PRAGMA integrity_check`, takes an automatic pre-restore backup, swaps files
+    with renames (rolling back on failure) and forward-migrates an older
+    database. `--force` is required to overwrite existing state; `--dry-run`
+    verifies without writing. There is deliberately no REST/MCP restore.
+    The server writes `DATA_DIR/server.pid` and refuses to boot while a restore
+    lock is held.
+  - **CLI**: `devicesdk backup create|list|download|verify` with the standard
+    `--json` envelope; downloads stream and are checked against the server's
+    SHA-256. **MCP**: `devicesdk_backup_create` (admin, `confirm`/`dry_run`) and
+    `devicesdk_backup_list` (admin); the archive stays on the server and no tool
+    accepts a passphrase.
+  - Review hardening: the archive is only considered valid after the gzip stream is drained
+    to EOF (the GCM tag and CRC are verified even when the tar ends earlier), the container
+    header is authenticated as AAD, scrypt is asynchronous and rejects hostile parameters,
+    `verifyBackupArchive` always closes its streams, and manifest size/file limits are
+    enforced. Restore takes the lock atomically before checking the server pid (the server
+    mirrors the re-check), journals the swap and rolls back an interrupted restore, protects
+    pre-restore snapshots from `BACKUP_KEEP`, moves the old `-wal`/`-shm` into the undo copy,
+    reads counts/schema from the snapshot itself, copies+hashes scripts in one pass (recording
+    `missing_files`), and `--dry-run` no longer writes to `DATA_DIR`.
+  - Verification round: closing a large archive mid-stream can no longer hang (the
+    decompression pump wakes on destroy and `close()` has a hard time bound; regression tests
+    cover `readBackupManifest`, aborted verification and double close on 3 MiB archives);
+    a recycled pid or orphan lock is detected by comparing the process starttime recorded in
+    the pid/lock file (never by cmdline, so a compiled server is still recognised), and the boot/restore
+    errors spell out how to recover; `bun run restore -- --recover` rolls back an interrupted
+    restore (metadata and WAL/SHM included) and the boot message names it; pre-restore
+    snapshots get their own `BACKUP_KEEP_PRE_RESTORE` budget; scrypt is capped at 128 MiB and
+    hostile parameters are rejected before allocating. Note: the container header is now
+    authenticated as AAD, so encrypted archives written by earlier builds of this branch do
+    not open - there is no migration; take a new backup.
+  - Docs: a rewritten self-hosting backup/restore section (schema guard,
+    staging, pre-restore snapshot, scheduling with a systemd user timer, off-site
+    copies and file security) and a `devicesdk backup` CLI reference.
+
+- 3b0ca1c: Per-flash-size ESP32 layouts: OTA only on 8 MB boards.
+  - Firmware: `partitions-4mb-factory.csv` (unchanged factory layout, no OTA) and
+    `partitions-8mb-ota.csv` (ota_0/ota_1/otadata/nvs/coredump), selected by
+    `sdkconfig.defaults.4mb|8mb`; bootloader rollback and coredump only on 8 MB,
+    with explicit anti-rollback/secure-boot/flash-encryption guards and WDT panic.
+    The `device_connected` handshake now carries optional `flash_size` and the
+    derived `ota` capability (`esp_ota_get_next_update_partition() != NULL`).
+  - CI builds the matrix esp32-4mb, esp32c3-4mb, esp32c61-8mb, publishes
+    `<target>-<size>-client.bin`, `<target>-8mb-app.bin`, per-asset sidecars and
+    `SHA256SUMS`, enforces the 90% slot gate and counts release assets from the
+    matrix (asset names change: breaking, same PR).
+  - Server: `firmwareSync` fetches the sized assets (404s tolerated for legacy
+    releases); `downloadFirmware` accepts `flash_size`, serves the matching image
+    with the legacy name as a fallback cache, and recalculates the ESP checksum at
+    the layout's app offset (0x10000 factory, 0x20000 OTA).
+  - CLI: `devicesdk flash --flash-size 4|8`, defaulting per target (8 for the
+    C61, 4 otherwise); a C61 flashed with the old 4 MB default is now rejected by
+    the server with `FLASH_SIZE_NOT_SUPPORTED`, so use `--flash-size 8`.
+  - Flashing is guarded by `firmware/esp32/scripts/flash.sh` (repo-local, no
+    private paths): merged/app/reset-otadata/ota-state with sidecar (`kind`
+    merged|app, slot size), flash-id and partition-table checks; app-only
+    preserves NVS and the OTA floor and writes the versioned 8 KB
+    `ota_data_initial.bin` separately. `scripts/build-variants.sh` is the single
+    build path for CI and local builds (per-variant sdkconfig guard included).
+
+- 70aa974: Trust store, `cfg_hash` seeding and monotonic `build_seq` (P1b of plans/017).
+  - Firmware: the ESP32 image now carries a fixed `TRUST_BLOCK` placeholder with
+    an invalid CRC, so booting an unpatched release/OTA image never overwrites
+    NVS. The server patches it on USB download to a neutral inactive record
+    (zero keys/CAs) with a valid CRC. The firmware loads the trust state from two
+    CRC-protected NVS blobs (`trust_a`/`trust_b`), writes rotations into the slot
+    with the lower `trust_seq` and commits before returning; a power cut leaves
+    one valid copy. Seeding from the patched block is gated by a SHA-256 config
+    hash and never lowers `trust_seq`; failed hash writes are capped at three
+    boots and an identical store is not rewritten.
+  - 4 MB boards use a reduced trust-store profile (1 OTA key, 2 CAs <=1 KB) to
+    fit the six NVS pages: the page/chunk model needs three blob pages plus the GC
+    page (4/6), while the full 2-key/3-CA store needs 7/6. 8 MB boards keep the full profile. Boot uses
+    heap-allocated decode buffers and frees them before Wi-Fi; only the active
+    store stays resident (19,280 B less .bss on every target).
+  - `firmware/BUILD_SEQ` is appended to the firmware version as
+    `MAJOR.MINOR.PATCH+SSSSSSSSSS` (e.g. `0.3.3+0000000042`); pre-release
+    versions such as `0.3.3-rc.1` keep their package version without a build_seq
+    suffix. The firmware reads it from `esp_app_get_description()` and CI rejects
+    a value that did not advance past the last `firmware-esp32@v*` tag. The gate
+    is two-mode: an untagged package version must advance; a re-run for a version
+    whose tag already exists must match the BUILD_SEQ stored in that tag, so
+    completing a partial release is not blocked. The NVS build floor and
+    anti-downgrade policy are implemented and host-tested; they only advance on
+    an OTA commit in P3.
+  - The download patcher refuses to rewrite a TRUST_BLOCK unless there is
+    exactly one candidate and it is pristine (zero tail/CRC) or already the
+    neutral record with a valid CRC; unrelated `TRST` byte sequences are an
+    error, never an overwrite.
+  - Handshake: optional `build_seq`, `trust_seq`, `ota_key_ids[]` and `ca_ids[]`.
+    The server parses each field in isolation (like `flash_size`/telemetry),
+    exposes them in device status/diagnostics, and never rejects a handshake for
+    a malformed or hostile value. Older firmware and older servers remain
+    compatible.
+  - Tests/docs: host tests for CRC, A/B selection, equal/truncated sequences,
+    the version parser, the anti-downgrade policy and fingerprint ids; NVS budget
+    script; firmware and architecture notes.
+
+- c10e8b8: OTA signing keys, canonical manifests and trust history (P2 of plans/017).
+  - Server: generates an active + standby ECDSA P-256 pair on first boot
+    (`.ota-signing-key`, 0600) and persists the signed initial `trust_update`
+    (`trust_seq=1`, both public keys, no CAs until P4). `key_id` is the first 8
+    bytes of SHA-256(SPKI DER). The standby private key can be exported once
+    encrypted with scrypt/AES-256-GCM; the server deletes its copy only after the
+    client writes and decrypts the blob and confirms with a hash of the decrypted
+    PEM, so a lost response is repeatable; pending state expires after 15 min and
+    five failed proofs; confirm responses keep the real `mismatch`/`expired`/
+    `locked`/`no_pending` code and map disk errors to 500. Key files are written
+    atomically (0600) and loaded with mode/owner checks; unreadable keys fail
+    startup, while OTA routes answer 503 and Pico/UF2 downloads keep working.
+  - Canonical JSON (`format`/`type`/fixed field order) and DER ECDSA signatures
+    for `ota_manifest` and `trust_update`; signing refuses size/sha256
+    mismatches, downgrades, +1000 build jumps, bad versions and duplicate bytes,
+    serializes concurrent signs per target, and requires a GitHub build
+    attestation on a private 0600 snapshot of the artifact, pinned to the release
+    workflow/ref with a 60 s timeout (`gh attestation verify`; the test seam is
+    ignored outside NODE_ENV=test). The firmware workflow now emits
+    `actions/attest-build-provenance` (pinned by commit) for the merged/app
+    binaries; the release publishes those same artifact bytes; firmware releases
+    published before this change have no attestation, so they cannot be signed
+    until rebuilt and republished.
+  - Admin API (scope `admin`, rate-limited, audited): list public keys, export +
+    confirm standby, sign release, list signed manifests and trust history.
+    Backups that contain signing keys now require a passphrase; this is a
+    deliberate break after the first boot with keys. Rotation of the active key
+    via trust_update is deferred to P3. MCP tools and `devicesdk ota`
+    subcommands mirror the surface; private keys are never returned.
+  - Device `POST /ota` (scope `hardware` + confirm) validates the `ota`
+    capability, 8 MB flash and current build, selects a signed manifest and
+    returns a plan without sending it (P3 performs the transfer).
+  - USB firmware downloads patch TRUST_BLOCK with the active+standby key slots
+    and current trust_seq instead of the neutral placeholder; the OTA guard runs
+    only for ESP32 images so a broken trust state never blocks Pico/UF2.
+  - Shared Node/mbedTLS vectors cover both canonical documents; host gtest
+    verifies them with mbedTLS and rejects type/field/signature mutations.
+
+- fc5a671: OTA client and signed install (P3 of plans/017).
+  - Device `ota_begin` over WS (canonical signed manifest, DER ECDSA, key_id in a
+    trust slot), HTTPS download of the signed app image with `X-OTA-Nonce`,
+    pinned CA and no redirects; streaming SHA-256, exact size, image
+    build_seq/anti-downgrade/min_build and `esp_ota_set_boot_partition` only
+    after all checks. WS is closed during download; failures leave the running
+    image untouched.
+  - Config now lives in NVS (seeded by the patched USB image) so unpatched OTA
+    images recover Wi-Fi/token/URL/IDs; a single unpatched-image marker lets the
+    same binary tell a USB-patched boot from an OTA boot. Trust stays in NVS;
+    NVS is unencrypted and needs physical-access protection.
+  - `PENDING_VERIFY`: `ota_commit` from the server after a successful handshake
+    enables `mark_app_valid_cancel_rollback` and raises the build floor; a
+    10-minute timeout **from boot** rolls back, including an image that never
+    gets an IP or one that connects but never receives a commit. A panicking
+    image is reverted by the bootloader; if the server keeps offering the same
+    bad build the device can repeat install/rollback until the offer is stopped.
+    OTA attempts expire after 15 minutes, and a dropped download may be retried
+    up to five times with the same nonce while the attempt stays active.
+  - ESP32 main task stack is 5120 bytes on all targets (enforced by
+    `check-sdkconfig.py`) and the heap guard runs before the OTA HTTPS download;
+    concurrent `POST /ota` returns 409 `ota_in_progress` and the download route
+    enforces the 15-minute attempt TTL (`409 ota_expired`).
+  - USB downloads clear the ESP32 unpatched-image marker only for ESP32 images
+    (Pico never touches it); a marker-less ESP32 asset is refused with 400
+    `firmware_predates_config_marker`. Config NVS seeding/refresh writes the hash
+    only when every field committed and rolls back partial writes.
+  - Server: signed app image endpoint with nonce/one active attempt, bounded
+    download retries, attempt state/results, commit on reconnect, rollback
+    detection, rate limit and audit; `POST /ota` sends the offer (`hardware`+confirm, `admin` for build).
+  - CLI `devicesdk ota update|status` (`update` is a dry run unless `--yes`); MCP honors the existing dry-run/one-device
+    contract. Docs cover 4 MB/no-OTA, USB vs OTA, rollback/no-IP limitation and
+    recovery.
+
+- 174984e: Pinned-CA TLS and WSS by default (P4 of plans/017).
+  - Server: minimal zero-dependency X.509 builder with active/standby ECDSA
+    P-256 CAs, cross-signed standby, rotatable 90-day leaf and SANs from the
+    configured hostname/.local/real interface IPs plus loopback (Docker/bridge
+    excluded). The listener serves leaf+active CA (the standby/cross stay on disk
+    for rotation; the C61 measured ~2 KB more free heap than the 4-cert chain);
+    rotation compares the
+    in-memory leaf, serializes material generation and falls back to the previous
+    leaf if the rebind fails and closes active WS (they reconnect). `Bun.serve`
+    listens with TLS; a corrupt trust document or failed CA trust update logs and
+    keeps serving, with OTA/ESP32 downloads returning 503; an operator CA can be
+    replaced without exceeding the 3 slots. Production requires WSS; plaintext needs the
+    explicit `DEVICESDK_ALLOW_PLAINTEXT=1` development flag. `TLS_PINNED_CA_FILE`
+    supports an operator CA/proxy. Only `tls/` private files are 0600 and in the
+    encrypted backup.
+  - Trust/download: active+standby CA DERs enter the signed trust_update (new
+    trust_seq for existing P2 data) and USB downloads patch both CA slots. Pico
+    downloads reject legacy UF2 images without the CA slots with an actionable
+    error (no compatibility path), and markers split across a UF2 payload
+    boundary are still found.
+  - ESP32: pinned CA PEM from the trust store, `cert_pem`/`cert_len`,
+    `skip_cert_common_name_check=false`, public crt bundle removed; no automatic
+    `wss`→`ws`; certificate dates ignored (no RTC/SNTP) and no revocation.
+  - Pico: Google GTS root removed; two placeholder CA PEMs (with an operator
+    pin: operator + server active CA; without: active + standby), hostname/SNI
+    kept and plaintext behind `PICO_ALLOW_PLAINTEXT`; legacy/oversized CA errors
+    return an actionable 400. Changing `TLS_PINNED_CA_FILE` replaces the old
+    operator CA, so installed devices keep their old pin until reflashed.
+  - CLI `devicesdk tls status|fingerprint` verifies the chain against the
+    presented self-signed CA before any authenticated request, then pins the CA
+    fingerprint (not the leaf) in `known_hosts.json`; a leaf rotation keeps the
+    pin, a different CA or a leaf-only server is refused. Standby CA confirm keeps
+    the P2 error codes and disk errors map to 500.
+  - **BREAKING / migration:** firmware now refuses `ws://` on a `host:port`
+    unless built with `CONFIG_DEVICESDK_ALLOW_PLAINTEXT`; previously flashed
+    LAN devices must be reflashed with the new image and the server CA. Servers
+    behind a TLS proxy must set `TLS_ENABLED=0`,
+    `DEVICESDK_ALLOW_PLAINTEXT=1`, `TLS_PINNED_CA_FILE` and `TRUST_PROXY=1`.
+    `ENV=local` servers without `TLS_ENABLED=1` now require
+    `DEVICESDK_ALLOW_PLAINTEXT=1`; sessions/cookies are no longer Secure on
+    plaintext. Server backups now include `tls/` and need a passphrase when
+    signing keys exist. Old release binaries cannot be attested/signed.
+  - Tests: X.509 chain/SAN/openssl verification, host mbedTLS chain and shared
+    OTA vectors, three target builds, a real CLI-vs-server TLS e2e (pin, wrong
+    CA, leaf rotation), and a C61 wss handshake with the leaf+CA chain, wrong-CA
+    refusal and a 20+ minute soak. Heap thresholds are Kconfig per target
+    (C61 measured; ESP32/C3 defaults still to measure) and a low-heap device
+    degrades to retrying instead of rebooting forever.
+
+- 277de7a: Document the onboard WS2812 LED of the ESP32-C61-DevKitC-1 as GPIO 8 (was
+  GPIO 5) and replace the unsupported `pioWs2812*` examples on the ESP32-C61 and
+  ESP32-C3 pages with the portable `OnboardLED` (virtual pin 99) on/off API that
+  the ESP32 firmware actually implements.
+- 9dd4feb: Add the support matrix page recording build, host/simulation and physical
+  validation status per board, and a firmware artifact validation guide.
+- 22214f5: Document the firmware guard checker's top-level conjunction rules, YAML
+  anchor/alias/merge-key rejection, and the protected `release` environment
+  setup steps.
+- 3daf27d: Document the firmware workflow publish guards (main ref, explicit dispatch
+  opt-in and the release environment prerequisite) and the artifact validator's
+  package-install and npmrc behavior.
+- 6b8926a: Infra cleanup: keep the `./data` bind mount and document the uid 1000
+  ownership, document that `SECURE_COOKIES` must be true behind TLS, make the
+  server build cache the docs index and invalidate on docs changes, gate the
+  docker workflow on the squash-merged release commit with concurrency on the
+  build job, and remove the orphaned `apps/api/openapi.json` (the website consumes
+  `apps/server/openapi.json`).
+- 84a12d3: Align the generated project AGENTS.md and the agent-facing docs with the real
+  24-tool MCP catalog: per-tool scopes, `confirm`/`dry_run`, diagnostics, prompts
+  and `devicesdk://` resources, the structured error envelope, and the OpenCode V2
+  `mcp.servers` shape. A CLI test now fails if the generated AGENTS.md cites a tool
+  that does not exist in the server catalog.
+- 7402253: OAuth and MCP discovery now require HTTPS (or loopback). The authorization server spec requires TLS, so on plain HTTP to a non-loopback host `/.well-known/oauth-authorization-server`, `/.well-known/oauth-protected-resource` (and `/mcp` form), `/oauth/register`, `/oauth/authorize` and `/oauth/token` return an actionable `403 oauth_requires_https` instead of pretending to work; `https:`, a trusted proxy (`TRUST_PROXY=true` with the first `X-Forwarded-Proto` value `https`) and a real loopback socket peer (`localhost`/`127.0.0.0/8`/`::1`, also requiring a loopback first `X-Forwarded-For` when present) are accepted; the `Host` header is never trusted. With `TRUST_PROXY`, a proxy that reports `X-Forwarded-Proto: http` keeps OAuth disabled even if it connects over loopback. A `401` from `/mcp` over plain HTTP now advertises only `Bearer`, without the OAuth `resource_metadata` pointer, so MCP clients fall back to the documented static-token path. There is deliberately no override to force OAuth over insecure HTTP. `devicesdk init` now generates `.mcp.json` with an `Authorization: Bearer ${DEVICESDK_API_TOKEN}` header placeholder for HTTP non-loopback hosts (and keeps the plain OAuth-capable URL for HTTPS and loopback). Docs cover both options, including the reverse-proxy `TRUST_PROXY`/`SECURE_COOKIES` setup. Breaking: MCP clients that relied on OAuth discovery over plain HTTP must switch to a scoped API token or HTTPS.
+- baa4741: Post-review fixes for the harness, `devicesdk test` and the typecheck gate.
+  - Device command arguments are validated by one shared module
+    (`@devicesdk/core`) used by both the production sender and the fake harness
+    device: pins 0..99 (sensors 0..28), I2C bus/address/bytes, PWM duty/frequency,
+    WS2812 pixels, UART/SPI settings, ROM/model. A script that passes
+    `devicesdk test` can no longer fail only on real hardware; a parity test runs
+    the same valid/invalid cases through both.
+  - `devicesdk test` now runs every device (and its scenario module) in a separate
+    child process with a hard timeout (`--timeout`, default 20 s), process-group
+    kill and explicit `process.exit` after reporting. A synchronous infinite loop
+    no longer hangs the CLI/CI.
+  - `console.*` serialization is shared with the server (`JSON.stringify(args)`),
+    so harness logs match production.
+  - Harness handler errors are recorded in `h.errors` and do not abort other
+    crons or the connection; concurrent `message()` calls are serialized FIFO;
+    command timeouts use the server's message and default below the step timeout;
+    scenarios can set `commandTimeoutMs`.
+  - `build`/`deploy` generate `devicesdk-env.d.ts` before typechecking (and the
+    generated tsconfig includes it); tsconfig option errors are reported as
+    diagnostics.
+  - Added regression tests for typecheck failure before upload, init scaffolding
+    (scenario, scripts, TypeScript), `test --json` exit code 7, cron-parser
+    parity with the server, the shared log format and KV seed limits.
+
+- d3f21b0: Fix backup/restore of the full OTA key set and add an automated restore drill.
+  - Core: recognize every server secret file the backup writer emits under
+    `data/` (`.api-token-secret`, `.ota-signing-key`, `.ota-signing-key.pub`,
+    `.ota-signing-key.standby`, `.ota-signing-key.standby.pub`,
+    `.ota-signing-key.standby.exported`) as a `secret` archive entry, and share
+    that list through `BACKUP_SECRET_FILES`.
+  - Server: restore replaces every backing server secret file and no longer
+    writes `.api-token-secret` into `DATA_DIR` while loading CLI config, so a
+    refused restore or `--dry-run` leaves the target untouched.
+  - Tests/docs: add `scripts/restore-drill.ts` and an e2e drill covering an
+    encrypted backup into a second disposable instance with secrets, API/device
+    credentials, scripts, KV, OTA/TLS trust validation and negative cases.
+
+  Compatibility: backups created by the old writer with OTA signing keys (the
+  standby key files were recorded with `kind: null`) remain invalid and must be
+  regenerated with the fixed server; this change does not repair old archives.
+
+- e9d71b2: Token scopes. Every credential now carries an explicit scope set (`read`, `write`, `hardware`, `admin`; admin implies the rest) and every `/v1` route declares the one scope it needs in a single central table. GET/HEAD need `read`; project/device/env/script mutations and deploys need `write` (scripts run on your devices, so `write` is code execution); device commands and firmware downloads need `hardware`; deletes, token management and password changes need `admin`. Missing scopes return an actionable `403 insufficient_scope` (`required`, `granted`, `hint`) plus a `WWW-Authenticate` header. The credential-minting pages `/cli/auth` and `/oauth/authorize` now accept only a dashboard session: API, OAuth, CLI and firmware Bearer tokens get `403 session_required`, closing a read/hardware-to-admin escalation path. Dashboard sessions and CLI tokens are admin; API tokens take a `scopes` list (default read+write); OAuth clients request scopes shown and individually grantable on the consent screen (default read+write, never admin, hardware only if requested and explicitly ticked); device firmware tokens are `hardware` only (valid account-wide until F1.2 binds them to a device). MCP tools declare their required scope in the description, each tool's REST route is test-verified against that declaration, and `devicesdk_docs_search` enforces `read` locally; denied calls surface the same 403 body as an actionable tool error. The migration invalidates every pre-existing API, CLI and OAuth token (no legacy path): recreate API tokens, run `devicesdk login` again and reconnect OAuth clients. Old values return `401 invalid_token`; a row with no recorded scope returns `401 token_scope_missing` instead of defaulting to admin.
+
 ## 0.2.2
 
 ### Patch Changes

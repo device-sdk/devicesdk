@@ -1,5 +1,35 @@
 # @devicesdk/simulation
 
+## 0.2.2
+
+### Patch Changes
+
+- 18ce92a: Unify the mandatory `device_connected` handshake validator on `@devicesdk/core`.
+  - The server now imports the shared core parser instead of keeping its own zod copy, and the wire envelope lets raw handshake payloads reach that parser. Rejection codes and error/close-reason messages stay byte-identical to the previous server validator, including advisory `limits`/`telemetry` passthrough and safe-integer bounds. `device_connected` frames with a `null` or array payload are now rejected with close code `4400` and `firmware_too_old` (previously they logged "Invalid device message" and left the socket open).
+  - The simulator validates its handshake through the same shared parser.
+  - A shared 36-case conformance table now runs against the core parser, the real server WebSocket handshake, and the simulator, and the existing core/server parity test remains on the same table.
+
+- Updated dependencies [3fd0f92]
+- Updated dependencies [16d48a3]
+- Updated dependencies [fee8177]
+- Updated dependencies [e95d153]
+- Updated dependencies [0743251]
+- Updated dependencies [146764d]
+- Updated dependencies [cd4f14d]
+- Updated dependencies [756bba5]
+- Updated dependencies [d4636bb]
+- Updated dependencies [8c4fcd9]
+- Updated dependencies [70aa974]
+- Updated dependencies [c10e8b8]
+- Updated dependencies [aeeab17]
+- Updated dependencies [3fea3d8]
+- Updated dependencies [baa4741]
+- Updated dependencies [4078b15]
+- Updated dependencies [d3f21b0]
+- Updated dependencies [554c74f]
+- Updated dependencies [18ce92a]
+  - @devicesdk/core@2.0.0
+
 ## 0.2.1
 
 ### Patch Changes

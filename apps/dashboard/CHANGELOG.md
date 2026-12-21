@@ -1,5 +1,95 @@
 # @devicesdk/dashboard
 
+## 0.6.0
+
+### Minor Changes
+
+- 7697809: New State tab on the device page: last-known values per entity with live
+  updates from the watcher `state` frames (including the replay the server sends
+  on connect) and a history chart for numeric entities (1h/12h/7d, reusing the
+  metrics chart component).
+- 267ac8e: Tokens page: creating an API token now selects its scopes. Read + write are pre-selected; hardware and admin are opt-in and flagged because they can actuate physical devices or take full account control. The token table shows each token's scopes, and the create dialog refuses an empty scope selection. Works against servers without scopes (the field is simply absent), and starts sending the scopes as soon as the scoped server is deployed.
+- 8da6c75: Add a read-only device KV inspector:
+  - `GET /v1/projects/:projectId/devices/:deviceId/kv` lists user-visible
+    `DEVICE.kv` entries ordered by key with an optional case-sensitive `prefix`,
+    keyset `cursor` pagination (`limit` default 50, max 100), and a 4096-byte
+    value cap that truncates with `truncated: true` and `value_bytes`.
+  - `GET .../kv/:key` reads one entry with the same truncation metadata and a
+    generic 404 for missing or `__internal:` keys.
+  - Uses the existing `read` token scope and the owner-scoped project/device
+    resolver, so cross-user and cross-device access returns 404 without leaks.
+    All routes are GET-only; the inspector never writes.
+  - New read-only MCP tool `devicesdk_device_kv` (scope `read`) with untrusted
+    value marking.
+  - Dashboard device Storage tab with prefix filter, cursor load-more, value
+    formatting/full-view dialog, truncation badge and a sensitive-data warning.
+
+- fbd1d78: Add secret project environment variables and always-masked env values:
+  - New migration `0042_add_env_var_secret.sql` adds `secret INTEGER NOT NULL DEFAULT 0`
+    to `project_env_vars`; existing rows stay non-secret with their values intact.
+  - `PUT /v1/projects/:projectId/env` accepts an optional `secret` flag (boolean for all
+    vars, an array of keys, a per-key map, or `{ value, secret }` per var). Updating a
+    key without the flag preserves its existing secret state. The response returns
+    `count`, `keys` and `secret_keys` (never values).
+  - Secret values are encrypted at rest with AES-256-GCM using an HKDF-SHA256 key
+    derived from `apiTokenSecret`, with `projectId:key` bound as associated data so a
+    ciphertext cannot be moved between rows. Non-secret and legacy rows remain
+    plaintext. Backups store only ciphertext in the SQLite snapshot, but they also
+    include `.api-token-secret` (the key material that decrypts them), so an archive
+    must be treated as sensitive and encrypted when copied off the host; restore and
+    the device runtime still receive the real value.
+  - `GET .../env` returns `key`, `updated_at` and `secret` (still never any values).
+    MCP `devicesdk_env_set` accepts the optional `secret` argument and
+    `devicesdk_env_list` exposes the secret flag in its output schema.
+  - Dashboard project Settings now has an Environment Variables panel that masks all
+    values and lets users create, update (including the secret flag) and delete keys.
+
+### Patch Changes
+
+- 33d41a9: Dashboard robustness fixes:
+  - The device log/metrics stream follows a device switch: ids are passed as
+    refs, buffered logs and status reset, and the socket reopens for the new
+    device. Duplicate log ids within one connection are dropped (reconnect
+    backfill still replays), and a failed watch upgrade without a close code
+    (HTTP 401 before the handshake) probes the session once and redirects to
+    login instead of reconnecting in a loop.
+  - Every API call has a timeout (60s, 300s for script uploads/deploys) merged
+    with the caller's abort signal, kept armed while the response body is read so
+    a stalled or cancelled body cannot land in the new view; metrics panels and
+    the script editor abort stale requests and ignore responses for the device
+    the user already left.
+  - The script tab state (editor, versions, dialogs) is extracted into
+    `useScriptEditor` and fully reset on device switch, so the editor can no
+    longer show - or deploy - the previous device's code.
+  - Router: a 401 on a stale bookmark preserves the redirect target for
+    authenticated users; an unreachable server no longer presents as bad
+    credentials (the guard re-probes on the next navigation and offers a Retry),
+    login redirects respect `VUE_ROUTER_BASE`, and `redirect_uri` targets must be
+    `http(s)` URLs.
+  - Token pages surface load failures with a retry banner, and token/snippet
+    copy only reports success after the clipboard write resolves.
+
+- 5144e9e: Fix the dashboard Playwright E2E harness: the Bun API server is now started
+  with `DEVICESDK_ALLOW_PLAINTEXT=1` so the local HTTP test setup still boots
+  after the TLS P4 plaintext guard.
+- f1dcfaf: Store session tokens as HMAC-SHA256 hashes instead of plaintext. Session lookup and logout hash the presented cookie value, so a database dump no longer yields replayable sessions. Migration 0032 deletes existing sessions (one-time re-login) because SQLite cannot re-hash them in place. The dashboard e2e seed mirrors the hash for its fixture session.
+- b820125: Password-confirmed destructive actions:
+  - New `POST /v1/auth/change-password` verifies the current password (argon2id),
+    rejects a no-op change, and revokes every other session while keeping the
+    one that performed the change (CLI/API tokens are left alone).
+  - `DELETE /v1/user/me` now requires the account password in the body, so a
+    stolen session alone cannot destroy the account. A user row without a
+    password hash is rejected with the same 401 rather than crashing.
+  - Both endpoints are rate-limited (10/min) before authentication runs; the
+    `/v1/user/me` limit is scoped to `DELETE` so the dashboard's per-page-load
+    `GET` is unaffected.
+  - Dashboard: an Account page "Change Password" form (current/new/confirm) and
+    a password field in the delete-account dialog, showing "Password is
+    incorrect." on a 401 instead of redirecting to login. A dead session is
+    reported as an expired session (never as a wrong password), the success
+    notice says API/CLI tokens remain valid, and the new-password maximum matches
+    registration (256).
+
 ## 0.5.0
 
 ### Minor Changes

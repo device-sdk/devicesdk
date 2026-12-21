@@ -8,16 +8,28 @@ import {
 
 /**
  * Device `device_connected` handshake validation shared by runtime adapters.
- * Mirrors the server's mandatory handshake contract without depending on the
- * server package (or a validation framework): protocol, firmware_version,
- * device_type, capabilities and limits are required; optional fields are
- * advisory and sanitised in isolation.
+ * This is the single source of truth for the server, CLI dev worker and
+ * simulator: protocol, firmware_version, device_type, capabilities and limits
+ * are required; optional fields are advisory and sanitised in isolation.
+ *
+ * Rejection messages are part of the wire/server-log contract: they are
+ * persisted to the device log and sent as the WebSocket close reason, so the
+ * detail strings keep the exact `path: message` wording emitted by the
+ * server's former zod validator.
  */
 export const WS_CLOSE_FIRMWARE_TOO_OLD = 4400;
 
 const SEMVER = /^\d+\.\d+\.\d+([-.+][0-9A-Za-z.-]+)?$/;
 const FINGERPRINT_ID = /^[0-9a-f]{16}$/;
 const MAX_HANDSHAKE_BYTES = 1024 * 1024;
+const DEVICE_TYPE_LIST = DEVICE_TYPES.map((value) => `"${value}"`).join("|");
+const TELEMETRY_KEYS = new Set([
+	"uptime_ms",
+	"free_heap_bytes",
+	"largest_free_block_bytes",
+	"rssi_dbm",
+	"reset_reason",
+]);
 
 export interface FirmwareCapabilityMatrix {
 	protocol: number;
@@ -85,11 +97,11 @@ function sanitizeFingerprintIds(
 
 function sanitizeTelemetry(value: unknown): FirmwareTelemetry | undefined {
 	if (!isRecord(value)) return undefined;
-	const out: FirmwareTelemetry = {};
+	const out: Record<string, unknown> = {};
 	if (value.uptime_ms !== undefined) {
 		if (
 			typeof value.uptime_ms !== "number" ||
-			!Number.isInteger(value.uptime_ms) ||
+			!Number.isSafeInteger(value.uptime_ms) ||
 			value.uptime_ms < 0
 		) {
 			return undefined;
@@ -99,7 +111,7 @@ function sanitizeTelemetry(value: unknown): FirmwareTelemetry | undefined {
 	if (value.free_heap_bytes !== undefined) {
 		if (
 			typeof value.free_heap_bytes !== "number" ||
-			!Number.isInteger(value.free_heap_bytes) ||
+			!Number.isSafeInteger(value.free_heap_bytes) ||
 			value.free_heap_bytes < 0
 		) {
 			return undefined;
@@ -109,7 +121,7 @@ function sanitizeTelemetry(value: unknown): FirmwareTelemetry | undefined {
 	if (value.largest_free_block_bytes !== undefined) {
 		if (
 			typeof value.largest_free_block_bytes !== "number" ||
-			!Number.isInteger(value.largest_free_block_bytes) ||
+			!Number.isSafeInteger(value.largest_free_block_bytes) ||
 			value.largest_free_block_bytes < 0
 		) {
 			return undefined;
@@ -119,7 +131,7 @@ function sanitizeTelemetry(value: unknown): FirmwareTelemetry | undefined {
 	if (value.rssi_dbm !== undefined) {
 		if (
 			typeof value.rssi_dbm !== "number" ||
-			!Number.isInteger(value.rssi_dbm)
+			!Number.isSafeInteger(value.rssi_dbm)
 		) {
 			return undefined;
 		}
@@ -136,9 +148,70 @@ function sanitizeTelemetry(value: unknown): FirmwareTelemetry | undefined {
 			.toLowerCase()
 			.replace(/[^a-z0-9_-]/g, "")
 			.slice(0, 32);
-		if (cleaned.length > 0) out.reset_reason = cleaned;
+		// The former zod transform kept the key with `undefined` when cleaning
+		// left nothing; JSON serialisation drops it either way.
+		out.reset_reason = cleaned.length > 0 ? cleaned : undefined;
 	}
-	return out;
+	// Unknown telemetry keys pass through untouched: newer firmware may add
+	// diagnostics without an older server rejecting or stripping them.
+	for (const [key, entry] of Object.entries(value)) {
+		if (TELEMETRY_KEYS.has(key)) continue;
+		out[key] = entry;
+	}
+	return out as FirmwareTelemetry;
+}
+
+/** Mirrors zod's `received <type>` wording for invalid-type details. */
+function receivedType(value: unknown): string {
+	if (value === null) return "null";
+	if (Array.isArray(value)) return "array";
+	if (typeof value === "number" && Number.isNaN(value)) return "NaN";
+	return typeof value;
+}
+
+function invalidInput(expected: string, value: unknown): string {
+	return `Invalid input: expected ${expected}, received ${receivedType(value)}`;
+}
+
+/**
+ * Emits the same per-constraint details as the former zod chain
+ * `z.number().int().positive().max(N)` so server logs/close reasons stay
+ * byte-compatible.
+ */
+function numberIssues(
+	path: string,
+	value: unknown,
+	options: { positive?: boolean; max?: number } = {},
+): string[] {
+	if (typeof value !== "number") {
+		return [`${path}: ${invalidInput("number", value)}`];
+	}
+	if (Number.isNaN(value)) {
+		return [`${path}: Invalid input: expected number, received NaN`];
+	}
+	if (!Number.isFinite(value)) {
+		return [`${path}: Invalid input: expected number, received number`];
+	}
+	if (!Number.isInteger(value)) {
+		return [`${path}: Invalid input: expected int, received number`];
+	}
+	const issues: string[] = [];
+	if (value > Number.MAX_SAFE_INTEGER) {
+		issues.push(
+			`${path}: Too big: expected int to be <=${Number.MAX_SAFE_INTEGER}`,
+		);
+	} else if (value < Number.MIN_SAFE_INTEGER) {
+		issues.push(
+			`${path}: Too small: expected int to be >=${Number.MIN_SAFE_INTEGER}`,
+		);
+	}
+	if (options.positive && value <= 0) {
+		issues.push(`${path}: Too small: expected number to be >0`);
+	}
+	if (options.max !== undefined && value > options.max) {
+		issues.push(`${path}: Too big: expected number to be <=${options.max}`);
+	}
+	return issues;
 }
 
 function validateRequired(record: Record<string, unknown>): {
@@ -146,65 +219,85 @@ function validateRequired(record: Record<string, unknown>): {
 	limits?: FirmwareLimits;
 } {
 	const issues: string[] = [];
-	if (
-		typeof record.protocol !== "number" ||
-		!Number.isInteger(record.protocol) ||
-		record.protocol <= 0
-	) {
-		issues.push("protocol: expected a positive integer");
-	}
-	if (typeof record.firmware_version !== "string") {
-		issues.push("firmware_version: expected a string");
-	} else if (
-		record.firmware_version.length > 32 ||
-		!SEMVER.test(record.firmware_version)
-	) {
-		issues.push(
-			"firmware_version: must match MAJOR.MINOR.PATCH with optional suffix (max 32 chars)",
-		);
-	}
-	if (
-		typeof record.device_type !== "string" ||
-		!(DEVICE_TYPES as readonly string[]).includes(record.device_type)
-	) {
-		issues.push(`device_type: expected one of ${DEVICE_TYPES.join(", ")}`);
-	}
-	const capabilities = record.capabilities as unknown[];
-	if (capabilities.length < 1 || capabilities.length > 128) {
-		issues.push("capabilities: expected 1 to 128 command names");
-	}
-	for (let i = 0; i < capabilities.length; i++) {
-		const entry = capabilities[i];
-		if (typeof entry !== "string" || entry.length < 1 || entry.length > 64) {
-			issues.push(`capabilities.${i}: expected a string of 1..64 chars`);
-		}
-	}
-	const rawLimits = record.limits;
-	if (!isRecord(rawLimits)) {
-		issues.push("limits: expected an object");
-		return { issues };
-	}
-	for (const key of ["max_frame_bytes", "max_command_payload_bytes"] as const) {
-		const value = rawLimits[key];
-		if (
-			typeof value !== "number" ||
-			!Number.isInteger(value) ||
-			value <= 0 ||
-			value > MAX_HANDSHAKE_BYTES
-		) {
+
+	issues.push(...numberIssues("protocol", record.protocol, { positive: true }));
+
+	const firmwareVersion = record.firmware_version;
+	if (typeof firmwareVersion !== "string") {
+		issues.push(`firmware_version: ${invalidInput("string", firmwareVersion)}`);
+	} else {
+		if (firmwareVersion.length > 32) {
 			issues.push(
-				`limits.${key}: expected a positive integer up to ${MAX_HANDSHAKE_BYTES}`,
+				"firmware_version: Too big: expected string to have <=32 characters",
+			);
+		}
+		if (!SEMVER.test(firmwareVersion)) {
+			issues.push(
+				`firmware_version: Invalid string: must match pattern ${SEMVER}`,
 			);
 		}
 	}
+
+	const deviceType = record.device_type;
+	if (
+		typeof deviceType !== "string" ||
+		!(DEVICE_TYPES as readonly string[]).includes(deviceType)
+	) {
+		issues.push(
+			`device_type: Invalid option: expected one of ${DEVICE_TYPE_LIST}`,
+		);
+	}
+
+	const capabilities = record.capabilities as unknown[];
+	for (let i = 0; i < capabilities.length; i++) {
+		const entry = capabilities[i];
+		if (typeof entry !== "string") {
+			issues.push(`capabilities.${i}: ${invalidInput("string", entry)}`);
+		} else if (entry.length < 1) {
+			issues.push(
+				`capabilities.${i}: Too small: expected string to have >=1 characters`,
+			);
+		} else if (entry.length > 64) {
+			issues.push(
+				`capabilities.${i}: Too big: expected string to have <=64 characters`,
+			);
+		}
+	}
+	if (capabilities.length < 1) {
+		issues.push("capabilities: Too small: expected array to have >=1 items");
+	} else if (capabilities.length > 128) {
+		issues.push("capabilities: Too big: expected array to have <=128 items");
+	}
+
+	const rawLimits = record.limits;
+	if (!isRecord(rawLimits)) {
+		issues.push(`limits: ${invalidInput("object", rawLimits)}`);
+		return { issues };
+	}
+	issues.push(
+		...numberIssues("limits.max_frame_bytes", rawLimits.max_frame_bytes, {
+			positive: true,
+			max: MAX_HANDSHAKE_BYTES,
+		}),
+		...numberIssues(
+			"limits.max_command_payload_bytes",
+			rawLimits.max_command_payload_bytes,
+			{ positive: true, max: MAX_HANDSHAKE_BYTES },
+		),
+	);
 	if (issues.length > 0) return { issues };
-	return {
-		issues,
-		limits: {
-			max_frame_bytes: rawLimits.max_frame_bytes as number,
-			max_command_payload_bytes: rawLimits.max_command_payload_bytes as number,
-		},
+
+	const limits: Record<string, unknown> = {
+		max_frame_bytes: rawLimits.max_frame_bytes,
+		max_command_payload_bytes: rawLimits.max_command_payload_bytes,
 	};
+	for (const [key, value] of Object.entries(rawLimits)) {
+		if (key === "max_frame_bytes" || key === "max_command_payload_bytes") {
+			continue;
+		}
+		limits[key] = value;
+	}
+	return { issues, limits: limits as unknown as FirmwareLimits };
 }
 
 /**
@@ -287,12 +380,12 @@ export function parseDeviceHandshake(payload: unknown): HandshakeParseResult {
 				),
 			],
 			limits,
-			...(telemetry !== undefined ? { telemetry } : {}),
 			...(flashSize !== undefined ? { flashSize } : {}),
 			...(buildSeq !== undefined ? { buildSeq } : {}),
 			...(trustSeq !== undefined ? { trustSeq } : {}),
 			...(otaKeyIds ? { otaKeyIds } : {}),
 			...(caIds ? { caIds } : {}),
+			...(telemetry !== undefined ? { telemetry } : {}),
 		},
 	};
 }

@@ -83,10 +83,10 @@ describe("shared device handshake validation", () => {
 		expect(result.ok).toBe(false);
 		if (result.ok) return;
 		expect(result.message).toContain(
-			"limits.max_frame_bytes: expected a positive integer",
+			"limits.max_frame_bytes: Too small: expected number to be >0",
 		);
 		expect(result.message).toContain(
-			"limits.max_command_payload_bytes: expected a positive integer",
+			"limits.max_command_payload_bytes: Too small: expected number to be >0",
 		);
 	});
 
@@ -130,6 +130,7 @@ describe("shared device handshake validation", () => {
 			uptime_ms: 1234,
 			largest_free_block_bytes: 4096,
 			reset_reason: "bpoweronb",
+			unknown: "ignored",
 		});
 	});
 

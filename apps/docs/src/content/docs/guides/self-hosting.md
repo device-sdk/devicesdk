@@ -77,7 +77,16 @@ mkdir -p data && sudo chown -R 1000:1000 data
 | `BACKUP_KEEP_PRE_RESTORE` | `3` | How many automatic `pre-restore-…` snapshots to keep (`0` keeps all). They have their own budget and never occupy a `BACKUP_KEEP` slot |
 | `SIMULATE_SANDBOX` | `auto` | `devicesdk_simulate` policy: `auto` (inline scripts only when bubblewrap passes its startup self-test), `off` (tool disabled) or `unsafe` (inline scripts run **without** an OS sandbox - explicit opt-in) |
 | `SIMULATE_INLINE` | `true` | Set to `false` to allow only the deployed script, even when a sandbox is available |
-| `PUBLIC_URL` | empty | Externally visible base URL (for example `https://devicesdk.example.com`); its hostname is added to the `/mcp` Host/Origin allowlist |
+| `PUBLIC_URL` | empty | Externally visible base URL (for example `https://devicesdk.example.com`); its hostname is added to the `/mcp` Host/Origin allowlist. When it is an `https` URL it is also the canonical OAuth issuer: metadata uses it and authorization redirects include `iss` (RFC 9207). Required to be `https` when `OAUTH_CIMD_ENABLED=true` |
+| `OAUTH_CIMD_ENABLED` | `false` | Enable OAuth Client ID Metadata Documents (`draft-ietf-oauth-client-id-metadata-document-03`, preferred by MCP 2026-07-28). Requires an `https` `PUBLIC_URL` and `OAUTH_CIMD_ALLOWED_HOSTS`; boot fails otherwise. DCR (`POST /oauth/register`) stays available but is deprecated by MCP |
+| `OAUTH_CIMD_ALLOWED_HOSTS` | empty | Required when CIMD is enabled: comma-separated destination hosts allowed to serve metadata documents. Exact hostnames, `*.suffix` for real subdomains only (not the apex, not `badexample.com` for `example.com`), or an explicit `*` wildcard |
+| `OAUTH_CIMD_CACHE_TTL_SECONDS` | `3600` | Default metadata cache TTL when no `Cache-Control: max-age` is present, in seconds (`60`..`86400`). Response max-age is clamped to `[60, 86400]`; `no-store`/`no-cache` are never cached and errors are never cached |
+| `OAUTH_CIMD_CACHE_MAX_ENTRIES` | `256` | Maximum valid metadata documents kept in the LRU cache (`>= 1`) |
+| `OAUTH_CIMD_MAX_CONCURRENCY` | `8` | Maximum concurrent metadata fetches including in-flight DNS resolutions (`>= 1`) |
+| `OAUTH_CIMD_RATE_PER_URL_PER_MIN` | `20` | Per-minute metadata lookup limit per `client_id` URL (`0` disables) |
+| `OAUTH_CIMD_RATE_PER_HOST_PER_MIN` | `60` | Per-minute metadata lookup limit per destination hostname (`0` disables) |
+| `OAUTH_CIMD_RATE_GLOBAL_PER_MIN` | `240` | Global per-minute metadata lookup limit (`0` disables) |
+| `OAUTH_CIMD_RATE_PER_IP_PER_MIN` | `60` | Per-minute metadata lookup limit per source IP (`0` disables) |
 | `MCP_LEGACY_CLIENTS` | `stateless` | MCP `/mcp` legacy posture: `stateless` serves both 2025-era and modern 2026-07-28 clients; `reject` makes `/mcp` modern-only (`-32022` for legacy clients) |
 | `MCP_ALLOWED_HOSTS` | empty | Extra comma-separated hostnames allowed in `/mcp` `Host`/`Origin` headers (reverse-proxy/custom DNS names; hostnames only, no scheme or port). Loopback, `<MDNS_HOSTNAME>.local`, OS hostname, local interface IPs and the `PUBLIC_URL` hostname are always included |
 
@@ -230,6 +239,19 @@ requires the first `X-Forwarded-For` address to be loopback (or absent), so a
 local proxy in front of external traffic cannot masquerade as a local client
 by rewriting `Host`. With HTTPS in place the normal OAuth consent flow works
 and `.mcp.json` needs no `Authorization` header.
+
+**OAuth client registration and `iss`.** For MCP 2026-07-28 clients, enable
+CIMD with `OAUTH_CIMD_ENABLED=true`, an `https` `PUBLIC_URL` (also the
+canonical issuer, so authorization redirects carry RFC 9207 `iss`) and an
+`OAUTH_CIMD_ALLOWED_HOSTS` allowlist. Metadata documents are fetched only from
+port 443 public addresses (pinned DNS, no redirects, 5 s / 5120 bytes, no
+compression), validated as public clients with strict redirect URIs (https or
+http on literal loopback `127.0.0.1`/`[::1]`, variable loopback port), cached
+with bounded concurrency and rate limits, and never stored in the database.
+Legacy Dynamic Client Registration (`POST /oauth/register`) remains available
+for backwards compatibility but is deprecated by the MCP specification and
+keeps its older redirect policy. Without an `https` `PUBLIC_URL`, no `iss` is
+emitted and metadata uses the request origin.
 
 ### MCP Host and Origin policy
 

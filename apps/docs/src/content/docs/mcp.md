@@ -177,6 +177,33 @@ Any MCP-aware client that supports the Streamable HTTP transport will work - poi
 
 The first connection triggers OAuth automatically: your MCP host opens a browser, you log into the DeviceSDK dashboard if you aren't already, and a consent screen asks you to approve access for that client. Approving mints an API token - visible and revocable anytime in the dashboard's **Tokens** page - that expires automatically after 30 days. When it expires, the host simply re-prompts for consent; there's no refresh token to manage or lose track of.
 
+**Client registration: CIMD preferred, DCR deprecated.** MCP 2026-07-28
+prefers **OAuth Client ID Metadata Documents** (CIMD): the client uses its own
+`https://...` metadata-document URL as `client_id`, and the server fetches and
+validates that JSON document before showing consent. CIMD is opt-in: set
+`OAUTH_CIMD_ENABLED=true`, an https `PUBLIC_URL` (the canonical issuer) and a
+required `OAUTH_CIMD_ALLOWED_HOSTS` allowlist (exact hosts, `*.suffix` for real
+subdomains, or explicit `*`). The allowlist and transport are deliberately
+strict: only port 443 and public IPs are contacted (no redirects, no literal
+IPs, no private/loopback/metadata addresses, no proxy env), the whole fetch is
+capped at 5 s and 5120 bytes, and metadata is cached respecting
+`Cache-Control` with bounded concurrency and per-URL/host/global/per-IP rate
+limits. Metadata can change: the consent screen shows the client hostname,
+marks the `client_name` as unverified, shows/warns about loopback redirects and
+never displays logos; a metadata change between GET and POST requires fresh
+consent. The server advertises `client_id_metadata_document_supported: true`
+only while enabled. **Dynamic Client Registration (RFC 7591, `POST
+/oauth/register`) remains available for backwards compatibility but is
+deprecated by the MCP 2026-07-28 specification**; it keeps its existing
+redirect-URI policy and never mixes with a CIMD `client_id` (no fallback in
+either direction).
+
+**Issuer identification (`iss`, RFC 9207).** When `PUBLIC_URL` is an https URL,
+it is the canonical issuer used by OAuth metadata and every authorization
+redirect (success and error, DCR and CIMD) includes `iss`; the metadata
+advertises `authorization_response_iss_parameter_supported: true`. Without an
+https `PUBLIC_URL` there is no `iss` and no announcement.
+
 **OAuth and MCP discovery require HTTPS.** Production servers already serve HTTPS/WSS with a generated self-signed CA; trust `DATA_DIR/tls/ca.pem` on the MCP host (or use a reverse proxy with a publicly trusted certificate). This server refuses `/.well-known/oauth-*`, `/oauth/register`, `/oauth/authorize` and `/oauth/token` with `403 oauth_requires_https` on plain HTTP when the host is not loopback (the MCP spec's localhost exception). Hosts with native MCP OAuth support (Claude Code, Cursor, VS Code, OpenCode, and others) handle the whole flow without extra configuration once the CA is trusted - the plain `.mcp.json` blocks above are enough. On an explicit plain-HTTP development server, use a static API token instead (next section); a `401` from `/mcp` on HTTP deliberately advertises only `Bearer`, without the OAuth discovery pointer.
 
 ### API token (LAN, headless and plain-HTTP development)

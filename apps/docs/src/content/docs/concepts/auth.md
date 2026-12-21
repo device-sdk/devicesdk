@@ -73,6 +73,48 @@ OAuth over insecure HTTP; see the
 [self-hosting guide](/guides/self-hosting/#mcp-over-the-lan-static-token-or-https)
 for both options.
 
+## OAuth client registration and issuer identification
+
+The built-in authorization server supports two client registration mechanisms:
+
+- **Client ID Metadata Documents (CIMD)** (draft-ietf-oauth-client-id-metadata-document-03)
+  is the MCP 2026-07-28 preference. The client's `client_id` is an `https` URL
+  with a non-root path; the server fetches the JSON document under strict SSRF
+  controls (public IPs only, pinned DNS lookup, port 443, no redirects or
+  compression, 5 s / 5120-byte limits) and validates `client_id`, required
+  fields and public-client-only rules before consent. CIMD is opt-in and fails
+  at boot unless `OAUTH_CIMD_ENABLED=true` is paired with an https
+  `PUBLIC_URL` and a non-empty `OAUTH_CIMD_ALLOWED_HOSTS` allowlist (exact
+  hosts, `*.suffix` for real subdomains only, or explicit `*`). Allowlist
+  changes require a restart; eligibility is re-checked on every use. Valid
+  documents are cached in a bounded LRU respecting `Cache-Control`
+  (`no-store`/`no-cache` are never cached, errors are never cached), with
+  in-flight request deduplication, bounded concurrency and per-URL, per-host,
+  global and per-IP rate limits. CIMD `redirect_uris` are strict: `https`, or
+  `http` only on literal loopback (`127.0.0.1` / `[::1]`, never `localhost`),
+  with the loopback port variable per RFC 8252; the consent page shows the
+  client hostname prominently, marks `client_name` as unverified, warns on
+  loopback redirects and requires fresh consent if metadata changes between
+  GET and POST. A metadata document failure shows an error page without
+  redirecting to the client. The minimal CIMD client row is created only when
+  a code is issued; the document itself is never stored or re-fetched at the
+  token endpoint.
+- **Dynamic Client Registration (DCR, RFC 7591)** at `POST /oauth/register` is
+  still functional for backwards compatibility, but **deprecated by MCP
+  2026-07-28**. It keeps its own redirect-URI allowlist (https, loopback/LAN
+  http, native schemes) and a generated non-URL `client_id`; CIMD and DCR
+  never fall back to each other, and with CIMD disabled an https `client_id`
+  (or persisted CIMD row) is rejected.
+
+When `PUBLIC_URL` is an `https` URL it is the canonical OAuth issuer: metadata
+uses it and every authorization redirect (success and error, for CIMD and DCR)
+carries the RFC 9207 `iss` parameter, with
+`authorization_response_iss_parameter_supported: true` advertised in
+`/.well-known/oauth-authorization-server`. Without an https `PUBLIC_URL`,
+metadata derives the issuer from the request origin and no `iss` is emitted.
+RFC 8707 `resource` indicators are not implemented yet (deferred); tokens remain
+scoped per user and server rather than per audience.
+
 ## Surfaces outside `/v1`
 
 The route table covers every `/v1` endpoint. The remaining surfaces have an
@@ -83,7 +125,7 @@ explicit policy:
 | `POST /mcp` | Any valid token; each tool re-enters a `/v1` route whose scope applies (and `devicesdk_docs_search` checks `read` locally). |
 | `GET`/`DELETE /mcp` | 405 without credentials (stateless server). |
 | `GET`/`POST /cli/auth`, `GET`/`POST /oauth/authorize` | **Dashboard session only.** These pages mint CLI tokens (admin) and OAuth tokens, so a Bearer API/OAuth/CLI/firmware token is refused with `403 session_required`; a browser without a session is redirected to the dashboard login. |
-| `POST /oauth/register`, `POST /oauth/token`, `/.well-known/*` | Public per the OAuth spec (rate-limited where they allocate state). |
+| `POST /oauth/register`, `POST /oauth/token`, `/.well-known/*` | Public per the OAuth spec (rate-limited where they allocate state). `/oauth/register` is DCR (RFC 7591), deprecated by MCP 2026-07-28 but still supported alongside CIMD. |
 | `/health`, `/ready`, `/api-docs`, `/redocs`, `/openapi.*`, SPA shell | Public, read-only; no account data. |
 
 ## Creating a scoped API token

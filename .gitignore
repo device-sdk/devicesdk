@@ -103,3 +103,6 @@ client_secret*.json
 *.key
 *.p12
 *.pfx
+
+# Local restore drill scratch (scripts/restore-drill.ts)
+.restore-drill/

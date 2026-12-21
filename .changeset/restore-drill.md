@@ -17,3 +17,7 @@ Fix backup/restore of the full OTA key set and add an automated restore drill.
 - Tests/docs: add `scripts/restore-drill.ts` and an e2e drill covering an
   encrypted backup into a second disposable instance with secrets, API/device
   credentials, scripts, KV, OTA/TLS trust validation and negative cases.
+
+Compatibility: backups created by the old writer with OTA signing keys (the
+standby key files were recorded with `kind: null`) remain invalid and must be
+regenerated with the fixed server; this change does not repair old archives.

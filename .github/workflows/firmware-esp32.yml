@@ -75,7 +75,9 @@ jobs:
       - name: Build and run tests
         working-directory: firmware/esp32/test
         run: |
-          cmake -B build
+          # CMake 4 (ubuntu-latest) rejects cJSON's cmake_minimum_required < 3.5;
+          # keep the fetched dependency buildable with the minimum compat policy.
+          cmake -B build -DCMAKE_POLICY_VERSION_MINIMUM=3.5
           cmake --build build -j$(nproc)
           ./build/run_tests
 

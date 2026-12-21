@@ -4,6 +4,7 @@ import { confirmationPlan } from "./actionPlans";
 import { scopedDescription } from "./catalog";
 import { TOOL_ANNOTATIONS, TOOL_OUTPUT_SCHEMAS } from "./contracts";
 import { errorEnvelope, errorResult } from "./errors";
+import { compactOtaAttemptState, compactOtaReleaseState } from "./planState";
 import {
 	deviceIdParam,
 	planTokenParam,
@@ -82,26 +83,16 @@ export function registerAdminTools(
 				plan_token?: string;
 			}) => {
 				const actionArgs = { note: note ?? null };
-				const backupState = async () => {
-					const listed = await rest("devicesdk_backup_list", "GET", [
-						"v1",
-						"admin",
-						"backups",
-					]);
-					return {
-						status: listed.status,
-						backups:
-							listed.status === 200
-								? ((listed.body as { result?: unknown } | undefined)?.result ??
-									null)
-								: null,
-					};
-				};
+				// Creating an archive does not depend on the existing backup list:
+				// a newly appearing archive must not invalidate this plan (concurrent
+				// runs are refused by the route with backup_in_progress). A future
+				// restore/delete tool would bind to that archive's id/sha256 instead.
+				const backupPlanState = { operation: "backup_create" };
 				if (dry_run === true || confirm !== true) {
 					const planToken = await issuePlanToken(
 						"devicesdk_backup_create",
 						actionArgs,
-						await backupState(),
+						backupPlanState,
 					);
 					return confirmationPlan({
 						tool: "devicesdk_backup_create",
@@ -126,7 +117,7 @@ export function registerAdminTools(
 				const tokenDenied = await requirePlanToken(
 					"devicesdk_backup_create",
 					actionArgs,
-					await backupState(),
+					backupPlanState,
 					plan_token,
 				);
 				if (tokenDenied) return tokenDenied;
@@ -390,13 +381,14 @@ export function registerAdminTools(
 					"ota",
 					"releases",
 				]);
+				const result =
+					listed.status === 200
+						? ((listed.body as { result?: unknown } | undefined)?.result ??
+							null)
+						: null;
 				return {
 					status: listed.status,
-					releases:
-						listed.status === 200
-							? ((listed.body as { result?: unknown } | undefined)?.result ??
-								null)
-							: null,
+					relevant: compactOtaReleaseState(result, args.target, args.build),
 				};
 			};
 			if (args.dry_run === true || args.confirm !== true) {
@@ -478,16 +470,17 @@ export function registerAdminTools(
 					args.deviceId,
 					"ota",
 				]);
+				const statusResult =
+					status.status === 200
+						? ((status.body as { result?: unknown } | undefined)?.result ??
+							null)
+						: null;
 				return {
 					device: fetched.snapshot,
 					lookup: fetched.lookup,
-					ota_status: {
-						status: status.status,
-						result:
-							status.status === 200
-								? ((status.body as { result?: unknown } | undefined)?.result ??
-									null)
-								: null,
+					ota_attempt: {
+						http_status: status.status,
+						...compactOtaAttemptState(statusResult),
 					},
 				};
 			};

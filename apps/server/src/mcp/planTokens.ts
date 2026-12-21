@@ -45,16 +45,25 @@ export interface PlanInput {
 /**
  * Deterministic JSON for hashing: object keys sorted recursively, undefined
  * object properties omitted (like JSON.stringify), arrays keep order.
+ *
+ * Null-prototype objects plus `Object.defineProperty` keep every own string
+ * key, including `__proto__` (a normal assignment would invoke the prototype
+ * setter and silently drop it) and `constructor`.
  */
 export function canonicalJson(value: unknown): string {
 	const normalize = (entry: unknown): unknown => {
 		if (entry === null || typeof entry !== "object") return entry;
 		if (Array.isArray(entry)) return entry.map(normalize);
-		const out: Record<string, unknown> = {};
+		const out: Record<string, unknown> = Object.create(null);
 		for (const key of Object.keys(entry as Record<string, unknown>).sort()) {
 			const inner = (entry as Record<string, unknown>)[key];
 			if (inner === undefined) continue;
-			out[key] = normalize(inner);
+			Object.defineProperty(out, key, {
+				value: normalize(inner),
+				enumerable: true,
+				configurable: true,
+				writable: true,
+			});
 		}
 		return out;
 	};

@@ -1,5 +1,5 @@
 import { type DeviceCommandType, ENV_VAR_KEY_REGEX } from "@devicesdk/core";
-import type { McpServer } from "@modelcontextprotocol/server";
+import type { CallToolResult, McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import {
 	commandPayloadBytes,
@@ -252,7 +252,7 @@ export function registerWriteTools(
 					});
 				}
 
-				if (confirmed) {
+				if (disruptive && confirmed) {
 					const fetched = await fetchDeviceSnapshot(projectId, deviceId);
 					const denied = await requirePlanToken(
 						"devicesdk_send_command",
@@ -361,36 +361,45 @@ export function registerWriteTools(
 					entrypoint,
 					message: message ?? null,
 				};
+				// Local, side-effect-free validation shared by dry_run and the
+				// confirmation branch. In the latter it runs BEFORE the plan_token
+				// is consumed, so a bad bundle does not burn the token.
+				const validateScriptLocally =
+					async (): Promise<CallToolResult | null> => {
+						if (scriptBytes > MAX_SCRIPT_SIZE_BYTES) {
+							return errorResult(
+								errorEnvelope("invalid_request", {
+									message: `Script is ${scriptBytes} bytes; the limit is ${MAX_SCRIPT_SIZE_BYTES}.`,
+									details: {
+										script_bytes: scriptBytes,
+										max_script_bytes: MAX_SCRIPT_SIZE_BYTES,
+									},
+								}),
+							);
+						}
+						const validation = await validateUserScript(script, entrypoint);
+						if (!validation.valid) {
+							return errorResult(
+								errorEnvelope("invalid_request", {
+									message: `Script validation failed: ${validation.errors.join("; ")}`,
+									details: {
+										errors: validation.errors.map((err) => ({
+											message: err,
+										})),
+										warnings: validation.warnings,
+									},
+								}),
+							);
+						}
+						return null;
+					};
 
 				if (dryRun) {
 					// Local, side-effect-free validation: the same static check the
 					// upload route runs, so an invalid bundle is reported without
 					// storing a version.
-					if (scriptBytes > MAX_SCRIPT_SIZE_BYTES) {
-						return errorResult(
-							errorEnvelope("invalid_request", {
-								message: `Script is ${scriptBytes} bytes; the limit is ${MAX_SCRIPT_SIZE_BYTES}.`,
-								details: {
-									script_bytes: scriptBytes,
-									max_script_bytes: MAX_SCRIPT_SIZE_BYTES,
-								},
-							}),
-						);
-					}
-					const validation = await validateUserScript(script, entrypoint);
-					if (!validation.valid) {
-						return errorResult(
-							errorEnvelope("invalid_request", {
-								message: `Script validation failed: ${validation.errors.join("; ")}`,
-								details: {
-									errors: validation.errors.map((err) => ({
-										message: err,
-									})),
-									warnings: validation.warnings,
-								},
-							}),
-						);
-					}
+					const invalid = await validateScriptLocally();
+					if (invalid) return invalid;
 					const fetched = await fetchDeviceSnapshot(projectId, deviceId);
 					const { snapshot, lookup } = fetched;
 					if (lookup === "not_found") {
@@ -421,7 +430,20 @@ export function registerWriteTools(
 
 				const fetched = await fetchDeviceSnapshot(projectId, deviceId);
 				const { snapshot, lookup } = fetched;
-				if (confirm === true) {
+				// Unknown connectivity is treated as "may restart": require confirm
+				// rather than restart a device the caller cannot see. The snapshot
+				// is a point-in-time read: the device can connect between this
+				// check and the REST call, which is why the REST route stays the
+				// authority and `confirm` is only a UX guard.
+				const needsConfirmation = snapshot.connected !== false;
+				// `confirm` is only a gate when confirmation is actually needed
+				// (connected or unknown connectivity). For an offline device it is
+				// ignored: no plan_token is required and any supplied one is unused.
+				// The token is checked before not_found so a token from another
+				// device still reports the binding error.
+				if (needsConfirmation && confirm === true) {
+					const invalid = await validateScriptLocally();
+					if (invalid) return invalid;
 					const denied = await requirePlanToken(
 						"devicesdk_upload_script",
 						actionArgs,
@@ -438,12 +460,6 @@ export function registerWriteTools(
 						}),
 					);
 				}
-				// Unknown connectivity is treated as "may restart": require confirm
-				// rather than restart a device the caller cannot see. The snapshot
-				// is a point-in-time read: the device can connect between this
-				// check and the REST call, which is why the REST route stays the
-				// authority and `confirm` is only a UX guard.
-				const needsConfirmation = snapshot.connected !== false;
 				if (needsConfirmation && confirm !== true) {
 					const planToken = await issuePlanToken(
 						"devicesdk_upload_script",
@@ -583,20 +599,27 @@ export function registerWriteTools(
 					return { versionExists, versionsState };
 				};
 
+				// Same TOCTOU note as upload_script: the connected state can change
+				// between this plan and the deploy call; confirm is UX, not control.
+				const needsConfirmation = snapshot.connected !== false;
+				// Only a required confirmation is gated by the plan token; for an
+				// offline device `confirm` is ignored and no token is consumed. The
+				// token is checked before not_found so a token from another device
+				// still reports the binding error.
+				if (needsConfirmation && confirm === true) {
+					const { versionsState } = await fetchVersionState();
+					const denied = await requirePlanToken(
+						"devicesdk_deploy_version",
+						actionArgs,
+						{
+							...devicePlanState(fetched),
+							versions: versionsState,
+						},
+						plan_token,
+					);
+					if (denied) return denied;
+				}
 				if (lookup === "not_found") {
-					if (confirm === true) {
-						const { versionsState } = await fetchVersionState();
-						const denied = await requirePlanToken(
-							"devicesdk_deploy_version",
-							actionArgs,
-							{
-								...devicePlanState(fetched),
-								versions: versionsState,
-							},
-							plan_token,
-						);
-						if (denied) return denied;
-					}
 					return errorResult(
 						errorEnvelope("not_found", {
 							message: "Project or device not found.",
@@ -604,10 +627,6 @@ export function registerWriteTools(
 						}),
 					);
 				}
-				// Same TOCTOU note as upload_script: the connected state can change
-				// between this plan and the deploy call; confirm is UX, not control.
-				const needsConfirmation = snapshot.connected !== false;
-
 				if (dryRun || (needsConfirmation && confirm !== true)) {
 					// Check the target version when the token can read the list; a
 					// token without `read` still gets a plan, flagged as unverified.
@@ -632,20 +651,6 @@ export function registerWriteTools(
 						requiresConfirmation: needsConfirmation && confirm !== true,
 						planToken,
 					});
-				}
-
-				if (confirm === true) {
-					const { versionsState } = await fetchVersionState();
-					const denied = await requirePlanToken(
-						"devicesdk_deploy_version",
-						actionArgs,
-						{
-							...devicePlanState(fetched),
-							versions: versionsState,
-						},
-						plan_token,
-					);
-					if (denied) return denied;
 				}
 
 				return call("devicesdk_deploy_version", "POST", [
@@ -772,41 +777,42 @@ export function registerWriteTools(
 					);
 				}
 
-				if (dryRun || confirm !== true) {
-					// Validate exactly what the REST route would enforce, but
-					// without storing anything: size, syntax and entrypoint export.
-					const problems: { device_id: string; errors: string[] }[] = [];
-					for (const [deviceId, entry] of Object.entries(devices)) {
-						const bytes = Buffer.byteLength(entry.script, "utf8");
-						if (bytes > MAX_SCRIPT_SIZE_BYTES) {
-							problems.push({
-								device_id: deviceId,
-								errors: [
-									`script is ${bytes} bytes; the limit is ${MAX_SCRIPT_SIZE_BYTES}`,
-								],
-							});
-							continue;
-						}
-						const validation = await validateUserScript(
-							entry.script,
-							entry.entrypoint,
-						);
-						if (!validation.valid) {
-							problems.push({
-								device_id: deviceId,
-								errors: validation.errors,
-							});
-						}
+				// Validate exactly what the REST route would enforce before either
+				// planning or consuming a plan_token (size, syntax, entrypoint
+				// export); a bad batch never burns a token.
+				const problems: { device_id: string; errors: string[] }[] = [];
+				for (const [deviceId, entry] of Object.entries(devices)) {
+					const bytes = Buffer.byteLength(entry.script, "utf8");
+					if (bytes > MAX_SCRIPT_SIZE_BYTES) {
+						problems.push({
+							device_id: deviceId,
+							errors: [
+								`script is ${bytes} bytes; the limit is ${MAX_SCRIPT_SIZE_BYTES}`,
+							],
+						});
+						continue;
 					}
-					if (problems.length > 0) {
-						return errorResult(
-							errorEnvelope("invalid_request", {
-								message: `Script validation failed for ${problems.length} device(s).`,
-								details: { errors: problems.slice(0, 5) },
-							}),
-						);
+					const validation = await validateUserScript(
+						entry.script,
+						entry.entrypoint,
+					);
+					if (!validation.valid) {
+						problems.push({
+							device_id: deviceId,
+							errors: validation.errors,
+						});
 					}
+				}
+				if (problems.length > 0) {
+					return errorResult(
+						errorEnvelope("invalid_request", {
+							message: `Script validation failed for ${problems.length} device(s).`,
+							details: { errors: problems.slice(0, 5) },
+						}),
+					);
+				}
 
+				if (dryRun || confirm !== true) {
 					const planToken = await issuePlanToken(
 						"devicesdk_deploy_batch",
 						actionArgs,

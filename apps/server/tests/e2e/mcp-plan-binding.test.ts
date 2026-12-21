@@ -1,5 +1,10 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { deviceScriptSource, TestServer, type TestUser } from "../harness";
+import {
+	type DeviceSim,
+	deviceScriptSource,
+	TestServer,
+	type TestUser,
+} from "../harness";
 
 /**
  * plans/025: bind MCP confirm execution to the dry_run plan.
@@ -72,6 +77,31 @@ let owner: TestUser;
 let outsider: TestUser;
 let ownerApiToken: string;
 let secondOwnerApiToken: string;
+const connectedSims: DeviceSim[] = [];
+const simByKey = new Map<string, DeviceSim>();
+
+async function connectReady(
+	token: string,
+	project: string,
+	device: string,
+): Promise<DeviceSim> {
+	const sim = await srv.connectDevice(token, project, device);
+	sim.startAutoAck();
+	sim.sendConnected();
+	const deadline = Date.now() + 5000;
+	while (Date.now() < deadline) {
+		const status = await srv.get(
+			`/v1/projects/${project}/devices/${device}/status`,
+			{ token },
+		);
+		if ((status.body as { result?: { connected?: boolean } }).result?.connected)
+			break;
+		await Bun.sleep(25);
+	}
+	connectedSims.push(sim);
+	simByKey.set(`${project}/${device}`, sim);
+	return sim;
+}
 
 async function versionCount(
 	project: string,
@@ -126,7 +156,13 @@ beforeAll(async () => {
 	owner = await srv.register({
 		email: `mcp-plan-binding-${crypto.randomUUID()}@example.com`,
 	});
-	for (const slug of ["plans", "plans2", "rename-state", "deploy-state"]) {
+	for (const slug of [
+		"plans",
+		"plans2",
+		"rename-state",
+		"deploy-state",
+		"offline",
+	]) {
 		await srv.post("/v1/projects", {
 			token: owner.token,
 			body: { project_slug: slug, name: slug },
@@ -137,6 +173,7 @@ beforeAll(async () => {
 		["plans2", "off"],
 		["rename-state", "d"],
 		["deploy-state", "d"],
+		["offline", "off"],
 	]) {
 		await srv.post(`/v1/projects/${project}/devices`, {
 			token: owner.token,
@@ -165,9 +202,18 @@ beforeAll(async () => {
 
 	ownerApiToken = await makeApiToken(["read", "write"]);
 	secondOwnerApiToken = await makeApiToken(["read", "write"]);
+
+	// Connect the devices used by token-binding tests: upload/deploy only
+	// require confirm + plan_token while the device is connected (or unknown).
+	// The `offline` project stays offline for the no-gate confirm test.
+	await connectReady(owner.token, "plans", "off");
+	await connectReady(owner.token, "plans2", "off");
+	await connectReady(owner.token, "deploy-state", "d");
+	await connectReady(outsider.token, "outsider", "off");
 });
 
 afterAll(async () => {
+	for (const sim of connectedSims) await sim.close();
 	await srv.stop();
 });
 
@@ -222,6 +268,55 @@ describe("MCP plan_token binding", () => {
 		});
 		expect(res.error?.hint).toContain("dry_run");
 		expect(await versionCount("plans", "off")).toBe(before);
+	});
+
+	test("confirm without plan_token is ignored where confirm is not a gate", async () => {
+		const beforeOffline = await versionCount("offline", "off");
+
+		// Non-disruptive send_command: confirm was never a gate, so confirm:true
+		// without a token executes as before.
+		const command = await mcpCall(srv, owner.token, "devicesdk_send_command", {
+			projectId: "plans",
+			deviceId: "off",
+			type: "set_gpio_state",
+			payload: { pin: 5, state: "high" },
+			confirm: true,
+		});
+		expect(command.isError).toBe(false);
+		expect(command.result?.type).toBe("command_result");
+
+		// Known-offline upload: nothing restarts, so confirm:true without a
+		// plan_token stores the version directly.
+		const upload = await mcpCall(srv, owner.token, "devicesdk_upload_script", {
+			...uploadArgs("offline", "off", "OfflineNoGate"),
+			confirm: true,
+		});
+		expect(upload.isError).toBe(false);
+		expect(typeof upload.result?.version_id).toBe("string");
+		expect(upload.result?.device_rebooted).toBe(false);
+		expect(await versionCount("offline", "off")).toBe(beforeOffline + 1);
+
+		// Known-offline deploy: same rule.
+		const versions = await srv.get(
+			"/v1/projects/offline/devices/off/script/versions",
+			{ token: owner.token },
+		);
+		const target = (
+			versions.body as {
+				result: { version_id: string; is_current: boolean }[];
+			}
+		).result.find((v) => !v.is_current);
+		expect(target).toBeDefined();
+		if (!target) return;
+		const deploy = await mcpCall(srv, owner.token, "devicesdk_deploy_version", {
+			projectId: "offline",
+			deviceId: "off",
+			versionId: target.version_id,
+			confirm: true,
+		});
+		expect(deploy.isError).toBe(false);
+		expect(deploy.result?.version_id).toBe(target.version_id);
+		expect(deploy.result?.device_rebooted).toBe(false);
 	});
 
 	test("plans return distinct opaque tokens with a 5 minute expiry", async () => {
@@ -319,6 +414,28 @@ describe("MCP plan_token binding", () => {
 		expect(exact.isError).toBe(false);
 		expect(typeof exact.result?.version_id).toBe("string");
 		expect(await versionCount("plans", "off")).toBe(before + 1);
+	});
+
+	test("constructor-only payload difference is plan_mismatch", async () => {
+		const dry = await mcpCall(srv, owner.token, "devicesdk_send_command", {
+			projectId: "plans",
+			deviceId: "off",
+			type: "reboot",
+			payload: JSON.parse('{"constructor":{"y":1}}'),
+			dry_run: true,
+		});
+		expect(dry.isError).toBe(false);
+		const changed = await mcpCall(srv, owner.token, "devicesdk_send_command", {
+			projectId: "plans",
+			deviceId: "off",
+			type: "reboot",
+			payload: JSON.parse('{"constructor":{"y":2}}'),
+			confirm: true,
+			plan_token: String(dry.result?.plan_token),
+		});
+		expect(changed.isError).toBe(true);
+		expect(changed.error?.code).toBe("plan_mismatch");
+		expect(changed.error?.details).toMatchObject({ reason: "args_mismatch" });
 	});
 
 	test("token from another project is plan_mismatch", async () => {

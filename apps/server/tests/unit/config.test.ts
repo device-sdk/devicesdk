@@ -188,3 +188,114 @@ describe("loadConfig MCP v2 settings (plans/024)", () => {
 		).toThrow(/without credentials/);
 	});
 });
+
+describe("loadConfig OAuth CIMD settings (plans/024 F5.3)", () => {
+	test("defaults to disabled and derives no https issuer without PUBLIC_URL", () => {
+		const config = loadConfig({});
+		expect(config.oauthCimd.enabled).toBe(false);
+		expect(config.oauthCimd.allowedHosts).toEqual([]);
+		expect(config.httpsIssuer).toBeNull();
+		expect(config.publicUrl).toBeNull();
+	});
+
+	test("https PUBLIC_URL becomes the canonical issuer (trailing slashes removed)", () => {
+		const config = loadConfig({
+			PUBLIC_URL: "https://Public.Example.Test/",
+		});
+		expect(config.httpsIssuer).toBe("https://Public.Example.Test");
+		expect(
+			loadConfig({ PUBLIC_URL: "https://example.test/base/" }).httpsIssuer,
+		).toBe("https://example.test/base");
+		expect(
+			loadConfig({ PUBLIC_URL: "http://example.test" }).httpsIssuer,
+		).toBeNull();
+	});
+
+	test("enabled requires an https PUBLIC_URL and a non-empty allowlist", () => {
+		const ok = loadConfig({
+			OAUTH_CIMD_ENABLED: "true",
+			OAUTH_CIMD_ALLOWED_HOSTS: "Client.Example.Test, *.example.org, *",
+			PUBLIC_URL: "https://issuer.example.test",
+		});
+		expect(ok.oauthCimd.enabled).toBe(true);
+		expect(ok.oauthCimd.allowedHosts).toEqual([
+			"client.example.test",
+			"*.example.org",
+			"*",
+		]);
+
+		expect(() =>
+			loadConfig({
+				OAUTH_CIMD_ENABLED: "true",
+				OAUTH_CIMD_ALLOWED_HOSTS: "client.example.test",
+			}),
+		).toThrow(/requires PUBLIC_URL/);
+		expect(() =>
+			loadConfig({
+				OAUTH_CIMD_ENABLED: "true",
+				OAUTH_CIMD_ALLOWED_HOSTS: "client.example.test",
+				PUBLIC_URL: "http://issuer.example.test",
+			}),
+		).toThrow(/requires PUBLIC_URL to be an absolute https URL/);
+		for (const allowed of [undefined, "", "   ", ", ,"]) {
+			expect(() =>
+				loadConfig({
+					OAUTH_CIMD_ENABLED: "true",
+					...(allowed !== undefined
+						? { OAUTH_CIMD_ALLOWED_HOSTS: allowed }
+						: {}),
+					PUBLIC_URL: "https://issuer.example.test",
+				}),
+			).toThrow(/requires OAUTH_CIMD_ALLOWED_HOSTS/);
+		}
+	});
+
+	test("rejects malformed allowlist entries at boot", () => {
+		expect(() =>
+			loadConfig({
+				OAUTH_CIMD_ALLOWED_HOSTS: "https://bad.example.test",
+			}),
+		).toThrow(/Invalid OAUTH_CIMD_ALLOWED_HOSTS/);
+	});
+
+	test("validates cache TTL bounds, concurrency and rate limits", () => {
+		const defaults = loadConfig({});
+		expect(defaults.oauthCimd.cacheTtlSeconds).toBe(3600);
+		expect(defaults.oauthCimd.timeoutMs).toBe(5000);
+		expect(defaults.oauthCimd.maxBytes).toBe(5120);
+		expect(defaults.oauthCimd.maxConcurrency).toBeGreaterThan(0);
+
+		expect(
+			loadConfig({
+				OAUTH_CIMD_CACHE_TTL_SECONDS: "60",
+				OAUTH_CIMD_CACHE_MAX_ENTRIES: "1",
+				OAUTH_CIMD_MAX_CONCURRENCY: "1",
+				OAUTH_CIMD_RATE_PER_URL_PER_MIN: "0",
+			}).oauthCimd,
+		).toMatchObject({
+			cacheTtlSeconds: 60,
+			cacheMaxEntries: 1,
+			maxConcurrency: 1,
+			ratePerUrlPerMinute: 0,
+		});
+		expect(
+			loadConfig({ OAUTH_CIMD_CACHE_TTL_SECONDS: "86400" }).oauthCimd
+				.cacheTtlSeconds,
+		).toBe(86400);
+
+		for (const ttl of ["59", "86401", "abc", "-1"]) {
+			expect(() => loadConfig({ OAUTH_CIMD_CACHE_TTL_SECONDS: ttl })).toThrow(
+				/OAUTH_CIMD_CACHE_TTL_SECONDS/,
+			);
+		}
+		expect(() => loadConfig({ OAUTH_CIMD_MAX_CONCURRENCY: "0" })).toThrow(
+			/OAUTH_CIMD_MAX_CONCURRENCY/,
+		);
+		expect(() => loadConfig({ OAUTH_CIMD_CACHE_MAX_ENTRIES: "0" })).toThrow(
+			/OAUTH_CIMD_CACHE_MAX_ENTRIES/,
+		);
+		expect(() => loadConfig({ OAUTH_CIMD_RATE_GLOBAL_PER_MIN: "-1" })).toThrow(
+			/OAUTH_CIMD_RATE_GLOBAL_PER_MIN/,
+		);
+	});
+});

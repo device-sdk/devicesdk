@@ -32,6 +32,7 @@ describe("migration 0034", () => {
 			name: string;
 		}[];
 		expect(columns.map((c) => c.name)).toContain("last_used_at");
+		expect(columns.map((c) => c.name)).toContain("kind");
 
 		const indexes = db
 			.query(
@@ -69,6 +70,38 @@ describe("migration 0034", () => {
 	});
 });
 
+describe("migration 0043: oauth_clients.kind", () => {
+	test("defaults existing rows to dcr and restricts kind to dcr/cimd", () => {
+		const { db } = openMigratedDb();
+		db.query(
+			"INSERT INTO oauth_clients (id, client_name, redirect_uris, created_at, last_used_at) VALUES ('legacy-row', 'legacy', '[]', 1, 1)",
+		).run();
+		const row = db
+			.query("SELECT kind FROM oauth_clients WHERE id = 'legacy-row'")
+			.get() as { kind: string } | null;
+		expect(row?.kind).toBe("dcr");
+
+		db.query(
+			"INSERT INTO oauth_clients (id, client_name, redirect_uris, created_at, last_used_at, kind) VALUES ('https://client.example.test/meta', 'cimd', '[]', 1, 1, 'cimd')",
+		).run();
+		const cimd = db
+			.query(
+				"SELECT kind FROM oauth_clients WHERE id = 'https://client.example.test/meta'",
+			)
+			.get() as { kind: string } | null;
+		expect(cimd?.kind).toBe("cimd");
+
+		expect(() =>
+			db
+				.query(
+					"INSERT INTO oauth_clients (id, client_name, redirect_uris, created_at, last_used_at, kind) VALUES ('bad', 'bad', '[]', 1, 1, 'other')",
+				)
+				.run(),
+		).toThrow(/CHECK constraint failed/);
+		db.close();
+	});
+});
+
 describe("janitor: OAuth client retention", () => {
 	test("drops clients unused for 180 days but keeps recently used ones", () => {
 		const { db, qb } = openMigratedDb();
@@ -86,6 +119,41 @@ describe("janitor: OAuth client retention", () => {
 			id: string;
 		}[];
 		expect(left.map((c) => c.id)).toEqual(["active", "fresh"]);
+		db.close();
+	});
+
+	test("keeps a stale client while it still has a valid authorization code, then drops it once the code expires", () => {
+		const { db, qb } = openMigratedDb();
+		const now = Date.now();
+		insertClient(db, "stale-with-code", now - 200 * DAY_MS, now - 200 * DAY_MS);
+		db.query(
+			"INSERT INTO oauth_auth_codes (id, code_hash, client_id, user_id, redirect_uri, code_challenge, scope, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+		).run(
+			"code-1",
+			"hash-1",
+			"stale-with-code",
+			"user-1",
+			"http://127.0.0.1/cb",
+			"challenge",
+			"read",
+			now,
+			now + DAY_MS,
+		);
+
+		runJanitor(qb);
+		const stillThere = db
+			.query("SELECT id FROM oauth_clients WHERE id = 'stale-with-code'")
+			.get() as { id: string } | null;
+		expect(stillThere?.id).toBe("stale-with-code");
+
+		db.query(
+			"UPDATE oauth_auth_codes SET expires_at = ?1 WHERE id = 'code-1'",
+		).run(now - 1000);
+		runJanitor(qb);
+		const gone = db
+			.query("SELECT id FROM oauth_clients WHERE id = 'stale-with-code'")
+			.get() as { id: string } | null;
+		expect(gone).toBeNull();
 		db.close();
 	});
 });

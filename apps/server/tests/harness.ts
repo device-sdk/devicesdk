@@ -14,6 +14,7 @@ import {
 	type ServerLogger,
 } from "../src/foundation/logger";
 import { app } from "../src/index";
+import { CimdService, type CimdServiceHooks } from "../src/oauth/cimd/service";
 import { installConsoleCapture } from "../src/runtime/consoleCapture";
 import { DeviceHub } from "../src/runtime/deviceHub";
 import { FsBlobStore } from "../src/storage/fsBlobStore";
@@ -370,6 +371,7 @@ export class TestServer {
 	/** Boots an isolated server: fresh temp data dir, migrated DB, ephemeral port. */
 	static async start(
 		envOverrides: Record<string, string> = {},
+		options: { cimd?: CimdServiceHooks } = {},
 	): Promise<TestServer> {
 		const dataDir = mkdtempSync(join(tmpdir(), "dsdk-e2e-"));
 		const config = loadConfig({
@@ -410,6 +412,7 @@ export class TestServer {
 		// TCP peer address: loopback for localhost URLs, a LAN address otherwise.
 		// Tests that need a specific peer call setRemoteIp().
 		const remoteIpState: { remoteIp: string | null } = { remoteIp: null };
+		const cimd = new CimdService(config.oauthCimd, options.cimd);
 		const services: Env = {
 			SCRIPTS: scripts,
 			FIRMWARES: firmwares,
@@ -418,6 +421,7 @@ export class TestServer {
 			DB: new D1CompatDatabase(db),
 			ENV: config.env,
 			config,
+			cimd,
 			server: undefined,
 			remoteIpResolver: (request) => {
 				if (remoteIpState.remoteIp) return remoteIpState.remoteIp;

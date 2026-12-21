@@ -69,7 +69,10 @@ export function useDeviceConnection() {
 					capabilities: SIMULATOR_COMMAND_CAPABILITIES,
 				});
 				const parsed = parseSimulatorHandshake(frame.payload);
-				if (!parsed.ok) throw new Error(parsed.message);
+				if (!parsed.ok) {
+					console.error("Simulator handshake rejected:", parsed.message);
+					throw new Error(parsed.message);
+				}
 				ws?.send(JSON.stringify(frame));
 			} catch {
 				status.value = "disconnected";

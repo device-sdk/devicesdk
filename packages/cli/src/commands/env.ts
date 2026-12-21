@@ -14,6 +14,8 @@ interface EnvOptions {
 	project?: string;
 	config?: string;
 	json?: boolean;
+	/** `--secret` marks all vars secret, `--no-secret` clears it, unset preserves. */
+	secret?: boolean;
 }
 
 async function resolveProjectId(options: EnvOptions): Promise<string> {
@@ -44,10 +46,11 @@ export async function envSet(
 		}
 
 		const vars: Record<string, string> = {};
-		for (const pair of pairs) {
+		for (const [index, pair] of pairs.entries()) {
 			const eqIdx = pair.indexOf("=");
 			if (eqIdx === -1) {
-				const msg = `Invalid format "${pair}". Expected KEY=VALUE.`;
+				// Never echo the argument: it may be a mistyped secret value.
+				const msg = `Invalid format for pair ${index + 1}. Expected KEY=VALUE.`;
 				if (json)
 					emitJsonError(msg, {
 						code: "invalid_pair_format",
@@ -78,14 +81,27 @@ export async function envSet(
 		const token = await requireAuth();
 		const projectId = await resolveProjectId(options);
 
-		const result = await setEnvVars(token, projectId, vars);
+		const result = await setEnvVars(token, projectId, vars, {
+			secret: typeof options.secret === "boolean" ? options.secret : undefined,
+		});
 		const count = result.count;
+		const keys = result.keys ?? Object.keys(vars);
+		const secretKeys = result.secret_keys ?? [];
 		if (json) {
-			emitJsonSuccess({ projectId, count, keys: Object.keys(vars) });
+			emitJsonSuccess({
+				projectId,
+				count,
+				keys,
+				secretKeys,
+			});
 			return;
 		}
+		const secretNote =
+			secretKeys.length > 0
+				? ` (${secretKeys.length} secret: ${secretKeys.join(", ")})`
+				: "";
 		console.log(
-			`✓ Set ${count} env var${count !== 1 ? "s" : ""} for project "${projectId}".`,
+			`✓ Set ${count} env var${count !== 1 ? "s" : ""} for project "${projectId}"${secretNote}.`,
 		);
 	} catch (error) {
 		if (error instanceof DeviceSDKApiError) {
@@ -113,7 +129,11 @@ export async function envList(options: EnvOptions): Promise<void> {
 		if (json) {
 			emitJsonSuccess({
 				projectId,
-				vars: vars.map((v) => ({ key: v.key, updatedAt: v.updated_at })),
+				vars: vars.map((v) => ({
+					key: v.key,
+					updatedAt: v.updated_at,
+					secret: Boolean(v.secret),
+				})),
 			});
 			return;
 		}
@@ -124,7 +144,7 @@ export async function envList(options: EnvOptions): Promise<void> {
 		}
 
 		const maxKeyLen = Math.max(3, ...vars.map((v) => v.key.length));
-		const header = `${"KEY".padEnd(maxKeyLen)}  UPDATED AT`;
+		const header = `${"KEY".padEnd(maxKeyLen)}  SECRET  UPDATED AT`;
 		const divider = "-".repeat(header.length);
 
 		console.log(`Project: ${projectId}\n`);
@@ -136,7 +156,8 @@ export async function envList(options: EnvOptions): Promise<void> {
 				.toISOString()
 				.replace("T", " ")
 				.slice(0, 19);
-			console.log(`${v.key.padEnd(maxKeyLen)}  ${date}`);
+			const secret = v.secret ? "yes" : "no";
+			console.log(`${v.key.padEnd(maxKeyLen)}  ${secret.padEnd(6)}  ${date}`);
 		}
 	} catch (error) {
 		if (error instanceof DeviceSDKApiError) {

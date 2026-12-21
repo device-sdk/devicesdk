@@ -4,6 +4,22 @@ import { request } from "./shared.js";
 export interface EnvVarEntry {
 	key: string;
 	updated_at: number;
+	secret: boolean;
+}
+
+export interface EnvVarSetResult {
+	count: number;
+	keys: string[];
+	secret_keys: string[];
+}
+
+export interface SetEnvVarsOptions {
+	/**
+	 * true marks every var in the call as secret, false clears the flag.
+	 * Omit to let the server preserve each key's existing secret state
+	 * (new keys default to non-secret).
+	 */
+	secret?: boolean;
 }
 
 export async function listEnvVars(
@@ -22,12 +38,17 @@ export async function setEnvVars(
 	token: string,
 	projectId: string,
 	vars: Record<string, string>,
-): Promise<{ count: number }> {
-	return request<{ count: number }>(
+	options: SetEnvVarsOptions = {},
+): Promise<EnvVarSetResult> {
+	const body: { vars: Record<string, string>; secret?: boolean } = { vars };
+	if (options.secret !== undefined) {
+		body.secret = options.secret;
+	}
+	return request<EnvVarSetResult>(
 		`/v1/projects/${projectId}/env`,
 		{
 			method: "PUT",
-			body: JSON.stringify({ vars }),
+			body: JSON.stringify(body),
 		},
 		token,
 	);

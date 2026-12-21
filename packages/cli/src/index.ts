@@ -546,12 +546,22 @@ envCmd
 	.description("Set one or more env vars (KEY=VALUE format)")
 	.option("-p, --project <id>", "Project ID (overrides devicesdk.ts)")
 	.option("-c, --config <path>", "Path to the devicesdk.ts config file")
+	.option("--secret", "Mark all vars in this call as secret")
+	.option(
+		"--no-secret",
+		"Mark all vars in this call as non-secret (omit both flags to keep the existing state)",
+	)
 	.option("--json", "Emit a machine-readable JSON document and exit")
 	.addHelpText(
 		"after",
 		`
+Without --secret or --no-secret, new keys are non-secret and existing keys
+keep their current secret flag.
+
 Examples:
   $ devicesdk env set DISCORD_WEBHOOK=https://discord.com/api/webhooks/...
+  $ devicesdk env set API_KEY=abc123 --secret
+  $ devicesdk env set API_KEY=abc123 --no-secret
   $ devicesdk env set API_KEY=abc123 DEBUG=true
   $ devicesdk env set API_KEY=abc123 --json`,
 	)
@@ -559,7 +569,9 @@ Examples:
 
 envCmd
 	.command("list")
-	.description("List env var keys for the project (values are never shown)")
+	.description(
+		"List env var keys and secret flags for the project (values are never shown)",
+	)
 	.option("-p, --project <id>", "Project ID (overrides devicesdk.ts)")
 	.option("-c, --config <path>", "Path to the devicesdk.ts config file")
 	.option("--json", "Emit a machine-readable JSON document and exit")

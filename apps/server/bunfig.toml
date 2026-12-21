@@ -8,6 +8,9 @@
 # bundle, and the test harness itself are not server source and are excluded so
 # the percentage reflects the code under test.
 [test]
+# Clear inherited proxy variables before any test file loads (test-only;
+# never used by the production server). See tests/preloadProxyEnv.ts.
+preload = ["./tests/preloadProxyEnv.ts"]
 coverageSkipTestFiles = true
 coveragePathIgnorePatterns = [
 	"**/tests/**",

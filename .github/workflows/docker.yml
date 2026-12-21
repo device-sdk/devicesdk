@@ -31,6 +31,7 @@ jobs:
     timeout-minutes: 70
     permissions:
       contents: read
+      actions: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -79,19 +80,28 @@ jobs:
                 fi
                 elapsed=$(( $(date +%s) - started ))
                 if [ "$elapsed" -ge 60 ]; then
-                  run_info=$(gh run list --workflow "$workflow" --commit "$GITHUB_SHA" \
+                  # A failed gh call (network, 403 missing actions:read, etc.) is
+                  # unknown, not "no run": keep waiting until the deadline.
+                  if run_info=$(gh run list --workflow "$workflow" --commit "$GITHUB_SHA" \
                     --json status,conclusion \
-                    --jq '.[0] | "\(.status // "") \(.conclusion // "")"' 2>/dev/null || true)
-                  if [ -n "${run_info// /}" ]; then
-                    run_seen=1
-                    run_status="${run_info%% *}"
-                    if [ "$run_status" = "completed" ]; then
-                      echo "::error::Firmware workflow $workflow for $GITHUB_SHA completed without publishing release $tag ($count/$expected assets); refusing to wait."
+                    --jq '.[0] | "\(.status // "") \(.conclusion // "")"' 2>/dev/null); then
+                    if [ -n "${run_info// /}" ]; then
+                      run_seen=1
+                      run_status="${run_info%% *}"
+                      if [ "$run_status" = "completed" ]; then
+                        # Re-read the asset count before failing: the publish
+                        # step may have completed between the two checks.
+                        count=$(gh release view "$tag" --json assets -q '.assets | length' 2>/dev/null || echo 0)
+                        if [ "$count" -ge "$expected" ]; then
+                          break
+                        fi
+                        echo "::error::Firmware workflow $workflow for $GITHUB_SHA completed without publishing release $tag ($count/$expected assets); refusing to wait."
+                        exit 1
+                      fi
+                    elif [ "$run_seen" -eq 0 ] && [ "$elapsed" -ge 180 ]; then
+                      echo "::error::No firmware workflow run ($workflow) found for $GITHUB_SHA; release $tag has $count/$expected assets and this push will not publish it; refusing to wait."
                       exit 1
                     fi
-                  elif [ "$run_seen" -eq 0 ] && [ "$elapsed" -ge 180 ]; then
-                    echo "::error::No firmware workflow run ($workflow) found for $GITHUB_SHA; release $tag has $count/$expected assets and this push will not publish it; refusing to wait."
-                    exit 1
                   fi
                 fi
                 sleep 30

@@ -127,13 +127,22 @@ export async function backupCreate(options: BackupOptions = {}): Promise<void> {
 			}
 		}
 	} catch (error) {
-		if (
-			error instanceof DeviceSDKApiError &&
-			error.code === "backup_in_progress"
-		) {
+		if (error instanceof DeviceSDKApiError) {
+			if (error.code === "backup_in_progress") {
+				fail(error.message, options, {
+					code: "backup_in_progress",
+					hint: "A backup is already running on the server; wait for it to finish.",
+				});
+			}
+			const code = error.code ?? "backup_failed";
 			fail(error.message, options, {
-				code: "backup_in_progress",
-				hint: "A backup is already running on the server; wait for it to finish.",
+				code,
+				hint:
+					error.hint ??
+					(code === "passphrase_required"
+						? "This server has OTA signing keys: pass --passphrase-file with a passphrase of at least 12 characters."
+						: undefined),
+				docs: error.docs,
 			});
 		}
 		throw error;

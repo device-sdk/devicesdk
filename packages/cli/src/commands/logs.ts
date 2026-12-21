@@ -218,8 +218,8 @@ async function openSession(state: SessionState): Promise<void> {
 		} else if (frame.event === "history_complete") {
 			state.historyComplete = true;
 			if (state.json) {
-				// Non-tail json: emit a single { success, result: { entries } }
-				// Tail json: replay the history as NDJSON, then continue streaming.
+				// Non-tail json: emit the standard { ok, command, data: { entries } }
+				// envelope. Tail json: replay history as NDJSON, then keep streaming.
 				if (state.tail) {
 					for (const entry of state.bufferedHistory) {
 						emitEvent("log", { entry, replay: true });

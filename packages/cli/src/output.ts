@@ -60,6 +60,7 @@ export type JsonEnvelope<T = unknown> =
 	| JsonErrorEnvelope;
 
 let currentCommand = "devicesdk";
+let cliJsonFlag = false;
 
 /** Set by the CLI router before each command action runs. */
 export function setCurrentCommand(command: string): void {
@@ -70,8 +71,18 @@ export function getCurrentCommand(): string {
 	return currentCommand;
 }
 
+/**
+ * Records the action command's `--json` flag so the process-level error
+ * boundary (unhandled rejections / uncaught exceptions) still emits the JSON
+ * envelope when only the flag, not DEVICESDK_OUTPUT, selected JSON mode.
+ */
+export function setJsonOutput(enabled: boolean): void {
+	cliJsonFlag = enabled;
+}
+
 export function isJsonMode(opts?: { json?: boolean }): boolean {
 	if (opts?.json) return true;
+	if (cliJsonFlag) return true;
 	return process.env.DEVICESDK_OUTPUT === "json";
 }
 

@@ -17,9 +17,8 @@ All four subcommands accept `--json` and follow the standard envelope.
 ## `backup create`
 
 ```bash
-devicesdk backup create
 devicesdk backup create --passphrase-file ~/.config/devicesdk-backup.pass
-devicesdk backup create --note "before the 2.0 upgrade" --json
+devicesdk backup create --passphrase-file ~/.config/devicesdk-backup.pass --note "before the 2.0 upgrade" --json
 ```
 
 | Option | Description |

@@ -16,7 +16,12 @@ import {
 
 interface InitOptions {
 	template?: string;
+	/** Direct callers / tests use noGit; Commander's --no-git sets git:false. */
 	noGit?: boolean;
+	git?: boolean;
+	/** Direct callers / tests use noInstall; Commander's --no-install sets install:false. */
+	noInstall?: boolean;
+	install?: boolean;
 	/** Non-interactive confirmation; required with --json. */
 	yes?: boolean;
 	json?: boolean;
@@ -337,7 +342,8 @@ devicesdk status --json                 # data.devices[].connected / currentVers
 devicesdk logs <device> --tail --json   # NDJSON {"event":"log","entry":…}
 \`\`\`
 
-\`devicesdk init --json\` needs an explicit project id and \`--yes\`.
+\`devicesdk init --json\` needs an explicit project id and \`--yes\`; add
+\`--no-git --no-install\` for offline or CI scaffolding.
 
 ## Testing without hardware
 
@@ -792,7 +798,7 @@ export default async function init(
 	if (json && !options.yes) {
 		emitJsonError("Confirmation required in JSON mode.", {
 			code: "confirmation_required",
-			hint: "Re-run with --yes: init writes files, runs `git init`, and installs dependencies.",
+			hint: "Re-run with --yes: init writes files, runs `git init`, and installs dependencies (add --no-git/--no-install to skip those side effects).",
 			docs: INIT_DOCS,
 		});
 		process.exit(EXIT.CONFIG_INVALID);
@@ -1004,8 +1010,10 @@ export default async function init(
 		}
 
 		// Initialize git if not disabled
+		const skipGit = options.noGit === true || options.git === false;
+		const skipInstall = options.noInstall === true || options.install === false;
 		let gitInitialized = false;
-		if (!options.noGit) {
+		if (!skipGit) {
 			try {
 				await fs.access(path.join(projectDir, ".git"));
 			} catch {
@@ -1025,29 +1033,33 @@ export default async function init(
 
 		// Install dependencies using the package manager that invoked this command
 		const packageManager = detectPackageManager();
-		log(`\nInstalling dependencies with ${packageManager}...`);
-		if (json) emitEvent("install_started", { packageManager });
 		let dependenciesInstalled = false;
 		let installError: string | undefined;
-		try {
-			await execa(packageManager, ["install"], {
-				cwd: projectDir,
-				stdio: json ? "pipe" : "inherit",
-			});
-			dependenciesInstalled = true;
-			log("✓ Installed dependencies");
-			if (json) emitEvent("install_finished", { packageManager, ok: true });
-		} catch (error) {
-			installError = error instanceof Error ? error.message : String(error);
-			log(
-				`⚠ Could not install dependencies. Run \`${packageManager} install\` manually.`,
-			);
-			if (json) {
-				emitEvent("install_finished", {
-					packageManager,
-					ok: false,
-					error: installError,
+		if (skipInstall) {
+			log("\nSkipping dependency install (--no-install).");
+		} else {
+			log(`\nInstalling dependencies with ${packageManager}...`);
+			if (json) emitEvent("install_started", { packageManager });
+			try {
+				await execa(packageManager, ["install"], {
+					cwd: projectDir,
+					stdio: json ? "pipe" : "inherit",
 				});
+				dependenciesInstalled = true;
+				log("✓ Installed dependencies");
+				if (json) emitEvent("install_finished", { packageManager, ok: true });
+			} catch (error) {
+				installError = error instanceof Error ? error.message : String(error);
+				log(
+					`⚠ Could not install dependencies. Run \`${packageManager} install\` manually.`,
+				);
+				if (json) {
+					emitEvent("install_finished", {
+						packageManager,
+						ok: false,
+						error: installError,
+					});
+				}
 			}
 		}
 
@@ -1059,6 +1071,7 @@ export default async function init(
 				files: created,
 				gitInitialized,
 				dependenciesInstalled,
+				...(skipInstall ? { installSkipped: true } : {}),
 				...(installError ? { installError } : {}),
 			});
 			return;

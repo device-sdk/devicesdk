@@ -159,6 +159,27 @@ describe("init command", () => {
 		expect(exitSpy).not.toHaveBeenCalled();
 	});
 
+	it("skips git init when Commander's --no-git sets git:false", async () => {
+		await init(undefined, { git: false });
+
+		expect(execaMock).not.toHaveBeenCalledWith(
+			"git",
+			expect.anything(),
+			expect.anything(),
+		);
+		expect(exitSpy).not.toHaveBeenCalled();
+	});
+
+	it("skips dependency install when Commander's --no-install sets install:false", async () => {
+		await init("offline-app", { install: false, git: false });
+
+		const installCalls = execaMock.mock.calls.filter(
+			(call) => Array.isArray(call[1]) && call[1].includes("install"),
+		);
+		expect(installCalls).toEqual([]);
+		expect(exitSpy).not.toHaveBeenCalled();
+	});
+
 	it("skips git init when a .git directory already exists", async () => {
 		accessSpy.mockImplementation(async (p: Parameters<typeof fs.access>[0]) => {
 			if (String(p).endsWith(".git")) return undefined; // .git exists

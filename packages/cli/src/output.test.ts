@@ -8,6 +8,7 @@ import {
 	isJsonMode,
 	printHumanError,
 	setCurrentCommand,
+	setJsonOutput,
 } from "./output.js";
 
 describe("JSON envelope", () => {
@@ -28,12 +29,14 @@ describe("JSON envelope", () => {
 			.mockImplementation(() => true);
 		stderrSpy = vi.spyOn(console, "error").mockImplementation(() => {});
 		setCurrentCommand("devicesdk");
+		setJsonOutput(false);
 		delete process.env.DEVICESDK_OUTPUT;
 	});
 
 	afterEach(() => {
 		stdoutSpy.mockRestore();
 		stderrSpy.mockRestore();
+		setJsonOutput(false);
 		delete process.env.DEVICESDK_OUTPUT;
 	});
 
@@ -97,6 +100,15 @@ describe("JSON envelope", () => {
 		expect(isJsonMode({})).toBe(false);
 		process.env.DEVICESDK_OUTPUT = "json";
 		expect(isJsonMode({})).toBe(true);
+	});
+
+	it("honours the router's --json flag for global error handlers", () => {
+		expect(isJsonMode()).toBe(false);
+		setJsonOutput(true);
+		expect(isJsonMode()).toBe(true);
+		expect(isJsonMode({})).toBe(true);
+		setJsonOutput(false);
+		expect(isJsonMode()).toBe(false);
 	});
 
 	it("tracks the command set by the router", () => {

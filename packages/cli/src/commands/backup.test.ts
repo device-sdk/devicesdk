@@ -114,6 +114,31 @@ describe("devicesdk backup", () => {
 		}
 	});
 
+	it("create surfaces passphrase_required as a structured JSON error with a hint", async () => {
+		const { DeviceSDKApiError } = await import("../api.js");
+		const exitSpy = vi.spyOn(process, "exit").mockImplementation(((
+			code?: number,
+		) => {
+			throw new Error(`exit:${code ?? 0}`);
+		}) as never);
+		api.createBackup.mockRejectedValue(
+			new DeviceSDKApiError(
+				"This server has OTA signing keys. A backup that copies them must be encrypted: pass a passphrase (min 12 chars).",
+				400,
+				"passphrase_required",
+			),
+		);
+		await expect(backupCreate({ json: true })).rejects.toThrow(/exit:1/);
+		expect(exitSpy).toHaveBeenCalledWith(1);
+		expect(envelope()).toMatchObject({
+			ok: false,
+			error: {
+				code: "passphrase_required",
+				hint: expect.stringContaining("--passphrase-file"),
+			},
+		});
+	});
+
 	it("list prints newest-first items", async () => {
 		api.listBackups.mockResolvedValue({
 			items: [metadata],

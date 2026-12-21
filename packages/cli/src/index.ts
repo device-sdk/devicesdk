@@ -45,7 +45,12 @@ import {
 } from "./commands/tls.js";
 import whoami from "./commands/whoami.js";
 import { EXIT } from "./exitCodes.js";
-import { emitJsonError, isJsonMode, setCurrentCommand } from "./output.js";
+import {
+	emitJsonError,
+	isJsonMode,
+	setCurrentCommand,
+	setJsonOutput,
+} from "./output.js";
 
 export { defineConfig } from "./config.js";
 
@@ -94,6 +99,8 @@ function commandPath(command: Command): string {
 // names the command that produced it.
 program.hook("preAction", (_thisCommand, actionCommand) => {
 	setCurrentCommand(commandPath(actionCommand));
+	const options = actionCommand.opts() as { json?: boolean };
+	setJsonOutput(options.json === true);
 });
 
 program
@@ -176,6 +183,10 @@ program
 		"basic",
 	)
 	.option("--no-git", "Skip git initialization")
+	.option(
+		"--no-install",
+		"Skip installing dependencies after scaffolding (offline/CI)",
+	)
 	.option("-y, --yes", "Run without further prompts (required with --json)")
 	.option("--json", "Emit events and a final JSON document (requires --yes)")
 	.addHelpText(
@@ -342,7 +353,7 @@ program
 	.option("-c, --config <path>", "Path to the devicesdk.ts config file")
 	.option(
 		"--json",
-		"Emit JSON. Non-tail: single { success, result } document. Tail: NDJSON, one event per line.",
+		"Emit JSON. Non-tail: single { ok, command, data } document. Tail: NDJSON, one event per line.",
 	)
 	.addHelpText(
 		"after",
@@ -638,8 +649,10 @@ backupCmd
 		"after",
 		`
 The archive contains a consistent SQLite snapshot, every deployed script and
-the server's token secret. Without --passphrase-file it is written mode 0600 on
-the server and relies on file permissions. One backup runs at a time.
+the server's token secret. Servers with OTA signing keys require encryption:
+pass --passphrase-file (at least 12 characters); an unencrypted request is
+refused with code passphrase_required. On servers without OTA keys the archive
+is written mode 0600 on the server. One backup runs at a time.
 
 Examples:
   $ devicesdk backup create

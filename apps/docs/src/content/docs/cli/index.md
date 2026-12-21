@@ -22,7 +22,7 @@ run one of their subcommands.
 | `devicesdk login` | Authenticate against a self-hosted server (mDNS discovery, or `--host <url>`) | Sim (`--json`) | [login](/cli/login/) |
 | `devicesdk logout` | Remove the stored host and tokens | Sim (`--json`) | [logout](/cli/login/#logout) |
 | `devicesdk whoami` | Show the authenticated user | Sim (`--json`) | [whoami](/cli/login/#whoami) |
-| `devicesdk init [project-id]` | Scaffold a project (`devicesdk.ts`, sample device, `AGENTS.md`, `.mcp.json`, `opencode.json`; `--json` needs explicit id and `--yes`) | Sim (`--json`) | [init](/cli/init/) |
+| `devicesdk init [project-id]` | Scaffold a project (`devicesdk.ts`, sample device, `AGENTS.md`, `.mcp.json`, `opencode.json`; `--json` needs explicit id and `--yes`; `--no-git`/`--no-install` skip side effects) | Sim (`--json`) | [init](/cli/init/) |
 
 ### Develop, deploy and inspect
 

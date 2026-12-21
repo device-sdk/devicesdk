@@ -256,6 +256,54 @@ describe("logs command (WS)", () => {
 		expect(consoleSpy.mock.calls.flat().join("\n")).toContain("second");
 	});
 
+	it("non-tail JSON emits the standard { ok, command, data } envelope", async () => {
+		const { setCurrentCommand } = await import("../output.js");
+		setCurrentCommand("logs");
+		const writes: string[] = [];
+		const writeSpy = vi
+			.spyOn(process.stdout, "write")
+			.mockImplementation((chunk) => {
+				writes.push(String(chunk));
+				return true;
+			});
+		try {
+			const captured = logs("proj", "dev", {
+				tail: false,
+				lines: 50,
+				json: true,
+			}).catch((e: Error) => e);
+			await new Promise((r) => setTimeout(r, 0));
+			const ws = wsInstances[0];
+			ws.emit("open");
+			ws.emit(
+				"message",
+				Buffer.from(
+					JSON.stringify({
+						event: "log",
+						data: makeEntry({ id: "json-1", message: "json-line" }),
+						replay: true,
+					}),
+				),
+			);
+			ws.emit(
+				"message",
+				Buffer.from(JSON.stringify({ event: "history_complete" })),
+			);
+
+			const err = (await captured) as Error;
+			expect(err.message).toMatch(/exit:0/);
+			const parsed = JSON.parse(writes.join("").trim()) as {
+				ok: boolean;
+				command: string;
+				data: { entries: { message: string }[] };
+			};
+			expect(parsed).toMatchObject({ ok: true, command: "logs" });
+			expect(parsed.data.entries[0]?.message).toBe("json-line");
+		} finally {
+			writeSpy.mockRestore();
+		}
+	});
+
 	it("non-tail: prints 'No logs found.' when backfill is empty", async () => {
 		const captured = logs("proj", "dev", { tail: false, lines: 50 }).catch(
 			(e: Error) => e,

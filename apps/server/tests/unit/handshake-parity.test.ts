@@ -1,8 +1,15 @@
 import { describe, expect, test } from "bun:test";
 import {
+	DEVICE_PROTOCOL_VERSION,
+	DEVICE_TYPES,
+	type FirmwareLimits,
+	type FirmwareTelemetry,
+	type HandshakeParseResult,
 	type HandshakeRejectionCode,
 	parseDeviceHandshake as parseCoreHandshake,
+	parseFirmwareBuildSeq,
 } from "@devicesdk/core";
+import { z } from "zod";
 import { HANDSHAKE_FIXTURES } from "../../../../packages/core/tests/handshake-fixtures";
 import { parseDeviceHandshake as parseServerHandshake } from "../../src/foundation/firmwareCapabilities";
 
@@ -14,6 +21,201 @@ import { parseDeviceHandshake as parseServerHandshake } from "../../src/foundati
  */
 
 type Expected = true | HandshakeRejectionCode;
+
+// Legacy zod validator reconstructed from
+// origin/main:apps/server/src/foundation/firmwareCapabilities.ts. It is kept
+// only in this dev test so core's hardcoded zod-compatible wording is checked
+// against the real zod messages; any zod/schema wording drift must fail here.
+const legacySemver = /^\d+\.\d+\.\d+([-.+][0-9A-Za-z.-]+)?$/;
+const legacyFingerprintId = /^[0-9a-f]{16}$/;
+
+function legacySanitizeUint32(value: unknown): number | undefined {
+	if (typeof value !== "number" || !Number.isInteger(value)) return undefined;
+	return value >= 0 && value <= 0xffffffff ? value : undefined;
+}
+
+function legacySanitizeFingerprintIds(
+	value: unknown,
+	max: number,
+): string[] | undefined {
+	if (!Array.isArray(value)) return undefined;
+	const ids: string[] = [];
+	for (const entry of value) {
+		if (typeof entry !== "string") continue;
+		const id = entry.toLowerCase();
+		if (!legacyFingerprintId.test(id) || ids.includes(id)) continue;
+		ids.push(id);
+		if (ids.length >= max) break;
+	}
+	return ids.length > 0 ? ids : undefined;
+}
+
+const LegacyHandshakeLimitsSchema = z
+	.object({
+		max_frame_bytes: z
+			.number()
+			.int()
+			.positive()
+			.max(1024 * 1024),
+		max_command_payload_bytes: z
+			.number()
+			.int()
+			.positive()
+			.max(1024 * 1024),
+	})
+	.passthrough();
+
+const LegacyHandshakeTelemetrySchema = z
+	.object({
+		uptime_ms: z.number().int().nonnegative().optional(),
+		free_heap_bytes: z.number().int().nonnegative().optional(),
+		largest_free_block_bytes: z.number().int().nonnegative().optional(),
+		rssi_dbm: z.number().int().optional(),
+		reset_reason: z
+			.string()
+			.max(64)
+			.optional()
+			.transform((value) => {
+				if (value === undefined) return undefined;
+				const cleaned = value
+					.toLowerCase()
+					.replace(/[^a-z0-9_-]/g, "")
+					.slice(0, 32);
+				return cleaned.length > 0 ? cleaned : undefined;
+			}),
+	})
+	.passthrough();
+
+const LegacyHandshakePayloadSchema = z
+	.object({
+		protocol: z.number().int().positive(),
+		firmware_version: z.string().max(32).regex(legacySemver),
+		device_type: z.enum(DEVICE_TYPES),
+		capabilities: z.array(z.string().min(1).max(64)).min(1).max(128),
+		flash_size: z
+			.unknown()
+			.optional()
+			.transform((value) => {
+				if (typeof value !== "number" || !Number.isInteger(value)) {
+					return undefined;
+				}
+				return value > 0 && value <= 64 * 1024 * 1024 ? value : undefined;
+			}),
+		trust_seq: z.unknown().optional().transform(legacySanitizeUint32),
+		ota_key_ids: z
+			.unknown()
+			.optional()
+			.transform((value) => legacySanitizeFingerprintIds(value, 2)),
+		ca_ids: z
+			.unknown()
+			.optional()
+			.transform((value) => legacySanitizeFingerprintIds(value, 3)),
+		limits: LegacyHandshakeLimitsSchema,
+		telemetry: z
+			.unknown()
+			.optional()
+			.transform((value) => {
+				if (value === undefined) return undefined;
+				const parsed = LegacyHandshakeTelemetrySchema.safeParse(value);
+				return parsed.success ? parsed.data : undefined;
+			}),
+	})
+	.passthrough();
+
+function legacyHandshakeRejectionMessage(
+	code: HandshakeRejectionCode,
+	detail: string,
+): string {
+	switch (code) {
+		case "firmware_too_old":
+			return `firmware too old: reflash this device with the current firmware release (handshake did not announce protocol/capabilities). ${detail}`;
+		case "protocol_mismatch":
+			return `firmware too old: reflash this device with the current firmware release (protocol mismatch). ${detail}`;
+		default:
+			return `invalid firmware handshake: reflash this device with the current firmware release. ${detail}`;
+	}
+}
+
+function parseLegacyZodHandshake(payload: unknown): HandshakeParseResult {
+	const record =
+		payload && typeof payload === "object" && !Array.isArray(payload)
+			? (payload as Record<string, unknown>)
+			: {};
+
+	if (
+		typeof record.protocol !== "number" ||
+		!Array.isArray(record.capabilities)
+	) {
+		const missing = [
+			typeof record.protocol !== "number" ? "protocol" : null,
+			Array.isArray(record.capabilities) ? null : "capabilities",
+		]
+			.filter(Boolean)
+			.join(" + ");
+		return {
+			ok: false,
+			code: "firmware_too_old",
+			message: legacyHandshakeRejectionMessage(
+				"firmware_too_old",
+				`Missing: ${missing}.`,
+			),
+		};
+	}
+
+	const parsed = LegacyHandshakePayloadSchema.safeParse(record);
+	if (!parsed.success) {
+		return {
+			ok: false,
+			code: "invalid_handshake",
+			message: legacyHandshakeRejectionMessage(
+				"invalid_handshake",
+				parsed.error.issues
+					.map(
+						(issue) => `${issue.path.join(".") || "payload"}: ${issue.message}`,
+					)
+					.join("; "),
+			),
+		};
+	}
+
+	if (parsed.data.protocol !== DEVICE_PROTOCOL_VERSION) {
+		return {
+			ok: false,
+			code: "protocol_mismatch",
+			message: legacyHandshakeRejectionMessage(
+				"protocol_mismatch",
+				`Device speaks protocol ${parsed.data.protocol}, this server speaks ${DEVICE_PROTOCOL_VERSION}.`,
+			),
+		};
+	}
+
+	const buildSeq = parseFirmwareBuildSeq(parsed.data.firmware_version);
+
+	return {
+		ok: true,
+		matrix: {
+			protocol: parsed.data.protocol,
+			firmwareVersion: parsed.data.firmware_version,
+			deviceType: parsed.data.device_type,
+			capabilities: [...new Set(parsed.data.capabilities)],
+			limits: parsed.data.limits as FirmwareLimits,
+			...(parsed.data.flash_size !== undefined
+				? { flashSize: parsed.data.flash_size }
+				: {}),
+			...(buildSeq !== undefined ? { buildSeq } : {}),
+			...(parsed.data.trust_seq !== undefined
+				? { trustSeq: parsed.data.trust_seq }
+				: {}),
+			...(parsed.data.ota_key_ids
+				? { otaKeyIds: parsed.data.ota_key_ids }
+				: {}),
+			...(parsed.data.ca_ids ? { caIds: parsed.data.ca_ids } : {}),
+			...(parsed.data.telemetry
+				? { telemetry: parsed.data.telemetry as FirmwareTelemetry }
+				: {}),
+		},
+	};
+}
 
 describe("handshake validator parity (core vs server)", () => {
 	test("the shared table keeps all 36 canonical cases", () => {
@@ -52,6 +254,21 @@ describe("handshake validator parity (core vs server)", () => {
 			} else {
 				expect(core.message).toBe(server.message);
 			}
+		}
+	});
+});
+
+describe("handshake validator parity against legacy zod schema (dev-only)", () => {
+	test.each(
+		HANDSHAKE_FIXTURES.map((fixture) => [fixture.name, fixture] as const),
+	)("%s", (_name, fixture) => {
+		const legacy = parseLegacyZodHandshake(fixture.payload);
+		const core = parseCoreHandshake(fixture.payload);
+
+		expect(legacy).toEqual(core);
+		if (!legacy.ok && !core.ok) {
+			expect(legacy.code).toBe(core.code);
+			expect(legacy.message).toBe(core.message);
 		}
 	});
 });

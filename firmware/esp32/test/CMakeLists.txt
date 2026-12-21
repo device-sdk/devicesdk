@@ -38,6 +38,33 @@ FetchContent_Declare(
 )
 FetchContent_MakeAvailable(mbedtls)
 
+# GCC 15 adds -Wunterminated-string-initialization, which mbedTLS 3.6.2 trips
+# under its own -Werror. Downgrade it only for third-party FetchContent targets,
+# never for the DeviceSDK test targets. Older compilers do not know the warning
+# option, so probe support first.
+include(CheckCCompilerFlag)
+check_c_compiler_flag(
+    "-Wno-error=unterminated-string-initialization"
+    HAVE_NO_ERROR_UNTERMINATED_STRING_C
+)
+include(CheckCXXCompilerFlag)
+check_cxx_compiler_flag(
+    "-Wno-error=unterminated-string-initialization"
+    HAVE_NO_ERROR_UNTERMINATED_STRING_CXX
+)
+if(HAVE_NO_ERROR_UNTERMINATED_STRING_C AND HAVE_NO_ERROR_UNTERMINATED_STRING_CXX)
+    foreach(third_party_target
+        mbedtls mbedx509 mbedcrypto
+        cjson
+        gtest gmock gtest_main gmock_main
+    )
+        if(TARGET ${third_party_target})
+            target_compile_options(${third_party_target} PRIVATE
+                "-Wno-error=unterminated-string-initialization")
+        endif()
+    endforeach()
+endif()
+
 enable_testing()
 
 # Source files to test

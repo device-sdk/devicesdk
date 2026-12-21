@@ -240,6 +240,7 @@ jobs:
   e2e-tests:
     name: E2E Tests
     if: >
+      github.event_name == 'push' ||
       (github.event_name == 'pull_request' && github.actor != 'dependabot[bot]') ||
       (github.event_name == 'pull_request_review' && github.event.review.state == 'approved' && github.event.pull_request.user.login == 'dependabot[bot]')
     needs: component-tests

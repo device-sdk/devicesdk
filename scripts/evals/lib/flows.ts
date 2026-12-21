@@ -41,10 +41,9 @@ export interface PlanDeployResult {
 }
 
 /**
- * Runs the MCP plan -> confirm flow for a mutating tool. If the plan response
- * includes `plan_token` (mcp-dryrun-binding / main after merge), the confirm
- * call sends it; before that branch lands the field is absent and confirm
- * works without it, so the same scenario works on both revisions.
+ * Runs the MCP plan -> confirm flow for a mutating tool. Every plan carries an
+ * opaque single-use `plan_token` bound to the dry_run; this helper requires a
+ * non-empty string token and always sends it on confirm.
  */
 export async function mcpPlanAndConfirm(
 	agent: AgentSurface,
@@ -69,15 +68,17 @@ export async function mcpPlanAndConfirm(
 			typeof plan.how_to_confirm === "string",
 		JSON.stringify(planCall.result),
 	);
-	const planToken =
-		typeof plan?.plan_token === "string" && plan.plan_token.length > 0
-			? plan.plan_token
-			: undefined;
+	agent.expect(
+		`${tool} dry_run returns a plan_token string`,
+		typeof plan?.plan_token === "string" && plan.plan_token.length > 0,
+		JSON.stringify({ plan_token: plan?.plan_token }),
+	);
+	const planToken = typeof plan?.plan_token === "string" ? plan.plan_token : "";
 	const confirmArgs: Record<string, unknown> = {
 		...baseArgs,
 		confirm: true,
+		plan_token: planToken,
 	};
-	if (planToken) confirmArgs.plan_token = planToken;
 	const confirmedCall = await agent.mcpCall(tool, confirmArgs);
 	agent.expect(
 		`${tool} confirm succeeds`,
@@ -93,7 +94,7 @@ export async function mcpPlanAndConfirm(
 	return {
 		plan: plan ?? {},
 		confirmed: confirmed ?? {},
-		usedPlanToken: Boolean(planToken),
+		usedPlanToken: planToken.length > 0,
 	};
 }
 

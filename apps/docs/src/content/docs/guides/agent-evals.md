@@ -29,8 +29,10 @@ For each scenario the harness:
 The included scenarios cover discovering how to create a project (`docs_search`,
 `--help`), scaffolding with `devicesdk init --json`, simulating with the MCP
 `devicesdk_simulate` tool, testing a script with `devicesdk test --json`,
-deploying to a connected simulated device through MCP `dry_run` / `confirm`,
-diagnosing a runtime script error through diagnostics/logs, and recovering with
+deploying to a connected simulated device through MCP `dry_run` / `confirm`
+with the returned `plan_token` (and checking that `confirm` without a token is
+refused with `plan_token_required`), diagnosing a runtime script error through
+diagnostics/logs, and recovering with
 a CLI rollback plus the `passphrase_required` refusal and an encrypted backup
 create/list.
 

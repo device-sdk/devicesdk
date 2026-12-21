@@ -157,9 +157,10 @@ Each scenario report includes:
    ```
 
 2. Use `createProjectAndDevice`, `mcpPlanAndConfirm` from
-   `lib/flows.ts` for the common MCP setup. `mcpPlanAndConfirm` reads
-   `plan_token` from the `dry_run`/plan response and passes it on `confirm`
-   when present, so it works both before and after `mcp-dryrun-binding` lands.
+   `lib/flows.ts` for the common MCP setup. `mcpPlanAndConfirm` requires the
+   `plan_token` string from the `dry_run`/plan response and passes it on
+   `confirm`; scenario 05 also checks that a `confirm` without a token is
+   refused with `plan_token_required`.
 3. For device flows call `ctx.startDevice(projectId, deviceId)` (after a first
    script version exists) and use `ctx.waitForDeviceStatus` /
    `ctx.waitForDeviceLog` before asserting; these wait on the fixture, not the

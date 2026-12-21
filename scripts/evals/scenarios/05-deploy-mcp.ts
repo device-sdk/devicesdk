@@ -25,7 +25,7 @@ const scenario: ScenarioDefinition = {
 	id: "05-deploy-mcp",
 	title: "Deploy to a connected simulated device with MCP dry_run/confirm",
 	description:
-		"Upload a baseline version, connect the device fixture, then deploy v2 through dry_run -> confirm (with plan_token when the server returns one) and verify status/logs.",
+		"Upload a baseline version, connect the device fixture, verify confirm without plan_token is refused with plan_token_required, then deploy v2 through dry_run -> confirm with the returned plan_token and verify status/logs.",
 	async run(ctx) {
 		const { agent } = ctx;
 		const projectId = "eval-deploy";
@@ -71,6 +71,23 @@ const scenario: ScenarioDefinition = {
 			statusBefore.ok
 				? JSON.stringify(statusBefore.result)
 				: describeToolResult(statusBefore),
+		);
+
+		const missingToken = await agent.mcpCall("devicesdk_upload_script", {
+			projectId,
+			deviceId,
+			script: V2_SCRIPT,
+			entrypoint: "DeployEntry",
+			message: "v2 update",
+			confirm: true,
+		});
+		agent.expect(
+			"confirm without plan_token is refused with plan_token_required",
+			!missingToken.ok &&
+				missingToken.isError &&
+				missingToken.error?.code === "plan_token_required" &&
+				asRecord(missingToken.error?.details)?.reason === "missing",
+			describeToolResult(missingToken),
 		);
 
 		const v2Flow = await mcpPlanAndConfirm(agent, "devicesdk_upload_script", {

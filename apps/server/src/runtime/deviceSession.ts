@@ -93,6 +93,15 @@ const DeviceMessageSchema = z.object({
 	payload: z.record(z.string(), z.unknown()).optional().default({}),
 });
 
+// The handshake parser owns payload validation (including null/array payloads
+// rejected as firmware_too_old); the transport envelope must not reject them
+// before the shared validator can emit the standard rejection code/message.
+const DeviceConnectedMessageSchema = z.object({
+	id: z.string().max(64).optional().default(""),
+	type: z.literal("device_connected"),
+	payload: z.unknown().optional().default({}),
+});
+
 export interface SessionDeps {
 	db: Database;
 	scripts: FsBlobStore;
@@ -359,11 +368,8 @@ export class DeviceSession {
 	 */
 	private applyDeviceConnectedPayload(
 		ws: RuntimeSocket,
-		message: DeviceResponse,
+		payload: unknown,
 	): boolean {
-		const payload =
-			(message as DeviceResponse & { payload?: Record<string, unknown> })
-				.payload ?? {};
 		const result = parseDeviceHandshake(payload);
 		if (!result.ok) {
 			this.deps.logger.warn("Rejected device handshake", {
@@ -518,15 +524,40 @@ export class DeviceSession {
 			return;
 		}
 
-		let parsed: ReturnType<typeof DeviceMessageSchema.safeParse>;
+		let raw: unknown;
 		try {
-			parsed = DeviceMessageSchema.safeParse(JSON.parse(data));
+			raw = JSON.parse(data);
 		} catch (error) {
 			this.deps.logger.error(error, "Failed to parse message from device", {
 				data,
 			});
 			return;
 		}
+
+		const rawRecord =
+			raw !== null && typeof raw === "object" && !Array.isArray(raw)
+				? (raw as Record<string, unknown>)
+				: null;
+		if (rawRecord?.type === "device_connected") {
+			const parsedConnected = DeviceConnectedMessageSchema.safeParse(raw);
+			if (!parsedConnected.success) {
+				this.deps.logger.warn("Invalid device message", {
+					error: parsedConnected.error.message,
+				});
+				return;
+			}
+			this.recordUsage({ messagesIn: 1, bytesIn: data.length });
+			try {
+				this.handleDeviceConnectedFrame(ws, parsedConnected.data.payload);
+			} catch (error) {
+				this.deps.logger.error(error, "Failed to dispatch device message", {
+					data,
+				});
+			}
+			return;
+		}
+
+		const parsed = DeviceMessageSchema.safeParse(raw);
 		if (!parsed.success) {
 			this.deps.logger.warn("Invalid device message", {
 				error: parsed.error.message,
@@ -577,46 +608,6 @@ export class DeviceSession {
 		this.recordUsage({ messagesIn: 1, bytesIn: data.length });
 
 		try {
-			if (message.type === "device_connected") {
-				if (!this.applyDeviceConnectedPayload(ws, message)) return;
-				this.clearLastError();
-				const meta = this.meta;
-				if (!meta) {
-					this.deps.logger.error(
-						new Error("device_connected without session metadata"),
-						"Device connected frame has no metadata",
-						{ deviceId: this.deviceId },
-					);
-					return;
-				}
-				// Chain connects: two device_connected frames must not race
-				// (the second used to hit "already connected" and be logged as
-				// a false load error).
-				this.engineReady = this.engineReady
-					.then(() => this.boundedConnect(meta))
-					.catch((error) => {
-						if (
-							(error as { code?: string } | null)?.code ===
-							"engine_connect_timeout"
-						) {
-							this.persistLog(
-								"warn",
-								"device connect handler exceeded 5 s; commands use the direct transport, crons stay unarmed until the next deploy/reconnect",
-							);
-							this.deps.logger.warn(
-								"Device connect handler did not finish in time; keeping the transport usable",
-								{ deviceId: this.deviceId },
-							);
-							return;
-						}
-						this.recordUserError("load", error);
-						this.deps.logger.error(error, "Failed to start device engine", {
-							deviceId: this.deviceId,
-						});
-					});
-				return;
-			}
-
 			// Fan out structured state events to watchers for known hardware
 			// messages, alongside pending-command resolution and user dispatch.
 			broadcastStateFromMessage(this.watchers, message);
@@ -636,6 +627,47 @@ export class DeviceSession {
 				data,
 			});
 		}
+	}
+
+	private handleDeviceConnectedFrame(
+		ws: RuntimeSocket,
+		payload: unknown,
+	): void {
+		if (!this.applyDeviceConnectedPayload(ws, payload)) return;
+		this.clearLastError();
+		const meta = this.meta;
+		if (!meta) {
+			this.deps.logger.error(
+				new Error("device_connected without session metadata"),
+				"Device connected frame has no metadata",
+				{ deviceId: this.deviceId },
+			);
+			return;
+		}
+		// Chain connects: two device_connected frames must not race
+		// (the second used to hit "already connected" and be logged as
+		// a false load error).
+		this.engineReady = this.engineReady
+			.then(() => this.boundedConnect(meta))
+			.catch((error) => {
+				if (
+					(error as { code?: string } | null)?.code === "engine_connect_timeout"
+				) {
+					this.persistLog(
+						"warn",
+						"device connect handler exceeded 5 s; commands use the direct transport, crons stay unarmed until the next deploy/reconnect",
+					);
+					this.deps.logger.warn(
+						"Device connect handler did not finish in time; keeping the transport usable",
+						{ deviceId: this.deviceId },
+					);
+					return;
+				}
+				this.recordUserError("load", error);
+				this.deps.logger.error(error, "Failed to start device engine", {
+					deviceId: this.deviceId,
+				});
+			});
 	}
 
 	handleDeviceClose(ws: RuntimeSocket, code: number, reason: string): void {

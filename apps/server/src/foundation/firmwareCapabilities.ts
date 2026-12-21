@@ -2,12 +2,13 @@ import {
 	type CommandNotSupportedError,
 	DEVICE_COMMAND_TYPES,
 	DEVICE_PROTOCOL_VERSION,
-	DEVICE_TYPES,
 	type DeviceCommandType,
-	type DeviceType,
+	type FirmwareCapabilityMatrix,
 	type FirmwareLimits,
-	type FirmwareTelemetry,
-	parseFirmwareBuildSeq,
+	type HandshakeParseResult,
+	type HandshakeRejectionCode,
+	handshakeRejectionMessage,
+	parseDeviceHandshake,
 } from "@devicesdk/core";
 import { z } from "zod";
 
@@ -31,42 +32,25 @@ import { z } from "zod";
  * fails immediately with `command_not_supported` instead of waiting out the
  * 5 second timeout. There is no legacy fallback: a connection without the
  * protocol field and capability list is rejected and must be reflashed.
+ *
+ * Handshake validation itself lives in `@devicesdk/core` (shared with the CLI
+ * dev worker and simulator); this module re-exports it and keeps the server's
+ * capability gating and persistence helpers.
  */
+export {
+	type FirmwareCapabilityMatrix,
+	type HandshakeParseResult,
+	type HandshakeRejectionCode,
+	handshakeRejectionMessage,
+	parseDeviceHandshake,
+};
 
 /** Command names known to this server build (shared with REST/MCP validation). */
 export const KNOWN_COMMAND_TYPES: readonly string[] = DEVICE_COMMAND_TYPES;
 
-const semver = /^\d+\.\d+\.\d+([-.+][0-9A-Za-z.-]+)?$/;
-
-const fingerprintId = /^[0-9a-f]{16}$/;
-
-function sanitizeUint32(value: unknown): number | undefined {
-	if (typeof value !== "number" || !Number.isInteger(value)) return undefined;
-	return value >= 0 && value <= 0xffffffff ? value : undefined;
-}
-
-/**
- * Fingerprint ids are device-supplied and advisory. Filter to the documented
- * 16-hex-char shape, deduplicate, and cap the slot count instead of rejecting
- * the handshake (a bad id must not knock a working device offline).
- */
-function sanitizeFingerprintIds(
-	value: unknown,
-	max: number,
-): string[] | undefined {
-	if (!Array.isArray(value)) return undefined;
-	const ids: string[] = [];
-	for (const entry of value) {
-		if (typeof entry !== "string") continue;
-		const id = entry.toLowerCase();
-		if (!fingerprintId.test(id) || ids.includes(id)) continue;
-		ids.push(id);
-		if (ids.length >= max) break;
-	}
-	return ids.length > 0 ? ids : undefined;
-}
-
-const HandshakeLimitsSchema = z
+// Persisted `devices.limits` columns are still rebuilt from SQLite JSON with
+// the historical zod shape; handshake payloads use the shared core parser.
+const StoredLimitsSchema = z
 	.object({
 		max_frame_bytes: z
 			.number()
@@ -80,215 +64,6 @@ const HandshakeLimitsSchema = z
 			.max(1024 * 1024),
 	})
 	.passthrough();
-
-/**
- * Optional boot diagnostics. Every field is optional and unknown keys pass
- * through so a newer firmware can add telemetry without an older server
- * rejecting the connection.
- */
-const HandshakeTelemetrySchema = z
-	.object({
-		uptime_ms: z.number().int().nonnegative().optional(),
-		free_heap_bytes: z.number().int().nonnegative().optional(),
-		largest_free_block_bytes: z.number().int().nonnegative().optional(),
-		rssi_dbm: z.number().int().optional(),
-		// Device-controlled text that is echoed in diagnostics: keep it short
-		// and to the vocabulary alphabet so a hostile firmware cannot inject
-		// formatting/HTML through it. Empty after cleaning -> field dropped.
-		reset_reason: z
-			.string()
-			.max(64)
-			.optional()
-			.transform((value) => {
-				if (value === undefined) return undefined;
-				const cleaned = value
-					.toLowerCase()
-					.replace(/[^a-z0-9_-]/g, "")
-					.slice(0, 32);
-				return cleaned.length > 0 ? cleaned : undefined;
-			}),
-	})
-	.passthrough();
-
-const HandshakePayloadSchema = z
-	.object({
-		protocol: z.number().int().positive(),
-		firmware_version: z.string().max(32).regex(semver),
-		device_type: z.enum(DEVICE_TYPES),
-		// Firmware may be newer than this server build: allow unknown names and
-		// a generous cap rather than rejecting a connection the server cannot
-		// fully understand. Unknown names are kept (logged once per handshake)
-		// and simply never match a command this server knows.
-		capabilities: z.array(z.string().min(1).max(64)).min(1).max(128),
-		// Physical flash size in bytes (plans/017). Advisory only, parsed in
-		// isolation like telemetry: a bogus value must not knock an otherwise
-		// valid device offline.
-		flash_size: z
-			.unknown()
-			.optional()
-			.transform((value) => {
-				if (typeof value !== "number" || !Number.isInteger(value)) {
-					return undefined;
-				}
-				return value > 0 && value <= 64 * 1024 * 1024 ? value : undefined;
-			}),
-		// Trust-store state (plans/017 D3c). Advisory only: parse each field in
-		// isolation and drop a malformed value without rejecting the handshake.
-		trust_seq: z.unknown().optional().transform(sanitizeUint32),
-		ota_key_ids: z
-			.unknown()
-			.optional()
-			.transform((value) => sanitizeFingerprintIds(value, 2)),
-		ca_ids: z
-			.unknown()
-			.optional()
-			.transform((value) => sanitizeFingerprintIds(value, 3)),
-		limits: HandshakeLimitsSchema,
-		// Telemetry is advisory: a malformed object must not reject an
-		// otherwise valid handshake (a bad RSSI should not knock a device
-		// offline). Parse it in isolation and drop it on failure.
-		telemetry: z
-			.unknown()
-			.optional()
-			.transform((value) => {
-				if (value === undefined) return undefined;
-				const parsed = HandshakeTelemetrySchema.safeParse(value);
-				return parsed.success ? parsed.data : undefined;
-			}),
-	})
-	.passthrough();
-
-export interface FirmwareCapabilityMatrix {
-	protocol: number;
-	firmwareVersion: string;
-	deviceType: DeviceType;
-	/** Command type names the firmware announced. Unknown names are kept. */
-	capabilities: string[];
-	limits: FirmwareLimits;
-	/** Optional boot diagnostics reported with the handshake. */
-	telemetry?: FirmwareTelemetry;
-	/** Flash size in bytes when the firmware announces it (plans/017). */
-	flashSize?: number;
-	/** Monotonic build sequence parsed from the version suffix. */
-	buildSeq?: number;
-	/** Trust-store sequence reported by the firmware (advisory). */
-	trustSeq?: number;
-	/** OTA key fingerprint ids (first 8 bytes of SHA-256(SPKI DER), hex). */
-	otaKeyIds?: string[];
-	/** Pinned-CA fingerprint ids, same encoding. */
-	caIds?: string[];
-}
-
-export type HandshakeRejectionCode =
-	| "firmware_too_old"
-	| "protocol_mismatch"
-	| "invalid_handshake";
-
-export type HandshakeParseResult =
-	| { ok: true; matrix: FirmwareCapabilityMatrix }
-	| { ok: false; code: HandshakeRejectionCode; message: string };
-
-/** Message persisted to the device log and written to the server log. */
-export function handshakeRejectionMessage(
-	code: HandshakeRejectionCode,
-	detail: string,
-): string {
-	switch (code) {
-		case "firmware_too_old":
-			return `firmware too old: reflash this device with the current firmware release (handshake did not announce protocol/capabilities). ${detail}`;
-		case "protocol_mismatch":
-			return `firmware too old: reflash this device with the current firmware release (protocol mismatch). ${detail}`;
-		default:
-			return `invalid firmware handshake: reflash this device with the current firmware release. ${detail}`;
-	}
-}
-
-/**
- * Validates a `device_connected` payload. Missing protocol or capabilities is
- * reported as `firmware_too_old` (legacy firmware) so the caller can log a
- * reflash hint; shape errors are `invalid_handshake`; a different protocol
- * version is `protocol_mismatch`.
- */
-export function parseDeviceHandshake(payload: unknown): HandshakeParseResult {
-	const record =
-		payload && typeof payload === "object" && !Array.isArray(payload)
-			? (payload as Record<string, unknown>)
-			: {};
-
-	if (
-		typeof record.protocol !== "number" ||
-		!Array.isArray(record.capabilities)
-	) {
-		const missing = [
-			typeof record.protocol !== "number" ? "protocol" : null,
-			Array.isArray(record.capabilities) ? null : "capabilities",
-		]
-			.filter(Boolean)
-			.join(" + ");
-		return {
-			ok: false,
-			code: "firmware_too_old",
-			message: handshakeRejectionMessage(
-				"firmware_too_old",
-				`Missing: ${missing}.`,
-			),
-		};
-	}
-
-	const parsed = HandshakePayloadSchema.safeParse(record);
-	if (!parsed.success) {
-		return {
-			ok: false,
-			code: "invalid_handshake",
-			message: handshakeRejectionMessage(
-				"invalid_handshake",
-				parsed.error.issues
-					.map(
-						(issue) => `${issue.path.join(".") || "payload"}: ${issue.message}`,
-					)
-					.join("; "),
-			),
-		};
-	}
-
-	if (parsed.data.protocol !== DEVICE_PROTOCOL_VERSION) {
-		return {
-			ok: false,
-			code: "protocol_mismatch",
-			message: handshakeRejectionMessage(
-				"protocol_mismatch",
-				`Device speaks protocol ${parsed.data.protocol}, this server speaks ${DEVICE_PROTOCOL_VERSION}.`,
-			),
-		};
-	}
-
-	const buildSeq = parseFirmwareBuildSeq(parsed.data.firmware_version);
-
-	return {
-		ok: true,
-		matrix: {
-			protocol: parsed.data.protocol,
-			firmwareVersion: parsed.data.firmware_version,
-			deviceType: parsed.data.device_type,
-			capabilities: [...new Set(parsed.data.capabilities)],
-			limits: parsed.data.limits as FirmwareLimits,
-			...(parsed.data.flash_size !== undefined
-				? { flashSize: parsed.data.flash_size }
-				: {}),
-			...(buildSeq !== undefined ? { buildSeq } : {}),
-			...(parsed.data.trust_seq !== undefined
-				? { trustSeq: parsed.data.trust_seq }
-				: {}),
-			...(parsed.data.ota_key_ids
-				? { otaKeyIds: parsed.data.ota_key_ids }
-				: {}),
-			...(parsed.data.ca_ids ? { caIds: parsed.data.ca_ids } : {}),
-			...(parsed.data.telemetry
-				? { telemetry: parsed.data.telemetry as FirmwareTelemetry }
-				: {}),
-		},
-	};
-}
 
 /** Capability names the firmware announced that this server build does not know. */
 export function unknownCapabilities(
@@ -352,23 +127,33 @@ export function matrixFromDeviceRow(
 ): FirmwareCapabilityMatrix | null {
 	if (!row || row.protocol === null || row.protocol === undefined) return null;
 	if (!row.capabilities || !row.limits) return null;
+	if (
+		typeof row.protocol !== "number" ||
+		!Number.isSafeInteger(row.protocol) ||
+		row.protocol <= 0
+	) {
+		return null;
+	}
 	try {
 		const capabilities = JSON.parse(row.capabilities) as unknown;
 		const limits = JSON.parse(row.limits) as unknown;
-		const parsed = HandshakePayloadSchema.safeParse({
-			protocol: row.protocol,
+		// Validate the stored shape with the shared parser. The protocol column
+		// is checked above (it may outlive a protocol bump while persisted);
+		// normalize it only for the shape check, then surface the row's value.
+		const parsed = parseDeviceHandshake({
+			protocol: DEVICE_PROTOCOL_VERSION,
 			firmware_version: row.firmware_version,
 			device_type: row.device_type,
 			capabilities,
 			limits,
 		});
-		if (!parsed.success) return null;
+		if (!parsed.ok) return null;
 		return {
-			protocol: parsed.data.protocol,
-			firmwareVersion: parsed.data.firmware_version,
-			deviceType: parsed.data.device_type,
-			capabilities: parsed.data.capabilities,
-			limits: parsed.data.limits as FirmwareLimits,
+			protocol: row.protocol,
+			firmwareVersion: parsed.matrix.firmwareVersion,
+			deviceType: parsed.matrix.deviceType,
+			capabilities: [...(capabilities as string[])],
+			limits: parsed.matrix.limits,
 		};
 	} catch {
 		return null;
@@ -401,7 +186,7 @@ export function parsePersistedLimits(
 	if (!value) return null;
 	try {
 		const parsed = JSON.parse(value) as unknown;
-		const result = HandshakeLimitsSchema.safeParse(parsed);
+		const result = StoredLimitsSchema.safeParse(parsed);
 		return result.success ? (result.data as FirmwareLimits) : null;
 	} catch {
 		return null;

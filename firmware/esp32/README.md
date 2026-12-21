@@ -107,7 +107,9 @@ idf.py build
 
 `scripts/build-variants.sh` builds the whole release matrix (esp32-4mb, esp32c3-4mb,
 esp32c61-8mb) into `dist/` with the merged image, the OTA app image and a sidecar
-(`<target>-<size>.json`). Flashing is guarded: use `scripts/flash.sh flash-merged|flash-app|reset-otadata|
+(`<target>-<size>.json`). Validate the artifacts without publishing with
+`python3 firmware/scripts/validate-artifacts.py` (see
+[`firmware/docs/validate-artifacts.md`](../docs/validate-artifacts.md)). Flashing is guarded: use `scripts/flash.sh flash-merged|flash-app|reset-otadata|
 ota-state`. `idf.py app-flash`/`idf.py flash` are not refused by the tool itself
 (they are IDF commands) but are unsupported: they ignore the device partition
 table and can pair a stale `otadata` with a new app, so the repo scripts never

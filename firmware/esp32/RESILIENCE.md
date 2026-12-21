@@ -18,9 +18,11 @@ all default off and limited to `IDF_TARGET_ESP32C61`:
 
 `scripts/check-sdkconfig.py` fails the build if any
 `CONFIG_DEVICESDK_FAULT_INJECT_*` value is active (boolean `y` or non-zero
-integer), so release/CI images cannot ship fault injection. Host tests in
-`test/test_flash_guard.py` prove the guard accepts release variants and rejects
-every fault flag and a non-zero delay.
+integer), so release/CI images cannot ship fault injection. `build-variants.sh`
+also double-checks the built `devicesdk-client.bin` with `strings` and fails if
+`FAULT_INJECT` survives. Host tests in `test/test_flash_guard.py` prove both
+guards accept clean release variants and reject every fault flag, a non-zero
+delay and fault strings in the binary.
 
 ## OTA state invariants
 
@@ -36,6 +38,12 @@ every fault flag and a non-zero delay.
   makes the bootloader roll back to the previous valid image.
 - A panic after `mark_valid` (state `VALID`) restarts the same image; the
   bootloader does not roll it back and the 10-minute timer is already disarmed.
+- Server-side, an inferred `rolled_back` is treated as a failure until the real
+  `ota_result` arrives (it overwrites the inference) or a target-build
+  reconnect revives the attempt to `verifying` within the 15-minute TTL.
+  Inference for `downloading`/`verifying` waits a 10 s quiet window from
+  `updated_at` after an old-build handshake, avoiding loss on a spurious
+  handshake during a legitimate download.
 
 ## OTA interruption matrix (ESP32-C61, 8 MB, local TLS test server)
 
@@ -60,11 +68,17 @@ machine-local scripts and raw artifacts are not part of the repository.
 | Recovery after failures | fresh offer downloaded and committed build 150 on reconnect |
 
 Observed ESP-IDF 5.5.1 behaviour: after a failed download the heap has ~52 KB
-free but the largest contiguous block can be ~21 KB; the original 28 KB
-largest-block guard restarted the chip and lost the `ota_result`. The OTA
-download and fragmented-TLS-connect thresholds were lowered (see
-`CONFIG_DEVICESDK_HEAP_OTA_MIN_LARGEST`) so the device reconnects and reports
-the real `download_failed` instead of a false low-heap restart.
+free but the largest contiguous block can be ~21 KB (21,504 B measured once on
+a C61; ESP32/C3 are unmeasured); the original 28 KB largest-block guard
+restarted the chip and lost the `ota_result`. The OTA download threshold is
+per-target in Kconfig: 18 KiB on C61 (~3 KB / ~14 % margin below the measured
+minimum) and a conservative 16 KiB default elsewhere
+(`CONFIG_DEVICESDK_HEAP_OTA_MIN_LARGEST`). Fragmented TLS connect is admitted
+under the reduced threshold only while consecutive failures persisted in NVS
+(`heap_frag`) are below `CONFIG_DEVICESDK_HEAP_FRAG_MAX_FAILURES` (default 3);
+after 3 it returns to the restart/defragmentation path, bounded by the
+`heap_low` counter and `CONFIG_DEVICESDK_HEAP_LOW_MAX_RESTARTS`, so it cannot
+loop forever. A successful connection resets both counters.
 
 ## Bootloader rollback (panic / task WDT) — ESP32-C61
 
@@ -91,7 +105,7 @@ The test server checks `TLS_ROTATION_INTERVAL_MS` against the disk leaf; a
 machine-local renewal trigger replaces the leaf every 30 minutes so the
 listener restarts, drops the WebSocket and the device reconnects with the new
 leaf (first forced rotation: reconnect after ~2.2 s). State is persisted in a
-resumable JSON/CSV directory outside the repository; re-running the same unit
+resumable JSON/CSV directory outside the repository; re-running the same
 command resumes from the saved deadline and counters.
 
 ## Physical power cut: NOT tested

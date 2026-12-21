@@ -36,11 +36,18 @@ Notes:
 - Bug fixed: after a failed download the heap had ~52 KB free but largest block
   ~21 KB; the 28 KB largest-block guard restarted the chip before the WS
   reconnect, dropping `ota_result`. Added `CONFIG_DEVICESDK_HEAP_OTA_MIN_LARGEST`
-  (20 KB on C61) and a fragmented-heap fallback for TLS connect when free heap
-  is >= 42 KB. Server-side `deviceSession` now clears stale `downloading` /
-  `verifying` attempts on reconnect (immediate) and stale `offered` attempts
-  after a 2 s grace; otherwise a reset during download blocked new offers for
-  the 15-minute TTL.
+  (18 KiB on C61, leaving ~3 KiB margin below the single measured 21 KB
+  minimum; 16 KiB default for unmeasured ESP32/C3) and a fragmented-heap
+  fallback for TLS connect when free heap is >= 42 KB. Consecutive reduced-
+  threshold TLS failures are persisted (`heap_frag`) and after 3 the guard
+  returns to the restart path, bounded by `heap_low` and
+  `CONFIG_DEVICESDK_HEAP_LOW_MAX_RESTARTS`. Server-side `deviceSession` infers
+  `rolled_back` for `downloading`/`verifying` after a 10 s quiet window from
+  `updated_at` (so a spurious handshake during a legitimate download does not
+  lose the OTA) and clears stale `offered` attempts after a 2 s grace. An
+  inferred `rolled_back` is treated as a failure until the real `ota_result`
+  arrives or the target-build reconnect revives the attempt to `verifying`
+  within the 15-minute TTL (the handshake carries `build_seq`, not the nonce).
 
 ## Task B — bootloader rollback via panic/task WDT
 
@@ -54,7 +61,7 @@ rejected by `scripts/check-sdkconfig.py`; host tests in
 | task WDT in PENDING_VERIFY (build 202) | `ota_1` state=1; busy spin; `task_wdt` triggered after ~4.6 s; reset reason `task_wdt`; bootloader rolled back to build 102, floor 0; server `rolled_back`; 27.9 s |
 | panic after mark_valid (build 203) | `ota_commit` -> `mark_valid`, floor 203, `ota_result` sent; panic 1 s later restarted same `ota_1` state=2 VALID; floor 203; one commit; no second panic; server `committed`; 30.0 s |
 | 10-minute timer combination | after the post-commit panic, build 203 stayed connected 641 s without reset/rollback; no `OTA commit timeout`; pending timer is disarmed by `mark_valid` |
-| guard | `check-sdkconfig.py` rejects each boolean flag and non-zero delay on 4 MB/8 MB; 4 new host tests pass |
+| guard | `check-sdkconfig.py` rejects each boolean flag and non-zero delay on 4 MB/8 MB; `build-variants.sh` also rejects `FAULT_INJECT` strings in the client binary; host tests pass |
 
 OTA state after rollbacks: entry 0 `VALID`, entry 1 `ERASED` (bootloader
 restored the prior entry; no INVALID partition left). The fault delay hook
@@ -63,19 +70,18 @@ post-`set_boot` windows to 2 s for the reset tests.
 
 ## Task C — detached TLS/WSS soak
 
-- Unit: `fw-soak-tls.service` (`systemd-run --user --unit=fw-soak-tls
-  --collect`), script `soak-tls.py`, 12 h, 30 s cycle, image build 200 with
-  `CONFIG_DEVICESDK_HEARTBEAT_INTERVAL_S=30`.
-- State directory: `/srv/dev/esp32-devkit/reliability/soak-tls/` (outside the
-  repo; `state.json` resumable deadline/counters, `metrics.csv` per cycle,
-  `soak.log`, `uart.log`).
-- Test server on the device-facing port 8180 with `TLS_ROTATION_INTERVAL_MS=300000`.
-  The interval checks the disk leaf; a machine-local trigger renews the leaf on
-  disk every 30 min, after which the next 5 min tick restarts the listener,
-  drops the WebSocket and the device reconnects with the new leaf. First forced
-  rotation (17:29:54Z): device reconnected ~2.2 s later with the pinned CA.
-- Resume/read commands are documented in the machine-local report
-  (`reliability/SOAK-RESUME.md`).
+- Detached systemd-run user unit running `soak-tls.py`: 12 h, 30 s cycle,
+  image build 200 with `CONFIG_DEVICESDK_HEARTBEAT_INTERVAL_S=30`.
+- State directory: a machine-local directory outside the repository (resumable
+  `state.json` deadline/counters, `metrics.csv` per cycle, `soak.log`,
+  `uart.log`).
+- Test server on the device-facing test port already allowed by the firewall,
+  with `TLS_ROTATION_INTERVAL_MS=300000`. The interval checks the disk leaf; a
+  machine-local trigger renews the leaf on disk every 30 min, after which the
+  next 5 min tick restarts the listener, drops the WebSocket and the device
+  reconnects with the new leaf. First forced rotation (17:29:54Z): device
+  reconnected ~2.2 s later with the pinned CA.
+- Resume/read commands are in the machine-local notes outside the repo.
 
 ## Task D — physical power cut: NOT tested
 
@@ -87,10 +93,13 @@ NVS commit remains unverified.
 
 ## Server-only test hooks added (reported)
 
-- `apps/server/src/runtime/deviceSession.ts`: immediate stale attempt cleanup
-  on reconnect (rollback inference) + 2 s grace for fresh offers.
+- `apps/server/src/runtime/deviceSession.ts`: rollback inference for stale
+  `downloading`/`verifying` attempts after 10 s quiet from `updated_at`, 2 s
+  grace for fresh offers, and revival of a `rolled_back` attempt to `verifying`
+  with `ota_commit` when the target build reconnects within the TTL.
 - `apps/server/src/endpoints/devices/downloadOta.ts`: test-only
   `DEVICESDK_OTA_TEST_RESPONSE_DELAY_MS` (only `NODE_ENV=test`), default off,
-  body remains fixed `Content-Length`.
-- `apps/server/tests/e2e/ota.test.ts`: test for the fresh-offer grace/stale
-  clearing.
+  120 s ceiling, body remains fixed `Content-Length`.
+- `apps/server/tests/e2e/ota.test.ts`: tests for spurious handshake, stale
+  downloading/verifying cleanup, real `ota_result` overriding inferred
+  rollback, revival and TTL expiry, plus the response-delay helper test.

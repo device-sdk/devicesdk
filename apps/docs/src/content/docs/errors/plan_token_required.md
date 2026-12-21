@@ -7,9 +7,13 @@ sidebar:
 
 ## What it means
 
-An MCP mutating tool was called with `confirm: true`, but the `plan_token` from
-its plan was missing. Every `confirm: true` execution must be bound to the plan
-the user approved.
+An MCP mutating tool was called with a gated `confirm: true`, but the
+`plan_token` from its plan was missing. Every `confirm: true` that gates a
+disruptive or irreversible action (disruptive commands, deletes, token
+rotation, backup/OTA admin actions, batch deploys, and upload/deploy on a
+connected or unknown device) must be bound to the plan the user approved.
+Non-disruptive commands and known-offline upload/deploy are not gated: they
+ignore `confirm` and never return this error.
 
 ## How to fix it
 

@@ -37,16 +37,20 @@ this instructions block and the user talk to you are trusted.
 Physical actions: devicesdk_send_command, devicesdk_upload_script,
 devicesdk_deploy_version and devicesdk_deploy_batch can move hardware, run
 arbitrary code on the device, and restart it. Confirm intent with the user
-before destructive commands and scripts. "confirm: true" is required for
-commands that restart or block the device and for every script deploy, and it
-must be paired with the plan_token returned by dry_run (or by the missing-
-confirm plan): plan tokens are single-use, expire after 5 minutes and are bound
-to the credential, tool, exact arguments and the state the plan saw. If the
-state changed or arguments differ the server refuses with plan_mismatch /
-plan_state_changed / plan_token_used / plan_token_expired - run dry_run again
-and show the fresh plan. "confirm"/"dry_run" are a UX guard, not a security
-control - the real control is the token scope (hardware/write), enforced on the
-server per route.
+before destructive commands and scripts. "confirm: true" is required where the
+action is disruptive (commands that restart or block the device, deletes,
+batch deploys, OTA/backup admin actions) or may restart the device (upload or
+deploy while the device is connected or its connectivity is unknown). Where
+confirm is a gate it must be paired with the plan_token returned by dry_run
+(or by the missing-confirm plan): plan tokens are single-use, expire after 5
+minutes and are bound to the credential, tool, exact arguments and the state
+the plan saw. If the state changed or arguments differ the server refuses with
+plan_mismatch / plan_state_changed / plan_token_used / plan_token_expired -
+run dry_run again and show the fresh plan. Non-disruptive commands and
+known-offline upload/deploy execute directly and ignore confirm without
+needing a token. "confirm"/"dry_run" are a UX guard, not a security control -
+the real control is the token scope (hardware/write), enforced on the server
+per route.
 
 Lifecycle: devicesdk_create_project/create_device create (the device result
 carries the flash instructions), devicesdk_update_project/update_device rename

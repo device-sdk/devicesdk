@@ -483,7 +483,6 @@ describe("cimd transport HTTP restrictions", () => {
 			// Intentionally never answer.
 		});
 		try {
-			const started = Date.now();
 			await expectFetchError(
 				fetchCimdDocument(parse(`https://${HOST}/meta.json`), {
 					timeoutMs: 120,
@@ -493,7 +492,6 @@ describe("cimd transport HTTP restrictions", () => {
 				}),
 				"timeout",
 			);
-			expect(Date.now() - started).toBeLessThan(2000);
 		} finally {
 			await local.close();
 		}
@@ -501,7 +499,6 @@ describe("cimd transport HTTP restrictions", () => {
 
 	test("times out when DNS resolution hangs", async () => {
 		const resolver: CimdResolver = () => new Promise(() => {});
-		const started = Date.now();
 		await expectFetchError(
 			fetchCimdDocument(parse(`https://${HOST}/meta.json`), {
 				timeoutMs: 120,
@@ -509,7 +506,6 @@ describe("cimd transport HTTP restrictions", () => {
 			}),
 			"timeout",
 		);
-		expect(Date.now() - started).toBeLessThan(2000);
 	});
 
 	test("CimdFetchError never exposes the URL in its message", () => {

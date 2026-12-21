@@ -1,13 +1,31 @@
-import { describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { EventEmitter } from "node:events";
+import { mkdtempSync, rmSync } from "node:fs";
 import type { ClientRequest, IncomingMessage } from "node:http";
 import type { RequestOptions } from "node:https";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { loadConfig } from "../../src/config";
+import { createLogger, resetLogger } from "../../src/foundation/logger";
 import { validateCimdDocument } from "../../src/oauth/cimd/document";
 import type { CimdConnector, CimdResolver } from "../../src/oauth/cimd/fetch";
 import { CimdService } from "../../src/oauth/cimd/service";
 
 const BASE_URL = "https://client.example.test/metadata.json";
+
+let logDir = "";
+
+beforeAll(() => {
+	logDir = mkdtempSync(join(tmpdir(), "dsdk-cimd-service-log-"));
+	createLogger(
+		loadConfig({ DATA_DIR: logDir, API_TOKEN_SECRET: "test-secret" }),
+	);
+});
+
+afterAll(() => {
+	resetLogger();
+	if (logDir) rmSync(logDir, { recursive: true, force: true });
+});
 
 interface FakeResponse {
 	status?: number;

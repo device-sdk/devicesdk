@@ -271,12 +271,25 @@ describe("oauth CIMD metadata revalidation", () => {
 			expect(failed.headers.get("location")).toBeNull();
 			expect(failed.text).toContain("Error");
 
-			await Bun.sleep(50);
-			const logText = await Bun.file(srv.services.config.logFile).text();
-			const lines = logText
-				.split("\n")
-				.filter((line) => line.includes("OAuth CIMD request failed"))
-				.map((line) => JSON.parse(line) as Record<string, unknown>);
+			const parseCimdLogLines = async () => {
+				const logText = await Bun.file(srv.services.config.logFile).text();
+				return logText
+					.split("\n")
+					.filter((line) => line.includes("OAuth CIMD request failed"))
+					.map((line) => JSON.parse(line) as Record<string, unknown>);
+			};
+			let lines: Record<string, unknown>[] = [];
+			const logDeadline = Date.now() + 2000;
+			while (Date.now() < logDeadline) {
+				lines = await parseCimdLogLines();
+				if (
+					lines.some((line) => line.category === "forbidden_secret") &&
+					lines.some((line) => line.category === "http_status")
+				) {
+					break;
+				}
+				await Bun.sleep(25);
+			}
 			const secretLine = lines.find(
 				(line) => line.category === "forbidden_secret",
 			);

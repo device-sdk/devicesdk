@@ -23,7 +23,9 @@ import {
 	startServer,
 } from "./lib/server.ts";
 import type {
+	CallRecord,
 	CheckResult,
+	Precondition,
 	ScenarioDefinition,
 	ScenarioReport,
 } from "./lib/types.ts";
@@ -226,10 +228,66 @@ function formatDuration(ms: number): string {
 	return `${(ms / 1_000).toFixed(2)} s`;
 }
 
+function deriveAgentPreconditions(calls: CallRecord[]): Precondition[] {
+	const items: Precondition[] = [];
+	const mcpNames = new Set(
+		calls.filter((call) => call.kind === "mcp").map((call) => call.name),
+	);
+	const cliNames = new Set(
+		calls.filter((call) => call.kind === "cli").map((call) => call.name),
+	);
+	const viaMcp = mcpNames.has("devicesdk_create_project");
+	const viaCli = cliNames.has("init");
+	if (viaMcp || viaCli) {
+		items.push({
+			step: "project",
+			reason: viaMcp
+				? "Project was created by the scripted agent through MCP devicesdk_create_project; the call is counted in calls."
+				: "Project was scaffolded and created by the scripted agent through CLI devicesdk init; the call is counted in calls.",
+			realAgentEquivalent:
+				"A real agent with an authenticated account can create a project through the same CLI or MCP tool; this is agent work, not a fixture precondition.",
+			performedBy: "agent",
+			countedInCalls: true,
+		});
+	}
+	if (mcpNames.has("devicesdk_create_device")) {
+		items.push({
+			step: "device",
+			reason:
+				"Device was created by the scripted agent through MCP devicesdk_create_device; the call is counted in calls.",
+			realAgentEquivalent:
+				"A real agent with an authenticated account can register a device through the same MCP tool; the fixture does not create projects or devices.",
+			performedBy: "agent",
+			countedInCalls: true,
+		});
+	}
+	return items;
+}
+
+const FIXTURE_SETUP_NOTE =
+	"Provisioned by the harness before the scripted agent acts; not counted as agent calls. A real agent would need a human or operator for these steps, most importantly logging in and minting the admin API token (for example through the dashboard). No project or device is created by the fixture: scenarios create them through the scripted agent's CLI/MCP calls and those calls are counted.";
+
+function uniqueFixturePreconditions(
+	scenarios: ScenarioReport[],
+): Precondition[] {
+	const seen = new Map<string, Precondition>();
+	for (const scenario of scenarios) {
+		for (const item of scenario.preconditions.fixture) {
+			if (!seen.has(item.step)) seen.set(item.step, item);
+		}
+	}
+	return [...seen.values()];
+}
+
 function renderMarkdown(report: {
 	generated_at: string;
 	environment: Record<string, string>;
 	totals: Record<string, number>;
+	fixtureSetup: {
+		description: string;
+		projectDeviceNote: string;
+		shared: Precondition[];
+	};
 	scenarios: ScenarioReport[];
 	dx_findings: typeof DX_FINDINGS;
 }): string {
@@ -241,17 +299,28 @@ function renderMarkdown(report: {
 	lines.push("## Summary");
 	lines.push("");
 	lines.push(
-		"| Scenario | Result | MCP calls | CLI calls | Total calls | Human interventions | Duration |",
+		"| Scenario | Result | MCP calls | CLI calls | Total calls | Agent interventions | Fixture preconditions | Duration |",
 	);
-	lines.push("| --- | --- | ---: | ---: | ---: | ---: | ---: |");
+	lines.push("| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |");
 	for (const scenario of report.scenarios) {
 		lines.push(
-			`| \`${scenario.id}\` | ${scenario.success ? "PASS" : "FAIL"} | ${scenario.calls.mcp} | ${scenario.calls.cli} | ${scenario.calls.total} | ${scenario.humanInterventions.count} | ${formatDuration(scenario.durationMs)} |`,
+			`| \`${scenario.id}\` | ${scenario.success ? "PASS" : "FAIL"} | ${scenario.calls.mcp} | ${scenario.calls.cli} | ${scenario.calls.total} | ${scenario.humanInterventions.count} | ${scenario.preconditions.fixture.length} | ${formatDuration(scenario.durationMs)} |`,
 		);
 	}
 	lines.push(
-		`| **Total** | ${report.totals.passed}/${report.totals.scenarios} passed | ${report.totals.mcp_calls} | ${report.totals.cli_calls} | ${report.totals.calls} | ${report.totals.human_interventions} | ${formatDuration(report.totals.wall_ms)} |`,
+		`| **Total** | ${report.totals.passed}/${report.totals.scenarios} passed | ${report.totals.mcp_calls} | ${report.totals.cli_calls} | ${report.totals.calls} | ${report.totals.human_interventions} | ${report.totals.fixture_preconditions} | ${formatDuration(report.totals.wall_ms)} |`,
 	);
+	lines.push("");
+	lines.push("## Fixture setup / preconditions");
+	lines.push("");
+	lines.push(report.fixtureSetup.description);
+	lines.push("");
+	lines.push(report.fixtureSetup.projectDeviceNote);
+	lines.push("");
+	for (const item of report.fixtureSetup.shared) {
+		lines.push(`- \`${item.step}\`: ${item.reason}`);
+		lines.push(`  - Real-agent equivalent: ${item.realAgentEquivalent}`);
+	}
 	lines.push("");
 	lines.push("## Scenario details");
 	for (const scenario of report.scenarios) {
@@ -273,6 +342,26 @@ function renderMarkdown(report: {
 				lines.push(`- [${check.ok ? "x" : " "}] ${check.name}${detail}`);
 			}
 		}
+		lines.push("");
+		lines.push("Fixture setup / preconditions:");
+		if (scenario.preconditions.fixture.length === 0) {
+			lines.push("- None recorded.");
+		} else {
+			for (const item of scenario.preconditions.fixture) {
+				lines.push(
+					`- fixture \`${item.step}\`: ${item.reason} Real-agent equivalent: ${item.realAgentEquivalent}`,
+				);
+			}
+		}
+		if (scenario.preconditions.agent.length > 0) {
+			for (const item of scenario.preconditions.agent) {
+				lines.push(
+					`- agent \`${item.step}\` (counted in calls): ${item.reason} ${item.realAgentEquivalent}`,
+				);
+			}
+		} else {
+			lines.push("- agent setup: none.");
+		}
 		if (scenario.humanInterventions.count > 0) {
 			lines.push("");
 			lines.push("Human interventions:");
@@ -281,7 +370,7 @@ function renderMarkdown(report: {
 			}
 		} else {
 			lines.push("");
-			lines.push("Human interventions: none.");
+			lines.push("Agent-recorded human interventions: none.");
 		}
 	}
 	lines.push("");
@@ -473,6 +562,10 @@ async function main(): Promise<number> {
 					count: agent?.interventions.length ?? 0,
 					items: agent?.interventions ?? [],
 				},
+				preconditions: {
+					fixture: ctx?.fixturePreconditions ?? [],
+					agent: deriveAgentPreconditions(calls),
+				},
 				durationMs: Date.now() - startedAt,
 				checks,
 				error,
@@ -505,8 +598,18 @@ async function main(): Promise<number> {
 			(sum, item) => sum + item.humanInterventions.count,
 			0,
 		),
+		fixture_preconditions: results.reduce(
+			(sum, item) => sum + item.preconditions.fixture.length,
+			0,
+		),
 		wall_ms: wallMs,
 		duration_ms: results.reduce((sum, item) => sum + item.durationMs, 0),
+	};
+	const fixtureSetup = {
+		description: FIXTURE_SETUP_NOTE,
+		projectDeviceNote:
+			"Project and device creation is not performed by the fixture in this harness: every scenario that needs a project or device creates it through the scripted agent's CLI or MCP calls, and those calls are counted in calls. A real agent needs an authenticated account (human login or pre-provisioned token) to do the same.",
+		shared: uniqueFixturePreconditions(results),
 	};
 	const report = {
 		generated_at: new Date().toISOString(),
@@ -522,6 +625,7 @@ async function main(): Promise<number> {
 				: "default scratch root",
 		},
 		totals,
+		fixtureSetup,
 		scenarios: results,
 		dx_findings: DX_FINDINGS,
 	};
@@ -532,7 +636,7 @@ async function main(): Promise<number> {
 	);
 	writeFileSync(join(args.outDir, "report.md"), renderMarkdown(report));
 	process.stdout.write(
-		`\n${totals.passed}/${totals.scenarios} scenarios passed; ${totals.mcp_calls} MCP + ${totals.cli_calls} CLI calls; ${totals.human_interventions} human intervention(s); ${formatDuration(wallMs)}\n`,
+		`\n${totals.passed}/${totals.scenarios} scenarios passed; ${totals.mcp_calls} MCP + ${totals.cli_calls} CLI calls; ${totals.human_interventions} agent intervention(s); ${totals.fixture_preconditions} fixture precondition(s); ${formatDuration(wallMs)}\n`,
 	);
 	process.stdout.write(
 		`Report: ${join(args.outDir, "report.json")} and report.md\n`,

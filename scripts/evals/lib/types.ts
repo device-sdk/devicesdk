@@ -18,6 +18,25 @@ export interface CheckResult {
 	detail?: string;
 }
 
+export interface Precondition {
+	/** Stable short id for the setup step. */
+	step: string;
+	/** What the harness or scripted agent actually did. */
+	reason: string;
+	/** What a real agent would need from a human or operator instead. */
+	realAgentEquivalent: string;
+	performedBy: "fixture" | "agent";
+	/** True when the action is one of the counted MCP/CLI calls. */
+	countedInCalls: boolean;
+}
+
+export interface PreconditionsReport {
+	/** Provisioned by the harness before the scripted agent acts. */
+	fixture: Precondition[];
+	/** Setup actions performed by the scripted agent and counted in calls. */
+	agent: Precondition[];
+}
+
 export interface ScenarioReport {
 	id: string;
 	title: string;
@@ -33,6 +52,7 @@ export interface ScenarioReport {
 		count: number;
 		items: Intervention[];
 	};
+	preconditions: PreconditionsReport;
 	durationMs: number;
 	checks: CheckResult[];
 	error: string | null;

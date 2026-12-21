@@ -29,10 +29,30 @@ For each scenario the harness:
 The included scenarios cover discovering how to create a project (`docs_search`,
 `--help`), scaffolding with `devicesdk init --json`, simulating with the MCP
 `devicesdk_simulate` tool, testing a script with `devicesdk test --json`,
-deploying to a connected simulated device through MCP `dry_run` / `confirm`
-(including `plan_token` when the server returns it), diagnosing a runtime
-script error through diagnostics/logs, and recovering with a CLI rollback plus
-the `passphrase_required` refusal and an encrypted backup create/list.
+deploying to a connected simulated device through MCP `dry_run` / `confirm`,
+diagnosing a runtime script error through diagnostics/logs, and recovering with
+a CLI rollback plus the `passphrase_required` refusal and an encrypted backup
+create/list.
+
+## Fixture setup and preconditions
+
+Some setup happens outside the scripted agent and is reported separately, not
+counted as agent calls or agent interventions:
+
+- the local docs index built from `apps/docs/src/content/docs`;
+- the server boot, offline firmware markers, isolated environment and offline
+  `node_modules` fixture;
+- the throwaway account and admin API token minted over REST;
+- the simulated device used by deploy, debug and recovery scenarios.
+
+A real agent would need a human or operator for these steps, most importantly
+logging in and minting an admin API token (for example through the dashboard)
+or receiving a pre-provisioned token. Project and device creation is not done
+by the fixture: scenarios create them through the scripted agent's CLI or MCP
+calls, and those calls are counted. Reports list `fixtureSetup`,
+`preconditions.fixture`, `preconditions.agent` and `fixture_preconditions`
+alongside `humanInterventions`, so zero agent interventions is not presented
+as zero human prerequisites.
 
 ## Running it
 
@@ -51,9 +71,11 @@ Each metric in the report has a precise meaning:
 
 - **success**: every named check passed and the scenario completed;
 - **calls**: MCP JSON-RPC requests plus CLI process invocations;
-- **human interventions**: places where the scripted agent needed information
-  the public surface did not provide (for example an error without a hint or an
-  id only exposed in the dashboard), recorded with a reason;
+- **agent human interventions**: places where the scripted agent needed
+  information the public surface did not provide (for example an error without
+  a hint or an id only exposed in the dashboard), recorded with a reason;
+- **fixture preconditions**: setup provided by the harness before the agent
+  acts, counted separately with the human equivalent a real agent would need;
 - **duration**: scenario wall-clock time.
 
 ## Adding scenarios

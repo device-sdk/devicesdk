@@ -77,11 +77,38 @@ Each scripted agent in `scenarios/*.ts` acts only through `ctx.agent`:
 - `agent.cli(args, opts)` - the built `devicesdk` CLI (normally with `--json`,
   or `--help` for discovery).
 
-The harness itself (outside the agent's actions) uses direct REST only for
-preconditions and fixture synchronization: registering a throwaway account and
-minting an admin API token (the dashboard equivalent), waiting for the
-simulated device handshake/status/log before the agent's next deterministic
-call. Those setup calls are not counted in the scenario metrics.
+## Fixture setup and preconditions
+
+The harness prepares these outside the scripted agent, and the report lists
+them separately under `fixtureSetup` / `preconditions.fixture` (JSON) and
+"Fixture setup / preconditions" (Markdown). They are not counted as agent
+calls, and `0` agent interventions does not mean a real agent could start from
+nothing:
+
+- **Admin token**: the harness registers a throwaway user over REST and mints
+  an admin API token before the scenario starts. A real agent needs a human to
+  create an account, log in and mint a token in the dashboard, or an operator
+  to pre-provision `DEVICESDK_TOKEN`. This is a human prerequisite.
+- **Docs index**: the harness builds a local SQLite docs index from
+  `apps/docs/src/content/docs` and passes `DOCS_INDEX_PATH` to the server. A
+  deployed server already ships with its index built.
+- **Server and offline environment**: the harness boots the server on loopback
+  with a fresh `DATA_DIR`, disables mDNS, pre-seeds firmware version markers,
+  isolates `HOME`/`TMPDIR`, and symlinks workspace packages and TypeScript into
+  a shared `node_modules` so scaffolded projects resolve modules without
+  registry access.
+- **Simulated device**: scenarios that need a connected device use a fixture
+  that speaks the public device WebSocket protocol, plus REST waits on status
+  and logs to synchronize deterministic steps. A real agent needs physical or
+  virtual hardware already connected.
+
+Project and device creation is **not** a fixture precondition in this harness.
+Scenarios that need a project or device create them through the scripted
+agent's CLI or MCP calls (`devicesdk init`, `devicesdk_create_project`,
+`devicesdk_create_device`); those calls are counted in `calls` and listed as
+`preconditions.agent` with `performedBy: "agent"`. No REST endpoint is used to
+create projects or devices. The REST fixture is only used for account/token
+preconditions and for waiting on device status/logs.
 
 ## Metrics
 
@@ -91,11 +118,17 @@ Each scenario report includes:
 - **calls** - total MCP + CLI calls, with a breakdown and per-call records
   (each MCP JSON-RPC request, including `tools/list`, and each CLI process
   invocation counts once);
-- **human interventions** - points where the scripted agent needed
+- **agent human interventions** - points where the scripted agent needed
   information that was not available through the public surface (for example an
   id only shown in the dashboard, or an error with no actionable hint). Record
   them explicitly with `agent.noteIntervention(step, reason)` and explain why;
-  `0` means the public surface was self-sufficient;
+  `0` means the scripted agent's MCP/CLI actions needed no human help, not that
+  the run had no human prerequisites;
+- **fixture preconditions** - setup provisioned by the harness before the agent
+  acts, listed with the real-agent human equivalent; counted separately from
+  agent interventions in the totals (`fixture_preconditions`);
+- **preconditions.agent** - project/device setup performed by the scripted
+  agent through CLI/MCP and counted in calls (`countedInCalls: true`);
 - **duration** - wall-clock milliseconds for that scenario;
 - **checks** - named assertions with failure detail.
 

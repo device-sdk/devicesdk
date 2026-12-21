@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { AgentSurface } from "./agent.ts";
 import { SimulatedDevice } from "./device.ts";
 import { cliEntryPath, type RunningServer, resolveNode } from "./server.ts";
+import type { Precondition } from "./types.ts";
 import { asRecord, waitFor } from "./util.ts";
 
 export interface ScenarioContextOptions {
@@ -26,6 +27,7 @@ export class ScenarioContext {
 	readonly server: RunningServer;
 	readonly token: string;
 	readonly agent: AgentSurface;
+	readonly fixturePreconditions: Precondition[] = [];
 	private readonly devices: SimulatedDevice[] = [];
 
 	constructor(options: ScenarioContextOptions) {
@@ -35,6 +37,44 @@ export class ScenarioContext {
 		this.tmp = options.tmp;
 		this.server = options.server;
 		this.token = options.token;
+		this.fixturePreconditions.push(
+			{
+				step: "server",
+				reason:
+					"Harness booted apps/server/src/server.ts on loopback with a fresh disposable DATA_DIR, mDNS disabled and firmware version markers pre-seeded from firmware/*/package.json.",
+				realAgentEquivalent:
+					"A real agent runs against a DeviceSDK server that an operator or user already started and configured; it does not boot or seed the server.",
+				performedBy: "fixture",
+				countedInCalls: false,
+			},
+			{
+				step: "docs-index",
+				reason:
+					"Harness built a local SQLite docs index from apps/docs/src/content/docs and passed DOCS_INDEX_PATH to the server.",
+				realAgentEquivalent:
+					"A deployed server ships with its docs index already built; the agent does not build or point the server at a local index.",
+				performedBy: "fixture",
+				countedInCalls: false,
+			},
+			{
+				step: "admin-token",
+				reason:
+					"Harness registered a throwaway user over REST and minted an admin API token before the scripted agent started.",
+				realAgentEquivalent:
+					"A real agent needs a human to create an account, log in and mint an API token in the dashboard, or an operator to pre-provision DEVICESDK_TOKEN. This is a human prerequisite, not something the agent can do alone.",
+				performedBy: "fixture",
+				countedInCalls: false,
+			},
+			{
+				step: "offline-node-modules",
+				reason:
+					"Harness symlinked @devicesdk/core, @devicesdk/cli, typescript and @types into a shared node_modules above scenario workspaces so scaffolded projects resolve modules without registry access.",
+				realAgentEquivalent:
+					"A real agent either has network access for package installation or starts in a workspace whose dependencies are already installed.",
+				performedBy: "fixture",
+				countedInCalls: false,
+			},
+		);
 		mkdirSync(this.home, { recursive: true });
 		mkdirSync(this.tmp, { recursive: true });
 		const nodeBinary = options.nodeBinary ?? resolveNode();
@@ -68,6 +108,21 @@ export class ScenarioContext {
 		projectId: string,
 		deviceId: string,
 	): Promise<SimulatedDevice> {
+		if (
+			!this.fixturePreconditions.some(
+				(item) => item.step === "simulated-device",
+			)
+		) {
+			this.fixturePreconditions.push({
+				step: "simulated-device",
+				reason:
+					"Harness connected a simulated device speaking the public device WebSocket protocol (command acks, reboot and reconnect) and waits on REST status/log endpoints to synchronize deterministic steps.",
+				realAgentEquivalent:
+					"A real agent needs a physical or virtual device already flashed and connected; the fixture stands in for that hardware and its REST waits are test synchronization, not agent actions.",
+				performedBy: "fixture",
+				countedInCalls: false,
+			});
+		}
 		const url = `${this.server.wsBase}/v1/projects/${projectId}/devices/${deviceId}/connect/websocket?versionId=latest`;
 		const device = new SimulatedDevice(url, this.token);
 		await device.start();

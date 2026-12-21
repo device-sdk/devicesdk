@@ -122,6 +122,36 @@ packages" PR will bump versions and update `CHANGELOG.md` files automatically.
 
 Never set a `major` version bump without explicit maintainer approval.
 
+## Firmware CI (ESP32) cost model
+
+`firmware-esp32.yml` runs on GitHub-hosted `ubuntu-latest` in the official
+`espressif/idf:v5.5.1` container. Historical self-hosted runs built all three
+targets on every PR/push and took ~14-22 minutes per build; hosted minutes are
+limited, so by default the workflow now does the minimum useful work:
+
+| Event | Jobs |
+|---|---|
+| `pull_request` | BUILD_SEQ gate, host gtests, Python tests, one representative target (`esp32c61-8mb`) |
+| push to `main`, no release pending | BUILD_SEQ gate, host gtests, Python tests (no ESP-IDF target build) |
+| push to `main` with `needs-release.publish == 'true'` | gate/tests, full three-target build (with attestation on `main`), artifact validation, publish |
+| `workflow_dispatch` | gate/tests, full three-target build/validation (publish only with `publish=true` on `main`) |
+
+Only `.github/workflows/firmware-esp32.yml`, `firmware/esp32/**` and
+`firmware/scripts/**` trigger the workflow. ccache, managed components, gtest
+deps and pip wheels are cached; `validate-artifacts` (full 12-asset validation)
+runs after the full build, not after the single-target PR build. `docker.yml`
+waits for a bumped firmware release only when this merge bumped its version, and
+fails fast if the firmware workflow for that commit finishes without publishing.
+
+To run the full three-target build manually without publishing:
+
+```bash
+gh workflow run firmware-esp32.yml --ref main -f publish=false
+```
+
+See `AGENTS.md` (Firmware ESP32 CI cost policy) for measured run ids and the
+publish guards.
+
 ## Opening a pull request
 
 1. Make sure your branch is up to date with `origin/main`.

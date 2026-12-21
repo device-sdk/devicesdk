@@ -87,6 +87,7 @@ does not read it. It contains no publish, release, tag or deploy path.
 
 - Compares the 12 firmware assets built in `dist/` with both the upload list
   and the publish `assets=()` list in `.github/workflows/firmware-esp32.yml`.
+- Requires the ESP32 workflow to use GitHub-hosted runners (no `self-hosted`).
 - Verifies `SHA256SUMS` includes exactly the 11 `.bin`/`.json` files (it does
   not include itself), matches every digest and passes `sha256sum -c`.
 - Parses `.github/workflows/firmware-esp32.yml` and `firmware-pico.yml` and
@@ -126,9 +127,16 @@ does not read it. It contains no publish, release, tag or deploy path.
   4. Then add `environment: release` to `publish-release` in both firmware
      workflows so publishing waits for approval.
 - Both firmware workflows are path-filtered to `firmware/esp32/**` or
-  `firmware/pico/**` plus `firmware/scripts/**`. Changes under `packages/*`
-  do not trigger them, so package validation only runs on those paths (or a
-  manual dispatch).
+  `firmware/pico/**` plus `firmware/scripts/**` (and the ESP32 workflow file
+  itself). Changes under `packages/*` do not trigger them, so package
+  validation only runs on those paths (or a manual dispatch).
+- `firmware-esp32.yml` runs on GitHub-hosted `ubuntu-latest`; its ESP-IDF build
+  jobs use the official `espressif/idf:v5.5.1` container. To save hosted
+  minutes, PRs run only one representative target (`esp32c61-8mb` via
+  `build-quick`), non-release main pushes run only tests, and the full
+  three-target build plus `validate-artifacts` runs only for pending releases or
+  a `workflow_dispatch`. Run a manual full build without publishing via
+  `gh workflow run firmware-esp32.yml --ref main -f publish=false`.
 
 ### Pico UF2
 

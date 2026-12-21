@@ -46,8 +46,12 @@ interface LocalServer {
 
 async function startLocalHttps(
 	handler: (req: IncomingMessage, res: ServerResponse) => void,
+	cert: TestTlsCert = tls,
 ): Promise<LocalServer> {
-	const server = createServer({ cert: tls.certPem, key: tls.keyPem }, handler);
+	const server = createServer(
+		{ cert: cert.certPem, key: cert.keyPem },
+		handler,
+	);
 	await new Promise<void>((resolve) => {
 		server.listen(0, "127.0.0.1", resolve);
 	});
@@ -65,10 +69,11 @@ async function startLocalHttps(
 function localConnector(
 	port: number,
 	captured?: RequestOptions[],
+	cert: TestTlsCert = tls,
 ): CimdConnector {
 	return (options, callback) => {
 		captured?.push(options);
-		return httpsRequest({ ...options, port, ca: tls.certPem }, callback);
+		return httpsRequest({ ...options, port, ca: cert.certPem }, callback);
 	};
 }
 
@@ -114,6 +119,38 @@ describe("cimd transport over local HTTPS (pinned lookup)", () => {
 			expect(captured[0]?.rejectUnauthorized).toBe(true);
 		} finally {
 			await local.close();
+		}
+	});
+
+	test("uses only the pinned lookup for a real HTTPS request to a public hostname", async () => {
+		const host = "pinned-only.invalid";
+		const cert = generateTestTlsCert(host);
+		const local = await startLocalHttps((req, res) => {
+			expect(req.headers.host).toBe(host);
+			res.writeHead(200, { "content-type": "application/json" });
+			res.end('{"pinnedOnly":true}');
+		}, cert);
+		let resolverCalls = 0;
+		try {
+			// `.invalid` cannot resolve via the system resolver; success proves
+			// node:https used only the injected pinned lookup.
+			const result = await fetchCimdDocument(
+				parse(`https://${host}/metadata.json`),
+				{
+					resolver: async (hostname) => {
+						resolverCalls++;
+						expect(hostname).toBe(host);
+						return [{ address: "127.0.0.1", family: 4 }];
+					},
+					connector: localConnector(local.port, undefined, cert),
+					allowLoopbackForTests: true,
+				},
+			);
+			expect(JSON.parse(result.text)).toEqual({ pinnedOnly: true });
+			expect(resolverCalls).toBe(1);
+		} finally {
+			await local.close();
+			cert.cleanup();
 		}
 	});
 

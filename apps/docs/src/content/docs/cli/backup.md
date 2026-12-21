@@ -88,3 +88,7 @@ It verifies everything, writes an automatic pre-restore backup and swaps files a
 `DATA_DIR` at all. If a restore was killed mid-swap, `bun run restore -- --recover` rolls it
 back without touching the archive. See
 [self-hosting → Backup and restore](/guides/self-hosting/#backup-and-restore).
+
+To exercise the whole backup + restore path against two disposable instances without touching
+real data, run `bun scripts/restore-drill.ts` from a repo checkout; see
+[Automated restore drill](/guides/self-hosting/#automated-restore-drill).

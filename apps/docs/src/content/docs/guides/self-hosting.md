@@ -403,6 +403,43 @@ an unrelated process: run the restore from a host checkout with the bind-mounted
 and never delete `server.pid` until `docker compose ps` shows the container stopped. The same
 applies to `--recover`.
 
+### Automated restore drill
+
+Before relying on a backup procedure (or after changing backup/restore code), run the
+disposable drill from a repository checkout:
+
+```bash
+# From the repository root (Bun 1.3.14+)
+bun scripts/restore-drill.ts
+# Same drill through the server e2e suite
+bun test apps/server/tests/e2e/restore-drill.test.ts
+```
+
+The drill never touches an existing data directory. It creates one throwaway directory
+under `DEVICESDK_RESTORE_DRILL_ROOT` (or `--root <dir>`; `/srv/dev/devicesdk-restore-drill`
+when `/srv/dev` exists, otherwise `.restore-drill/` in the checkout), removes the run
+directory at the end, and leaves it for inspection only when `--keep` is passed.
+
+It boots two real server processes with separate `DATA_DIR`s and seeds synthetic state through
+the API and device WebSocket: a user and project, two devices with device credentials, normal
+and secret env vars, device KV entries, multiple deployed script versions, and the
+boot-generated OTA signing keys and TLS CA/leaf. It takes an encrypted backup through
+`POST /v1/admin/backup`, downloads the archive, restores it into the fresh target with the
+documented `bun run restore -- <archive> --passphrase-file <file>` command, then boots the
+second server and checks:
+
+- `PRAGMA integrity_check`, manifest row counts, per-table row digests and every restored file
+  against the archive manifest;
+- secret env vars stay `enc:v1:` ciphertext in SQLite, the env API never returns their values,
+  and the restored device runtime decrypts the exact values;
+- OTA signing keys and signed trust history are preserved and every trust signature verifies;
+- TLS CA/leaf material is preserved and the restored certificate chain validates;
+- API tokens (admin and read-only scopes) still authenticate, scripts/versions and KV survive,
+  and simulated devices reconnect with their old credentials and receive the restored script
+  and env vars;
+- negative cases fail without partial state: missing/wrong passphrase, truncated archive,
+  tampered archive, and `--dry-run` writing nothing to the target.
+
 ### Scheduling and off-site copies
 
 A user systemd timer on the host is enough:

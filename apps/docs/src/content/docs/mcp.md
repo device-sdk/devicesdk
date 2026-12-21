@@ -252,10 +252,10 @@ reverse proxy. There is no environment variable to force OAuth over insecure HTT
 | `devicesdk_whoami` | Show the currently-authenticated user (id, email, name, limits, usage). |
 | `devicesdk_list_projects` | List every project owned by the caller. |
 | `devicesdk_create_project` | Create a project (`projectSlug` is permanent). |
-| `devicesdk_update_project` | Rename/re-describe a project, or delete it with `action: "delete"` (admin + `confirm`). |
+| `devicesdk_update_project` | Rename/re-describe a project, or delete it with `action: "delete"` (admin + `confirm` + `plan_token`). |
 | `devicesdk_list_devices` | List devices in a project. |
 | `devicesdk_create_device` | Create a device; the result carries the `flash` instructions for its bound firmware image. |
-| `devicesdk_update_device` | Rename/re-describe a device, or delete it with `action: "delete"` (admin + `confirm`). |
+| `devicesdk_update_device` | Rename/re-describe a device, or delete it with `action: "delete"` (admin + `confirm` + `plan_token`). |
 | `devicesdk_device_status` | Live connection status for a device (connected, connected_since, current script version). |
 | `devicesdk_device_logs` | Point-in-time page of persisted device logs, newest first, with cursor pagination and level filtering. For live tailing, use the dashboard's log view instead. |
 | `devicesdk_metrics` | Usage metrics for one device (`deviceId`) or the whole project (omit it), over `1h`/`12h`/`7d`. |
@@ -268,19 +268,19 @@ reverse proxy. There is no environment variable to force OAuth over insecure HTT
 | `devicesdk_env_list` | List env var keys for a project with their `secret` flag. The API never returns values, so neither does this tool. |
 | `devicesdk_env_set` | Set one or more env vars on a project; optional `secret` flag (boolean, key list or per-key map) encrypts them at rest and masks them everywhere. |
 | `devicesdk_env_delete` | Delete a single env var. |
-| `devicesdk_upload_script` | Upload a new script version and deploy it immediately (restarts a connected device; `confirm`/`dry_run`). |
+| `devicesdk_upload_script` | Upload a new script version and deploy it immediately (restarts a connected device; `dry_run` returns a plan with `plan_token`; `confirm` needs that token). |
 | `devicesdk_simulate` | Run the deployed script (always) or a new bundle (only when the OS sandbox is usable) in a headless harness. Returns logs, commands it would send, emitted state, KV and per-step errors; the process is killed on timeout. |
-| `devicesdk_deploy_version` | Activate a previously-uploaded version (rollback or promote; restarts a connected device, `confirm`/`dry_run`). |
-| `devicesdk_deploy_batch` | Deploy scripts to many devices at once (creates unknown devices; max 100 devices and 4 MB of script per call; per-device result; `confirm`/`dry_run`). |
-| `devicesdk_send_command` | Send a hardware command (GPIO, PWM, I2C, SPI, UART, display, watchdog, reboot, OneWire/DHT sensor reads) to a connected device and wait for its response. Disruptive commands need `confirm: true`. |
-| `devicesdk_device_token_rotate` | Rotate a device's firmware credential (admin + `confirm`); the new token is shown once (text + structured content) and the old one stops connecting. |
-| `devicesdk_backup_create` | Create a full server backup archive (admin + `confirm`): consistent database snapshot, scripts and server secrets, written under `DATA_DIR/backups` and **never** returned to the agent. Restore is offline-only. |
+| `devicesdk_deploy_version` | Activate a previously-uploaded version (rollback or promote; restarts a connected device; `dry_run` returns a plan with `plan_token`; `confirm` needs that token). |
+| `devicesdk_deploy_batch` | Deploy scripts to many devices at once (creates unknown devices; max 100 devices and 4 MB of script per call; per-device result; `dry_run` returns a plan with `plan_token`; `confirm` needs that token). |
+| `devicesdk_send_command` | Send a hardware command (GPIO, PWM, I2C, SPI, UART, display, watchdog, reboot, OneWire/DHT sensor reads) to a connected device and wait for its response. Disruptive commands need `confirm: true` plus the `plan_token` from the plan. |
+| `devicesdk_device_token_rotate` | Rotate a device's firmware credential (admin + `confirm` + `plan_token`); the new token is shown once (text + structured content) and the old one stops connecting. |
+| `devicesdk_backup_create` | Create a full server backup archive (admin + `confirm` + `plan_token`): consistent database snapshot, scripts and server secrets, written under `DATA_DIR/backups` and **never** returned to the agent. Restore is offline-only. |
 | `devicesdk_backup_list` | List the backup archives on the server (admin) with size, SHA-256, age, schema version and row counts. |
 | `devicesdk_ota_keys` | List the active and standby OTA signing public keys and current `trust_seq` (admin; private keys are never returned). |
 | `devicesdk_ota_releases` | List signed OTA manifests (target, build, min build, sha256, size, key id and signature). |
 | `devicesdk_ota_trust` | List the signed `trust_update` history (exact response document and signature). |
-| `devicesdk_ota_sign` | Sign a cached app image after verifying size/SHA-256 and the GitHub build attestation (admin + `confirm`; `dry_run` or missing confirm returns a plan). |
-| `devicesdk_device_ota` | Validate and send a signed OTA offer to one connected 8 MB ESP32 device (hardware + `confirm`; an explicit `build` requires admin; `dry_run` returns the plan). |
+| `devicesdk_ota_sign` | Sign a cached app image after verifying size/SHA-256 and the GitHub build attestation (admin + `confirm` + `plan_token`; `dry_run` or missing confirm returns a plan with `plan_token`). |
+| `devicesdk_device_ota` | Validate and send a signed OTA offer to one connected 8 MB ESP32 device (hardware + `confirm` + `plan_token`; an explicit `build` requires admin; `dry_run` returns the plan with `plan_token`). |
 | `devicesdk_device_ota_status` | Return the latest OTA attempt for one device (build, status, bytes served, result code). |
 | `devicesdk_tls_status` | Show the server TLS CA fingerprint, leaf fingerprint/expiry, SANs and pinned-CA mode (admin; private keys are never returned). |
 | `devicesdk_docs_search` | Full-text search over an **offline** copy of these docs matching your server's version - no internet call, so results can lag the live site until your server image is updated. Returns doc **sections** with path, anchor, heading, snippet and score. |
@@ -596,12 +596,12 @@ commands found in them.
 
 The MCP tools separate "plan" from "execute", because an agent can be steered
 by untrusted text (a log line, a device name) while a human cannot see the
-consequence until the device restarts.
+consequence until the device restarts. A `confirm: true` only executes the
+exact operation that was returned in a plan.
 
-- **`devicesdk_send_command`** classifies every command: `read` (observe only),
-  `actuate` (changes an output, bus, display) or `disrupt` (`reboot`,
-  `watchdog_configure`). Without `confirm: true`, a disruptive command returns
-  a **plan** instead of running:
+- **Every plan carries a `plan_token`.** A `dry_run: true` call and a mutating
+  call missing `confirm` both return the same plan shape - what would happen,
+  what was validated, `how_to_confirm` - plus an opaque `plan_token`:
 
   ```json
   {
@@ -621,13 +621,56 @@ consequence until the device restarts.
         "command_supported": true,
         "would_succeed": true
       },
-      "how_to_confirm": "Show this plan to the user, then call devicesdk_send_command again with confirm: true ..."
+      "plan_token": "…opaque random token…",
+      "how_to_confirm": "Show this plan to the user, then call devicesdk_send_command again with confirm: true and the plan_token from this plan ..."
     }
   }
   ```
 
+- **`confirm: true` requires that `plan_token`.** The token is stored
+  server-side only as an HMAC hash and is bound to:
+
+  - the authenticated **user** and **credential** (a different API/OAuth token
+    or session cannot use it);
+  - the **tool name**;
+  - the **exact action arguments** of the plan (excluding the control fields
+    `dry_run`, `confirm` and `plan_token`) - confirming with a different
+    payload, type, script, entrypoint, version, target device or note is
+    refused;
+  - the **state preconditions** read when planning: the device snapshot
+    (`connected`, `firmware_version`, `protocol`, `capabilities`,
+    `current_version_id`) for device actions, the target version list for
+    `devicesdk_deploy_version`, the existing project/device content for
+    deletes, each target device's snapshot for `devicesdk_deploy_batch`, the
+    release list for `devicesdk_ota_sign`, the OTA attempt for
+    `devicesdk_device_ota`, and the backup list for `devicesdk_backup_create`.
+
+  The token expires **5 minutes** after issuance and is **single-use**:
+  consumption is an atomic conditional update, so a replay or two simultaneous
+  `confirm` calls yield exactly one execution. A refusal is a structured MCP
+  error with a stable code:
+
+  | Code | Meaning / fix |
+  | --- | --- |
+  | `plan_token_required` | `confirm: true` without `plan_token`; run `dry_run: true` (or the plan call), show the plan, then confirm with its token |
+  | `plan_token_invalid` | malformed/unknown token, or issued to another user, credential or tool; plan again with the same credential |
+  | `plan_token_expired` | older than 5 minutes; run `dry_run` again and show the fresh plan |
+  | `plan_token_used` | replay; plan tokens execute once - plan again if another action is intended |
+  | `plan_mismatch` | tool or action arguments differ from the approved plan; repeat with exactly the `dry_run` arguments |
+  | `plan_state_changed` | target state changed after planning (for example another deploy, upload, rename, connection change or token rotation); run `dry_run` again and review the updated plan |
+
+  On any refusal nothing is executed. A successful `confirm` consumes the token
+  before calling the REST route; if that route then fails (for example the
+  device disconnects at that instant), the token stays spent and the agent must
+  plan again. A race after the state check is still possible in the tiny window
+  before the REST call, which is why the scope check remains authoritative.
+
+- **`devicesdk_send_command`** classifies every command: `read` (observe only),
+  `actuate` (changes an output, bus, display) or `disrupt` (`reboot`,
+  `watchdog_configure`). `read`/`actuate` commands execute directly without a
+  confirm step; disruptive commands without `confirm: true` return a plan.
 - **`devicesdk_device_ota`, `devicesdk_ota_sign` and `devicesdk_backup_create`**
-  also return a plan without executing when `confirm: true` is missing (or
+  also return a plan with `plan_token` when `confirm: true` is missing (or
   `dry_run: true` is set): no OTA offer is sent, no manifest is signed and no
   backup archive is written. `device_ota` needs `hardware`, while `ota_sign`
   and `backup_create` need `admin`; an explicit OTA `build` also needs `admin`.
@@ -638,27 +681,29 @@ consequence until the device restarts.
   `payload_valid`, `would_succeed`). A payload over the limit is reported
   there, not silently executed.
 - **`devicesdk_upload_script` and `devicesdk_deploy_version`** restart a
-  connected device, so they need `confirm: true` when the device is connected.
-  `dry_run` validates the script (syntax, entrypoint export, size) or the
-  target version and returns the plan - "current version X -> Y, this restarts
-  the device" - without storing or deploying anything. When the device is
-  offline nothing restarts now, so no confirmation is needed; when the server
-  cannot tell (the token has no `read` scope) it requires confirmation anyway.
+  connected device, so they need `confirm: true` + `plan_token` when the
+  device is connected. `dry_run` validates the script (syntax, entrypoint
+  export, size) or the target version and returns the plan - "current version
+  X -> Y, this restarts the device" - without storing or deploying anything.
+  When the device is offline nothing restarts now, so the upload/deploy still
+  executes directly without `confirm`; when the server cannot tell (the token
+  has no `read` scope) it requires confirmation anyway. Calling either tool
+  with `confirm: true` always requires a matching `plan_token`.
 - **`confirm` is a UX guard, not a security control.** The real control is the
   token scope (`hardware` for commands, `write` for scripts), enforced per
   route, plus the annotations below. Anyone with a `hardware` token can call
   the REST endpoint directly without a confirm step - that caller already
   expressed intent explicitly.
-- **Plans are point-in-time.** Connectivity is read before the plan (and
-  before the upload/deploy), so a device can connect or disconnect between
-  the plan and the `confirm` call (TOCTOU). That is why `confirm` never
-  replaces the scope check: the REST route remains the authority, and an
-  upload/deploy that races a reconnect still restarts the device. When the
-  token lacks `read`, the server cannot verify connectivity at all: the plan
-  says so (`device_lookup: "forbidden"`) and upload/deploy require `confirm`
-  anyway.
+- **Behaviour change (plans/025).** Before plan-token binding, `confirm: true`
+  alone executed the call with whatever arguments that call carried. Now every
+  `confirm: true` execution must include the `plan_token` returned by its
+  `dry_run`/plan call; callers that previously skipped `dry_run` receive a
+  structured `plan_token_required` error. Existing clients should call
+  `dry_run: true` first, show the plan to the user and then repeat the same
+  arguments with `confirm: true, plan_token: "<from plan>"`. The REST API is
+  unchanged.
 
-Only the MCP surface asks for confirmation. The REST route
+Only the MCP surface has plan tokens and confirmation. The REST route
 (`POST /v1/projects/:projectId/devices/:deviceId/command`) keeps its scope
 check and no confirm flag: the CLI, dashboard and user scripts are explicit
 callers, and a confirm handshake in the REST API would break them without

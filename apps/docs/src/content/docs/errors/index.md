@@ -49,6 +49,12 @@ catch (err) {
 - [`simulation_failed`](./simulation_failed/) - the simulation process crashed or could not complete
 - [`docs_index_missing`](./docs_index_missing/) - the server has no local docs search index
 - [`missing_query`](./missing_query/) - `devicesdk_docs_search` was called with an empty query
+- [`plan_token_required`](./plan_token_required/) - MCP `confirm: true` without the `plan_token` from its plan
+- [`plan_token_invalid`](./plan_token_invalid/) - unknown plan token, or issued to another user, credential or tool
+- [`plan_token_expired`](./plan_token_expired/) - plan token older than 5 minutes; plan again
+- [`plan_token_used`](./plan_token_used/) - single-use plan token already consumed
+- [`plan_mismatch`](./plan_mismatch/) - confirmed tool/arguments differ from the approved plan
+- [`plan_state_changed`](./plan_state_changed/) - target state changed between plan and confirm; plan again
 - [`internal_error`](./internal_error/) - the server failed after validation
 
 MCP tool calls wrap these in one envelope (`{success: false, error: {code, message, hint, docs, retryable, details}}`); see the [MCP guide](/mcp/#errors) for the exact shape.

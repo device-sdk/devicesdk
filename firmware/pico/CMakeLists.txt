@@ -55,6 +55,7 @@ add_executable(devicesdk-client
         lib/lwip_ws/ws_frame.cpp
         src/backoff.cpp
         src/ca_cert.cpp
+        src/ca_bundle.cpp
         src/websocket_handler.cpp
         src/device_capabilities.cpp
         src/hal.cpp

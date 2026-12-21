@@ -5,6 +5,7 @@ import {
 } from "@devicesdk/core";
 import { onUnmounted, ref } from "vue";
 import { SIMULATOR_COMMAND_CAPABILITIES } from "@/lib/capabilities";
+import { parseSimulatorHandshake } from "@/lib/handshake";
 
 export type ConnectionStatus = "disconnected" | "connecting" | "connected";
 
@@ -61,16 +62,15 @@ export function useDeviceConnection() {
 			try {
 				// The dev worker speaks the same capability handshake as firmware:
 				// without a payload the server would reject the connection (4400).
-				ws?.send(
-					JSON.stringify(
-						buildDeviceConnectedFrame({
-							id: "init",
-							firmwareVersion: "0.4.0-simulator",
-							deviceType: "esp32c61",
-							capabilities: SIMULATOR_COMMAND_CAPABILITIES,
-						}),
-					),
-				);
+				const frame = buildDeviceConnectedFrame({
+					id: "init",
+					firmwareVersion: "0.4.0-simulator",
+					deviceType: "esp32c61",
+					capabilities: SIMULATOR_COMMAND_CAPABILITIES,
+				});
+				const parsed = parseSimulatorHandshake(frame.payload);
+				if (!parsed.ok) throw new Error(parsed.message);
+				ws?.send(JSON.stringify(frame));
 			} catch {
 				status.value = "disconnected";
 			}

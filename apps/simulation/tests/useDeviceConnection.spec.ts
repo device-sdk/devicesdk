@@ -1,7 +1,7 @@
-import { parseDeviceHandshake } from "@devicesdk/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { effectScope } from "vue";
 import { useDeviceConnection } from "../src/composables/useDeviceConnection";
+import { parseSimulatorHandshake } from "../src/lib/handshake";
 
 // FakeWebSocket lets the tests drive open/close/error/message lifecycles
 // synchronously. Each `connect` call constructs one - after a close the
@@ -81,7 +81,7 @@ describe("useDeviceConnection", () => {
 				payload: unknown;
 			};
 			expect(frame.type).toBe("device_connected");
-			const parsed = parseDeviceHandshake(frame.payload);
+			const parsed = parseSimulatorHandshake(frame.payload);
 			expect(parsed.ok).toBe(true);
 			if (parsed.ok) {
 				expect(parsed.matrix.deviceType).toBe("esp32c61");

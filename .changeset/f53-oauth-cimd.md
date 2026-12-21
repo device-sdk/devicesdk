@@ -18,7 +18,12 @@ opt-in via `OAUTH_CIMD_ENABLED=true` with an https `PUBLIC_URL` and a required
 - SSRF-safe metadata fetcher (`node:https.request` with pinned DNS lookup,
   binary RFC 6890 special-use IP blocking, no redirects, public IPs only, port
   443, 5 s total timeout, 5120-byte cap, strict JSON content-type, no
-  compression, injected resolver/connector test seams).
+  compression, injected resolver/connector test seams). Proxy environment
+  variables are unsupported: boot fails when `OAUTH_CIMD_ENABLED=true` and any
+  non-empty `HTTP_PROXY`/`HTTPS_PROXY`/`ALL_PROXY` (upper or lower case) is
+  present (`NO_PROXY` is not trusted), and the transport fails closed per
+  request if one appears; this avoids Bun 1.3.14's `node:https` env-proxy
+  routing.
 - Raw pre-normalization `client_id` validation (https, non-root path, no
   query/fragment/userinfo/dot segments/literal IP, literal comparison),
   document validation (no `client_secret*`, no private key material, public

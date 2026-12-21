@@ -85,7 +85,12 @@ The built-in authorization server supports two client registration mechanisms:
   fields and public-client-only rules before consent. CIMD is opt-in and fails
   at boot unless `OAUTH_CIMD_ENABLED=true` is paired with an https
   `PUBLIC_URL` and a non-empty `OAUTH_CIMD_ALLOWED_HOSTS` allowlist (exact
-  hosts, `*.suffix` for real subdomains only, or explicit `*`). Allowlist
+  hosts, `*.suffix` for real subdomains only, or explicit `*`). It also refuses
+  to boot when any non-empty `HTTP_PROXY`, `HTTPS_PROXY` or `ALL_PROXY`
+  variable (upper or lower case) is present: the CIMD fetcher must connect
+  directly, `NO_PROXY` is not trusted, and the environment is assumed
+  immutable after startup; as defense in depth the transport re-checks these
+  variables on every request and fails closed if one appears. Allowlist
   changes require a restart; eligibility is re-checked on every use. Valid
   documents are cached in a bounded LRU respecting `Cache-Control`
   (`no-store`/`no-cache` are never cached, errors are never cached), with

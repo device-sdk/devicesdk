@@ -78,7 +78,7 @@ mkdir -p data && sudo chown -R 1000:1000 data
 | `SIMULATE_SANDBOX` | `auto` | `devicesdk_simulate` policy: `auto` (inline scripts only when bubblewrap passes its startup self-test), `off` (tool disabled) or `unsafe` (inline scripts run **without** an OS sandbox - explicit opt-in) |
 | `SIMULATE_INLINE` | `true` | Set to `false` to allow only the deployed script, even when a sandbox is available |
 | `PUBLIC_URL` | empty | Externally visible base URL (for example `https://devicesdk.example.com`); its hostname is added to the `/mcp` Host/Origin allowlist. When it is an `https` URL it is also the canonical OAuth issuer: metadata uses it and authorization redirects include `iss` (RFC 9207). Required to be `https` when `OAUTH_CIMD_ENABLED=true` |
-| `OAUTH_CIMD_ENABLED` | `false` | Enable OAuth Client ID Metadata Documents (`draft-ietf-oauth-client-id-metadata-document-03`, preferred by MCP 2026-07-28). Requires an `https` `PUBLIC_URL` and `OAUTH_CIMD_ALLOWED_HOSTS`; boot fails otherwise. DCR (`POST /oauth/register`) stays available but is deprecated by MCP |
+| `OAUTH_CIMD_ENABLED` | `false` | Enable OAuth Client ID Metadata Documents (`draft-ietf-oauth-client-id-metadata-document-03`, preferred by MCP 2026-07-28). Requires an `https` `PUBLIC_URL` and `OAUTH_CIMD_ALLOWED_HOSTS`; boot fails otherwise. Also refuses to boot if any non-empty `HTTP_PROXY`/`HTTPS_PROXY`/`ALL_PROXY` (upper or lower case) is set: CIMD connects directly and `NO_PROXY` is not trusted (per-request defense closes if one appears). DCR (`POST /oauth/register`) stays available but is deprecated by MCP |
 | `OAUTH_CIMD_ALLOWED_HOSTS` | empty | Required when CIMD is enabled: comma-separated destination hosts allowed to serve metadata documents. Exact hostnames, `*.suffix` for real subdomains only (not the apex, not `badexample.com` for `example.com`), or an explicit `*` wildcard |
 | `OAUTH_CIMD_CACHE_TTL_SECONDS` | `3600` | Default metadata cache TTL when no `Cache-Control: max-age` is present, in seconds (`60`..`86400`). Response max-age is clamped to `[60, 86400]`; `no-store`/`no-cache` are never cached and errors are never cached |
 | `OAUTH_CIMD_CACHE_MAX_ENTRIES` | `256` | Maximum valid metadata documents kept in the LRU cache (`>= 1`) |
@@ -248,7 +248,11 @@ port 443 public addresses (pinned DNS, no redirects, 5 s / 5120 bytes, no
 compression), validated as public clients with strict redirect URIs (https or
 http on literal loopback `127.0.0.1`/`[::1]`, variable loopback port; native or
 custom schemes such as `app://` are rejected for CIMD), cached with bounded
-concurrency and rate limits, and never stored in the database.
+concurrency and rate limits, and never stored in the database. Because Bun
+1.3.14's `node:https` can honor environment proxies, enabling CIMD refuses
+startup if any non-empty `HTTP_PROXY`, `HTTPS_PROXY` or `ALL_PROXY` variable
+(any capitalization) is present; `NO_PROXY` is not relied on, and the fetcher
+re-checks and fails closed on every request.
 Legacy Dynamic Client Registration (`POST /oauth/register`) remains available
 for backwards compatibility but is deprecated by the MCP specification and
 keeps its older redirect policy. Without an `https` `PUBLIC_URL`, no `iss` is

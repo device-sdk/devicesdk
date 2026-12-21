@@ -185,14 +185,19 @@ validates that JSON document before showing consent. CIMD is opt-in: set
 required `OAUTH_CIMD_ALLOWED_HOSTS` allowlist (exact hosts, `*.suffix` for real
 subdomains, or explicit `*`). The allowlist and transport are deliberately
 strict: only port 443 and public IPs are contacted (no redirects, no literal
-IPs, no private/loopback/metadata addresses, no proxy env), the whole fetch is
-capped at 5 s and 5120 bytes, and metadata is cached respecting
+IPs, no private/loopback/metadata addresses), the whole fetch is capped at 5 s
+and 5120 bytes, and metadata is cached respecting
 `Cache-Control` with bounded concurrency and per-URL/host/global/per-IP rate
 limits. Metadata can change: the consent screen shows the client hostname,
 marks the `client_name` as unverified, shows/warns about loopback redirects and
 never displays logos; CIMD redirect URIs never accept native/custom schemes
 such as `app://` (only `https` or literal loopback `http`); a metadata change
-between GET and POST requires fresh consent. The server advertises `client_id_metadata_document_supported: true`
+between GET and POST requires fresh consent. **Proxy environment variables are
+not supported while CIMD is enabled:** startup fails if any non-empty
+`HTTP_PROXY`, `HTTPS_PROXY` or `ALL_PROXY` (any capitalization) exists, because
+the underlying `node:https` client in Bun 1.3.14 can route through environment
+proxies; `NO_PROXY` is not trusted, and the transport re-checks and fails
+closed on every request. The server advertises `client_id_metadata_document_supported: true`
 only while enabled. **Dynamic Client Registration (RFC 7591, `POST
 /oauth/register`) remains available for backwards compatibility but is
 deprecated by the MCP 2026-07-28 specification**; it keeps its existing

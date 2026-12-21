@@ -40,6 +40,7 @@
 #include "ota_canonical.h"
 #include "trust_store.h"
 #include "boot_reason.h"
+#include "heap_guard_policy.h"
 #include "command_queue.h"
 #include "response_queue.h"
 #include "shared_buffers.h"
@@ -76,7 +77,6 @@ _Static_assert(DEVICESDK_WORKER_CORE >= 0 && DEVICESDK_WORKER_CORE < configNUM_C
 #if !defined(CONFIG_IDF_TARGET_ESP32C61)
 #error "DEVICESDK_FAULT_INJECT_* is only supported on ESP32-C61 test builds"
 #endif
-#define DEVICESDK_FAULT_INJECT_ENABLED 1
 #endif
 
 static const char *TAG = "DeviceSDK";
@@ -115,8 +115,9 @@ static const int WIFI_FAIL_BIT = BIT1;
 
 static void ota_handle_begin(cJSON *payload);
 static void ota_handle_commit(cJSON *payload);
-static bool heap_guard(const char *stage);
+static bool heap_guard(devicesdk_heap_stage_t stage);
 static void heap_guard_reset(void);
+static void heap_guard_note_connect_failure(void);
 static esp_websocket_client_handle_t ws_client = NULL;
 // Pinned-CA TLS (plans/017 P4): PEM bundle built from the trust store in RAM.
 static char *s_ca_pem = NULL;
@@ -599,6 +600,7 @@ static void wifi_reconnect_timer_cb(void *arg) {
 static void handle_ws_link_down(const char *why, ws_link_event_t event) {
     ESP_LOGI(TAG, "WebSocket link down (%s)", why);
     ws_connected = false;
+    heap_guard_note_connect_failure();
     ws_rx_state_reset(&s_ws_rx);
     // The panel swap and the blink run from websocket_task: doing I2C/GPIO
     // work (and 600 ms of delays) inside this task used to stall PING/PONG.
@@ -855,6 +857,7 @@ static void websocket_event_handler(void *handler_args, esp_event_base_t base, i
             // otherwise the device stays offline until a power cycle.
             ESP_LOGW(TAG, "WEBSOCKET_EVENT_FINISH");
             ws_connected = false;
+            heap_guard_note_connect_failure();
             ws_client_running = false;
             ws_rx_state_reset(&s_ws_rx);
             // stop() dispatches FINISH synchronously, so ws_stop_by_us tells
@@ -975,6 +978,7 @@ static void websocket_event_handler(void *handler_args, esp_event_base_t base, i
                              ws_auth_failure_count, (unsigned)(WS_AUTH_RETRY_MS / 60000));
                 }
             }
+            heap_guard_note_connect_failure();
             break;
     }
 }
@@ -1006,70 +1010,115 @@ static void ws_client_stop(void) {
 #define CONFIG_DEVICESDK_HEAP_MIN_LARGEST 28000
 #endif
 #ifndef CONFIG_DEVICESDK_HEAP_OTA_MIN_LARGEST
+#if defined(CONFIG_IDF_TARGET_ESP32C61)
+#define CONFIG_DEVICESDK_HEAP_OTA_MIN_LARGEST 18432
+#else
 #define CONFIG_DEVICESDK_HEAP_OTA_MIN_LARGEST 16000
+#endif
 #endif
 #ifndef CONFIG_DEVICESDK_HEAP_LOW_MAX_RESTARTS
 #define CONFIG_DEVICESDK_HEAP_LOW_MAX_RESTARTS 3
 #endif
+#ifndef CONFIG_DEVICESDK_HEAP_FRAG_MAX_FAILURES
+#define CONFIG_DEVICESDK_HEAP_FRAG_MAX_FAILURES 3
+#endif
+#ifndef CONFIG_DEVICESDK_HEAP_FRAG_FREE_MARGIN
+#define CONFIG_DEVICESDK_HEAP_FRAG_FREE_MARGIN 10000u
+#endif
 
-static bool heap_guard(const char *stage) {
-    uint32_t free_heap = esp_get_free_heap_size();
-    uint32_t largest = heap_caps_get_largest_free_block(MALLOC_CAP_DEFAULT);
-    // OTA runs with the WS client stopped; its contiguous-block requirement is
-    // lower than a full TLS/WS connection (see CONFIG_DEVICESDK_HEAP_OTA_MIN_LARGEST).
-    uint32_t min_largest = CONFIG_DEVICESDK_HEAP_MIN_LARGEST;
-    if (strcmp(stage, "OTA download") == 0) {
-        min_largest = CONFIG_DEVICESDK_HEAP_OTA_MIN_LARGEST;
-    }
-    if (free_heap >= CONFIG_DEVICESDK_HEAP_MIN_FREE &&
-        largest >= min_largest) {
-        return true;
-    }
-    // After a failed OTA download the heap can hold >50 KB free but with a
-    // ~21 KB largest block (the WS/TLS session was torn down in fragments).
-    // A full TLS/WS connect only needs the OTA-sized contiguous block when
-    // there is ample free heap; refusing and restarting here loses the pending
-    // ota_result and makes the server infer a rollback instead of the real
-    // download failure.
-    if (strcmp(stage, "TLS connect") == 0 &&
-        free_heap >= CONFIG_DEVICESDK_HEAP_MIN_FREE + 10000u &&
-        largest >= CONFIG_DEVICESDK_HEAP_OTA_MIN_LARGEST) {
-        ESP_LOGW(TAG, "fragmented heap before %s (free=%u largest=%u); "
-                 "proceeding with reduced contiguous threshold",
-                 stage, (unsigned)free_heap, (unsigned)largest);
-        return true;
-    }
+// True while the current TLS attempt was admitted by the reduced contiguous
+// threshold. A failed attempt increments heap_frag (persisted in NVS); a
+// successful connection resets both heap_frag and heap_low.
+static bool s_heap_reduced_attempt = false;
 
-    uint8_t count = 0;
+static const char *heap_stage_name(devicesdk_heap_stage_t stage) {
+    return stage == DEVICESDK_HEAP_STAGE_OTA_DOWNLOAD ? "OTA download"
+                                                       : "TLS connect";
+}
+
+static uint8_t heap_counter_get(const char *key) {
+    uint8_t value = 0;
     nvs_handle_t handle;
-    if (nvs_open("devcfg", NVS_READWRITE, &handle) == ESP_OK) {
-        (void)nvs_get_u8(handle, "heap_low", &count);
-        if (count < UINT8_MAX) count++;
-        (void)nvs_set_u8(handle, "heap_low", count);
-        (void)nvs_commit(handle);
+    if (nvs_open("devcfg", NVS_READONLY, &handle) == ESP_OK) {
+        (void)nvs_get_u8(handle, key, &value);
         nvs_close(handle);
     }
+    return value;
+}
+
+static void heap_counter_set(const char *key, uint8_t value) {
+    nvs_handle_t handle;
+    if (nvs_open("devcfg", NVS_READWRITE, &handle) != ESP_OK) return;
+    (void)nvs_set_u8(handle, key, value);
+    (void)nvs_commit(handle);
+    nvs_close(handle);
+}
+
+static bool heap_guard(devicesdk_heap_stage_t stage) {
+    devicesdk_heap_guard_input_t in = {
+        .stage = stage,
+        .free_heap = esp_get_free_heap_size(),
+        .largest = heap_caps_get_largest_free_block(MALLOC_CAP_DEFAULT),
+        .min_free = CONFIG_DEVICESDK_HEAP_MIN_FREE,
+        .min_largest = CONFIG_DEVICESDK_HEAP_MIN_LARGEST,
+        .ota_min_largest = CONFIG_DEVICESDK_HEAP_OTA_MIN_LARGEST,
+        .tls_free_margin = CONFIG_DEVICESDK_HEAP_FRAG_FREE_MARGIN,
+        .max_reduced_failures = CONFIG_DEVICESDK_HEAP_FRAG_MAX_FAILURES,
+        .reduced_failures = heap_counter_get("heap_frag"),
+        .heap_low_count = heap_counter_get("heap_low"),
+        .max_low_restarts = CONFIG_DEVICESDK_HEAP_LOW_MAX_RESTARTS,
+    };
+    const devicesdk_heap_decision_t decision = devicesdk_heap_guard_decide(&in);
+    if (decision == DEVICESDK_HEAP_OK) {
+        s_heap_reduced_attempt = false;
+        return true;
+    }
+    if (decision == DEVICESDK_HEAP_ALLOW_REDUCED) {
+        ESP_LOGW(TAG, "fragmented heap before %s (free=%u largest=%u, "
+                 "reduced_try=%u/%u); proceeding with reduced contiguous threshold",
+                 heap_stage_name(stage), (unsigned)in.free_heap,
+                 (unsigned)in.largest, (unsigned)in.reduced_failures + 1u,
+                 (unsigned)in.max_reduced_failures);
+        s_heap_reduced_attempt = true;
+        return true;
+    }
+
+    const uint8_t next_low = in.heap_low_count < UINT8_MAX
+                                 ? (uint8_t)(in.heap_low_count + 1u)
+                                 : UINT8_MAX;
+    heap_counter_set("heap_low", next_low);
     ESP_LOGE(TAG, "heap too low before %s (free=%u largest=%u, tries=%u)",
-             stage, (unsigned)free_heap, (unsigned)largest, (unsigned)count);
-    if (count <= CONFIG_DEVICESDK_HEAP_LOW_MAX_RESTARTS) {
+             heap_stage_name(stage), (unsigned)in.free_heap,
+             (unsigned)in.largest, (unsigned)next_low);
+    if (decision == DEVICESDK_HEAP_RESTART) {
         vTaskDelay(pdMS_TO_TICKS(500));
         esp_restart();
+        return false;
     }
     // Degraded mode: after the restart budget, keep trying instead of staying
     // offline forever. The retry loop backs off (~5 s and up) and the
     // heap_low NVS counter plus the heartbeat heap log expose the condition.
-    ESP_LOGW(TAG, "heap still low after %u restarts; attempting TLS in degraded mode",
-             (unsigned)count);
+    ESP_LOGW(TAG, "heap still low after %u restarts; attempting %s in degraded mode",
+             (unsigned)next_low, heap_stage_name(stage));
+    s_heap_reduced_attempt = false;
     return true;
 }
 
+static void heap_guard_note_connect_failure(void) {
+    if (!s_heap_reduced_attempt) return;
+    s_heap_reduced_attempt = false;
+    const uint8_t count = heap_counter_get("heap_frag");
+    const uint8_t next = count < UINT8_MAX ? (uint8_t)(count + 1u) : UINT8_MAX;
+    heap_counter_set("heap_frag", next);
+    ESP_LOGW(TAG, "TLS connect failed under reduced heap threshold "
+             "(consecutive=%u/%u)", (unsigned)next,
+             (unsigned)CONFIG_DEVICESDK_HEAP_FRAG_MAX_FAILURES);
+}
+
 static void heap_guard_reset(void) {
-    nvs_handle_t handle;
-    if (nvs_open("devcfg", NVS_READWRITE, &handle) == ESP_OK) {
-        (void)nvs_set_u8(handle, "heap_low", 0);
-        (void)nvs_commit(handle);
-        nvs_close(handle);
-    }
+    heap_counter_set("heap_low", 0);
+    heap_counter_set("heap_frag", 0);
+    s_heap_reduced_attempt = false;
 }
 
 static bool ws_client_start(void) {
@@ -1078,7 +1127,7 @@ static bool ws_client_start(void) {
         ESP_LOGE(TAG, "TLS required but the trust store has no CA; refusing ws:// fallback");
         return false;
     }
-    if (s_use_tls && !heap_guard("TLS connect")) return false;
+    if (s_use_tls && !heap_guard(DEVICESDK_HEAP_STAGE_TLS_CONNECT)) return false;
     esp_err_t err = esp_websocket_client_start(ws_client);
     if (err == ESP_OK) {
         ws_client_running = true;
@@ -1092,6 +1141,7 @@ static bool ws_client_start(void) {
         return true;
     }
     ESP_LOGE(TAG, "esp_websocket_client_start failed: %s", esp_err_to_name(err));
+    heap_guard_note_connect_failure();
     return false;
 }
 
@@ -1292,7 +1342,7 @@ static bool ota_download_and_install(void) {
     // TLS + streaming SHA-256 need headroom; refuse before allocating the
     // HTTPS client instead of failing mid-handshake (guard may restart or
     // degrade according to its NVS counter).
-    if (!heap_guard("OTA download")) return false;
+    if (!heap_guard(DEVICESDK_HEAP_STAGE_OTA_DOWNLOAD)) return false;
     char url[320];
     snprintf(url, sizeof(url), "https://%s%s", api_host, s_ota_path);
     esp_http_client_config_t cfg = {

@@ -36,6 +36,10 @@ count = data.count(b"TRST\x01\x00\x00\x00")
 if count != 1:
     sys.exit(f"expected exactly one TRUST_BLOCK, found {count}")
 PY
+  # Double-check: no test-only fault injection string may survive in a
+  # release/CI client binary, even if Kconfig drift slipped past set-target.
+  python3 scripts/check-fault-strings.py build/devicesdk-client.bin
+
   limit=$(( slot_bytes * 90 / 100 ))
   if [ "$app_bytes" -gt "$limit" ]; then
     echo "$label: app $app_bytes B exceeds 90% of slot $slot_bytes B ($limit B)" >&2

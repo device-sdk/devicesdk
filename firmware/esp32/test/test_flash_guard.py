@@ -197,6 +197,8 @@ def _sdkconfig(tmp_path: Path, variant: str, extra: dict | None = None) -> Path:
                 "CONFIG_ESP_COREDUMP_ENABLE_TO_FLASH": "y",
                 "CONFIG_DEVICESDK_HEAP_MIN_FREE": "32000",
                 "CONFIG_DEVICESDK_HEAP_MIN_LARGEST": "28000",
+                "CONFIG_DEVICESDK_HEAP_OTA_MIN_LARGEST": "18432",
+                "CONFIG_DEVICESDK_HEAP_FRAG_MAX_FAILURES": "3",
             }
         )
     else:
@@ -206,6 +208,8 @@ def _sdkconfig(tmp_path: Path, variant: str, extra: dict | None = None) -> Path:
                 "CONFIG_PARTITION_TABLE_CUSTOM_FILENAME": '"partitions-4mb-factory.csv"',
                 "CONFIG_DEVICESDK_HEAP_MIN_FREE": "24000",
                 "CONFIG_DEVICESDK_HEAP_MIN_LARGEST": "20000",
+                "CONFIG_DEVICESDK_HEAP_OTA_MIN_LARGEST": "16000",
+                "CONFIG_DEVICESDK_HEAP_FRAG_MAX_FAILURES": "3",
             }
         )
     values.update(extra or {})
@@ -272,3 +276,42 @@ def test_check_sdkconfig_allows_explicit_zero_delay_and_disabled_flags(tmp_path)
     )
     result = _run_check(config, "8mb")
     assert result.returncode == 0, result.stderr
+
+
+# --- build-variants.sh double-checks the client binary for fault strings ----
+
+CHECK_FAULT_STRINGS = REPO / "scripts" / "check-fault-strings.py"
+BUILD_VARIANTS = REPO / "scripts" / "build-variants.sh"
+
+
+def test_check_fault_strings_rejects_fault_inject_binary(tmp_path):
+    assert "check-fault-strings.py" in BUILD_VARIANTS.read_text()
+    clean = tmp_path / "clean.bin"
+    clean.write_bytes(b"\xe9" + b"\x00" * 32 + b"normal firmware warning")
+    ok = subprocess.run(
+        ["python3", str(CHECK_FAULT_STRINGS), str(clean)],
+        capture_output=True,
+        text=True,
+    )
+    assert ok.returncode == 0, ok.stderr
+
+    dirty = tmp_path / "dirty.bin"
+    dirty.write_bytes(clean.read_bytes() + b"FAULT_INJECT: panic before mark_valid")
+    bad = subprocess.run(
+        ["python3", str(CHECK_FAULT_STRINGS), str(dirty)],
+        capture_output=True,
+        text=True,
+    )
+    assert bad.returncode != 0
+    assert "FAULT_INJECT" in bad.stderr
+
+
+def test_check_sdkconfig_rejects_wrong_heap_guard_defaults(tmp_path):
+    config = _sdkconfig(
+        tmp_path,
+        "8mb",
+        {"CONFIG_DEVICESDK_HEAP_OTA_MIN_LARGEST": "20000"},
+    )
+    result = _run_check(config, "8mb")
+    assert result.returncode != 0
+    assert "CONFIG_DEVICESDK_HEAP_OTA_MIN_LARGEST" in result.stderr

@@ -85,6 +85,7 @@ set(TESTABLE_SOURCES
     ../main/ota_canonical.c
     ../main/config_seed.c
     ../main/config_store.c
+    ../main/heap_guard_policy.c
 )
 
 # Mock sources
@@ -114,6 +115,7 @@ set(TEST_SOURCES
     unit/test_tls_certs.cpp
     unit/test_config_seed.cpp
     unit/test_config_store.cpp
+    unit/test_heap_guard_policy.cpp
 )
 
 function(add_devicesdk_test_target target_name)

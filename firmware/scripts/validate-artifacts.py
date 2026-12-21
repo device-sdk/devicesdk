@@ -939,6 +939,22 @@ def validate_esp(repo: Path, dist: Path, reporter: Reporter, workflow_file: Path
 	if not workflow_file.is_file():
 		raise CheckFailure(f"ESP workflow not found: {workflow_file}")
 	wf = workflow_file.read_text(encoding="utf-8")
+	# Confirm the ESP workflow uses GitHub-hosted runners, not self-hosted.
+	runs_on_lines = [ln.strip() for ln in wf.splitlines() if ln.strip().startswith("runs-on:")]
+	if not runs_on_lines or any("self-hosted" in ln for ln in runs_on_lines):
+		raise CheckFailure(
+			f"firmware-esp32.yml must run on GitHub-hosted runners, got: {runs_on_lines}"
+		)
+	for ln in runs_on_lines:
+		value = ln.split(":", 1)[1].strip()
+		if not value.startswith("ubuntu-"):
+			raise CheckFailure(f"firmware-esp32.yml unexpected runner: {ln}")
+	reporter.check(
+		"esp",
+		"workflow uses GitHub-hosted runners",
+		True,
+		", ".join(ln.split(":", 1)[1].strip() for ln in runs_on_lines),
+	)
 	upload_match = re.search(
 		r"- name: Upload build artifacts(?P<body>.*?)if-no-files-found: error",
 		wf,

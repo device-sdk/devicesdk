@@ -3,10 +3,16 @@ name: Firmware — ESP32
 on:
   push:
     branches: [main]
-    paths: [firmware/esp32/**, firmware/scripts/**]
+    paths:
+      - '.github/workflows/firmware-esp32.yml'
+      - 'firmware/esp32/**'
+      - 'firmware/scripts/**'
   pull_request:
     branches: [main]
-    paths: [firmware/esp32/**, firmware/scripts/**]
+    paths:
+      - '.github/workflows/firmware-esp32.yml'
+      - 'firmware/esp32/**'
+      - 'firmware/scripts/**'
   workflow_dispatch:
     inputs:
       publish:
@@ -22,14 +28,14 @@ concurrency:
 jobs:
   build-seq-gate:
     name: Build sequence gate
-    runs-on: [self-hosted, linux, proxmox-ephemeral]
+    runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
       contents: read
 
     steps:
       - name: Checkout (tags included)
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
 
@@ -40,21 +46,21 @@ jobs:
 
   unit-tests:
     name: Host unit tests
-    runs-on: [self-hosted, linux, proxmox-ephemeral]
+    runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
       contents: read
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Verify firmware version extraction (CMake regex regression)
         working-directory: firmware/esp32
         run: cmake -DPACKAGE_JSON=package.json -P ../scripts/check_version.cmake
 
       - name: Restore gtest build cache
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: firmware/esp32/test/build/_deps
           key: esp32-gtest-${{ hashFiles('firmware/esp32/test/CMakeLists.txt') }}
@@ -75,17 +81,29 @@ jobs:
 
   python-tests:
     name: Python protocol tests
-    runs-on: [self-hosted, linux, proxmox-ephemeral]
+    runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
       contents: read
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-      # Self-hosted Debian runner: setup-python has no Debian prebuilts, so use
-      # the system Python (3.11+) in a venv to satisfy PEP 668.
+      # GitHub-hosted Ubuntu: install pytest in a venv so it stays isolated
+      # from the system Python (PEP 668-safe). Cache the pip download/wheel
+      # cache between runs.
+      - name: Prepare pip cache directory
+        run: mkdir -p ~/.cache/pip
+
+      - name: Restore pip cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/.cache/pip
+          key: pip-${{ runner.os }}-pytest-${{ hashFiles('firmware/esp32/test_*.py', 'firmware/scripts/test_*.py') }}
+          restore-keys: |
+            pip-${{ runner.os }}-pytest-
+
       - name: Install pytest in a venv
         run: |
           python3 -m venv .venv
@@ -99,77 +117,118 @@ jobs:
         working-directory: firmware/esp32
         run: python3 scripts/nvs_budget.py
 
+  build-quick:
+    name: Build representative ESP32 target (esp32c61-8mb)
+    needs: [build-seq-gate, unit-tests, python-tests]
+    # PR / push policy: one representative target catches compile/link/config
+    # regressions on pull requests without paying for all three targets. The
+    # full three-target build runs only for releases and manual dispatches.
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    permissions:
+      contents: read
+    # Official ESP-IDF image, pinned to the same IDF version as before
+    # (v5.5.1). It already contains ESP-IDF and all target toolchains, so no
+    # clone/install step is needed on the runner.
+    container:
+      image: espressif/idf:v5.5.1
+    env:
+      IDF_VERSION: v5.5.1
+      IDF_PATH: /opt/esp/idf
+      IDF_CCACHE_ENABLE: "1"
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      CCACHE_MAXSIZE: 500M
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Restore ccache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ${{ github.workspace }}/.ccache
+          key: espressif-idf-${{ env.IDF_VERSION }}-ccache-${{ hashFiles('firmware/esp32/dependencies.lock', 'firmware/esp32/main/idf_component.yml') }}-${{ github.sha }}
+          restore-keys: |
+            espressif-idf-${{ env.IDF_VERSION }}-ccache-${{ hashFiles('firmware/esp32/dependencies.lock', 'firmware/esp32/main/idf_component.yml') }}-
+            espressif-idf-${{ env.IDF_VERSION }}-ccache-
+
+      - name: Restore managed components cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: firmware/esp32/managed_components
+          key: esp32-components-${{ env.IDF_VERSION }}-${{ hashFiles('firmware/esp32/main/idf_component.yml', 'firmware/esp32/dependencies.lock') }}
+
+      - name: Build esp32c61-8mb representative target
+        working-directory: firmware/esp32
+        run: |
+          . "$IDF_PATH/export.sh"
+          rm -rf build sdkconfig
+          SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.defaults.esp32c61;sdkconfig.defaults.8mb" \
+            idf.py set-target esp32c61
+          idf.py build
+          # Same guards as the release variant builder, for this target only.
+          python3 scripts/check-sdkconfig.py sdkconfig 8mb
+          app_bytes=$(stat -c %s build/devicesdk-client.bin)
+          python3 - build/devicesdk-client.bin <<'PY'
+          import sys
+          from pathlib import Path
+          data = Path(sys.argv[1]).read_bytes()
+          count = data.count(b"TRST\x01\x00\x00\x00")
+          if count != 1:
+              sys.exit(f"expected exactly one TRUST_BLOCK, found {count}")
+          PY
+          limit=$(( 0x300000 * 90 / 100 ))
+          if [ "$app_bytes" -gt "$limit" ]; then
+            echo "esp32c61-8mb: app $app_bytes B exceeds 90% of slot 0x300000 B ($limit B)" >&2
+            exit 1
+          fi
+          echo "esp32c61-8mb: app $app_bytes B of 0x300000 B ($(( app_bytes * 100 / 0x300000 ))%)"
+
   build:
     name: Build ESP32 firmware
-    needs: [build-seq-gate, unit-tests, python-tests]
-    # All targets build in one job so the runner clones esp-idf and installs the
-    # toolchains once, rather than fanning out to one runner per target.
-    # proxmox-ephemeral image is expected to have system libs that ESP-IDF's
-    # install.sh probes during post-install verify — currently libusb-1.0-0
-    # for openocd-esp32. Bake new prereqs into the image rather than the job.
-    runs-on: [self-hosted, linux, proxmox-ephemeral]
+    needs: [build-seq-gate, unit-tests, python-tests, needs-release]
+    # Full 3-target release build: only on release commits (push to main where
+    # needs-release says a release is still missing assets) or an explicit
+    # workflow_dispatch. Dispatch with publish=false builds all targets and
+    # validates them without publishing; that is the manual full-build path.
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'push' &&
+       needs.needs-release.outputs.publish == 'true')
+    runs-on: ubuntu-latest
     timeout-minutes: 60
     permissions:
       contents: read
       id-token: write
       attestations: write
+    container:
+      image: espressif/idf:v5.5.1
     env:
       IDF_VERSION: v5.5.1
+      IDF_PATH: /opt/esp/idf
+      IDF_CCACHE_ENABLE: "1"
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      CCACHE_MAXSIZE: 500M
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-      - name: Resolve ESP-IDF paths
-        # `runner.*` context is not available in job-level `env:`; export via
-        # $GITHUB_ENV so later steps and the cache `path:` can use them.
-        run: |
-          echo "IDF_PATH=$RUNNER_TEMP/esp-idf" >> "$GITHUB_ENV"
-          echo "IDF_TOOLS_PATH=$RUNNER_TEMP/.espressif" >> "$GITHUB_ENV"
-
-      - name: Restore esp-idf clone cache
-        id: restore-idf-src
-        uses: actions/cache/restore@v6
+      - name: Restore ccache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
-          path: ${{ env.IDF_PATH }}
-          key: esp-idf-src-${{ env.IDF_VERSION }}
-
-      - name: Clone esp-idf
-        if: steps.restore-idf-src.outputs.cache-hit != 'true'
-        run: |
-          git clone --depth 1 --branch "$IDF_VERSION" --recursive \
-            https://github.com/espressif/esp-idf.git "$IDF_PATH"
-
-      - name: Save esp-idf clone cache
-        if: steps.restore-idf-src.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v6
-        with:
-          path: ${{ env.IDF_PATH }}
-          key: esp-idf-src-${{ env.IDF_VERSION }}
-
-      - name: Restore esp-idf tools cache
-        id: restore-idf-tools
-        uses: actions/cache/restore@v6
-        with:
-          path: ${{ env.IDF_TOOLS_PATH }}
-          key: esp-idf-tools-${{ env.IDF_VERSION }}-esp32-esp32c3-esp32c61
-
-      - name: Install esp-idf toolchains
-        if: steps.restore-idf-tools.outputs.cache-hit != 'true'
-        run: "$IDF_PATH/install.sh esp32,esp32c3,esp32c61"
-
-      - name: Save esp-idf tools cache
-        if: steps.restore-idf-tools.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v6
-        with:
-          path: ${{ env.IDF_TOOLS_PATH }}
-          key: esp-idf-tools-${{ env.IDF_VERSION }}-esp32-esp32c3-esp32c61
+          path: ${{ github.workspace }}/.ccache
+          key: espressif-idf-${{ env.IDF_VERSION }}-ccache-${{ hashFiles('firmware/esp32/dependencies.lock', 'firmware/esp32/main/idf_component.yml') }}-${{ github.sha }}
+          restore-keys: |
+            espressif-idf-${{ env.IDF_VERSION }}-ccache-${{ hashFiles('firmware/esp32/dependencies.lock', 'firmware/esp32/main/idf_component.yml') }}-
+            espressif-idf-${{ env.IDF_VERSION }}-ccache-
 
       - name: Restore managed components cache
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: firmware/esp32/managed_components
-          key: esp32-components-${{ hashFiles('firmware/esp32/main/idf_component.yml') }}
+          key: esp32-components-${{ env.IDF_VERSION }}-${{ hashFiles('firmware/esp32/main/idf_component.yml', 'firmware/esp32/dependencies.lock') }}
 
       - name: Build firmware (target x flash size matrix)
         working-directory: firmware/esp32
@@ -196,7 +255,7 @@ jobs:
             firmware/esp32/dist/esp32c61-8mb-app.bin
 
       - name: Upload build artifacts
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: devicesdk-esp32-firmware
           path: |
@@ -217,19 +276,18 @@ jobs:
   validate-artifacts:
     name: Validate ESP artifacts and packages (no publish)
     needs: [build]
-    if: github.event_name == 'pull_request' || github.event_name == 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 25
     permissions:
       contents: read
     steps:
       - name: Checkout (tags for BUILD_SEQ gate)
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
 
       - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version-file: '.nvmrc'
           cache: 'pnpm'
@@ -239,7 +297,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
 
       - name: Download ESP artifacts
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: devicesdk-esp32-firmware
           path: firmware-dist
@@ -254,7 +312,7 @@ jobs:
   needs-release:
     name: Check whether this firmware version is already released
     if: github.event_name != 'pull_request'
-    runs-on: [self-hosted, linux, proxmox-ephemeral]
+    runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
       contents: read
@@ -262,7 +320,7 @@ jobs:
       publish: ${{ steps.check.outputs.publish }}
       version: ${{ steps.check.outputs.version }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Check release tag existence
         id: check
@@ -285,7 +343,7 @@ jobs:
 
   publish-release:
     name: Publish firmware to GitHub Release
-    runs-on: [self-hosted, linux, proxmox-ephemeral]
+    runs-on: ubuntu-latest
     timeout-minutes: 10
     needs: [build, needs-release]
     # Publish only from refs/heads/main. Do not add `environment: release`
@@ -300,9 +358,9 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: devicesdk-esp32-firmware
           path: firmware-dist/

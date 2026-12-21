@@ -26,6 +26,16 @@ def test_repository_firmware_workflows_are_guarded() -> None:
         assert "github.ref == 'refs/heads/main'" in publish["if"]
 
 
+def test_repository_firmware_workflows_use_hosted_runners() -> None:
+    for name in ("firmware-esp32.yml", "firmware-pico.yml"):
+        wf = (REPO_ROOT / ".github" / "workflows" / name).read_text(encoding="utf-8")
+        runs_on_lines = [ln.strip() for ln in wf.splitlines() if ln.strip().startswith("runs-on:")]
+        assert runs_on_lines
+        for ln in runs_on_lines:
+            assert "self-hosted" not in ln
+            assert ln.split(":", 1)[1].strip().startswith("ubuntu-"), ln
+
+
 def test_good_fixture_passes() -> None:
     module = load_module()
     assert module.workflow_publish_guard_errors(FIXTURES / "good.yml") == []

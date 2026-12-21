@@ -1,0 +1,8 @@
+name: Fixture Bad ID Token
+on: [push]
+jobs:
+  deploy:
+    permissions:
+      id-token: write
+    steps:
+      - run: echo deploy

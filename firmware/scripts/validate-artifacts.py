@@ -197,6 +197,429 @@ class CheckFailure(Exception):
 	pass
 
 
+# Minimal YAML reader for GitHub Actions workflows (stdlib only). It handles the
+# block maps/sequences, flow lists/maps, quoted scalars and block scalars used
+# by .github/workflows so the publish-guard check does not depend on PyYAML
+# being installed on every runner.
+def _yaml_strip_comment(text: str) -> str:
+	in_single = False
+	in_double = False
+	i = 0
+	while i < len(text):
+		ch = text[i]
+		if in_single:
+			if ch == "'":
+				if i + 1 < len(text) and text[i + 1] == "'":
+					i += 2
+					continue
+				in_single = False
+		elif in_double:
+			if ch == "\\":
+				i += 2
+				continue
+			if ch == '"':
+				in_double = False
+		else:
+			if ch == "'":
+				in_single = True
+			elif ch == '"':
+				in_double = True
+			elif ch == "#" and (i == 0 or text[i - 1].isspace()):
+				return text[:i].rstrip()
+		i += 1
+	return text.rstrip()
+
+
+def _yaml_indent(raw: str) -> int:
+	indent = 0
+	while indent < len(raw) and raw[indent] == " ":
+		indent += 1
+	if indent < len(raw) and raw[indent] == "\t":
+		raise ValueError("tabs are not supported in YAML indentation")
+	return indent
+
+
+def _yaml_unquote(text: str) -> str:
+	text = text.strip()
+	if len(text) >= 2 and text[0] == "'" and text[-1] == "'":
+		return text[1:-1].replace("''", "'")
+	if len(text) >= 2 and text[0] == '"' and text[-1] == '"':
+		inner = text[1:-1]
+		try:
+			return json.loads(text)
+		except Exception:  # noqa: BLE001
+			return inner.replace('\\"', '"').replace("\\\\", "\\")
+	return text
+
+
+def _yaml_split_flow(text: str) -> list[str]:
+	parts: list[str] = []
+	start = 0
+	depth = 0
+	in_single = False
+	in_double = False
+	i = 0
+	while i < len(text):
+		ch = text[i]
+		if in_single:
+			if ch == "'":
+				if i + 1 < len(text) and text[i + 1] == "'":
+					i += 2
+					continue
+				in_single = False
+		elif in_double:
+			if ch == "\\":
+				i += 2
+				continue
+			if ch == '"':
+				in_double = False
+		else:
+			if ch == "'":
+				in_single = True
+			elif ch == '"':
+				in_double = True
+			elif ch in "[{":
+				depth += 1
+			elif ch in "]}":
+				depth -= 1
+			elif ch == "," and depth == 0:
+				parts.append(text[start:i].strip())
+				start = i + 1
+		i += 1
+	parts.append(text[start:].strip())
+	return [part for part in parts if part != ""]
+
+
+def _yaml_split_mapping(text: str) -> tuple[str, str] | None:
+	depth = 0
+	in_single = False
+	in_double = False
+	i = 0
+	while i < len(text):
+		ch = text[i]
+		if in_single:
+			if ch == "'":
+				if i + 1 < len(text) and text[i + 1] == "'":
+					i += 2
+					continue
+				in_single = False
+		elif in_double:
+			if ch == "\\":
+				i += 2
+				continue
+			if ch == '"':
+				in_double = False
+		else:
+			if ch == "'":
+				in_single = True
+			elif ch == '"':
+				in_double = True
+			elif ch in "[{":
+				depth += 1
+			elif ch in "]}":
+				depth -= 1
+			elif ch == ":" and depth == 0 and (i + 1 == len(text) or text[i + 1].isspace()):
+				return text[:i].strip(), text[i + 1 :].strip()
+		i += 1
+	return None
+
+
+def _yaml_parse_scalar(text: str) -> Any:
+	text = text.strip()
+	if text == "":
+		return None
+	if text.startswith("[") and text.endswith("]"):
+		return [
+			_yaml_parse_scalar(item) for item in _yaml_split_flow(text[1:-1])
+		]
+	if text.startswith("{") and text.endswith("}"):
+		result: dict[str, Any] = {}
+		for item in _yaml_split_flow(text[1:-1]):
+			pair = _yaml_split_mapping(item)
+			if not pair:
+				raise ValueError(f"invalid YAML flow mapping item: {item!r}")
+			key, value = pair
+			result[_yaml_unquote(key)] = _yaml_parse_scalar(value)
+		return result
+	if text.startswith("'") or text.startswith('"'):
+		return _yaml_unquote(text)
+	if text.lower() in ("null", "~"):
+		return None
+	if text in ("true", "false"):
+		return text == "true"
+	return text
+
+
+class _YamlParser:
+	def __init__(self, text: str):
+		self.lines = text.splitlines()
+		self.i = 0
+
+	def _skip_empty(self) -> None:
+		while self.i < len(self.lines):
+			raw = self.lines[self.i]
+			stripped = _yaml_strip_comment(raw).strip()
+			if stripped and stripped != "---":
+				break
+			self.i += 1
+
+	def _current(self) -> tuple[int, str]:
+		self._skip_empty()
+		if self.i >= len(self.lines):
+			raise IndexError
+		raw = self.lines[self.i]
+		indent = _yaml_indent(raw)
+		content = _yaml_strip_comment(raw[indent:]).strip()
+		return indent, content
+
+	def parse(self) -> Any:
+		self._skip_empty()
+		if self.i >= len(self.lines):
+			return None
+		indent, content = self._current()
+		if content.startswith("\t"):
+			raise ValueError("tabs are not supported in YAML indentation")
+		value = self._parse_block(indent)
+		self._skip_empty()
+		if self.i < len(self.lines):
+			raise ValueError(f"unexpected trailing YAML at line {self.i + 1}")
+		return value
+
+	def _consume_block_scalar(self, parent_indent: int, indicator: str) -> str:
+		self._skip_empty()
+		if self.i >= len(self.lines):
+			return ""
+		block_indent = _yaml_indent(self.lines[self.i])
+		if block_indent <= parent_indent:
+			return ""
+		collected: list[str] = []
+		while self.i < len(self.lines):
+			raw = self.lines[self.i]
+			if raw.strip() == "":
+				collected.append("")
+				self.i += 1
+				continue
+			indent = _yaml_indent(raw)
+			if indent <= parent_indent:
+				break
+			collected.append(raw[min(block_indent, len(raw)) :])
+			self.i += 1
+		if indicator.startswith(">"):
+			return " ".join(part.strip() for part in collected).strip()
+		return "\n".join(collected).rstrip("\n")
+
+	def _parse_block(self, indent: int) -> Any:
+		current_indent, content = self._current()
+		if current_indent < indent:
+			raise ValueError(f"unexpected YAML dedent at line {self.i + 1}")
+		if content == "-" or content.startswith("- "):
+			return self._parse_sequence(current_indent)
+		return self._parse_mapping(current_indent)
+
+	def _parse_mapping(self, indent: int) -> dict[str, Any]:
+		result: dict[str, Any] = {}
+		while True:
+			self._skip_empty()
+			if self.i >= len(self.lines):
+				break
+			line_indent, content = self._current()
+			if line_indent < indent:
+				break
+			if line_indent > indent:
+				raise ValueError(f"unexpected YAML indentation at line {self.i + 1}")
+			if content == "-" or content.startswith("- "):
+				break
+			pair = _yaml_split_mapping(content)
+			if not pair:
+				raise ValueError(f"expected YAML mapping at line {self.i + 1}: {content!r}")
+			key_raw, rest = pair
+			key = _yaml_unquote(key_raw)
+			if key in result:
+				raise ValueError(f"duplicate YAML key {key!r} at line {self.i + 1}")
+			self.i += 1
+			if rest == "":
+				self._skip_empty()
+				if self.i >= len(self.lines):
+					result[key] = None
+					continue
+				next_indent, next_content = self._current()
+				if next_indent > indent:
+					result[key] = self._parse_block(next_indent)
+				elif next_indent == indent and (
+					next_content == "-" or next_content.startswith("- ")
+				):
+					result[key] = self._parse_sequence(indent)
+				else:
+					result[key] = None
+			else:
+				if re.match(r"^[|>][+-]?[0-9]*$", rest):
+					result[key] = self._consume_block_scalar(indent, rest)
+				else:
+					result[key] = _yaml_parse_scalar(rest)
+		return result
+
+	def _parse_sequence(self, indent: int) -> list[Any]:
+		result: list[Any] = []
+		while True:
+			self._skip_empty()
+			if self.i >= len(self.lines):
+				break
+			line_indent, content = self._current()
+			if line_indent < indent:
+				break
+			if line_indent > indent:
+				raise ValueError(f"unexpected YAML indentation at line {self.i + 1}")
+			if not (content == "-" or content.startswith("- ")):
+				break
+			rest = content[1:].strip() if content.startswith("-") else ""
+			self.i += 1
+			if rest == "":
+				self._skip_empty()
+				if self.i < len(self.lines):
+					next_indent, _ = self._current()
+					result.append(self._parse_block(next_indent) if next_indent > indent else None)
+				else:
+					result.append(None)
+				continue
+			pair = _yaml_split_mapping(rest)
+			if pair is not None:
+				item: dict[str, Any] = {}
+				key = _yaml_unquote(pair[0])
+				value_text = pair[1]
+				item_indent = indent + 2
+				if value_text == "":
+					self._skip_empty()
+					if self.i < len(self.lines):
+						next_indent, _ = self._current()
+						if next_indent > item_indent:
+							item[key] = self._parse_block(next_indent)
+						elif next_indent > indent:
+							item[key] = self._parse_block(next_indent)
+						else:
+							item[key] = None
+					else:
+						item[key] = None
+				elif re.match(r"^[|>][+-]?[0-9]*$", value_text):
+					item[key] = self._consume_block_scalar(item_indent, value_text)
+				else:
+					item[key] = _yaml_parse_scalar(value_text)
+				self._skip_empty()
+				if self.i < len(self.lines):
+					next_indent, _ = self._current()
+					if next_indent > indent:
+						extra = self._parse_block(next_indent)
+						if not isinstance(extra, dict):
+							raise ValueError(
+								f"expected mapping continuation at line {self.i + 1}"
+							)
+						for extra_key, extra_value in extra.items():
+							if extra_key in item:
+								raise ValueError(f"duplicate YAML key {extra_key!r}")
+							item[extra_key] = extra_value
+				result.append(item)
+			else:
+				result.append(_yaml_parse_scalar(rest))
+		return result
+
+
+def parse_workflow_yaml(text: str) -> Any:
+	return _YamlParser(text).parse()
+
+
+MAIN_REF_CONDITION_RE = re.compile(
+	(r"github\.ref\s*==\s*['\"]refs/heads/main['\"]"
+	 r"|github\.ref_name\s*==\s*['\"]main['\"]"))
+WRITE_PERMISSION_KEYS = ("contents", "attestations", "id-token")
+
+
+def _has_main_ref_guard(condition: Any) -> bool:
+	return isinstance(condition, str) and bool(MAIN_REF_CONDITION_RE.search(condition))
+
+
+def _job_write_permissions(workflow: dict[str, Any], job: dict[str, Any]) -> set[str]:
+	perms = job.get("permissions", workflow.get("permissions"))
+	writes: set[str] = set()
+	if isinstance(perms, str):
+		if perms.strip().lower() == "write-all":
+			writes.update(WRITE_PERMISSION_KEYS)
+	elif isinstance(perms, dict):
+		for key in WRITE_PERMISSION_KEYS:
+			if str(perms.get(key, "")).strip().lower() == "write":
+				writes.add(key)
+	return writes
+
+
+def workflow_publish_guard_errors(path: Path) -> list[str]:
+	try:
+		workflow = parse_workflow_yaml(path.read_text(encoding="utf-8"))
+	except Exception as exc:  # noqa: BLE001
+		return [f"{path}: invalid workflow YAML: {exc}"]
+	if not isinstance(workflow, dict) or not isinstance(workflow.get("jobs"), dict):
+		return [f"{path}: workflow has no jobs mapping"]
+	errors: list[str] = []
+	for job_id, job in workflow["jobs"].items():
+		if not isinstance(job, dict):
+			errors.append(f"{path}: job {job_id} is not a mapping")
+			continue
+		writes = _job_write_permissions(workflow, job)
+		if not writes:
+			continue
+		job_guard = _has_main_ref_guard(job.get("if"))
+		steps = job.get("steps") or []
+		attest_steps = [
+			step
+			for step in steps
+			if isinstance(step, dict)
+			and str(step.get("uses", "")).startswith("actions/attest")
+		]
+		if "contents" in writes and not job_guard:
+			errors.append(
+				f"{path}: job {job_id} has contents: write without "
+				"github.ref == 'refs/heads/main' guard"
+			)
+		if ("attestations" in writes or "id-token" in writes) and not job_guard:
+			if not attest_steps:
+				errors.append(
+					f"{path}: job {job_id} has attestations/id-token: write without "
+					"github.ref == 'refs/heads/main' guard"
+				)
+		for index, step in enumerate(steps):
+			if not isinstance(step, dict):
+				continue
+			uses = str(step.get("uses", ""))
+			if uses.startswith("actions/attest") and not _has_main_ref_guard(step.get("if")):
+				message = (
+					f"{path}: job {job_id} step {index} ({uses}) lacks the "
+					"github.ref == 'refs/heads/main' guard"
+				)
+				if message not in errors:
+					errors.append(message)
+	return errors
+
+
+def validate_workflow_guards(repo: Path, reporter: Reporter) -> None:
+	workflows = [
+		repo / ".github/workflows/firmware-esp32.yml",
+		repo / ".github/workflows/firmware-pico.yml",
+	]
+	all_errors: list[str] = []
+	for path in workflows:
+		if not path.is_file():
+			all_errors.append(f"missing workflow file: {path}")
+			continue
+		all_errors.extend(workflow_publish_guard_errors(path))
+	if all_errors:
+		raise CheckFailure(
+			"firmware workflow publish guards missing:\n" + "\n".join(all_errors)
+		)
+	reporter.check(
+		"workflows",
+		"write-permission jobs/steps in firmware workflows are guarded to main",
+		True,
+		", ".join(path.name for path in workflows),
+	)
+
+
 def run_cmd(
 	cmd: list[str],
 	cwd: Path | None = None,
@@ -661,7 +1084,7 @@ def validate_esp(repo: Path, dist: Path, reporter: Reporter, workflow_file: Path
 		run_cmd(["sha256sum", "-c", "SHA256SUMS"], cwd=dist, timeout=60, reporter=reporter)
 	reporter.check(
 		"esp",
-		"SHA256SUMS covers all 11 binaries/sidecars and verifies",
+		"SHA256SUMS covers the 11 binaries/sidecars (excluding itself) and verifies",
 		True,
 		f"{len(parsed)} entries",
 	)
@@ -955,18 +1378,23 @@ def validate_pico(repo: Path, dist: Path, reporter: Reporter, workflow_file: Pat
 SIGNING_HELPER_TS = r"""
 import { chmod, mkdir, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { getOtaKeys, signWithActive } from "__REPO__/apps/server/src/foundation/otaKeys.ts";
-import { canonicalOtaManifest, canonicalTrustUpdate } from "__REPO__/apps/server/src/foundation/otaCanonical.ts";
-import { keyIdFromSpki, derEcdsaToRaw } from "__REPO__/apps/server/src/foundation/otaCrypto.ts";
-import {
-  AttestationError,
-  attestationConfig,
-  verifyFirmwareAttestation,
-} from "__REPO__/apps/server/src/foundation/otaAttestation.ts";
+import { pathToFileURL } from "node:url";
 
 function assert(cond, message) {
   if (!cond) throw new Error(message);
 }
+
+const repoRoot = process.env.VALIDATE_REPO_ROOT;
+assert(repoRoot, "VALIDATE_REPO_ROOT missing");
+const repoModule = (rel) => pathToFileURL(join(repoRoot, rel)).href;
+const { getOtaKeys, signWithActive } = await import(repoModule("apps/server/src/foundation/otaKeys.ts"));
+const { canonicalOtaManifest, canonicalTrustUpdate } = await import(repoModule("apps/server/src/foundation/otaCanonical.ts"));
+const { keyIdFromSpki, derEcdsaToRaw } = await import(repoModule("apps/server/src/foundation/otaCrypto.ts"));
+const {
+  AttestationError,
+  attestationConfig,
+  verifyFirmwareAttestation,
+} = await import(repoModule("apps/server/src/foundation/otaAttestation.ts"));
 
 const work = process.env.VALIDATE_WORKDIR;
 assert(work, "VALIDATE_WORKDIR missing");
@@ -1032,7 +1460,7 @@ if (mode === "signing") {
   );
 
   // Shared vectors from firmware/esp32/test/vectors/ota_signing_vectors.json.
-  const vectors = JSON.parse(await Bun.file("__REPO__/firmware/esp32/test/vectors/ota_signing_vectors.json").text());
+  const vectors = JSON.parse(await Bun.file(join(repoRoot, "firmware/esp32/test/vectors/ota_signing_vectors.json")).text());
   const spki = new Uint8Array(Buffer.from(vectors.public_spki_der_b64, "base64"));
   assert(vectors.key_id === keyIdFromSpki(spki), "vector key_id mismatch");
   assert(
@@ -1199,9 +1627,7 @@ def validate_signing(
 	signing_work.mkdir(mode=0o700, parents=True, exist_ok=True)
 	os.chmod(signing_work, 0o700)
 	helper = work / "signing-helper.ts"
-	helper.write_text(
-		SIGNING_HELPER_TS.replace("__REPO__", str(repo)), encoding="utf-8"
-	)
+	helper.write_text(SIGNING_HELPER_TS, encoding="utf-8")
 	os.chmod(helper, 0o600)
 	base_env = os.environ.copy()
 	for key in (
@@ -1216,6 +1642,7 @@ def validate_signing(
 	):
 		base_env.pop(key, None)
 	base_env["VALIDATE_WORKDIR"] = str(signing_work)
+	base_env["VALIDATE_REPO_ROOT"] = str(repo)
 	base_env["PATH"] = f"{Path(bun).parent}{os.pathsep}{base_env.get('PATH', '')}"
 
 	def run_helper(mode: str, env: dict[str, str], label: str) -> dict[str, Any]:
@@ -1615,8 +2042,18 @@ def validate_packages(repo: Path, work: Path, reporter: Reporter) -> None:
 		encoding="utf-8",
 	)
 	install_env = os.environ.copy()
-	for key in ("NODE_AUTH_TOKEN", "NPM_TOKEN", "npm_config_//registry.npmjs.org/:_authToken"):
+	for key in (
+		"NODE_AUTH_TOKEN",
+		"NPM_TOKEN",
+		"npm_config_//registry.npmjs.org/:_authToken",
+		"NPM_CONFIG_USERCONFIG",
+		"npm_config_userconfig",
+	):
 		install_env.pop(key, None)
+	# Never read a developer ~/.npmrc (which may contain a publish token) in
+	# the install subprocess; pnpm 9 honours npm_config_userconfig.
+	install_env["NPM_CONFIG_USERCONFIG"] = os.devnull
+	install_env["npm_config_userconfig"] = os.devnull
 	store_dir = os.environ.get("npm_config_store_dir") or os.environ.get("PNPM_STORE_DIR")
 	install_cmd = ["pnpm", "install", "--ignore-scripts", "--offline"]
 	if store_dir:
@@ -1789,6 +2226,7 @@ def main(argv: list[str] | None = None) -> int:
 	exit_code = 0
 	fatal: str | None = None
 	try:
+		validate_workflow_guards(repo, reporter)
 		if not args.skip_esp:
 			if args.esp_dist is not None:
 				esp_dist = args.esp_dist.resolve()

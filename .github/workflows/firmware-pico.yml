@@ -8,6 +8,12 @@ on:
     branches: [main]
     paths: [firmware/pico/**, firmware/scripts/**]
   workflow_dispatch:
+    inputs:
+      publish:
+        description: 'Publish a GitHub release (refs/heads/main only, explicit opt-in)'
+        type: boolean
+        required: false
+        default: false
 
 concurrency:
   group: firmware-pico-${{ github.ref }}
@@ -181,7 +187,15 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     needs: [build, needs-release]
-    if: github.event_name != 'pull_request' && needs.needs-release.outputs.publish == 'true'
+    # Publish only from refs/heads/main. Do not add `environment: release`
+    # until the repo owner has created that environment with required reviewers:
+    # GitHub auto-creates a missing environment without protection rules.
+    # Manual workflow_dispatch also requires the explicit `publish` input.
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      github.event_name != 'pull_request' &&
+      (github.event_name != 'workflow_dispatch' || inputs.publish == true) &&
+      needs.needs-release.outputs.publish == 'true'
     permissions:
       contents: write
     # The workflow-level default working-directory is firmware/pico, but

@@ -1,0 +1,13 @@
+name: Fixture Bad Attest
+on: [push]
+jobs:
+  build:
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@v7
+      - name: Attest
+        if: github.event_name != 'pull_request'
+        uses: actions/attest-build-provenance@v2

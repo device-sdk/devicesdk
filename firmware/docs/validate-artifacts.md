@@ -49,7 +49,10 @@ Prerequisites for a full run:
 
 The script **refuses to run** when `NODE_AUTH_TOKEN` or `NPM_TOKEN` is defined
 in the environment, even if empty (`--json` reports the error and exit code is
-`2`). It contains no publish, release, tag or deploy path.
+`2`). That guard covers environment variables only; a token in `~/.npmrc` is
+not inspected. The package-install subprocess disables the user npmrc
+(`NPM_CONFIG_USERCONFIG=/dev/null`, `npm_config_userconfig=/dev/null`) so pnpm
+does not read it. It contains no publish, release, tag or deploy path.
 
 ## What it covers
 
@@ -84,8 +87,30 @@ in the environment, even if empty (`--json` reports the error and exit code is
 
 - Compares the 12 firmware assets built in `dist/` with both the upload list
   and the publish `assets=()` list in `.github/workflows/firmware-esp32.yml`.
-- Verifies `SHA256SUMS` includes exactly the 11 `.bin`/`.json` files, matches
-  every digest and passes `sha256sum -c`.
+- Verifies `SHA256SUMS` includes exactly the 11 `.bin`/`.json` files (it does
+  not include itself), matches every digest and passes `sha256sum -c`.
+- Parses `.github/workflows/firmware-esp32.yml` and `firmware-pico.yml` and
+  fails if a job with `contents: write`, `attestations: write` or `id-token:
+  write` can run without a `github.ref == 'refs/heads/main'` guard:
+  `contents: write` jobs need the job-level guard; jobs carrying OIDC or
+  attestation permissions need either the job guard or a guarded
+  `actions/attest-build-provenance` step, and every attestation step must be
+  guarded.
+- `publish-release` is restricted to `github.ref == 'refs/heads/main'`.
+  Manual `workflow_dispatch` additionally requires the boolean `publish`
+  input, which defaults to `false`; pushes to `main` publish as before when
+  `needs-release.publish == 'true'`. The `attest-build-provenance` step in the
+  ESP32 build is also restricted to `refs/heads/main`.
+- Before adding `environment: release` to the publish jobs, the repository
+  owner must create a GitHub environment named `release` with required
+  reviewers (the checker does not create environments or change repo
+  settings). A missing environment is auto-created by GitHub without
+  protection, so the workflows do not reference it yet; the explicit dispatch
+  input plus the ref guard is the temporary equivalent.
+- Both firmware workflows are path-filtered to `firmware/esp32/**` or
+  `firmware/pico/**` plus `firmware/scripts/**`. Changes under `packages/*`
+  do not trigger them, so package validation only runs on those paths (or a
+  manual dispatch).
 
 ### Pico UF2
 
@@ -136,11 +161,19 @@ in the environment, even if empty (`--json` reports the error and exit code is
   dependencies, and runs `pnpm pack` into a temporary directory.
 - Inspects each tarball: required `dist` files and every `@devicesdk/core`
   `exports` target exist; `@devicesdk/core` has no dependencies (no workerd).
-- Installs the tarballs into a clean temporary project, preferring an offline
-  pnpm install from the configured store, and runs the installed
-  `devicesdk --help` / `devicesdk --version` under Node. Imports
-  `@devicesdk/core`, `/engine`, `/harness`, `/backup`, `/engine/testing`,
-  `/i2c`, `/nextion`, `/devices/pico` and `/devices/esp32` under plain Node.
+- Installs the tarballs into a clean temporary project with pnpm
+  `overrides` forcing internal dependencies to the packed tarballs (so the
+  CLI tests the local core, not a published registry version with the same
+  version number). The install tries `--offline` from the configured store and
+  falls back to a registry resolve if the store lacks metadata (best-effort;
+  the fallback may use the network, with publish-token env vars stripped and
+  the user npmrc disabled). It then runs the installed `devicesdk --help` /
+  `devicesdk --version` under Node and imports `@devicesdk/core`, `/engine`,
+  `/harness`, `/backup`, `/engine/testing`, `/i2c`, `/nextion`,
+  `/devices/pico` and `/devices/esp32` under plain Node.
+- Note: the published `@devicesdk/core@1.6.0` on npm may not export
+  `./backup`; this check validates the local packed tarballs, not the
+  published registry package.
 - Never calls `npm publish`, `pnpm publish`, `gh release create`, tags or
   release workflows.
 

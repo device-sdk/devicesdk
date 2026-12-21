@@ -8,6 +8,12 @@ on:
     branches: [main]
     paths: [firmware/esp32/**, firmware/scripts/**]
   workflow_dispatch:
+    inputs:
+      publish:
+        description: 'Publish a GitHub release (refs/heads/main only, explicit opt-in)'
+        type: boolean
+        required: false
+        default: false
 
 concurrency:
   group: firmware-esp32-${{ github.ref }}
@@ -87,7 +93,7 @@ jobs:
 
       - name: Run protocol tests
         working-directory: firmware/esp32
-        run: ../../.venv/bin/python -m pytest test_websocket_mock.py test_message_handler.py test_integration.py test_rtos_config.py test/test_flash_guard.py ../../firmware/scripts/test_check_build_seq.py -v
+        run: ../../.venv/bin/python -m pytest test_websocket_mock.py test_message_handler.py test_integration.py test_rtos_config.py test/test_flash_guard.py ../../firmware/scripts/test_check_build_seq.py ../../firmware/scripts/test_validate_artifacts.py -v
 
       - name: Check the trust-store NVS budget
         working-directory: firmware/esp32
@@ -176,9 +182,10 @@ jobs:
 
       - name: Attest signable firmware artifacts
         # The server's OTA signer requires a GitHub build attestation for the
-        # exact app/merged binary. Only main/workflow_dispatch builds are
-        # attested; PR builds are not release material.
-        if: github.event_name != 'pull_request'
+        # exact app/merged binary. Only refs/heads/main builds (push or manual
+        # dispatch) are attested; PR and other-branch builds are not release
+        # material.
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         # v2 (commit e8998f949152b193b063cb0ec769d69d929409be)
         uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be
         with:
@@ -281,7 +288,15 @@ jobs:
     runs-on: [self-hosted, linux, proxmox-ephemeral]
     timeout-minutes: 10
     needs: [build, needs-release]
-    if: github.event_name != 'pull_request' && needs.needs-release.outputs.publish == 'true'
+    # Publish only from refs/heads/main. Do not add `environment: release`
+    # until the repo owner has created that environment with required reviewers:
+    # GitHub auto-creates a missing environment without protection rules.
+    # Manual workflow_dispatch also requires the explicit `publish` input.
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      github.event_name != 'pull_request' &&
+      (github.event_name != 'workflow_dispatch' || inputs.publish == true) &&
+      needs.needs-release.outputs.publish == 'true'
     permissions:
       contents: write
     steps:

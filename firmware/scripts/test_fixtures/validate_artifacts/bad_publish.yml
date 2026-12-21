@@ -1,0 +1,9 @@
+name: Fixture Bad Publish
+on: [push]
+jobs:
+  publish-release:
+    permissions:
+      contents: write
+    if: github.event_name != 'pull_request'
+    steps:
+      - run: echo publish

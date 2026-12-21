@@ -35,6 +35,7 @@ export {
 	BACKUP_COUNTED_TABLES,
 	BACKUP_FORMAT,
 	BACKUP_FORMAT_VERSION,
+	BACKUP_SECRET_FILES,
 	type BackupEntry,
 	type BackupEntryKind,
 	type BackupManifest,

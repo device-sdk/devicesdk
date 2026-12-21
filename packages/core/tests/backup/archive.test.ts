@@ -5,9 +5,11 @@ import { join } from "node:path";
 import { gunzipSync, gzipSync } from "node:zlib";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import {
+	BACKUP_SECRET_FILES,
 	BackupError,
 	type BackupManifest,
 	entriesChecksum,
+	kindForArchivePath,
 	MAX_BACKUP_BYTES,
 	openBackupArchive,
 	parseBackupManifest,
@@ -224,6 +226,14 @@ describe("backup archive roundtrip", () => {
 		await expect(verifyBackupArchive({ path })).rejects.toBeInstanceOf(
 			BackupError,
 		);
+	});
+
+	test("recognizes every backed-up server secret file", () => {
+		for (const name of BACKUP_SECRET_FILES) {
+			expect(kindForArchivePath(`data/${name}`)).toBe("secret");
+		}
+		expect(kindForArchivePath("data/.ota-signing-key.evil")).toBeNull();
+		expect(kindForArchivePath("data/.api-token-secret.bak")).toBeNull();
 	});
 
 	test("an unknown file in the manifest is refused", async () => {

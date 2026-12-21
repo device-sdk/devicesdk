@@ -12,7 +12,7 @@ import { sha256Hex } from "./hash.js";
  *   `VACUUM INTO` (never a copy of the live file or its WAL);
  * - `data/.api-token-secret` - HMAC key for every hashed token/session, so the
  *   restored server keeps existing credentials valid;
- * - `data/.ota-signing-key`, `data/tls/*` - future/optional server secrets,
+ * - `data/.ota-signing-key*`, `data/tls/*` - OTA signing keys and TLS material,
  *   included when present so the format does not have to change again;
  * - `scripts/{userId}/{projectId}/{deviceId}/{versionId}.js` - deployed
  *   scripts;
@@ -27,9 +27,28 @@ import { sha256Hex } from "./hash.js";
 
 export const BACKUP_FORMAT = "devicesdk-backup";
 export const BACKUP_FORMAT_VERSION = 1;
+
+/**
+ * Server-secret files carried under `data/` when present. `.api-token-secret`
+ * also derives the secret env-var encryption key; `.ota-signing-key*` carries
+ * the active/standby OTA signing identity and the standby-export marker.
+ */
+export const BACKUP_SECRET_FILES = [
+	".api-token-secret",
+	".ota-signing-key",
+	".ota-signing-key.pub",
+	".ota-signing-key.standby",
+	".ota-signing-key.standby.pub",
+	".ota-signing-key.standby.exported",
+] as const;
+
 export const MANIFEST_PATH = "manifest.json";
 export const DATA_PREFIX = "data/";
 export const SCRIPTS_PREFIX = "scripts/";
+
+const SECRET_ARCHIVE_PATHS = new Set<string>(
+	BACKUP_SECRET_FILES.map((name) => `${DATA_PREFIX}${name}`),
+);
 
 /** Upper bound for the manifest entry (it is buffered to be parsed). */
 export const MAX_MANIFEST_BYTES = 4 * 1024 * 1024;
@@ -138,11 +157,7 @@ export function assertSafeArchivePath(path: string): void {
  */
 export function kindForArchivePath(path: string): BackupEntryKind | null {
 	if (path === `${DATA_PREFIX}devicesdk.sqlite`) return "sqlite";
-	if (
-		path === `${DATA_PREFIX}.api-token-secret` ||
-		path === `${DATA_PREFIX}.ota-signing-key` ||
-		path.startsWith(`${DATA_PREFIX}tls/`)
-	) {
+	if (SECRET_ARCHIVE_PATHS.has(path) || path.startsWith(`${DATA_PREFIX}tls/`)) {
 		return "secret";
 	}
 	if (path.startsWith(SCRIPTS_PREFIX) && path.endsWith(".js")) {

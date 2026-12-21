@@ -1,9 +1,27 @@
 #!/usr/bin/env bun
 import { existsSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { isBackupError } from "@devicesdk/core/backup";
 import { readPassphraseFile } from "./backup/lock";
 import { recoverPendingRestores, restoreBackup } from "./backup/restore";
-import { loadConfig } from "./config";
+
+/**
+ * Restore only needs the two paths below. Do not call loadConfig() here: it
+ * creates DATA_DIR and writes `.api-token-secret` on first load, which would
+ * turn `--dry-run` or a refused restore (missing passphrase, corrupt archive)
+ * into a partial write to the target directory.
+ */
+function restorePaths(env: Record<string, string | undefined> = process.env): {
+	dataDir: string;
+	migrationsDir: string;
+} {
+	return {
+		dataDir: env.DATA_DIR || "./data",
+		migrationsDir:
+			env.MIGRATIONS_DIR ||
+			fileURLToPath(new URL("../migrations", import.meta.url)),
+	};
+}
 
 /**
  * Offline restore command (plans/016 F6.1).
@@ -108,7 +126,7 @@ export async function main(argv: string[]): Promise<number> {
 		console.error(`Error: archive not found: ${args.archive}`);
 		return 2;
 	}
-	const config = loadConfig();
+	const config = restorePaths();
 	if (args.recover) {
 		try {
 			const result = await recoverPendingRestores({

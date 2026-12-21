@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { main, parseArgs } from "../../src/restore";
@@ -50,5 +50,19 @@ describe("restore --recover", () => {
 
 	test("exits 0 when there is nothing to recover", async () => {
 		expect(await main(["--recover"])).toBe(0);
+	});
+
+	test("a refused restore writes nothing to DATA_DIR", async () => {
+		const target = join(dir, "fresh-target");
+		await mkdir(target);
+		process.env.DATA_DIR = target;
+		const archive = join(dir, "not-a-backup.tar.gz");
+		await writeFile(archive, "not a backup");
+
+		expect(await main([archive])).toBe(3);
+		expect(await main([archive, "--dry-run"])).toBe(3);
+		// Config loading used to create DATA_DIR/.api-token-secret before the
+		// archive was even read; failure must leave no partial state.
+		expect(await readdir(target)).toEqual([]);
 	});
 });

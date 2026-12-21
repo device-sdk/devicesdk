@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import {
+	mkdir,
 	mkdtemp,
 	readdir,
 	readFile,
@@ -245,6 +246,55 @@ describe("POST /v1/admin/backup", () => {
 			createBackup(service(), { note: "concurrent-b" }),
 		).rejects.toBeInstanceOf(BackupBusyError);
 		await first;
+	});
+
+	test("archives the full OTA/TLS secret set with a valid manifest", async () => {
+		const local = await TestServer.start();
+		try {
+			const user = await local.register({
+				email: `ota-secrets-${crypto.randomUUID()}@example.com`,
+			});
+			const dataDir = local.services.config.dataDir;
+			const secrets: [string, string][] = [
+				[".ota-signing-key", "active-private"],
+				[".ota-signing-key.pub", "active-public"],
+				[".ota-signing-key.standby", "standby-private"],
+				[".ota-signing-key.standby.pub", "standby-public"],
+				[".ota-signing-key.standby.exported", ""],
+			];
+			for (const [name, content] of secrets) {
+				await writeFile(join(dataDir, name), content, { mode: 0o600 });
+			}
+			await mkdir(join(dataDir, "tls"), { recursive: true, mode: 0o700 });
+			await writeFile(join(dataDir, "tls", "ca.pem"), "CA PEM", {
+				mode: 0o600,
+			});
+
+			const res = await local.post("/v1/admin/backup", {
+				token: user.token,
+				body: { passphrase: "valid long passphrase" },
+			});
+			expect(res.status).toBe(201);
+			const backup = (res.body as { result: { backup: BackupMetadata } }).result
+				.backup;
+			const verified = await verifyBackupArchive({
+				path: join(dataDir, backup.file),
+				passphrase: "valid long passphrase",
+			});
+			const paths = verified.manifest.entries.map((entry) => entry.path);
+			for (const [name] of secrets) {
+				expect(paths).toContain(`data/${name}`);
+			}
+			expect(paths).toContain("data/tls/ca.pem");
+			for (const path of paths) {
+				const expected = verified.manifest.entries.find(
+					(entry) => entry.path === path,
+				)?.kind;
+				expect(["sqlite", "script", "secret"]).toContain(expected);
+			}
+		} finally {
+			await local.stop();
+		}
 	});
 
 	test("keeps BACKUP_KEEP archives and deletes the oldest", async () => {

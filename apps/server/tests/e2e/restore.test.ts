@@ -255,6 +255,55 @@ describe("restoreBackup", () => {
 		}
 	});
 
+	test("restores every backed-up OTA secret file and removes stale ones", async () => {
+		const withSecrets = join(workDir, "secrets.tar.gz");
+		const ext = new TextEncoder();
+		await rebuildArchive(archive, withSecrets, (_manifest, files) => {
+			files.set("data/.ota-signing-key", ext.encode("active-private"));
+			files.set("data/.ota-signing-key.pub", ext.encode("active-public"));
+			files.set("data/.ota-signing-key.standby", ext.encode("standby-private"));
+			files.set(
+				"data/.ota-signing-key.standby.pub",
+				ext.encode("standby-public"),
+			);
+			files.set("data/.ota-signing-key.standby.exported", ext.encode(""));
+		});
+		const target = await freshDir();
+		try {
+			await writeFile(
+				join(target, ".ota-signing-key.standby.exported"),
+				"stale-marker",
+			);
+			const result = await restoreBackup({
+				dataDir: target,
+				migrationsDir: MIGRATIONS_DIR,
+				archivePath: withSecrets,
+				force: true,
+			});
+			expect(result.countsMatch).toBe(true);
+			expect(await readFile(join(target, ".ota-signing-key"), "utf-8")).toBe(
+				"active-private",
+			);
+			expect(
+				await readFile(join(target, ".ota-signing-key.pub"), "utf-8"),
+			).toBe("active-public");
+			expect(
+				await readFile(join(target, ".ota-signing-key.standby"), "utf-8"),
+			).toBe("standby-private");
+			expect(
+				await readFile(join(target, ".ota-signing-key.standby.pub"), "utf-8"),
+			).toBe("standby-public");
+			expect(
+				await readFile(
+					join(target, ".ota-signing-key.standby.exported"),
+					"utf-8",
+				),
+			).toBe("");
+		} finally {
+			await rm(target, { recursive: true, force: true });
+		}
+	});
+
 	test("refuses while a server pid is alive", async () => {
 		const target = await freshDir();
 		try {

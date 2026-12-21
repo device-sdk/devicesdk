@@ -15,6 +15,7 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join, resolve, sep } from "node:path";
 import {
+	BACKUP_SECRET_FILES,
 	BackupError,
 	type BackupManifest,
 	checkBackupManifestForRestore,
@@ -88,11 +89,10 @@ export interface RestoreResult {
 	recoveredRestores: string[];
 }
 
-const OPTIONAL_SECRET_FILES = [".api-token-secret", ".ota-signing-key"];
 const REQUIRED_TOP_LEVEL = new Set([
 	"devicesdk.sqlite",
 	"scripts",
-	...OPTIONAL_SECRET_FILES,
+	...BACKUP_SECRET_FILES,
 	"tls",
 ]);
 
@@ -136,7 +136,7 @@ function replacementTargets(
 	// The scripts directory is always replaced, so a database that expects no
 	// script cannot be left pointing at a stale one.
 	rels.add("scripts");
-	for (const name of OPTIONAL_SECRET_FILES) rels.add(name);
+	for (const name of BACKUP_SECRET_FILES) rels.add(name);
 	return [...rels]
 		.sort()
 		.map((rel) => ({ rel, optional: !manifestHasRel(manifest, rel) }));

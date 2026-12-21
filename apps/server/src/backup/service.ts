@@ -15,6 +15,7 @@ import { dirname, join, resolve, sep } from "node:path";
 import {
 	assertSafeArchivePath,
 	BACKUP_COUNTED_TABLES,
+	BACKUP_SECRET_FILES,
 	type BackupEntry,
 	BackupError,
 	type BackupManifest,
@@ -67,14 +68,6 @@ const BACKUP_META_SUFFIX = ".json";
 const TEMP_PREFIX = ".tmp-";
 
 /** Extra DATA_DIR files carried into the archive when they exist (F6.2/F6.3). */
-const EXTRA_SECRET_FILES = [
-	".api-token-secret",
-	".ota-signing-key",
-	".ota-signing-key.pub",
-	".ota-signing-key.standby",
-	".ota-signing-key.standby.pub",
-	".ota-signing-key.standby.exported",
-];
 const TLS_DIR = "tls";
 
 export interface BackupMetadata {
@@ -316,7 +309,7 @@ async function collectFiles(
 
 	await walk(service.scriptsDir, "scripts");
 
-	for (const name of EXTRA_SECRET_FILES) {
+	for (const name of BACKUP_SECRET_FILES) {
 		const abs = join(service.dataDir, name);
 		try {
 			const info = await stat(abs);
@@ -420,13 +413,23 @@ async function createBackupExclusive(
 			mtime: Math.floor(now / 1000),
 		});
 
-		const entries: BackupEntry[] = files.map((file) => ({
-			path: file.path,
-			kind: kindForArchivePath(file.path) as BackupEntry["kind"],
-			size: file.size,
-			sha256: file.sha256,
-			mode: 0o600,
-		}));
+		const entries: BackupEntry[] = files.map((file) => {
+			const kind = kindForArchivePath(file.path);
+			if (!kind) {
+				throw new BackupError(
+					"invalid_format",
+					`Refusing to archive unsupported path: ${file.path}`,
+					{ path: file.path },
+				);
+			}
+			return {
+				path: file.path,
+				kind,
+				size: file.size,
+				sha256: file.sha256,
+				mode: 0o600,
+			};
+		});
 
 		if (entries.length > MAX_BACKUP_FILES) {
 			throw new BackupError(

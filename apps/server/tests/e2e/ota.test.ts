@@ -891,6 +891,71 @@ describe("OTA attempts: download, results and recovery", () => {
 		await late.close();
 	});
 
+	test("another device cannot revive a rolled_back attempt", async () => {
+		const { setup, row, slug } = await offerOta("ota-revive-other", 99, 98);
+		const token = await deviceToken(slug, setup.auth.token);
+		const downloaded = await srv.get(
+			`/v1/projects/${slug}/devices/c61/ota/99`,
+			{ token, headers: { "x-ota-nonce": row.nonce } },
+		);
+		expect(downloaded.status).toBe(200);
+		srv.db
+			.query("UPDATE ota_attempts SET updated_at = ?1 WHERE id = ?2")
+			.run(Date.now() - 15_000, row.id);
+		const oldDevice = await srv.connectDevice(token, slug, "c61");
+		oldDevice.sendConnected({
+			capabilities: ["ota"],
+			flashSize: 8_388_608,
+			buildSeq: 98,
+			firmwareVersion: "0.3.3+0000000098",
+			deviceType: "esp32c61",
+		});
+		await Bun.sleep(120);
+		await oldDevice.close();
+		let state = srv.db
+			.query("SELECT status FROM ota_attempts WHERE id = ?1")
+			.get(row.id) as { status: string };
+		expect(state.status).toBe("rolled_back");
+
+		const other = await srv.post(`/v1/projects/${slug}/devices`, {
+			token: setup.auth.token,
+			body: { device_id: "c3" },
+		});
+		expect(other.status).toBe(201);
+		const otherScript = await srv.put(
+			`/v1/projects/${slug}/devices/c3/script`,
+			{
+				token: setup.auth.token,
+				body: {
+					script: "export class Entry { async onDeviceConnect() {} }",
+					entrypoint: "Entry",
+				},
+			},
+		);
+		expect(otherScript.status).toBe(201);
+		const otherTokenRes = await srv.post(
+			`/v1/projects/${slug}/devices/c3/token`,
+			{ token: setup.auth.token },
+		);
+		expect(otherTokenRes.status).toBe(200);
+		const otherToken = (otherTokenRes.body as { result: { token: string } })
+			.result.token;
+		const otherDevice = await srv.connectDevice(otherToken, slug, "c3");
+		otherDevice.sendConnected({
+			capabilities: ["ota"],
+			flashSize: 8_388_608,
+			buildSeq: 99,
+			firmwareVersion: "0.3.3+0000000099",
+			deviceType: "esp32c61",
+		});
+		await Bun.sleep(120);
+		state = srv.db
+			.query("SELECT status FROM ota_attempts WHERE id = ?1")
+			.get(row.id) as { status: string };
+		expect(state.status).toBe("rolled_back");
+		await otherDevice.close();
+	});
+
 	test("a fresh offer survives a handshake race and an old offered attempt is cleared", async () => {
 		const { setup, device, row, slug } = await offerOta("ota-grace", 105, 104);
 		// A device_connected frame a few ms after the offer (same connection)

@@ -1,0 +1,74 @@
+---
+title: Agent evaluations
+description: Deterministic offline end-to-end scenarios for the MCP server and the CLI
+sidebar:
+  order: 999
+---
+
+
+The repository ships an offline evaluation harness under `scripts/evals/`. It
+checks that a scripted agent can complete common DeviceSDK workflows using only
+the public agent surface: the bundled MCP endpoint at `/mcp` and the
+`devicesdk` CLI with `--json`. There is no LLM, no hardware and no external
+network call.
+
+## What a run does
+
+For each scenario the harness:
+
+1. starts the real server (`apps/server/src/server.ts`) on loopback with a
+   fresh disposable `DATA_DIR`;
+2. disables mDNS and pre-seeds firmware version markers so boot is offline;
+3. registers a throwaway user and mints an admin API token (the dashboard
+   precondition);
+4. runs the scripted agent through MCP/CLI calls, counting calls, checking the
+   expected outcomes, and optionally connecting a simulated device that speaks
+   the public device WebSocket protocol;
+5. writes `report.json` and `report.md`, then removes the scratch directory.
+
+The included scenarios cover discovering how to create a project (`docs_search`,
+`--help`), scaffolding with `devicesdk init --json`, simulating with the MCP
+`devicesdk_simulate` tool, testing a script with `devicesdk test --json`,
+deploying to a connected simulated device through MCP `dry_run` / `confirm`
+(including `plan_token` when the server returns it), diagnosing a runtime
+script error through diagnostics/logs, and recovering with a CLI rollback plus
+the `passphrase_required` refusal and an encrypted backup create/list.
+
+## Running it
+
+```bash
+pnpm install --frozen-lockfile
+pnpm --filter @devicesdk/cli... build
+bun run scripts/evals/run.ts
+```
+
+Reports default to `./evals-report/` (`--out <dir>` overrides). Scratch data
+goes to `/srv/dev/devicesdk-evals/` on a developer machine or
+`os.tmpdir()/devicesdk-evals/` elsewhere; set `EVALS_WORKDIR` to override it.
+The same suite runs in the `agent-evals` CI job and uploads its report.
+
+Each metric in the report has a precise meaning:
+
+- **success**: every named check passed and the scenario completed;
+- **calls**: MCP JSON-RPC requests plus CLI process invocations;
+- **human interventions**: places where the scripted agent needed information
+  the public surface did not provide (for example an error without a hint or an
+  id only exposed in the dashboard), recorded with a reason;
+- **duration**: scenario wall-clock time.
+
+## Adding scenarios
+
+Scenarios live in `scripts/evals/scenarios/NN-name.ts` and default-export a
+`ScenarioDefinition` with `id`, `title`, `description` and an async `run(ctx)`.
+Use `ctx.agent.mcpCall(...)` or `ctx.agent.cli(...)` for actions, `expect(...)`
+for checks, and `noteIntervention(...)` whenever the agent had to leave the
+public surface. See `scripts/evals/README.md` for the full guide, helper flows
+and fixture synchronization rules.
+
+## Findings
+
+The harness tracks DX defects it reveals in `scripts/evals/dx-findings.ts`.
+Fixed findings each carry a small regression test; findings that would touch
+protected MCP write-tool files while the plan-token branch is in flight stay
+listed as pending. The generated `report.json` and `report.md` include the same
+list next to the per-scenario metrics.

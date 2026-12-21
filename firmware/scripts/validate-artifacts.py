@@ -328,6 +328,10 @@ def _yaml_parse_scalar(text: str) -> Any:
 	text = text.strip()
 	if text == "":
 		return None
+	if text.startswith("&"):
+		raise ValueError(f"YAML anchors are not supported: {text!r}")
+	if text.startswith("*"):
+		raise ValueError(f"YAML aliases are not supported: {text!r}")
 	if text.startswith("[") and text.endswith("]"):
 		return [
 			_yaml_parse_scalar(item) for item in _yaml_split_flow(text[1:-1])
@@ -339,7 +343,10 @@ def _yaml_parse_scalar(text: str) -> Any:
 			if not pair:
 				raise ValueError(f"invalid YAML flow mapping item: {item!r}")
 			key, value = pair
-			result[_yaml_unquote(key)] = _yaml_parse_scalar(value)
+			key_unquoted = _yaml_unquote(key)
+			if key_unquoted == "<<":
+				raise ValueError("YAML merge keys are not supported")
+			result[key_unquoted] = _yaml_parse_scalar(value)
 		return result
 	if text.startswith("'") or text.startswith('"'):
 		return _yaml_unquote(text)
@@ -434,6 +441,8 @@ class _YamlParser:
 				raise ValueError(f"expected YAML mapping at line {self.i + 1}: {content!r}")
 			key_raw, rest = pair
 			key = _yaml_unquote(key_raw)
+			if key == "<<":
+				raise ValueError("YAML merge keys are not supported")
 			if key in result:
 				raise ValueError(f"duplicate YAML key {key!r} at line {self.i + 1}")
 			self.i += 1
@@ -485,6 +494,8 @@ class _YamlParser:
 			if pair is not None:
 				item: dict[str, Any] = {}
 				key = _yaml_unquote(pair[0])
+				if key == "<<":
+					raise ValueError("YAML merge keys are not supported")
 				value_text = pair[1]
 				item_indent = indent + 2
 				if value_text == "":
@@ -526,14 +537,107 @@ def parse_workflow_yaml(text: str) -> Any:
 	return _YamlParser(text).parse()
 
 
-MAIN_REF_CONDITION_RE = re.compile(
-	(r"github\.ref\s*==\s*['\"]refs/heads/main['\"]"
-	 r"|github\.ref_name\s*==\s*['\"]main['\"]"))
+MAIN_REF_TERM_RE = re.compile(
+	(r"^(?:github\.ref\s*==\s*(['\"])refs/heads/main\1"
+	 r"|github\.ref_name\s*==\s*(['\"])main\2)$")
+)
 WRITE_PERMISSION_KEYS = ("contents", "attestations", "id-token")
 
 
+def _strip_outer_parens(text: str) -> str:
+	s = text.strip()
+	while s.startswith("(") and s.endswith(")"):
+		depth = 0
+		in_single = False
+		in_double = False
+		wraps_all = False
+		i = 0
+		while i < len(s):
+			ch = s[i]
+			if in_single:
+				if ch == "'":
+					in_single = False
+			elif in_double:
+				if ch == "\\":
+					i += 1
+				elif ch == '"':
+					in_double = False
+			else:
+				if ch == "'":
+					in_single = True
+				elif ch == '"':
+					in_double = True
+				elif ch == "(":
+					depth += 1
+				elif ch == ")":
+					depth -= 1
+					if depth == 0:
+						wraps_all = i == len(s) - 1
+						break
+			i += 1
+		if not wraps_all:
+			break
+		s = s[1:-1].strip()
+	return s
+
+
+def _split_top_level_conjunction(expr: str) -> list[str] | None:
+	"""Split a condition on top-level &&; return None if a top-level || exists."""
+	parts: list[str] = []
+	depth = 0
+	in_single = False
+	in_double = False
+	start = 0
+	i = 0
+	while i < len(expr):
+		ch = expr[i]
+		if in_single:
+			if ch == "'":
+				in_single = False
+		elif in_double:
+			if ch == "\\":
+				i += 2
+				continue
+			if ch == '"':
+				in_double = False
+		else:
+			if ch == "'":
+				in_single = True
+			elif ch == '"':
+				in_double = True
+			elif ch == "(":
+				depth += 1
+			elif ch == ")":
+				depth = max(0, depth - 1)
+			elif depth == 0 and expr[i : i + 2] == "||":
+				return None
+			elif depth == 0 and expr[i : i + 2] == "&&":
+				parts.append(expr[start:i].strip())
+				start = i + 2
+				i += 2
+				continue
+		i += 1
+	parts.append(expr[start:].strip())
+	return parts
+
+
 def _has_main_ref_guard(condition: Any) -> bool:
-	return isinstance(condition, str) and bool(MAIN_REF_CONDITION_RE.search(condition))
+	if not isinstance(condition, str):
+		return False
+	s = condition.strip()
+	if s.startswith("${{") and s.endswith("}}"):
+		s = s[3:-2].strip()
+	s = _strip_outer_parens(s)
+	if not s:
+		return False
+	parts = _split_top_level_conjunction(s)
+	if parts is None:
+		return False
+	for part in parts:
+		term = _strip_outer_parens(part)
+		if MAIN_REF_TERM_RE.match(term):
+			return True
+	return False
 
 
 def _job_write_permissions(workflow: dict[str, Any], job: dict[str, Any]) -> set[str]:

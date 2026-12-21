@@ -1,0 +1,7 @@
+name: Fixture Bad Merge Key
+on: [push]
+jobs:
+  build:
+    <<: {contents: read}
+    steps:
+      - run: echo build

@@ -1,0 +1,8 @@
+name: Fixture Bad No If
+on: [push]
+jobs:
+  publish-release:
+    permissions:
+      contents: write
+    steps:
+      - run: echo publish

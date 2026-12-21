@@ -1,0 +1,8 @@
+name: Fixture Bad Workflow Contents Write
+on: [push]
+permissions:
+  contents: write
+jobs:
+  publish-release:
+    steps:
+      - run: echo publish

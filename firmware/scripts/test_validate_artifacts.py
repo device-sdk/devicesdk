@@ -37,6 +37,12 @@ def test_good_fixture_passes() -> None:
         ("bad_publish.yml", "contents: write"),
         ("bad_attest.yml", "actions/attest-build-provenance"),
         ("bad_id_token.yml", "id-token: write"),
+        ("bad_or.yml", "contents: write"),
+        ("bad_not.yml", "contents: write"),
+        ("bad_ne.yml", "contents: write"),
+        ("bad_workflow_contents_write.yml", "contents: write"),
+        ("bad_write_all.yml", "contents: write"),
+        ("bad_no_if.yml", "contents: write"),
     ],
 )
 def test_bad_fixtures_fail(fixture: str, expected: str) -> None:
@@ -44,3 +50,23 @@ def test_bad_fixtures_fail(fixture: str, expected: str) -> None:
     errors = module.workflow_publish_guard_errors(FIXTURES / fixture)
     assert errors
     assert any(expected in error for error in errors)
+
+
+@pytest.mark.parametrize(
+    ("fixture", "needle"),
+    [
+        ("bad_anchor.yml", "anchors"),
+        ("bad_alias.yml", "aliases"),
+        ("bad_merge.yml", "merge keys"),
+    ],
+)
+def test_parser_rejects_yaml_anchors_aliases_and_merge_keys(
+    fixture: str, needle: str
+) -> None:
+    module = load_module()
+    path = FIXTURES / fixture
+    with pytest.raises(ValueError, match=needle):
+        module.parse_workflow_yaml(path.read_text(encoding="utf-8"))
+    errors = module.workflow_publish_guard_errors(path)
+    assert errors
+    assert any(needle in error for error in errors)

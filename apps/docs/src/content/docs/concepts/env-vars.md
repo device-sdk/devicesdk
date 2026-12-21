@@ -42,7 +42,15 @@ devicesdk env set API_KEY=abc123 REGION=us-east-1
 
 # Target a specific project
 devicesdk env set API_KEY=abc123 --project my-project
+
+# Mark secrets (encrypted at rest) or clear the flag
+devicesdk env set API_KEY=abc123 --secret
+devicesdk env set API_KEY=abc123 --no-secret
 ```
+
+`--secret` and `--no-secret` apply to every pair in the call. Without either
+flag, existing keys keep their current secret state and new keys are
+non-secret.
 
 **Key naming rules:**
 - Uppercase letters, digits, and underscores only
@@ -60,10 +68,10 @@ devicesdk env set API_KEY=abc123 --project my-project
 devicesdk env list
 
 # Output:
-# KEY                   UPDATED AT
+# KEY                   SECRET  UPDATED AT
 # ─────────────────────────────────────────────────
-# DISCORD_WEBHOOK_URL   2024-01-15 10:23:00
-# API_KEY               2024-01-10 09:00:00
+# DISCORD_WEBHOOK_URL   yes     2024-01-15 10:23:00
+# API_KEY               no      2024-01-10 09:00:00
 ```
 
 Values are never shown in list output. Access them only from within device scripts.
@@ -109,12 +117,15 @@ encrypted at rest (AES-256-GCM), never returns it in clear, and the dashboard
 shows only a masked marker and a `Secret` badge. Device scripts still read the
 real value through `this.env.VARS`.
 
-With the REST API (or the `devicesdk_env_set` MCP tool), pass the `secret` flag
-alongside `vars`:
-
 ```bash
-# Mark one key secret (array of keys), all vars in the call (boolean), or
-# choose per key with an object such as {"API_KEY": true}.
+# From the CLI: --secret marks every pair in the call as secret
+# (--no-secret clears it; omitting both keeps the existing state)
+devicesdk env set API_KEY=abc123 --secret
+
+# With the REST API (or the devicesdk_env_set MCP tool), pass the `secret` flag
+# alongside `vars`: an array of keys, a boolean for all vars in the call, or a
+# per-key object such as {"API_KEY": true}. Updating a key without the flag
+# preserves its existing secret state.
 curl -X PUT "$HOST/v1/projects/my-project/env" \
   -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
   -d '{"vars":{"API_KEY":"abc123","REGION":"eu-west"},"secret":["API_KEY"]}'
@@ -123,6 +134,7 @@ curl -X PUT "$HOST/v1/projects/my-project/env" \
 `GET /v1/projects/:projectId/env` returns only `key`, `updated_at` and
 `secret`; values are never part of any response (secret or not). The same
 applies to MCP, CLI `--json` output coming from the server, and server logs.
+CLI `env list` shows a `SECRET` column with `yes`/`no`.
 
 The dashboard's project **Settings** tab has an Environment Variables panel to
 create, update and delete keys; it transmits values write-only and never

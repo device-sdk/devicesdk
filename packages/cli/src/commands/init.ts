@@ -318,7 +318,7 @@ When the user says "the device", clarify whether they mean the *script*
 | \`devicesdk tls status\` | Verify the server TLS chain and pin its CA fingerprint (TOFU) |
 | \`devicesdk logs <device> --tail\` | Stream live logs (project from devicesdk.ts) |
 | \`devicesdk inspect <device>\` | Interactive hardware inspection |
-| \`devicesdk env set KEY=VALUE\` | Set a project-scoped secret |
+| \`devicesdk env set KEY=VALUE [--secret] [--no-secret]\` | Set a project-scoped env var (\`--secret\` encrypts it at rest; omit flags to keep existing state) |
 | \`devicesdk status\` | Show project + device state |
 
 After editing \`devicesdk.ts\`, run \`devicesdk build\` so \`devicesdk-env.d.ts\`
@@ -430,8 +430,8 @@ Tokens page, or restart the OAuth flow and grant it on the consent screen
 | \`devicesdk_device_state\` | read | Last-known entity values, or one entity's history |
 | \`devicesdk_device_kv\` | read | Read persisted DEVICE.kv entries (read-only; values may be truncated) |
 | \`devicesdk_diagnostics\` | read | One-call triage: status + logs + metrics + versions |
-| \`devicesdk_env_list\` | read | Env var keys (values are never returned) |
-| \`devicesdk_env_set\` | write | Set one or more env vars |
+| \`devicesdk_env_list\` | read | Env var keys and secret flags (values are never returned) |
+| \`devicesdk_env_set\` | write | Set one or more env vars (optional \`secret\` flag) |
 | \`devicesdk_env_delete\` | write | Delete one env var |
 | \`devicesdk_send_command\` | hardware | Send a hardware command and wait for the response |
 | \`devicesdk_upload_script\` | write | Upload bundled JS and deploy it |
@@ -731,7 +731,7 @@ devicesdk build        # bundle device scripts (regenerates devicesdk-env.d.ts)
 devicesdk deploy       # push to your DeviceSDK server
 devicesdk flash <id>   # flash firmware onto a connected board
 devicesdk logs <project> <device> --tail
-devicesdk env set KEY=VALUE
+devicesdk env set KEY=VALUE --secret
 \`\`\`
 
 ## Layout

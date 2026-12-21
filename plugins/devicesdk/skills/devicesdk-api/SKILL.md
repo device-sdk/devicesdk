@@ -30,7 +30,7 @@ Request the minimum scope for the task. A missing scope returns `403 insufficien
 - `GET .../script/versions`, `GET .../script/versions/{versionId}`, `POST .../script/versions/{versionId}/deploy` - list, read, and activate versions.
 - `GET .../entities`, `GET .../state`, `GET .../state/{entity}` - Home Assistant entities and persisted state or history.
 - `POST .../command` - send a hardware command to a connected device.
-- `GET /v1/projects/{id}/env`, `PUT /v1/projects/{id}/env/{key}`, `DELETE .../env/{key}` - environment variables. List never returns values.
+- `GET /v1/projects/{id}/env`, `PUT /v1/projects/{id}/env`, `DELETE .../env/{key}` - environment variables. List returns `key`, `updated_at` and `secret`, never values. `PUT` takes `vars` plus optional `secret` (boolean for all, array of keys, per-key map, or `{ value, secret }` per key); an update without the flag preserves the existing secret state and the response has `count`, `keys`, `secret_keys`.
 - `POST /v1/projects/{id}/devices/{did}/token`, `DELETE .../token` - rotate/revoke a device credential (admin; reflash required after rotation).
 - `POST /v1/projects/{id}/devices/{did}/ota`, `GET .../ota`, `GET .../ota/{build}` - plan/send a signed OTA offer, read the latest attempt, and download the app image (device token + `X-OTA-Nonce`; explicit `build` and `confirm:true`; 8 MB ESP32 only).
 - `GET /v1/admin/ota/keys`, `GET /v1/admin/ota/releases`, `GET /v1/admin/ota/trust`, `POST /v1/admin/ota/sign`, `POST /v1/admin/ota/keys/standby/export|confirm` - OTA signing keys, signed manifests, trust history and standby key export (admin).

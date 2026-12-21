@@ -44,8 +44,8 @@ run one of their subcommands.
 | Command | Description | `--json` | Reference |
 |---|---|---|---|
 | `devicesdk env` | Manage project-scoped environment variables (values are never returned) | Subcomandos (`--json`) | [env](/cli/env/) |
-| `devicesdk env set <pairs...>` | Set one or more `KEY=VALUE` variables | Sim (`--json`) | [env set](/cli/env/#env-set) |
-| `devicesdk env list` | List variable keys for the project (never values) | Sim (`--json`) | [env list](/cli/env/#env-list) |
+| `devicesdk env set <pairs...>` | Set one or more `KEY=VALUE` variables (`--secret` / `--no-secret`) | Sim (`--json`) | [env set](/cli/env/#env-set) |
+| `devicesdk env list` | List variable keys and secret flags for the project (never values) | Sim (`--json`) | [env list](/cli/env/#env-list) |
 | `devicesdk env unset <key>` | Remove a project environment variable | Sim (`--json`) | [env unset](/cli/env/#env-unset) |
 
 ### Backups

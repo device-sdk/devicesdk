@@ -26,6 +26,17 @@ def test_repository_firmware_workflows_are_guarded() -> None:
         assert "github.ref == 'refs/heads/main'" in publish["if"]
 
 
+def test_esp_publish_release_depends_on_validate_artifacts_and_attest() -> None:
+    module = load_module()
+    path = REPO_ROOT / ".github" / "workflows" / "firmware-esp32.yml"
+    data = module.parse_workflow_yaml(path.read_text(encoding="utf-8"))
+    needs = data["jobs"]["publish-release"]["needs"]
+    assert "build" in needs
+    assert "validate-artifacts" in needs
+    assert "attest" in needs
+    assert "needs-release" in needs
+
+
 def test_repository_firmware_workflows_use_hosted_runners() -> None:
     for name in ("firmware-esp32.yml", "firmware-pico.yml"):
         wf = (REPO_ROOT / ".github" / "workflows" / name).read_text(encoding="utf-8")
@@ -53,6 +64,7 @@ def test_good_fixture_passes() -> None:
         ("bad_workflow_contents_write.yml", "contents: write"),
         ("bad_write_all.yml", "contents: write"),
         ("bad_no_if.yml", "contents: write"),
+        ("bad_publish_missing_validate.yml", "validate-artifacts"),
     ],
 )
 def test_bad_fixtures_fail(fixture: str, expected: str) -> None:

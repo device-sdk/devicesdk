@@ -653,6 +653,17 @@ def _job_write_permissions(workflow: dict[str, Any], job: dict[str, Any]) -> set
 	return writes
 
 
+def _job_needs(job: dict[str, Any]) -> list[str]:
+	raw = job.get("needs")
+	if raw is None:
+		return []
+	if isinstance(raw, str):
+		return [raw]
+	if isinstance(raw, list):
+		return [str(item) for item in raw]
+	return []
+
+
 def workflow_publish_guard_errors(path: Path) -> list[str]:
 	try:
 		workflow = parse_workflow_yaml(path.read_text(encoding="utf-8"))
@@ -660,11 +671,24 @@ def workflow_publish_guard_errors(path: Path) -> list[str]:
 		return [f"{path}: invalid workflow YAML: {exc}"]
 	if not isinstance(workflow, dict) or not isinstance(workflow.get("jobs"), dict):
 		return [f"{path}: workflow has no jobs mapping"]
+	jobs = workflow["jobs"]
 	errors: list[str] = []
-	for job_id, job in workflow["jobs"].items():
+	for job_id, job in jobs.items():
 		if not isinstance(job, dict):
 			errors.append(f"{path}: job {job_id} is not a mapping")
 			continue
+		if job_id == "publish-release" and (
+			path.name == "firmware-esp32.yml" or "attest" in jobs
+		):
+			# Release publishing must never bypass artifact validation or the
+			# separate attestation job (which attests the uploaded artifact).
+			needs = _job_needs(job)
+			for dependency in ("build", "validate-artifacts", "attest", "needs-release"):
+				if dependency in jobs and dependency not in needs:
+					errors.append(
+						f"{path}: job publish-release must depend on {dependency} "
+						f"(missing from needs)"
+					)
 		writes = _job_write_permissions(workflow, job)
 		if not writes:
 			continue

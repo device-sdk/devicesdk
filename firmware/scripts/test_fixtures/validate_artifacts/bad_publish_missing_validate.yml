@@ -1,0 +1,28 @@
+name: Fixture Bad Publish Missing Validate
+on: [push]
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo build
+  validate-artifacts:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo validate
+  attest:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    steps:
+      - if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        uses: actions/attest-build-provenance@v2
+  publish-release:
+    needs: [build, attest]
+    permissions:
+      contents: write
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    steps:
+      - run: echo publish

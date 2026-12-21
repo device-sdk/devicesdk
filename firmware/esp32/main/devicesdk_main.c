@@ -41,6 +41,7 @@
 #include "trust_store.h"
 #include "boot_reason.h"
 #include "heap_guard_policy.h"
+#include "heap_guard_state.h"
 #include "command_queue.h"
 #include "response_queue.h"
 #include "shared_buffers.h"
@@ -1026,17 +1027,19 @@ static void ws_client_stop(void) {
 #define CONFIG_DEVICESDK_HEAP_FRAG_FREE_MARGIN 10000u
 #endif
 
-// True while the current TLS attempt was admitted by the reduced contiguous
-// threshold. A failed attempt increments heap_frag (persisted in NVS); a
-// successful connection resets both heap_frag and heap_low.
-static bool s_heap_reduced_attempt = false;
+// Set while the current TLS attempt was admitted by the reduced contiguous
+// threshold (written from the WS event/worker tasks). A failed attempt
+// increments heap_frag (persisted in NVS); a successful connection resets
+// both heap_frag and heap_low.
+static volatile bool s_heap_reduced_attempt = false;
 
 static const char *heap_stage_name(devicesdk_heap_stage_t stage) {
     return stage == DEVICESDK_HEAP_STAGE_OTA_DOWNLOAD ? "OTA download"
                                                        : "TLS connect";
 }
 
-static uint8_t heap_counter_get(const char *key) {
+static uint8_t nvs_heap_counter_get(void *ctx, const char *key) {
+    (void)ctx;
     uint8_t value = 0;
     nvs_handle_t handle;
     if (nvs_open("devcfg", NVS_READONLY, &handle) == ESP_OK) {
@@ -1046,13 +1049,20 @@ static uint8_t heap_counter_get(const char *key) {
     return value;
 }
 
-static void heap_counter_set(const char *key, uint8_t value) {
+static void nvs_heap_counter_set(void *ctx, const char *key, uint8_t value) {
+    (void)ctx;
     nvs_handle_t handle;
     if (nvs_open("devcfg", NVS_READWRITE, &handle) != ESP_OK) return;
     (void)nvs_set_u8(handle, key, value);
     (void)nvs_commit(handle);
     nvs_close(handle);
 }
+
+static const devicesdk_heap_counters_t s_heap_counters = {
+    .ctx = NULL,
+    .get = nvs_heap_counter_get,
+    .set = nvs_heap_counter_set,
+};
 
 static bool heap_guard(devicesdk_heap_stage_t stage) {
     devicesdk_heap_guard_input_t in = {
@@ -1064,8 +1074,8 @@ static bool heap_guard(devicesdk_heap_stage_t stage) {
         .ota_min_largest = CONFIG_DEVICESDK_HEAP_OTA_MIN_LARGEST,
         .tls_free_margin = CONFIG_DEVICESDK_HEAP_FRAG_FREE_MARGIN,
         .max_reduced_failures = CONFIG_DEVICESDK_HEAP_FRAG_MAX_FAILURES,
-        .reduced_failures = heap_counter_get("heap_frag"),
-        .heap_low_count = heap_counter_get("heap_low"),
+        .reduced_failures = devicesdk_heap_counter_get(&s_heap_counters, "heap_frag"),
+        .heap_low_count = devicesdk_heap_counter_get(&s_heap_counters, "heap_low"),
         .max_low_restarts = CONFIG_DEVICESDK_HEAP_LOW_MAX_RESTARTS,
     };
     const devicesdk_heap_decision_t decision = devicesdk_heap_guard_decide(&in);
@@ -1083,10 +1093,8 @@ static bool heap_guard(devicesdk_heap_stage_t stage) {
         return true;
     }
 
-    const uint8_t next_low = in.heap_low_count < UINT8_MAX
-                                 ? (uint8_t)(in.heap_low_count + 1u)
-                                 : UINT8_MAX;
-    heap_counter_set("heap_low", next_low);
+    const uint8_t next_low =
+        devicesdk_heap_counter_inc(&s_heap_counters, "heap_low");
     ESP_LOGE(TAG, "heap too low before %s (free=%u largest=%u, tries=%u)",
              heap_stage_name(stage), (unsigned)in.free_heap,
              (unsigned)in.largest, (unsigned)next_low);
@@ -1105,19 +1113,18 @@ static bool heap_guard(devicesdk_heap_stage_t stage) {
 }
 
 static void heap_guard_note_connect_failure(void) {
-    if (!s_heap_reduced_attempt) return;
-    s_heap_reduced_attempt = false;
-    const uint8_t count = heap_counter_get("heap_frag");
-    const uint8_t next = count < UINT8_MAX ? (uint8_t)(count + 1u) : UINT8_MAX;
-    heap_counter_set("heap_frag", next);
+    uint8_t next = 0;
+    if (!devicesdk_heap_record_reduced_failure(&s_heap_counters,
+                                               &s_heap_reduced_attempt, &next)) {
+        return;
+    }
     ESP_LOGW(TAG, "TLS connect failed under reduced heap threshold "
              "(consecutive=%u/%u)", (unsigned)next,
              (unsigned)CONFIG_DEVICESDK_HEAP_FRAG_MAX_FAILURES);
 }
 
 static void heap_guard_reset(void) {
-    heap_counter_set("heap_low", 0);
-    heap_counter_set("heap_frag", 0);
+    devicesdk_heap_counters_reset(&s_heap_counters);
     s_heap_reduced_attempt = false;
 }
 

@@ -59,19 +59,23 @@ menu "DeviceSDK Configuration"
             caused a false low-heap restart). The C61 default 18 KiB (18,432 B)
             keeps ~3 KB (~14 %) margin below the measured minimum. ESP32 and
             ESP32-C3 have not been measured; their 16 KB default is conservative
-            and should be tuned only after a soak with CONFIG_DEVICESDK_HEARTBEAT_INTERVAL_S.
+            for the OTA download and their reduced-TLS path stays disabled
+            (CONFIG_DEVICESDK_HEAP_FRAG_MAX_FAILURES=0) because 16 KB is below
+            their 20 KB TLS threshold. Tune only after a soak with
+            CONFIG_DEVICESDK_HEARTBEAT_INTERVAL_S.
 
     config DEVICESDK_HEAP_FRAG_MAX_FAILURES
         int "Consecutive reduced-threshold TLS failures before a restart"
         range 0 10
-        default 3
+        default 3 if IDF_TARGET_ESP32C61
+        default 0
         help
             When TLS connect is allowed with the smaller OTA contiguous-block
             threshold, count consecutive failed attempts in NVS (heap_frag).
             After this many failures the guard falls back to the normal
             low-heap restart path, bounded by CONFIG_DEVICESDK_HEAP_LOW_MAX_RESTARTS
             through the heap_low counter. Zero disables the reduced-threshold
-            retry path.
+            retry path (the conservative default for unmeasured ESP32/C3).
 
     config DEVICESDK_HEAP_LOW_MAX_RESTARTS
         int "Low-heap restarts before connecting in degraded mode"

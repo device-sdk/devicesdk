@@ -80,7 +80,7 @@ else:
     require("CONFIG_DEVICESDK_HEAP_MIN_FREE", "24000")
     require("CONFIG_DEVICESDK_HEAP_MIN_LARGEST", "20000")
     require("CONFIG_DEVICESDK_HEAP_OTA_MIN_LARGEST", "16000")
-    require("CONFIG_DEVICESDK_HEAP_FRAG_MAX_FAILURES", "3")
+    require("CONFIG_DEVICESDK_HEAP_FRAG_MAX_FAILURES", "0")
     if values.get("CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE") == "y":
         errors.append("4 MB factory layout must not enable bootloader rollback")
 

@@ -1,19 +1,20 @@
 #!/usr/bin/env python3
-"""Fail when a client image still contains test-only FAULT_INJECT strings."""
-import subprocess
+"""Fail when a client image contains test-only FAULT_INJECT strings (pure Python)."""
 import sys
 from pathlib import Path
 
 path = Path(sys.argv[1])
-result = subprocess.run(["strings", str(path)], capture_output=True, text=True)
-if result.returncode != 0:
-    sys.exit(f"strings failed for {path}: {result.stderr.strip()}")
-lines = [line for line in result.stdout.splitlines() if "FAULT_INJECT" in line]
-if lines:
+data = path.read_bytes()
+needles = (
+    b"FAULT_INJECT",
+    b"CONFIG_DEVICESDK_FAULT_INJECT",
+    b"DEVICESDK_FAULT_INJECT",
+)
+hits = [needle.decode("ascii") for needle in needles if needle in data]
+if hits:
     print(
-        f"{path}: test-only FAULT_INJECT strings found in release/CI image:",
+        f"{path}: test-only fault-injection strings found in release/CI image: "
+        + ", ".join(hits),
         file=sys.stderr,
     )
-    for line in lines[:10]:
-        print(f"  - {line}", file=sys.stderr)
     sys.exit(1)

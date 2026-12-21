@@ -86,6 +86,7 @@ set(TESTABLE_SOURCES
     ../main/config_seed.c
     ../main/config_store.c
     ../main/heap_guard_policy.c
+    ../main/heap_guard_state.c
 )
 
 # Mock sources
@@ -116,6 +117,7 @@ set(TEST_SOURCES
     unit/test_config_seed.cpp
     unit/test_config_store.cpp
     unit/test_heap_guard_policy.cpp
+    unit/test_heap_guard_state.cpp
 )
 
 function(add_devicesdk_test_target target_name)

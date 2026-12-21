@@ -2,6 +2,7 @@
 import json
 import os
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -209,7 +210,7 @@ def _sdkconfig(tmp_path: Path, variant: str, extra: dict | None = None) -> Path:
                 "CONFIG_DEVICESDK_HEAP_MIN_FREE": "24000",
                 "CONFIG_DEVICESDK_HEAP_MIN_LARGEST": "20000",
                 "CONFIG_DEVICESDK_HEAP_OTA_MIN_LARGEST": "16000",
-                "CONFIG_DEVICESDK_HEAP_FRAG_MAX_FAILURES": "3",
+                "CONFIG_DEVICESDK_HEAP_FRAG_MAX_FAILURES": "0",
             }
         )
     values.update(extra or {})
@@ -288,22 +289,31 @@ def test_check_fault_strings_rejects_fault_inject_binary(tmp_path):
     assert "check-fault-strings.py" in BUILD_VARIANTS.read_text()
     clean = tmp_path / "clean.bin"
     clean.write_bytes(b"\xe9" + b"\x00" * 32 + b"normal firmware warning")
+    # Run without PATH so the check proves it does not shell out to binutils.
+    env = {"PATH": "/nonexistent"}
     ok = subprocess.run(
-        ["python3", str(CHECK_FAULT_STRINGS), str(clean)],
+        [sys.executable, str(CHECK_FAULT_STRINGS), str(clean)],
         capture_output=True,
         text=True,
+        env=env,
     )
     assert ok.returncode == 0, ok.stderr
 
-    dirty = tmp_path / "dirty.bin"
-    dirty.write_bytes(clean.read_bytes() + b"FAULT_INJECT: panic before mark_valid")
-    bad = subprocess.run(
-        ["python3", str(CHECK_FAULT_STRINGS), str(dirty)],
-        capture_output=True,
-        text=True,
-    )
-    assert bad.returncode != 0
-    assert "FAULT_INJECT" in bad.stderr
+    for needle in (
+        b"FAULT_INJECT: panic before mark_valid",
+        b"CONFIG_DEVICESDK_FAULT_INJECT_PANIC_PENDING",
+        b"DEVICESDK_FAULT_INJECT_WDT_PENDING",
+    ):
+        dirty = tmp_path / f"dirty-{needle[:12].decode()}.bin"
+        dirty.write_bytes(clean.read_bytes() + needle)
+        bad = subprocess.run(
+            [sys.executable, str(CHECK_FAULT_STRINGS), str(dirty)],
+            capture_output=True,
+            text=True,
+            env=env,
+        )
+        assert bad.returncode != 0
+        assert "FAULT_INJECT" in bad.stderr
 
 
 def test_check_sdkconfig_rejects_wrong_heap_guard_defaults(tmp_path):
@@ -315,3 +325,13 @@ def test_check_sdkconfig_rejects_wrong_heap_guard_defaults(tmp_path):
     result = _run_check(config, "8mb")
     assert result.returncode != 0
     assert "CONFIG_DEVICESDK_HEAP_OTA_MIN_LARGEST" in result.stderr
+
+    for variant, wrong in (("8mb", "0"), ("4mb", "3")):
+        config = _sdkconfig(
+            tmp_path,
+            variant,
+            {"CONFIG_DEVICESDK_HEAP_FRAG_MAX_FAILURES": wrong},
+        )
+        result = _run_check(config, variant)
+        assert result.returncode != 0
+        assert "CONFIG_DEVICESDK_HEAP_FRAG_MAX_FAILURES" in result.stderr

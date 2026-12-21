@@ -132,7 +132,7 @@ jobs:
     # (v5.5.1). It already contains ESP-IDF and all target toolchains, so no
     # clone/install step is needed on the runner.
     container:
-      image: espressif/idf:v5.5.1
+      image: espressif/idf:v5.5.1@sha256:dfa2d076c796769c07c155eba6c672b9f395aec943b2ba3701b73379b5f9e884
     env:
       IDF_VERSION: v5.5.1
       IDF_PATH: /opt/esp/idf
@@ -200,10 +200,8 @@ jobs:
     timeout-minutes: 60
     permissions:
       contents: read
-      id-token: write
-      attestations: write
     container:
-      image: espressif/idf:v5.5.1
+      image: espressif/idf:v5.5.1@sha256:dfa2d076c796769c07c155eba6c672b9f395aec943b2ba3701b73379b5f9e884
     env:
       IDF_VERSION: v5.5.1
       IDF_PATH: /opt/esp/idf
@@ -239,21 +237,6 @@ jobs:
           . "$IDF_PATH/export.sh"
           bash scripts/build-variants.sh
 
-      - name: Attest signable firmware artifacts
-        # The server's OTA signer requires a GitHub build attestation for the
-        # exact app/merged binary. Only refs/heads/main builds (push or manual
-        # dispatch) are attested; PR and other-branch builds are not release
-        # material.
-        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
-        # v2 (commit e8998f949152b193b063cb0ec769d69d929409be)
-        uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be
-        with:
-          subject-path: |
-            firmware/esp32/dist/esp32-4mb-client.bin
-            firmware/esp32/dist/esp32c3-4mb-client.bin
-            firmware/esp32/dist/esp32c61-8mb-client.bin
-            firmware/esp32/dist/esp32c61-8mb-app.bin
-
       - name: Upload build artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
@@ -272,6 +255,43 @@ jobs:
             firmware/esp32/dist/esp32c61-8mb-app.bin.json
             firmware/esp32/dist/SHA256SUMS
           if-no-files-found: error
+
+  attest:
+    name: Attest signable firmware artifacts
+    needs: [build]
+    # The server's OTA signer requires a GitHub build attestation for the exact
+    # app/merged binaries. Only refs/heads/main builds (push or manual dispatch)
+    # are release material; PR and other-branch builds are not attested. This
+    # job runs on the host (no ESP-IDF container) and attests the uploaded
+    # artifact bytes that publish-release later downloads.
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - name: Download build artifacts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: devicesdk-esp32-firmware
+          path: firmware-dist
+
+      - name: Verify downloaded artifact checksums
+        working-directory: firmware-dist
+        run: sha256sum -c SHA256SUMS
+
+      - name: Attest signable firmware artifacts
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        # v2 (commit e8998f949152b193b063cb0ec769d69d929409be)
+        uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be
+        with:
+          subject-path: |
+            firmware-dist/esp32-4mb-client.bin
+            firmware-dist/esp32c3-4mb-client.bin
+            firmware-dist/esp32c61-8mb-client.bin
+            firmware-dist/esp32c61-8mb-app.bin
 
   validate-artifacts:
     name: Validate ESP artifacts and packages (no publish)
@@ -345,7 +365,7 @@ jobs:
     name: Publish firmware to GitHub Release
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    needs: [build, needs-release]
+    needs: [build, validate-artifacts, attest, needs-release]
     # Publish only from refs/heads/main. Do not add `environment: release`
     # until the repo owner has created that environment with required reviewers:
     # GitHub auto-creates a missing environment without protection rules.
@@ -365,6 +385,12 @@ jobs:
           name: devicesdk-esp32-firmware
           path: firmware-dist/
 
+      - name: Verify downloaded artifact checksums
+        # The same artifact was downloaded and attested by the attest job; the
+        # checksums guarantee the bytes uploaded here are those attested bytes.
+        working-directory: firmware-dist
+        run: sha256sum -c SHA256SUMS
+
       # Versioned releases per firmware family: each publish creates a unique
       # tag (firmware-esp32@vX.Y.Z) so immutable-release repositories do not
       # need to delete/recreate a rolling tag. The Dockerfile queries the
@@ -373,8 +399,9 @@ jobs:
       # (cancelled/failed upload) is completed in place with fresh binaries;
       # the tag keeps its original commit because GitHub ignores target
       # changes for existing tags.
-      # These files are the exact bytes attested in the build job: the artifact
-      # round-trip preserves content (SHA256SUMS is included in the upload).
+      # These files are the exact bytes attested in the attest job: the
+      # artifact round-trip preserves content (SHA256SUMS is included in the
+      # upload and verified above).
       - name: Upload binaries to the firmware-esp32 release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

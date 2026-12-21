@@ -29,6 +29,9 @@ devicesdk env set API_KEY=new-value --no-secret
 The flags apply to every variable in that call. Without either flag, new keys
 are non-secret and existing keys keep their current secret state. The `--json`
 output includes `projectId`, `count`, `keys` and `secretKeys` - never values.
+If the server does not report `secret_keys`, `secretKeys` is `null` and human
+output says the secret state is unknown instead of guessing; run `env list` to
+check the current flags.
 
 ## `env list`
 

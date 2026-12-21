@@ -26,9 +26,9 @@ devicesdk deploy --dry-run --message "review"
 ## MCP deploy tools
 
 - `devicesdk_simulate` - run a script in a headless harness without a device. Scope `write`. It executes user code, so treat it as a deploy-adjacent action.
-- `devicesdk_upload_script` - uploads a new bundle and deploys it immediately. Scope `write`. `dry_run: true` returns a plan with a single-use `plan_token`; `confirm: true` requires that `plan_token`.
-- `devicesdk_deploy_version` - activates an existing version (rollback or promote). Scope `write`. `dry_run: true` returns a plan with a single-use `plan_token`; `confirm: true` requires that `plan_token`.
-- `devicesdk_deploy_batch` - deploys to many devices (up to 100 devices and 4 MB of script per call). Scope `write`. `dry_run: true` returns a plan with a single-use `plan_token`; `confirm: true` requires that `plan_token`.
+- `devicesdk_upload_script` - uploads a new bundle and deploys it immediately. Scope `write`. `dry_run: true` returns a plan with a single-use `plan_token`; `confirm: true` requires that `plan_token` when the device is connected or its connectivity is unknown (on a known-offline device `confirm` is ignored and no token is needed).
+- `devicesdk_deploy_version` - activates an existing version (rollback or promote). Scope `write`. `dry_run: true` returns a plan with a single-use `plan_token`; `confirm: true` requires that `plan_token` when the device is connected or its connectivity is unknown (same offline rule).
+- `devicesdk_deploy_batch` - deploys to many devices (up to 100 devices and 4 MB of script per call). Scope `write`. `dry_run: true` returns a plan with a single-use `plan_token`; `confirm: true` always requires that `plan_token`.
 
 Required flow:
 
@@ -38,7 +38,7 @@ Required flow:
 4. If the server refuses with `plan_token_required`, `plan_token_invalid`, `plan_token_expired`, `plan_token_used`, `plan_mismatch` or `plan_state_changed`, nothing was executed: plan again with `dry_run: true`, show the fresh plan, and confirm with the new `plan_token`.
 5. Verify with `devicesdk_device_status`, `devicesdk_list_versions`, and `devicesdk_device_logs`.
 
-`plan_token` is opaque, single-use, expires after 5 minutes and is bound to the credential, tool, exact arguments and the state the plan saw. Never reuse a token, change arguments between `dry_run` and `confirm`, or confirm without a token; another deploy/upload/rename between plan and confirm correctly returns `plan_state_changed`. An offline upload/deploy may execute without `confirm`, but any `confirm: true` call still needs its `plan_token`.
+`plan_token` is opaque, single-use, expires after 5 minutes and is bound to the credential, tool, exact arguments and the state the plan saw. Never reuse a token, change arguments between `dry_run` and `confirm`, or confirm a gated action without a token; another deploy/upload/rename between plan and confirm correctly returns `plan_state_changed`. An offline upload/deploy may execute without `confirm`, and `confirm: true` on a known-offline device is ignored without requiring a token; when the device is connected or connectivity is unknown, `confirm: true` needs its `plan_token`.
 
 A deploy restarts a connected device. Say so before confirming. Never treat a successful upload response as proof that the script is running; check status and logs.
 

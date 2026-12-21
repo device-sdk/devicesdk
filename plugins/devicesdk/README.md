@@ -77,11 +77,15 @@ user to approve it, then repeat the same call and arguments with
 `confirm: true` and that `plan_token`. If the arguments differ or the state
 changed (another deploy, upload, rename or connection change), the server
 refuses with `plan_mismatch` / `plan_state_changed` and nothing executes; run
-`dry_run` again and show the fresh plan. `confirm: true` without a token returns
-`plan_token_required`. Tokens are spent once (`plan_token_used`) and expire
-(`plan_token_expired`). Physical commands require the `hardware` scope; disruptive
-commands need `confirm: true` plus the `plan_token` from their plan. The REST API
-is unchanged (plan tokens are MCP-only).
+`dry_run` again and show the fresh plan. `confirm: true` without a token
+returns `plan_token_required` where `confirm` is a gate: disruptive commands,
+deletes, token rotation, backups, OTA actions, batch deploys, and upload/deploy
+while the device is connected or connectivity is unknown. Non-disruptive
+commands and known-offline upload/deploy execute directly and ignore `confirm`
+without needing a token. Tokens are spent once (`plan_token_used`) and expire
+(`plan_token_expired`). Physical commands require the `hardware` scope;
+disruptive commands need `confirm: true` plus the `plan_token` from their plan.
+The REST API is unchanged (plan tokens are MCP-only).
 
 ## Layout
 

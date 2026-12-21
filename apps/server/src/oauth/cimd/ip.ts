@@ -109,7 +109,10 @@ function isForbiddenIpv4(bytes: readonly number[]): boolean {
 	if (a === 172 && (b & 0xf0) === 16) return true; // 172.16.0.0/12 private
 	if (a === 192 && b === 168) return true; // 192.168.0.0/16 private
 	if (a === 192 && b === 0 && (c === 0 || c === 2)) return true; // 192.0.0.0/24, 192.0.2.0/24
+	if (a === 192 && b === 31 && c === 196) return true; // 192.31.196.0/24 AS112-v4
+	if (a === 192 && b === 52 && c === 193) return true; // 192.52.193.0/24 AMT
 	if (a === 192 && b === 88 && c === 99) return true; // 192.88.99.0/24 6to4 relay
+	if (a === 192 && b === 175 && c === 48) return true; // 192.175.48.0/24 AS112-v4
 	if (a === 198 && (b === 18 || b === 19)) return true; // 198.18.0.0/15 benchmark
 	if (a === 198 && b === 51 && c === 100) return true; // 198.51.100.0/24 documentation
 	if (a === 203 && b === 0 && c === 113) return true; // 203.0.113.0/24 documentation
@@ -156,6 +159,10 @@ function isForbiddenIpv6(bytes: readonly number[]): boolean {
 		return true;
 	// 2002::/16 6to4
 	if (b[0] === 0x20 && b[1] === 0x02) return true;
+	// 3fff::/20 documentation (RFC 9637)
+	if (b[0] === 0x3f && b[1] === 0xff && (b[2] & 0xf0) === 0x00) return true;
+	// 5f00::/16 SRv6 SIDs (RFC 9602)
+	if (b[0] === 0x5f && b[1] === 0x00) return true;
 	// fc00::/7 unique-local
 	if ((b[0] & 0xfe) === 0xfc) return true;
 	// fe80::/10 link-local and fec0::/10 deprecated site-local

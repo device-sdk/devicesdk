@@ -7,6 +7,13 @@ images live outside the repository (mode 600, deleted after use).
 
 ## Task A — download interruption matrix
 
+> **Validation status:** these 15/15 cases were obtained with the firmware at
+> `698934f`, BEFORE `b192384` (OTA guard at 20,000 B, no `heap_frag` counter,
+> no 10 s rollback-inference window). Hardware revalidation of the corrected
+> firmware via `revalidate-after-fix.sh` is **PENDING**; the 18 KiB threshold,
+> counter behavior and 10 s window are host-tested/built only, not yet
+> validated on hardware.
+
 | Case | Expected | Observed | Time |
 | --- | --- | --- | --- |
 | cut at start (6,000 B) | old build, `download_failed`, otadata unchanged | build 100 kept, `failed/download_failed`, otadata unchanged | 4.6 s |
@@ -48,8 +55,18 @@ Notes:
   inferred `rolled_back` is treated as a failure until the real `ota_result`
   arrives or the target-build reconnect revives the attempt to `verifying`
   within the 15-minute TTL (the handshake carries `build_seq`, not the nonce).
+  Revive limit: a new OTA offer created in the inference/boot window becomes
+  the active attempt and takes precedence (the old attempt is not revived and
+  the nonce differs), and a manual USB flash has no pending nonce/`ota_result`,
+  so a same-build reconnect can only mark an offered/verifying attempt
+  committed as superseded. The 18 KiB/`heap_frag`/10 s behavior above is not
+  yet hardware-validated (see validation note).
 
 ## Task B — bootloader rollback via panic/task WDT
+
+> **Validation status:** the 3/3 cases and timer check below were obtained with
+> the firmware at `698934f`; hardware revalidation of the corrected firmware
+> via `revalidate-after-fix.sh` is **PENDING**.
 
 Test-only flags `CONFIG_DEVICESDK_FAULT_INJECT_*` (C61 only, default off) are
 rejected by `scripts/check-sdkconfig.py`; host tests in
@@ -70,7 +87,7 @@ post-`set_boot` windows to 2 s for the reset tests.
 
 ## Task C — detached TLS/WSS soak
 
-- Detached systemd-run user unit running `soak-tls.py`: 12 h, 30 s cycle,
+- Detached local user unit running the soak driver: 12 h, 30 s cycle,
   image build 200 with `CONFIG_DEVICESDK_HEARTBEAT_INTERVAL_S=30`.
 - State directory: a machine-local directory outside the repository (resumable
   `state.json` deadline/counters, `metrics.csv` per cycle, `soak.log`,

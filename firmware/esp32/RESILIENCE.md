@@ -19,10 +19,12 @@ all default off and limited to `IDF_TARGET_ESP32C61`:
 `scripts/check-sdkconfig.py` fails the build if any
 `CONFIG_DEVICESDK_FAULT_INJECT_*` value is active (boolean `y` or non-zero
 integer), so release/CI images cannot ship fault injection. `build-variants.sh`
-also double-checks the built `devicesdk-client.bin` with `strings` and fails if
-`FAULT_INJECT` survives. Host tests in `test/test_flash_guard.py` prove both
-guards accept clean release variants and reject every fault flag, a non-zero
-delay and fault strings in the binary.
+also double-checks the built `devicesdk-client.bin` in pure Python and fails if
+`FAULT_INJECT` (including the `CONFIG_DEVICESDK_FAULT_INJECT` /
+`DEVICESDK_FAULT_INJECT` prefixes) survives. Host tests in
+`test/test_flash_guard.py` prove both guards accept clean release variants and
+reject every fault flag, a non-zero delay and fault strings in the binary
+without relying on binutils.
 
 ## OTA state invariants
 
@@ -43,9 +45,22 @@ delay and fault strings in the binary.
   reconnect revives the attempt to `verifying` within the 15-minute TTL.
   Inference for `downloading`/`verifying` waits a 10 s quiet window from
   `updated_at` after an old-build handshake, avoiding loss on a spurious
-  handshake during a legitimate download.
+  handshake during a legitimate download. Revival is device- and build-scoped
+  and only applies when no newer active attempt exists: it does not cover a
+  new OTA offer created in the inference/boot window (that active attempt takes
+  precedence, with a different nonce) or a manual USB flash (no pending nonce
+  or `ota_result`, so a same-build reconnect can only mark an `offered`/
+  `verifying` attempt committed as superseded).
 
 ## OTA interruption matrix (ESP32-C61, 8 MB, local TLS test server)
+
+> **Validation status:** the matrix below was executed with the firmware at
+> commit `698934f`, BEFORE `b192384` (OTA guard at 20,000 B, no `heap_frag`
+> consecutive-failure counter, no 10 s server rollback-inference window).
+> Hardware revalidation of the corrected firmware via `revalidate-after-fix.sh`
+> is **PENDING**. The 18 KiB threshold, the `heap_frag`/`heap_low` counter
+> behavior and the 10 s inference window are covered by host tests and release
+> builds only, not yet validated on hardware.
 
 The matrix is executed on hardware with signed manifests and a pinned CA chain
 (leaf + CA), using a TCP proxy in front of the test server for byte-exact
@@ -67,9 +82,10 @@ machine-local scripts and raw artifacts are not part of the repository.
 | Two concurrent `POST /ota` | one 200 and one 409 `ota_in_progress`; winning download cut failed cleanly |
 | Recovery after failures | fresh offer downloaded and committed build 150 on reconnect |
 
-Observed ESP-IDF 5.5.1 behaviour: after a failed download the heap has ~52 KB
-free but the largest contiguous block can be ~21 KB (21,504 B measured once on
-a C61; ESP32/C3 are unmeasured); the original 28 KB largest-block guard
+Observed ESP-IDF 5.5.1 behaviour with `698934f`: after a failed download the
+heap has ~52 KB free but the largest contiguous block can be ~21 KB (21,504 B
+measured once on a C61; ESP32/C3 are unmeasured); the original 28 KB
+largest-block guard
 restarted the chip and lost the `ota_result`. The OTA download threshold is
 per-target in Kconfig: 18 KiB on C61 (~3 KB / ~14 % margin below the measured
 minimum) and a conservative 16 KiB default elsewhere
@@ -81,6 +97,11 @@ after 3 it returns to the restart/defragmentation path, bounded by the
 loop forever. A successful connection resets both counters.
 
 ## Bootloader rollback (panic / task WDT) — ESP32-C61
+
+> **Validation status:** the 3 rollback cases and the 10-minute timer check
+> below were also executed with the firmware at `698934f`; hardware
+> revalidation of the corrected firmware via `revalidate-after-fix.sh` is
+> **PENDING**.
 
 | Scenario | Observation |
 | --- | --- |

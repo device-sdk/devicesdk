@@ -54,6 +54,10 @@ ninja -C build
 
 This produces `build/devicesdk-client.uf2`.
 
+Validate the UF2 structure, CA slots, markers and checksums (without publishing)
+with `python3 firmware/scripts/validate-artifacts.py` from the repository root;
+see [`firmware/docs/validate-artifacts.md`](../docs/validate-artifacts.md).
+
 ### Flash
 
 For a from-source build, put the Pico into **BOOTSEL** mode (hold BOOTSEL while plugging

@@ -118,6 +118,33 @@ jobs:
             firmware/pico/dist/devicesdk-pico2-w-client.uf2
           if-no-files-found: error
 
+  validate-artifacts:
+    name: Validate Pico UF2 artifacts (no publish)
+    needs: [build]
+    if: github.event_name == 'pull_request' || github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: .
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Download Pico artifacts
+        uses: actions/download-artifact@v8
+        with:
+          name: devicesdk-pico-firmware
+          path: firmware-dist
+
+      - name: Validate UF2 artifacts without publishing
+        # No id-token/attestations/contents: write in this job.
+        run: |
+          python3 firmware/scripts/validate-artifacts.py \
+            --skip-build --pico-dist firmware-dist --skip-esp --skip-packages --skip-signing
+
   needs-release:
     name: Check whether this firmware version is already released
     if: github.event_name != 'pull_request'

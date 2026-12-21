@@ -16,6 +16,9 @@ DeviceSDK runs on low-cost WiFi-capable microcontrollers. Pick the board closest
 - [**ESP32-C3**](/hardware/esp32-c3/) - single-core RISC-V, 2.4GHz WiFi. Full support.
 - [**ESP32-C61**](/hardware/esp32-c61/) - single-core RISC-V, 2.4GHz WiFi 6. Full support.
 
+See the [support matrix](/hardware/support-matrix/) for what is compiled,
+host-tested and physically validated on each board.
+
 ## Feature support matrix
 
 | Feature | Pico W | Pico 2W | ESP32 | ESP32-C3 | ESP32-C61 |

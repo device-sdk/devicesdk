@@ -47,6 +47,16 @@ menu "DeviceSDK Configuration"
             Same measurement as above: the C61 keeps ~41 KB largest before
             TLS and ~17 KB after; ESP32/C3 defaults are unmeasured.
 
+    config DEVICESDK_HEAP_OTA_MIN_LARGEST
+        int "Minimum largest free block (bytes) before an OTA HTTPS download"
+        default 20000 if IDF_TARGET_ESP32C61
+        default 16000
+        help
+            After the WebSocket is closed the heap can stay fragmented even with
+            >50 KB free; the OTA HTTPS client + pinned CA needs less headroom
+            than a second WS session. Measured on the C61: largest block 21-30 KB
+            at OTA start (the 28 KB WS threshold caused a false low-heap restart).
+
     config DEVICESDK_HEAP_LOW_MAX_RESTARTS
         int "Low-heap restarts before connecting in degraded mode"
         range 0 10
@@ -64,5 +74,48 @@ menu "DeviceSDK Configuration"
             Development-only escape hatch. Production firmware refuses to
             downgrade to ws://: TLS/WSS with the pinned CA is mandatory unless
             this explicit flag is compiled in.
+
+    config DEVICESDK_FAULT_INJECT_PANIC_PENDING
+        bool "Fault injection: panic on boot while PENDING_VERIFY (test builds only)"
+        default n
+        depends on IDF_TARGET_ESP32C61
+        help
+            Test-only fault injection for exercising the bootloader rollback path.
+            When the running image is in PENDING_VERIFY, abort() right after boot
+            before any WebSocket/ota_commit processing. Release and CI images must
+            never enable this: check-sdkconfig.py fails the build if any
+            CONFIG_DEVICESDK_FAULT_INJECT_* option is active.
+
+    config DEVICESDK_FAULT_INJECT_WDT_PENDING
+        bool "Fault injection: block app_main for the task WDT while PENDING_VERIFY (test builds only)"
+        default n
+        depends on IDF_TARGET_ESP32C61
+        help
+            Test-only fault injection: when the running image is in PENDING_VERIFY,
+            spin with a higher priority than the idle task so CONFIG_ESP_TASK_WDT_PANIC
+            fires and resets the chip. Exercises the task-WDT rollback path.
+            check-sdkconfig.py fails release/CI builds if this is active.
+
+    config DEVICESDK_FAULT_INJECT_OTA_DELAY_MS
+        int "Fault injection: widen the esp_ota_end/set_boot windows (ms, test builds only)"
+        range 0 10000
+        default 0
+        depends on IDF_TARGET_ESP32C61
+        help
+            Test-only timing hook. When non-zero, sleep that long after the
+            download finishes (before esp_ota_end validates the image) and again
+            right after esp_ota_set_boot_partition returns, so an external UART
+            reset can be injected in those windows. Zero in release/CI images;
+            check-sdkconfig.py fails if any fault-injection option is active.
+
+    config DEVICESDK_FAULT_INJECT_PANIC_AFTER_VALID
+        bool "Fault injection: panic after OTA mark_valid (test builds only)"
+        default n
+        depends on IDF_TARGET_ESP32C61
+        help
+            Test-only fault injection: after ota_commit marks the image valid and
+            reports ota_result, abort() to prove a panic on a VALID image restarts
+            the same image instead of rolling back. check-sdkconfig.py fails
+            release/CI builds if this is active.
 
 endmenu

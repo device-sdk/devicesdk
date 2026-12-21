@@ -57,6 +57,13 @@ for key in (
 
 require_at_least("CONFIG_ESP_MAIN_TASK_STACK_SIZE", 5120)
 
+# Test-only fault injection must never reach a release or CI image.
+for key, value in sorted(values.items()):
+    if key.startswith("CONFIG_DEVICESDK_FAULT_INJECT_") and value not in ("n", "0"):
+        errors.append(
+            f"{key}={value} is a test-only fault injection and must stay disabled in release/CI images"
+        )
+
 if size == "8mb":
     require("CONFIG_ESPTOOLPY_FLASHSIZE", '"8MB"')
     require("CONFIG_PARTITION_TABLE_CUSTOM_FILENAME", '"partitions-8mb-ota.csv"')

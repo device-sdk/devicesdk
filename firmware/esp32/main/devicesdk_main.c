@@ -67,6 +67,18 @@
 _Static_assert(DEVICESDK_WORKER_CORE >= 0 && DEVICESDK_WORKER_CORE < configNUM_CORES,
                "worker task core ID out of range on this target");
 
+// Test-only OTA rollback fault injection (Kconfig, default n). These flags are
+// only supported on the ESP32-C61 bench target and must never be enabled in
+// release/CI builds (check-sdkconfig.py fails if any is active).
+#if defined(CONFIG_DEVICESDK_FAULT_INJECT_PANIC_PENDING) || \
+    defined(CONFIG_DEVICESDK_FAULT_INJECT_WDT_PENDING) || \
+    defined(CONFIG_DEVICESDK_FAULT_INJECT_PANIC_AFTER_VALID)
+#if !defined(CONFIG_IDF_TARGET_ESP32C61)
+#error "DEVICESDK_FAULT_INJECT_* is only supported on ESP32-C61 test builds"
+#endif
+#define DEVICESDK_FAULT_INJECT_ENABLED 1
+#endif
+
 static const char *TAG = "DeviceSDK";
 
 // Strip null padding from binary-patched credentials (matching Pico main.cpp:186-194)
@@ -993,6 +1005,9 @@ static void ws_client_stop(void) {
 #ifndef CONFIG_DEVICESDK_HEAP_MIN_LARGEST
 #define CONFIG_DEVICESDK_HEAP_MIN_LARGEST 28000
 #endif
+#ifndef CONFIG_DEVICESDK_HEAP_OTA_MIN_LARGEST
+#define CONFIG_DEVICESDK_HEAP_OTA_MIN_LARGEST 16000
+#endif
 #ifndef CONFIG_DEVICESDK_HEAP_LOW_MAX_RESTARTS
 #define CONFIG_DEVICESDK_HEAP_LOW_MAX_RESTARTS 3
 #endif
@@ -1000,8 +1015,28 @@ static void ws_client_stop(void) {
 static bool heap_guard(const char *stage) {
     uint32_t free_heap = esp_get_free_heap_size();
     uint32_t largest = heap_caps_get_largest_free_block(MALLOC_CAP_DEFAULT);
+    // OTA runs with the WS client stopped; its contiguous-block requirement is
+    // lower than a full TLS/WS connection (see CONFIG_DEVICESDK_HEAP_OTA_MIN_LARGEST).
+    uint32_t min_largest = CONFIG_DEVICESDK_HEAP_MIN_LARGEST;
+    if (strcmp(stage, "OTA download") == 0) {
+        min_largest = CONFIG_DEVICESDK_HEAP_OTA_MIN_LARGEST;
+    }
     if (free_heap >= CONFIG_DEVICESDK_HEAP_MIN_FREE &&
-        largest >= CONFIG_DEVICESDK_HEAP_MIN_LARGEST) {
+        largest >= min_largest) {
+        return true;
+    }
+    // After a failed OTA download the heap can hold >50 KB free but with a
+    // ~21 KB largest block (the WS/TLS session was torn down in fragments).
+    // A full TLS/WS connect only needs the OTA-sized contiguous block when
+    // there is ample free heap; refusing and restarting here loses the pending
+    // ota_result and makes the server infer a rollback instead of the real
+    // download failure.
+    if (strcmp(stage, "TLS connect") == 0 &&
+        free_heap >= CONFIG_DEVICESDK_HEAP_MIN_FREE + 10000u &&
+        largest >= CONFIG_DEVICESDK_HEAP_OTA_MIN_LARGEST) {
+        ESP_LOGW(TAG, "fragmented heap before %s (free=%u largest=%u); "
+                 "proceeding with reduced contiguous threshold",
+                 stage, (unsigned)free_heap, (unsigned)largest);
         return true;
     }
 
@@ -1121,6 +1156,19 @@ static void ota_load_pending(void) {
             nvs_close(h);
         }
     }
+}
+
+static void ota_log_boot_state(void) {
+    const esp_partition_t *running = esp_ota_get_running_partition();
+    esp_ota_img_states_t state = ESP_OTA_IMG_UNDEFINED;
+    esp_err_t state_err = ESP_FAIL;
+    if (running) {
+        state_err = esp_ota_get_state_partition(running, &state);
+    }
+    bool can_rollback = esp_ota_check_rollback_is_possible();
+    ESP_LOGI(TAG, "OTA boot state: partition=%s state=%d (err=%d) rollback_possible=%d",
+             running ? running->label : "none", (int)state, (int)state_err,
+             can_rollback ? 1 : 0);
 }
 
 static void ota_handle_begin(cJSON *payload) {
@@ -1293,8 +1341,17 @@ static bool ota_download_and_install(void) {
         ESP_LOGE(TAG, "OTA sha256 mismatch");
         goto abort;
     }
+    ESP_LOGI(TAG, "OTA download complete (%u bytes); validating image",
+             (unsigned)total);
+#if defined(CONFIG_DEVICESDK_FAULT_INJECT_OTA_DELAY_MS) && \
+    CONFIG_DEVICESDK_FAULT_INJECT_OTA_DELAY_MS > 0
+    ESP_LOGW(TAG, "FAULT_INJECT: delaying %d ms before esp_ota_end",
+             CONFIG_DEVICESDK_FAULT_INJECT_OTA_DELAY_MS);
+    vTaskDelay(pdMS_TO_TICKS(CONFIG_DEVICESDK_FAULT_INJECT_OTA_DELAY_MS));
+#endif
     if (esp_ota_end(ota) != ESP_OK) { ota = 0; goto done; }
     ota = 0;
+    ESP_LOGI(TAG, "OTA image validated (esp_ota_end ok)");
     esp_app_desc_t desc;
     uint32_t image_build = 0;
     if (esp_ota_get_partition_description(update, &desc) != ESP_OK ||
@@ -1316,6 +1373,13 @@ static bool ota_download_and_install(void) {
     }
     nvs_close(h);
     if (esp_ota_set_boot_partition(update) != ESP_OK) goto done;
+    ESP_LOGI(TAG, "OTA boot partition set; rebooting");
+#if defined(CONFIG_DEVICESDK_FAULT_INJECT_OTA_DELAY_MS) && \
+    CONFIG_DEVICESDK_FAULT_INJECT_OTA_DELAY_MS > 0
+    ESP_LOGW(TAG, "FAULT_INJECT: delaying %d ms after set_boot_partition",
+             CONFIG_DEVICESDK_FAULT_INJECT_OTA_DELAY_MS);
+    vTaskDelay(pdMS_TO_TICKS(CONFIG_DEVICESDK_FAULT_INJECT_OTA_DELAY_MS));
+#endif
     ok = true;
     goto done;
 abort:
@@ -1491,6 +1555,12 @@ static void websocket_task(void *pvParameters) {
                     s_ota_pending_verify = false;
                     ESP_LOGI(TAG, "OTA commit accepted; build floor=%u",
                              (unsigned)devicesdk_build_seq_floor_load());
+#if defined(CONFIG_DEVICESDK_FAULT_INJECT_PANIC_AFTER_VALID)
+                    ESP_LOGE(TAG, "FAULT_INJECT: panic after mark_valid (build %u)",
+                             (unsigned)devicesdk_build_seq_running());
+                    vTaskDelay(pdMS_TO_TICKS(1000));
+                    abort();
+#endif
                 }
             }
             if (s_ota_pending_since != 0 &&
@@ -1723,9 +1793,27 @@ void app_main(void) {
         }
     }
     ota_load_pending();
+    ota_log_boot_state();
     ESP_LOGI(TAG, "Build sequence: %u (floor %u)",
              (unsigned)devicesdk_build_seq_running(),
              (unsigned)devicesdk_build_seq_floor_load());
+#if defined(CONFIG_DEVICESDK_FAULT_INJECT_PANIC_PENDING)
+    if (s_ota_pending_verify) {
+        ESP_LOGE(TAG, "FAULT_INJECT: panic before mark_valid (build %u)",
+                 (unsigned)devicesdk_build_seq_running());
+        abort();
+    }
+#endif
+#if defined(CONFIG_DEVICESDK_FAULT_INJECT_WDT_PENDING)
+    if (s_ota_pending_verify) {
+        ESP_LOGE(TAG, "FAULT_INJECT: blocking app_main for task WDT (build %u)",
+                 (unsigned)devicesdk_build_seq_running());
+        volatile uint32_t fault_spin = 0;
+        while (1) {
+            fault_spin++;
+        }
+    }
+#endif
 
     // The mapping in boot_reason.c duplicates the esp_reset_reason_t values so
     // it can be host-tested; prove the numbers still match this IDF version.

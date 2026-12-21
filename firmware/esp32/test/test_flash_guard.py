@@ -168,3 +168,107 @@ def test_sidecar_without_kind_is_a_clear_error(tmp_path):
     assert result.returncode != 0
     assert "sem o campo 'kind'" in result.stderr
     assert "Traceback" not in result.stderr
+
+
+# --- check-sdkconfig.py guard: fault injection must never ship -------------
+
+CHECK_SDKCONFIG = REPO / "scripts" / "check-sdkconfig.py"
+
+_FAULT_KEYS = (
+    "CONFIG_DEVICESDK_FAULT_INJECT_PANIC_PENDING",
+    "CONFIG_DEVICESDK_FAULT_INJECT_WDT_PENDING",
+    "CONFIG_DEVICESDK_FAULT_INJECT_PANIC_AFTER_VALID",
+)
+
+_FAULT_INT_KEYS = ("CONFIG_DEVICESDK_FAULT_INJECT_OTA_DELAY_MS",)
+
+
+def _sdkconfig(tmp_path: Path, variant: str, extra: dict | None = None) -> Path:
+    values = {
+        "CONFIG_ESP_MAIN_TASK_STACK_SIZE": "5120",
+    }
+    if variant == "8mb":
+        values.update(
+            {
+                "CONFIG_ESPTOOLPY_FLASHSIZE": '"8MB"',
+                "CONFIG_PARTITION_TABLE_CUSTOM_FILENAME": '"partitions-8mb-ota.csv"',
+                "CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE": "y",
+                "CONFIG_ESP_TASK_WDT_PANIC": "y",
+                "CONFIG_ESP_COREDUMP_ENABLE_TO_FLASH": "y",
+                "CONFIG_DEVICESDK_HEAP_MIN_FREE": "32000",
+                "CONFIG_DEVICESDK_HEAP_MIN_LARGEST": "28000",
+            }
+        )
+    else:
+        values.update(
+            {
+                "CONFIG_ESPTOOLPY_FLASHSIZE": '"4MB"',
+                "CONFIG_PARTITION_TABLE_CUSTOM_FILENAME": '"partitions-4mb-factory.csv"',
+                "CONFIG_DEVICESDK_HEAP_MIN_FREE": "24000",
+                "CONFIG_DEVICESDK_HEAP_MIN_LARGEST": "20000",
+            }
+        )
+    values.update(extra or {})
+    path = tmp_path / f"sdkconfig-{variant}"
+    path.write_text("".join(f"{k}={v}\n" for k, v in values.items()))
+    return path
+
+
+def _run_check(config: Path, variant: str):
+    return subprocess.run(
+        ["python3", str(CHECK_SDKCONFIG), str(config), variant],
+        capture_output=True,
+        text=True,
+    )
+
+
+def test_check_sdkconfig_accepts_release_variants(tmp_path):
+    for variant in ("4mb", "8mb"):
+        result = _run_check(_sdkconfig(tmp_path, variant), variant)
+        assert result.returncode == 0, result.stderr
+
+
+def test_check_sdkconfig_rejects_each_fault_injection_flag(tmp_path):
+    for key in _FAULT_KEYS:
+        for variant in ("4mb", "8mb"):
+            config = _sdkconfig(tmp_path, variant, {key: "y"})
+            result = _run_check(config, variant)
+            assert result.returncode != 0, f"{key} was accepted for {variant}"
+            assert key in result.stderr
+            assert "fault injection" in result.stderr
+
+
+def test_check_sdkconfig_rejects_fault_injection_on_8mb_release_overlay(tmp_path):
+    config = _sdkconfig(
+        tmp_path,
+        "8mb",
+        {"CONFIG_DEVICESDK_FAULT_INJECT_PANIC_PENDING": "y"},
+    )
+    result = _run_check(config, "8mb")
+    assert result.returncode == 1
+    assert "check-sdkconfig: 8mb variant is not acceptable" in result.stderr
+
+
+def test_check_sdkconfig_rejects_fault_injection_delay(tmp_path):
+    for variant in ("4mb", "8mb"):
+        config = _sdkconfig(
+            tmp_path,
+            variant,
+            {"CONFIG_DEVICESDK_FAULT_INJECT_OTA_DELAY_MS": "500"},
+        )
+        result = _run_check(config, variant)
+        assert result.returncode != 0, f"delay accepted for {variant}"
+        assert "CONFIG_DEVICESDK_FAULT_INJECT_OTA_DELAY_MS" in result.stderr
+
+
+def test_check_sdkconfig_allows_explicit_zero_delay_and_disabled_flags(tmp_path):
+    config = _sdkconfig(
+        tmp_path,
+        "8mb",
+        {
+            "CONFIG_DEVICESDK_FAULT_INJECT_OTA_DELAY_MS": "0",
+            **{key: "n" for key in _FAULT_KEYS},
+        },
+    )
+    result = _run_check(config, "8mb")
+    assert result.returncode == 0, result.stderr

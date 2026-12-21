@@ -92,7 +92,9 @@ The built-in authorization server supports two client registration mechanisms:
   in-flight request deduplication, bounded concurrency and per-URL, per-host,
   global and per-IP rate limits. CIMD `redirect_uris` are strict: `https`, or
   `http` only on literal loopback (`127.0.0.1` / `[::1]`, never `localhost`),
-  with the loopback port variable per RFC 8252; the consent page shows the
+  with the loopback port variable per RFC 8252; native/custom schemes such as
+  `app://` are rejected for CIMD (legacy DCR keeps its native-scheme support);
+  the consent page shows the
   client hostname prominently, marks `client_name` as unverified, warns on
   loopback redirects and requires fresh consent if metadata changes between
   GET and POST. A metadata document failure shows an error page without

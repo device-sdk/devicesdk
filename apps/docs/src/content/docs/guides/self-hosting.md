@@ -246,8 +246,9 @@ canonical issuer, so authorization redirects carry RFC 9207 `iss`) and an
 `OAUTH_CIMD_ALLOWED_HOSTS` allowlist. Metadata documents are fetched only from
 port 443 public addresses (pinned DNS, no redirects, 5 s / 5120 bytes, no
 compression), validated as public clients with strict redirect URIs (https or
-http on literal loopback `127.0.0.1`/`[::1]`, variable loopback port), cached
-with bounded concurrency and rate limits, and never stored in the database.
+http on literal loopback `127.0.0.1`/`[::1]`, variable loopback port; native or
+custom schemes such as `app://` are rejected for CIMD), cached with bounded
+concurrency and rate limits, and never stored in the database.
 Legacy Dynamic Client Registration (`POST /oauth/register`) remains available
 for backwards compatibility but is deprecated by the MCP specification and
 keeps its older redirect policy. Without an `https` `PUBLIC_URL`, no `iss` is

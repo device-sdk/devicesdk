@@ -190,8 +190,9 @@ capped at 5 s and 5120 bytes, and metadata is cached respecting
 `Cache-Control` with bounded concurrency and per-URL/host/global/per-IP rate
 limits. Metadata can change: the consent screen shows the client hostname,
 marks the `client_name` as unverified, shows/warns about loopback redirects and
-never displays logos; a metadata change between GET and POST requires fresh
-consent. The server advertises `client_id_metadata_document_supported: true`
+never displays logos; CIMD redirect URIs never accept native/custom schemes
+such as `app://` (only `https` or literal loopback `http`); a metadata change
+between GET and POST requires fresh consent. The server advertises `client_id_metadata_document_supported: true`
 only while enabled. **Dynamic Client Registration (RFC 7591, `POST
 /oauth/register`) remains available for backwards compatibility but is
 deprecated by the MCP 2026-07-28 specification**; it keeps its existing

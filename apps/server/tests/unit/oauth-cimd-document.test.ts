@@ -88,6 +88,7 @@ describe("cimd document validation", () => {
 			"https://example.com/cb#frag",
 			"https://user@example.com/cb",
 			"cursor://oauth/callback",
+			"app://callback",
 			"javascript:alert(1)",
 			"file:///tmp/cb",
 			"not a url",

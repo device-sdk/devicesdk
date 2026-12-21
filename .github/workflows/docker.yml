@@ -11,11 +11,14 @@ jobs:
     name: Wait for the pinned firmware releases
     # The server fetches its pinned firmware release from GitHub at boot, so an
     # image published before that release exists would 404 on first boot. The
-    # firmware workflow publishes the pinned releases in parallel - up to ~60
-    # minutes after the merge for ESP32 - so the build waits for both before
-    # publishing, and FAILS on timeout rather than shipping an image that
-    # cannot serve firmware. Manual dispatches and tag pushes build immediately
-    # (explicit operator override).
+    # firmware workflow publishes the pinned releases in parallel - normally
+    # ~20-30 minutes after the merge for ESP32 - so the build waits for both
+    # before publishing, and FAILS on timeout rather than shipping an image
+    # that cannot serve firmware. It only waits when this merge bumped a
+    # firmware version; if the firmware workflow for this commit finishes
+    # without publishing the expected release (failed, skipped or cancelled),
+    # the wait aborts immediately instead of burning the timeout. Manual
+    # dispatches and tag pushes build immediately (explicit operator override).
     # On branch pushes, only run for the changeset release PR (the repo uses
     # squash merges, so the commit subject is exactly the PR title). Both jobs
     # must use the same gate: if this one is skipped, build-and-push is skipped
@@ -25,11 +28,11 @@ jobs:
       startsWith(github.ref, 'refs/tags/') ||
       startsWith(github.event.head_commit.message, 'chore: version packages')
     runs-on: ubuntu-latest
-    timeout-minutes: 110
+    timeout-minutes: 70
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
 
@@ -39,19 +42,19 @@ jobs:
         run: |
           set -euo pipefail
 
-          if [ "${{ github.event_name }}" != "push" ]; then
-            echo "Skipping firmware wait for ${{ github.event_name }}"
+          if [ "${{ github.event_name }}" != "push" ] || [[ "${{ github.ref }}" == refs/tags/* ]]; then
+            echo "Skipping firmware wait for ${{ github.event_name }} at ${{ github.ref }}"
             exit 0
           fi
 
           before="${{ github.event.before }}"
-          deadline=$(( $(date +%s) + 6000 ))
+          deadline=$(( $(date +%s) + 3600 ))
 
-          for family in esp32:3 pico:2; do
-            dir="${family%%:*}"
-            expected="${family##*:}"
+          for family in esp32:3:firmware-esp32.yml pico:2:firmware-pico.yml; do
+            IFS=: read -r dir expected workflow <<< "$family"
             version=$(node -p "require('./firmware/$dir/package.json').version")
             tag="firmware-$dir@v$version"
+            count=$(gh release view "$tag" --json assets -q '.assets | length' 2>/dev/null || echo 0)
 
             previous=""
             if [ -n "$before" ] && [[ "$before" =~ ^[0-9a-f]{40}$ ]]; then
@@ -60,22 +63,43 @@ jobs:
                 || echo "")
             fi
 
-            if [ "$previous" != "$version" ]; then
+            if [ "$previous" != "$version" ] && [ "$count" -lt "$expected" ]; then
               # This merge bumped the firmware, so its release is being published
               # in parallel by the firmware workflow. Wait for it (asset count
-              # included, so a partial upload does not satisfy the wait).
+              # included, so a partial upload does not satisfy the wait). Fail
+              # fast if that workflow finished (failed, cancelled or skipped
+              # publishing), instead of burning the whole wait budget.
               echo "firmware/$dir bumped $previous -> $version; waiting for $tag"
+              started=$(date +%s)
+              run_seen=0
               while [ "$(date +%s)" -lt "$deadline" ]; do
                 count=$(gh release view "$tag" --json assets -q '.assets | length' 2>/dev/null || echo 0)
                 if [ "$count" -ge "$expected" ]; then
                   break
                 fi
+                elapsed=$(( $(date +%s) - started ))
+                if [ "$elapsed" -ge 60 ]; then
+                  run_info=$(gh run list --workflow "$workflow" --commit "$GITHUB_SHA" \
+                    --json status,conclusion \
+                    --jq '.[0] | "\(.status // "") \(.conclusion // "")"' 2>/dev/null || true)
+                  if [ -n "${run_info// /}" ]; then
+                    run_seen=1
+                    run_status="${run_info%% *}"
+                    if [ "$run_status" = "completed" ]; then
+                      echo "::error::Firmware workflow $workflow for $GITHUB_SHA completed without publishing release $tag ($count/$expected assets); refusing to wait."
+                      exit 1
+                    fi
+                  elif [ "$run_seen" -eq 0 ] && [ "$elapsed" -ge 180 ]; then
+                    echo "::error::No firmware workflow run ($workflow) found for $GITHUB_SHA; release $tag has $count/$expected assets and this push will not publish it; refusing to wait."
+                    exit 1
+                  fi
+                fi
                 sleep 30
               done
             else
-              # Unchanged by this merge: the release was published earlier, so
-              # just verify it is complete instead of burning the wait budget.
-              echo "firmware/$dir unchanged at $version"
+              # Unchanged by this merge, or its release is already complete:
+              # just verify it below instead of burning the wait budget.
+              echo "firmware/$dir at $version; release check ($count/$expected assets)"
             fi
 
             count=$(gh release view "$tag" --json assets -q '.assets | length' 2>/dev/null || echo 0)
@@ -104,13 +128,13 @@ jobs:
       contents: read
       packages: write
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-      - uses: docker/setup-qemu-action@v4
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4
 
-      - uses: docker/setup-buildx-action@v4
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
 
-      - uses: docker/login-action@v4
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -127,7 +151,7 @@ jobs:
           echo "minor=${version%.*}" >> "$GITHUB_OUTPUT"
 
       - id: meta
-        uses: docker/metadata-action@v6
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6
         with:
           images: ghcr.io/${{ github.repository }}
           tags: |
@@ -138,7 +162,7 @@ jobs:
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
 
-      - uses: docker/build-push-action@v7
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
         with:
           context: .
           # amd64 for servers/NUCs, arm64 for Raspberry Pi 4/5.

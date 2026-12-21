@@ -73,7 +73,9 @@ const FETCH_TRANSIENT_CATEGORIES = new Set<string>([
 
 function statusForCategory(category: string): CimdErrorStatus {
 	if (category === "rate_limited") return 429;
-	if (category === "concurrency_limited") return 503;
+	if (category === "concurrency_limited" || category === "proxy_env") {
+		return 503;
+	}
 	if (FETCH_TRANSIENT_CATEGORIES.has(category)) return 502;
 	return 400;
 }

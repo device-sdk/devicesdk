@@ -17,6 +17,7 @@ import {
 	CIMD_MAX_BYTES,
 	CIMD_TIMEOUT_MS,
 } from "./oauth/cimd/constants";
+import { findNonEmptyProxyEnv } from "./oauth/cimd/proxyEnv";
 
 export type SimulateSandboxMode = "auto" | "off" | "unsafe";
 
@@ -263,6 +264,12 @@ function parseOAuthCimdConfig(
 	const enabled = parseBool(env.OAUTH_CIMD_ENABLED, false);
 	const allowedHosts = parseCimdAllowedHosts(env.OAUTH_CIMD_ALLOWED_HOSTS);
 	if (enabled) {
+		const proxyVariable = findNonEmptyProxyEnv(env);
+		if (proxyVariable) {
+			throw new Error(
+				`OAUTH_CIMD_ENABLED is incompatible with proxy environment variable ${proxyVariable}: the CIMD fetcher must connect directly and never through a proxy. Unset ${proxyVariable}; NO_PROXY is not relied on.`,
+			);
+		}
 		if (!httpsIssuer) {
 			throw new Error(
 				"OAUTH_CIMD_ENABLED requires PUBLIC_URL to be an absolute https URL (it becomes the canonical issuer)",

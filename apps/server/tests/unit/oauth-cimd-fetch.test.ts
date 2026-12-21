@@ -84,6 +84,49 @@ async function expectFetchError(
 	await expect(promise).rejects.toMatchObject({ category });
 }
 
+const PROXY_TEST_KEYS = [
+	"HTTP_PROXY",
+	"HTTPS_PROXY",
+	"ALL_PROXY",
+	"http_proxy",
+	"https_proxy",
+	"all_proxy",
+	"Https_Proxy",
+] as const;
+
+function snapshotProxyEnv(): Map<string, string> {
+	const saved = new Map<string, string>();
+	for (const key of PROXY_TEST_KEYS) {
+		const value = process.env[key];
+		if (typeof value === "string") saved.set(key, value);
+	}
+	return saved;
+}
+
+function clearProxyEnv(): void {
+	for (const key of PROXY_TEST_KEYS) delete process.env[key];
+}
+
+function restoreProxyEnv(saved: Map<string, string>): void {
+	clearProxyEnv();
+	for (const [key, value] of saved) process.env[key] = value;
+}
+
+async function withProxyEnv(
+	name: string,
+	value: string,
+	fn: () => Promise<void>,
+): Promise<void> {
+	const saved = snapshotProxyEnv();
+	try {
+		clearProxyEnv();
+		process.env[name] = value;
+		await fn();
+	} finally {
+		restoreProxyEnv(saved);
+	}
+}
+
 describe("cimd transport over local HTTPS (pinned lookup)", () => {
 	test("sends Accept/Accept-Encoding/Host, verifies the certificate and pins the lookup", async () => {
 		let received: { url?: string; headers: Record<string, unknown> } | null =
@@ -212,11 +255,7 @@ describe("cimd transport over local HTTPS (pinned lookup)", () => {
 		}
 	});
 
-	test("ignores HTTP(S)_PROXY / ALL_PROXY environment variables", async () => {
-		const local = await startLocalHttps((_req, res) => {
-			res.writeHead(200, { "content-type": "application/json" });
-			res.end('{"proxied":false}');
-		});
+	test("rejects requests when HTTP(S)_PROXY / ALL_PROXY environment variables are set", async () => {
 		const keys = [
 			"HTTPS_PROXY",
 			"https_proxy",
@@ -224,30 +263,55 @@ describe("cimd transport over local HTTPS (pinned lookup)", () => {
 			"http_proxy",
 			"ALL_PROXY",
 			"all_proxy",
-		] as const;
-		const previous = new Map<string, string | undefined>();
+			"Https_Proxy",
+		];
 		for (const key of keys) {
-			previous.set(key, process.env[key]);
-			process.env[key] = "http://127.0.0.1:9";
+			let resolverCalled = false;
+			let connectorCalled = false;
+			await withProxyEnv(key, "http://127.0.0.1:9", async () => {
+				await expectFetchError(
+					fetchCimdDocument(parse(`https://${HOST}/meta.json`), {
+						resolver: async () => {
+							resolverCalled = true;
+							return [{ address: "127.0.0.1", family: 4 }];
+						},
+						connector: () => {
+							connectorCalled = true;
+							throw new Error("connector must not be called");
+						},
+						allowLoopbackForTests: true,
+					}),
+					"proxy_env",
+				);
+			});
+			expect(resolverCalled).toBe(false);
+			expect(connectorCalled).toBe(false);
 		}
+	});
+
+	test("fails closed if a proxy variable appears after the request starts", async () => {
+		const saved = snapshotProxyEnv();
+		let connectorCalled = false;
 		try {
-			const result = await fetchCimdDocument(
-				parse(`https://${HOST}/meta.json`),
-				{
-					resolver: async () => [{ address: "127.0.0.1", family: 4 }],
-					connector: localConnector(local.port),
+			clearProxyEnv();
+			await expectFetchError(
+				fetchCimdDocument(parse(`https://${HOST}/meta.json`), {
+					resolver: async () => {
+						process.env.HTTPS_PROXY = "http://127.0.0.1:9";
+						return [{ address: "127.0.0.1", family: 4 }];
+					},
+					connector: () => {
+						connectorCalled = true;
+						throw new Error("connector must not be called");
+					},
 					allowLoopbackForTests: true,
-				},
+				}),
+				"proxy_env",
 			);
-			expect(JSON.parse(result.text)).toEqual({ proxied: false });
 		} finally {
-			for (const key of keys) {
-				const value = previous.get(key);
-				if (value === undefined) delete process.env[key];
-				else process.env[key] = value;
-			}
-			await local.close();
+			restoreProxyEnv(saved);
 		}
+		expect(connectorCalled).toBe(false);
 	});
 });
 

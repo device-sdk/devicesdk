@@ -5,6 +5,7 @@ import * as https from "node:https";
 import type { ParsedCimdClientId } from "./clientId";
 import { CIMD_MAX_BYTES, CIMD_TIMEOUT_MS } from "./constants";
 import { isForbiddenParsedIp, isLoopbackParsedIp, parseIpAddress } from "./ip";
+import { findNonEmptyProxyEnv } from "./proxyEnv";
 
 export interface CimdResolvedAddress {
 	address: string;
@@ -30,7 +31,8 @@ export type CimdFetchErrorCategory =
 	| "encoding"
 	| "too_large"
 	| "bad_response"
-	| "concurrency_limited";
+	| "concurrency_limited"
+	| "proxy_env";
 
 const CIMD_FETCH_ERROR_CATEGORIES = new Set<string>([
 	"dns_error",
@@ -45,6 +47,7 @@ const CIMD_FETCH_ERROR_CATEGORIES = new Set<string>([
 	"too_large",
 	"bad_response",
 	"concurrency_limited",
+	"proxy_env",
 ]);
 
 export class CimdFetchError extends Error {
@@ -241,6 +244,9 @@ export function fetchCimdDocument(
 	parsed: ParsedCimdClientId,
 	options: CimdFetchOptions = {},
 ): Promise<CimdFetchResult> {
+	if (findNonEmptyProxyEnv(process.env) !== null) {
+		return Promise.reject(new CimdFetchError("proxy_env"));
+	}
 	const timeoutMs = options.timeoutMs ?? CIMD_TIMEOUT_MS;
 	const maxBytes = options.maxBytes ?? CIMD_MAX_BYTES;
 	const now = options.now ?? Date.now;
@@ -292,6 +298,9 @@ export function fetchCimdDocument(
 				}
 				if (settled) return;
 				if (now() >= deadline) throw new CimdFetchError("timeout");
+				if (findNonEmptyProxyEnv(process.env) !== null) {
+					throw new CimdFetchError("proxy_env");
+				}
 				const pinned = validateResolvedAddresses(
 					resolved,
 					allowLoopbackForTests,

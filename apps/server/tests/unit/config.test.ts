@@ -299,3 +299,69 @@ describe("loadConfig OAuth CIMD settings (plans/024 F5.3)", () => {
 		);
 	});
 });
+
+describe("loadConfig OAuth CIMD proxy environment incompatibility", () => {
+	const baseEnv = {
+		OAUTH_CIMD_ENABLED: "true",
+		OAUTH_CIMD_ALLOWED_HOSTS: "client.example.test",
+		PUBLIC_URL: "https://issuer.example.test",
+	};
+	const proxyNames = [
+		"HTTP_PROXY",
+		"HTTPS_PROXY",
+		"ALL_PROXY",
+		"http_proxy",
+		"https_proxy",
+		"all_proxy",
+	];
+
+	for (const name of proxyNames) {
+		test(`refuses to boot with ${name} set while CIMD is enabled`, () => {
+			const value = "http://proxy.example.invalid:8080";
+			let message = "";
+			try {
+				loadConfig({ ...baseEnv, [name]: value });
+			} catch (error) {
+				message = error instanceof Error ? error.message : String(error);
+			}
+			expect(message).toContain(name);
+			expect(message).toMatch(/proxy/i);
+			expect(message).not.toContain(value);
+		});
+	}
+
+	test("detects proxy variables in any capitalization", () => {
+		for (const name of ["Https_Proxy", "hTtP_pRoXy", "aLl_PrOxY"]) {
+			expect(() =>
+				loadConfig({ ...baseEnv, [name]: "http://proxy.example.invalid:8080" }),
+			).toThrow(new RegExp(name));
+		}
+	});
+
+	test("empty proxy variables and NO_PROXY alone do not block startup", () => {
+		for (const name of proxyNames) {
+			expect(loadConfig({ ...baseEnv, [name]: "" }).oauthCimd.enabled).toBe(
+				true,
+			);
+			expect(loadConfig({ ...baseEnv, [name]: "   " }).oauthCimd.enabled).toBe(
+				true,
+			);
+		}
+		const noProxy = loadConfig({
+			...baseEnv,
+			NO_PROXY: "127.0.0.1,localhost",
+			no_proxy: "127.0.0.1,localhost",
+		});
+		expect(noProxy.oauthCimd.enabled).toBe(true);
+	});
+
+	test("proxy variables are ignored when CIMD is disabled", () => {
+		for (const name of proxyNames) {
+			const config = loadConfig({
+				OAUTH_CIMD_ENABLED: "false",
+				[name]: "http://proxy.example.invalid:8080",
+			});
+			expect(config.oauthCimd.enabled).toBe(false);
+		}
+	});
+});

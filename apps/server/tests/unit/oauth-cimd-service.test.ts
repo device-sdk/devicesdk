@@ -28,6 +28,7 @@ function createHarness(
 	hooks: {
 		resolver?: CimdResolver;
 		connector?: CimdConnector;
+		maxRateWindows?: number;
 	} = {},
 ) {
 	let now = 1_000_000;
@@ -83,6 +84,9 @@ function createHarness(
 			hooks.resolver ?? (async () => [{ address: "93.184.216.34", family: 4 }]),
 		connector: hooks.connector ?? connector,
 		now: () => now,
+		...(hooks.maxRateWindows !== undefined
+			? { maxRateWindows: hooks.maxRateWindows }
+			: {}),
 	});
 	return {
 		config,
@@ -388,6 +392,80 @@ describe("cimd service in-flight dedup and limits", () => {
 			"203.0.113.2",
 		);
 		expect(otherIp.ok).toBe(true);
+	});
+
+	test("global refusal exits early without creating url/host/ip keys", async () => {
+		const h = createHarness({
+			OAUTH_CIMD_RATE_GLOBAL_PER_MIN: "1",
+			OAUTH_CIMD_RATE_PER_URL_PER_MIN: "100",
+			OAUTH_CIMD_RATE_PER_HOST_PER_MIN: "100",
+			OAUTH_CIMD_RATE_PER_IP_PER_MIN: "100",
+		});
+		expect(
+			(
+				await h.service.lookup(
+					"https://client.example.test/first",
+					"203.0.113.1",
+				)
+			).ok,
+		).toBe(true);
+		const secondUrl = "https://other.example.test/second";
+		const second = await h.service.lookup(secondUrl, "203.0.113.2");
+		expect(!second.ok && second.category).toBe("rate_limited");
+		const keys = h.service.rateWindowKeys();
+		expect(keys).toContain("global");
+		expect(keys).not.toContain(`url:${secondUrl}`);
+		expect(keys).not.toContain("host:other.example.test");
+		expect(keys).not.toContain("ip:203.0.113.2");
+	});
+
+	test("rate window map has a hard cap with oldest eviction and amortized cleanup", async () => {
+		const h = createHarness(
+			{
+				OAUTH_CIMD_RATE_PER_URL_PER_MIN: "100",
+				OAUTH_CIMD_RATE_PER_HOST_PER_MIN: "100",
+				OAUTH_CIMD_RATE_GLOBAL_PER_MIN: "100",
+				OAUTH_CIMD_RATE_PER_IP_PER_MIN: "100",
+			},
+			{ maxRateWindows: 5 },
+		);
+		for (let i = 0; i < 12; i++) {
+			const result = await h.service.lookup(
+				`https://client.example.test/u${i}`,
+				`203.0.113.${i + 1}`,
+			);
+			expect(result.ok).toBe(true);
+		}
+		expect(h.service.rateWindowCount()).toBeLessThanOrEqual(5);
+		const keys = h.service.rateWindowKeys();
+		expect(keys).toContain("url:https://client.example.test/u11");
+		expect(keys).toContain("ip:203.0.113.12");
+		expect(keys).not.toContain("url:https://client.example.test/u0");
+		expect(keys).not.toContain("ip:203.0.113.1");
+
+		const swept = createHarness(
+			{
+				OAUTH_CIMD_RATE_PER_URL_PER_MIN: "100",
+				OAUTH_CIMD_RATE_PER_HOST_PER_MIN: "100",
+				OAUTH_CIMD_RATE_GLOBAL_PER_MIN: "100",
+				OAUTH_CIMD_RATE_PER_IP_PER_MIN: "100",
+			},
+			{ maxRateWindows: 100 },
+		);
+		await swept.service.lookup(
+			"https://client.example.test/old",
+			"203.0.113.1",
+		);
+		expect(swept.service.rateWindowCount()).toBeGreaterThan(0);
+		swept.advance(61_000);
+		await swept.service.lookup(
+			"https://client.example.test/new",
+			"203.0.113.2",
+		);
+		const sweptKeys = swept.service.rateWindowKeys();
+		expect(sweptKeys).not.toContain("url:https://client.example.test/old");
+		expect(sweptKeys).not.toContain("ip:203.0.113.1");
+		expect(swept.service.rateWindowCount()).toBeLessThanOrEqual(4);
 	});
 
 	test("validator helper used by tests matches metadata hash", () => {

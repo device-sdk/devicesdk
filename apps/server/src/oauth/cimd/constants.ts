@@ -8,6 +8,8 @@ export const CIMD_CACHE_MIN_TTL_SECONDS = 60;
 export const CIMD_CACHE_MAX_TTL_SECONDS = 24 * 60 * 60;
 export const CIMD_CACHE_DEFAULT_TTL_SECONDS = 60 * 60;
 export const CIMD_RATE_WINDOW_MS = 60_000;
+/** Hard cap for the in-memory rate-limit window map. */
+export const CIMD_MAX_RATE_WINDOWS = 20_000;
 export const CIMD_DEFAULT_MAX_CONCURRENCY = 8;
 export const CIMD_DEFAULT_CACHE_MAX_ENTRIES = 256;
 export const CIMD_DEFAULT_RATE_PER_URL_PER_MIN = 20;

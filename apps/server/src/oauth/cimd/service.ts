@@ -6,7 +6,7 @@ import {
 	type ParsedCimdClientId,
 	parseCimdClientId,
 } from "./clientId";
-import { CIMD_RATE_WINDOW_MS } from "./constants";
+import { CIMD_MAX_RATE_WINDOWS, CIMD_RATE_WINDOW_MS } from "./constants";
 import { type CimdClientMetadata, validateCimdDocument } from "./document";
 import {
 	type CimdConnector,
@@ -25,6 +25,8 @@ export interface CimdServiceHooks {
 	now?: () => number;
 	timeoutMs?: number;
 	maxBytes?: number;
+	/** Test-only override for the rate-window map cap. */
+	maxRateWindows?: number;
 }
 
 export interface CimdLookupSuccess {
@@ -121,8 +123,9 @@ export class CimdService {
 	private readonly cache = new Map<string, CacheEntry>();
 	private readonly inflight = new Map<string, Promise<CimdLookupResult>>();
 	private readonly rateWindows = new Map<string, RateWindow>();
+	private readonly maxRateWindows: number;
+	private rateWindowSweepAt = 0;
 	private activeFetches = 0;
-	private pendingResolutions = 0;
 	private readonly nowFn: () => number;
 
 	constructor(
@@ -130,6 +133,10 @@ export class CimdService {
 		private readonly hooks: CimdServiceHooks = {},
 	) {
 		this.nowFn = hooks.now ?? Date.now;
+		this.maxRateWindows = Math.max(
+			1,
+			Math.floor(hooks.maxRateWindows ?? CIMD_MAX_RATE_WINDOWS),
+		);
 	}
 
 	private now(): number {
@@ -228,6 +235,24 @@ export class CimdService {
 		return { ok: true, hostname: policy.parsed.hostnameAscii };
 	}
 
+	private ensureRateWindowCapacity(now: number): void {
+		if (this.rateWindows.size >= this.maxRateWindows) {
+			// Hard cap: evict the oldest entries (Map insertion order) in O(1)
+			// per eviction. Expired-entry sweeps stay amortized.
+			while (this.rateWindows.size >= this.maxRateWindows) {
+				const oldest = this.rateWindows.keys().next().value;
+				if (oldest === undefined) break;
+				this.rateWindows.delete(oldest);
+			}
+			return;
+		}
+		if (now < this.rateWindowSweepAt) return;
+		this.rateWindowSweepAt = now + CIMD_RATE_WINDOW_MS;
+		for (const [key, entry] of this.rateWindows) {
+			if (entry.resetAt <= now) this.rateWindows.delete(key);
+		}
+	}
+
 	private consumeRate(
 		key: string,
 		limit: number,
@@ -236,11 +261,8 @@ export class CimdService {
 		if (limit === 0) return { ok: true };
 		const entry = this.rateWindows.get(key);
 		if (!entry || entry.resetAt <= now) {
-			if (this.rateWindows.size > 10_000) {
-				for (const [k, value] of this.rateWindows) {
-					if (value.resetAt <= now) this.rateWindows.delete(k);
-				}
-			}
+			if (entry) this.rateWindows.delete(key);
+			this.ensureRateWindowCapacity(now);
 			this.rateWindows.set(key, {
 				count: 1,
 				resetAt: now + CIMD_RATE_WINDOW_MS,
@@ -263,20 +285,22 @@ export class CimdService {
 		sourceIp: string,
 		now: number,
 	): { ok: true } | { ok: false; retryAfterSeconds: number } {
+		// Global first: when it refuses, do not create url/host/ip keys.
+		const globalDecision = this.consumeRate(
+			"global",
+			this.config.rateGlobalPerMinute,
+			now,
+		);
+		if (!globalDecision.ok) return globalDecision;
 		const buckets: Array<{ key: string; limit: number }> = [
 			{ key: `url:${rawClientId}`, limit: this.config.ratePerUrlPerMinute },
 			{ key: `host:${hostname}`, limit: this.config.ratePerHostPerMinute },
-			{ key: "global", limit: this.config.rateGlobalPerMinute },
 			{ key: `ip:${sourceIp}`, limit: this.config.ratePerIpPerMinute },
 		];
-		let retryAfter = 0;
 		for (const bucket of buckets) {
 			const decision = this.consumeRate(bucket.key, bucket.limit, now);
-			if (!decision.ok) {
-				retryAfter = Math.max(retryAfter, decision.retryAfterSeconds);
-			}
+			if (!decision.ok) return decision;
 		}
-		if (retryAfter > 0) return { ok: false, retryAfterSeconds: retryAfter };
 		return { ok: true };
 	}
 
@@ -308,23 +332,12 @@ export class CimdService {
 		rawClientId: string,
 		requestId: string,
 	): Promise<CimdLookupResult> {
-		const baseResolver = this.hooks.resolver ?? defaultCimdResolver;
-		const wrappedResolver: CimdResolver = async (hostname) => {
-			if (this.pendingResolutions >= this.config.maxConcurrency) {
-				throw new CimdFetchError("concurrency_limited");
-			}
-			this.pendingResolutions++;
-			try {
-				return await baseResolver(hostname);
-			} finally {
-				this.pendingResolutions--;
-			}
-		};
+		const resolver: CimdResolver = this.hooks.resolver ?? defaultCimdResolver;
 		try {
 			const fetched = await fetchCimdDocument(parsed, {
 				timeoutMs: this.hooks.timeoutMs ?? this.config.timeoutMs,
 				maxBytes: this.hooks.maxBytes ?? this.config.maxBytes,
-				resolver: wrappedResolver,
+				resolver,
 				connector: this.hooks.connector,
 				allowLoopbackForTests: this.hooks.allowLoopbackForTests,
 				now: () => this.now(),
@@ -426,6 +439,8 @@ export class CimdService {
 			return this.failure("concurrency_limited", parsed.hostnameAscii);
 		}
 
+		// activeFetches is held for the whole fetch including DNS resolution, so
+		// the concurrency limit bounds both pending resolutions and HTTP requests.
 		this.activeFetches++;
 		const promise = this.performFetch(parsed, rawClientId, requestId)
 			.catch((error: unknown) => {
@@ -449,5 +464,14 @@ export class CimdService {
 
 	resetRateLimits(): void {
 		this.rateWindows.clear();
+		this.rateWindowSweepAt = 0;
+	}
+
+	rateWindowCount(): number {
+		return this.rateWindows.size;
+	}
+
+	rateWindowKeys(): string[] {
+		return [...this.rateWindows.keys()];
 	}
 }

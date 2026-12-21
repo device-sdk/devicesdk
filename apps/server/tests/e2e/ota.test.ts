@@ -658,6 +658,239 @@ describe("OTA attempts: download, results and recovery", () => {
 		await reconnected.close();
 	});
 
+	test("a spurious old-build handshake during a fresh download does not infer a rollback", async () => {
+		const { setup, row, slug } = await offerOta("ota-spurious", 91, 90);
+		const token = await deviceToken(slug, setup.auth.token);
+		const downloaded = await srv.get(
+			`/v1/projects/${slug}/devices/c61/ota/91`,
+			{ token, headers: { "x-ota-nonce": row.nonce } },
+		);
+		expect(downloaded.status).toBe(200);
+		const reconnected = await srv.connectDevice(token, slug, "c61");
+		reconnected.sendConnected({
+			capabilities: ["ota"],
+			flashSize: 8_388_608,
+			buildSeq: 90,
+			firmwareVersion: "0.3.3+0000000090",
+			deviceType: "esp32c61",
+		});
+		await Bun.sleep(120);
+		let state = srv.db
+			.query("SELECT status, result_code FROM ota_attempts WHERE id = ?1")
+			.get(row.id) as { status: string; result_code: string | null };
+		expect(state).toEqual({ status: "downloading", result_code: null });
+		// Same protection for verifying inside the quiet window.
+		srv.db
+			.query(
+				"UPDATE ota_attempts SET status = 'verifying', updated_at = ?1 WHERE id = ?2",
+			)
+			.run(Date.now(), row.id);
+		reconnected.sendConnected({
+			capabilities: ["ota"],
+			flashSize: 8_388_608,
+			buildSeq: 90,
+			firmwareVersion: "0.3.3+0000000090",
+			deviceType: "esp32c61",
+		});
+		await Bun.sleep(120);
+		state = srv.db
+			.query("SELECT status, result_code FROM ota_attempts WHERE id = ?1")
+			.get(row.id) as { status: string; result_code: string | null };
+		expect(state).toEqual({ status: "verifying", result_code: null });
+		await reconnected.close();
+	});
+
+	test("stale downloading and verifying attempts are cleaned up as rolled_back", async () => {
+		const downloading = await offerOta("ota-rb-dl", 92, 91);
+		const dlToken = await deviceToken(
+			"ota-rb-dl",
+			downloading.setup.auth.token,
+		);
+		const dl = await srv.get("/v1/projects/ota-rb-dl/devices/c61/ota/92", {
+			token: dlToken,
+			headers: { "x-ota-nonce": downloading.row.nonce },
+		});
+		expect(dl.status).toBe(200);
+		srv.db
+			.query("UPDATE ota_attempts SET updated_at = ?1 WHERE id = ?2")
+			.run(Date.now() - 15_000, downloading.row.id);
+		const dlDevice = await srv.connectDevice(dlToken, "ota-rb-dl", "c61");
+		dlDevice.sendConnected({
+			capabilities: ["ota"],
+			flashSize: 8_388_608,
+			buildSeq: 91,
+			firmwareVersion: "0.3.3+0000000091",
+			deviceType: "esp32c61",
+		});
+		await Bun.sleep(120);
+		let state = srv.db
+			.query("SELECT status, result_code FROM ota_attempts WHERE id = ?1")
+			.get(downloading.row.id) as {
+			status: string;
+			result_code: string | null;
+		};
+		expect(state).toEqual({
+			status: "rolled_back",
+			result_code: "rollback_detected",
+		});
+		await dlDevice.close();
+
+		const verifying = await offerOta("ota-rb-verify", 93, 92);
+		const verifyToken = await deviceToken(
+			"ota-rb-verify",
+			verifying.setup.auth.token,
+		);
+		srv.db
+			.query(
+				"UPDATE ota_attempts SET status = 'verifying', updated_at = ?1 WHERE id = ?2",
+			)
+			.run(Date.now() - 15_000, verifying.row.id);
+		const verifyDevice = await srv.connectDevice(
+			verifyToken,
+			"ota-rb-verify",
+			"c61",
+		);
+		verifyDevice.sendConnected({
+			capabilities: ["ota"],
+			flashSize: 8_388_608,
+			buildSeq: 92,
+			firmwareVersion: "0.3.3+0000000092",
+			deviceType: "esp32c61",
+		});
+		await Bun.sleep(120);
+		state = srv.db
+			.query("SELECT status, result_code FROM ota_attempts WHERE id = ?1")
+			.get(verifying.row.id) as {
+			status: string;
+			result_code: string | null;
+		};
+		expect(state).toEqual({
+			status: "rolled_back",
+			result_code: "rollback_detected",
+		});
+		await verifyDevice.close();
+	});
+
+	test("a real ota_result overrides an inferred rollback", async () => {
+		const { setup, row, slug } = await offerOta("ota-rb-result", 94, 93);
+		const token = await deviceToken(slug, setup.auth.token);
+		const downloaded = await srv.get(
+			`/v1/projects/${slug}/devices/c61/ota/94`,
+			{ token, headers: { "x-ota-nonce": row.nonce } },
+		);
+		expect(downloaded.status).toBe(200);
+		srv.db
+			.query("UPDATE ota_attempts SET updated_at = ?1 WHERE id = ?2")
+			.run(Date.now() - 15_000, row.id);
+		const device = await srv.connectDevice(token, slug, "c61");
+		device.sendConnected({
+			capabilities: ["ota"],
+			flashSize: 8_388_608,
+			buildSeq: 93,
+			firmwareVersion: "0.3.3+0000000093",
+			deviceType: "esp32c61",
+		});
+		await Bun.sleep(120);
+		let state = srv.db
+			.query("SELECT status, result_code FROM ota_attempts WHERE id = ?1")
+			.get(row.id) as { status: string; result_code: string | null };
+		expect(state).toEqual({
+			status: "rolled_back",
+			result_code: "rollback_detected",
+		});
+		device.send({
+			type: "ota_result",
+			payload: { ok: true, build: 94, nonce: row.nonce },
+		});
+		await Bun.sleep(120);
+		state = srv.db
+			.query("SELECT status, result_code FROM ota_attempts WHERE id = ?1")
+			.get(row.id) as { status: string; result_code: string | null };
+		expect(state).toEqual({ status: "committed", result_code: null });
+		await device.close();
+	});
+
+	test("a rolled_back attempt revives on target-build reconnect within the TTL", async () => {
+		const { setup, row, slug } = await offerOta("ota-revive", 96, 95);
+		const token = await deviceToken(slug, setup.auth.token);
+		const downloaded = await srv.get(
+			`/v1/projects/${slug}/devices/c61/ota/96`,
+			{ token, headers: { "x-ota-nonce": row.nonce } },
+		);
+		expect(downloaded.status).toBe(200);
+		srv.db
+			.query("UPDATE ota_attempts SET updated_at = ?1 WHERE id = ?2")
+			.run(Date.now() - 15_000, row.id);
+		const oldDevice = await srv.connectDevice(token, slug, "c61");
+		oldDevice.sendConnected({
+			capabilities: ["ota"],
+			flashSize: 8_388_608,
+			buildSeq: 95,
+			firmwareVersion: "0.3.3+0000000095",
+			deviceType: "esp32c61",
+		});
+		await Bun.sleep(120);
+		await oldDevice.close();
+		let state = srv.db
+			.query("SELECT status, result_code FROM ota_attempts WHERE id = ?1")
+			.get(row.id) as { status: string; result_code: string | null };
+		expect(state).toEqual({
+			status: "rolled_back",
+			result_code: "rollback_detected",
+		});
+		const revived = await srv.connectDevice(token, slug, "c61");
+		revived.sendConnected({
+			capabilities: ["ota"],
+			flashSize: 8_388_608,
+			buildSeq: 96,
+			firmwareVersion: "0.3.3+0000000096",
+			deviceType: "esp32c61",
+		});
+		const commit = await revived.nextCommand();
+		expect(commit.type).toBe("ota_commit");
+		expect(commit.payload).toEqual({ build: 96, nonce: row.nonce });
+		state = srv.db
+			.query("SELECT status, result_code FROM ota_attempts WHERE id = ?1")
+			.get(row.id) as { status: string; result_code: string | null };
+		expect(state).toEqual({ status: "verifying", result_code: null });
+		revived.send({
+			type: "ota_result",
+			payload: { ok: true, build: 96, nonce: row.nonce },
+		});
+		await Bun.sleep(120);
+		state = srv.db
+			.query("SELECT status, result_code FROM ota_attempts WHERE id = ?1")
+			.get(row.id) as { status: string; result_code: string | null };
+		expect(state).toEqual({ status: "committed", result_code: null });
+		await revived.close();
+
+		// Outside the TTL a rolled-back attempt is not revived.
+		const expired = await offerOta("ota-revive-ttl", 98, 97);
+		const expiredToken = await deviceToken(
+			"ota-revive-ttl",
+			expired.setup.auth.token,
+		);
+		srv.db
+			.query(
+				"UPDATE ota_attempts SET status = 'rolled_back', result_code = 'rollback_detected', created_at = ?1, updated_at = ?1 WHERE id = ?2",
+			)
+			.run(Date.now() - 16 * 60 * 1000, expired.row.id);
+		const late = await srv.connectDevice(expiredToken, "ota-revive-ttl", "c61");
+		late.sendConnected({
+			capabilities: ["ota"],
+			flashSize: 8_388_608,
+			buildSeq: 98,
+			firmwareVersion: "0.3.3+0000000098",
+			deviceType: "esp32c61",
+		});
+		await Bun.sleep(120);
+		const still = srv.db
+			.query("SELECT status FROM ota_attempts WHERE id = ?1")
+			.get(expired.row.id) as { status: string };
+		expect(still.status).toBe("rolled_back");
+		await late.close();
+	});
+
 	test("a fresh offer survives a handshake race and an old offered attempt is cleared", async () => {
 		const { setup, device, row, slug } = await offerOta("ota-grace", 105, 104);
 		// A device_connected frame a few ms after the offer (same connection)

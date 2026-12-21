@@ -48,6 +48,9 @@ import {
 	activeOtaAttempt,
 	attemptByNonce,
 	markOtaAttempt,
+	OTA_ROLLBACK_INFER_QUIET_MS,
+	type OtaAttemptRow,
+	rolledBackOtaAttempt,
 } from "../foundation/otaAttempts";
 import { recordDeviceUsage } from "../foundation/usageMetrics";
 import type { FsBlobStore } from "../storage/fsBlobStore";
@@ -593,6 +596,7 @@ export class DeviceSession {
 				}
 				markOtaAttempt(this.deps.db, attempt.id, status, {
 					resultCode: code,
+					clearResultCode: ok,
 				});
 				this.persistLog(
 					ok ? "info" : "error",
@@ -1145,12 +1149,47 @@ export class DeviceSession {
 		}
 	}
 
+	private sendOtaCommit(ws: RuntimeSocket, attempt: OtaAttemptRow): void {
+		try {
+			ws.send(
+				JSON.stringify({
+					type: "ota_commit",
+					payload: { build: attempt.build, nonce: attempt.nonce },
+				}),
+			);
+		} catch (error) {
+			this.deps.logger.warn("Failed to send ota_commit", { error });
+		}
+	}
+
 	private maybeSendOtaCommit(
 		ws: RuntimeSocket,
 		buildSeq: number | undefined,
 	): void {
+		const now = Date.now();
 		const attempt = activeOtaAttempt(this.deps.db, this.deviceId);
-		if (!attempt) return;
+		if (!attempt) {
+			if (buildSeq === undefined) return;
+			// An inferred rollback is treated as a failure only until the real
+			// ota_result arrives (or the device boots the target build and asks
+			// for ota_commit again within the TTL). The handshake carries
+			// build_seq, not the nonce, so revive by matching the attempt build.
+			const rolledBack = rolledBackOtaAttempt(
+				this.deps.db,
+				this.deviceId,
+				buildSeq,
+			);
+			if (!rolledBack) return;
+			markOtaAttempt(this.deps.db, rolledBack.id, "verifying", {
+				clearResultCode: true,
+			});
+			this.deps.logger.info("OTA attempt revived on reconnect", {
+				deviceId: this.deviceId,
+				build: rolledBack.build,
+			});
+			this.sendOtaCommit(ws, rolledBack);
+			return;
+		}
 		if (buildSeq === attempt.build) {
 			// Already verifying/offered with the target build means the device
 			// booted it without our ota_commit being pending (manual USB flash,
@@ -1166,26 +1205,25 @@ export class DeviceSession {
 				});
 				return;
 			}
-			markOtaAttempt(this.deps.db, attempt.id, "verifying");
-			try {
-				ws.send(
-					JSON.stringify({
-						type: "ota_commit",
-						payload: { build: attempt.build, nonce: attempt.nonce },
-					}),
-				);
-			} catch (error) {
-				this.deps.logger.warn("Failed to send ota_commit", { error });
-			}
+			markOtaAttempt(this.deps.db, attempt.id, "verifying", {
+				clearResultCode: true,
+			});
+			this.sendOtaCommit(ws, attempt);
 			return;
 		}
 		// A device that reconnects on an older build after an active attempt
 		// starts (download began, image was booted, or the offer was dropped by
-		// a reboot) has lost that attempt. Clear it immediately so a fresh offer
-		// is not blocked for the 15-minute TTL; a queued ota_result still wins
-		// because it is applied on the next frame and overwrites the status.
+		// a reboot) has likely lost that attempt. Wait a short quiet window
+		// after updated_at so a spurious handshake during a legitimate download
+		// does not lose the OTA, then clear it so a fresh offer is not blocked
+		// for the 15-minute TTL. A queued ota_result still wins because it is
+		// applied on the next frame and overwrites the inferred status.
+		const quietForMs = now - attempt.updated_at;
 		if ((buildSeq ?? 0) < attempt.build) {
-			if (attempt.status === "downloading" || attempt.status === "verifying") {
+			if (
+				(attempt.status === "downloading" || attempt.status === "verifying") &&
+				quietForMs >= OTA_ROLLBACK_INFER_QUIET_MS
+			) {
 				markOtaAttempt(this.deps.db, attempt.id, "rolled_back", {
 					resultCode: "rollback_detected",
 				});
@@ -1194,10 +1232,7 @@ export class DeviceSession {
 					from: attempt.build,
 					to: buildSeq ?? 0,
 				});
-			} else if (
-				attempt.status === "offered" &&
-				Date.now() - attempt.updated_at > 2_000
-			) {
+			} else if (attempt.status === "offered" && quietForMs > 2_000) {
 				// Grace period: the initial device_connected frame can be
 				// processed a few ms after a fresh offer was created on the
 				// same connection; do not discard that offer.

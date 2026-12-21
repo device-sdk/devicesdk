@@ -12,6 +12,18 @@ import {
 } from "../../foundation/otaAttempts";
 import type { AppContext, tableDevices, tableProjects } from "../../types";
 
+export const OTA_TEST_RESPONSE_DELAY_MAX_MS = 120_000;
+
+/** Test-only response delay (NODE_ENV=test), clamped to a 120 s ceiling. */
+export function otaTestResponseDelayMs(
+	env: Record<string, string | undefined> = process.env,
+): number {
+	if (env.NODE_ENV !== "test") return 0;
+	const raw = Number(env.DEVICESDK_OTA_TEST_RESPONSE_DELAY_MS);
+	if (!Number.isFinite(raw) || raw <= 0) return 0;
+	return Math.min(raw, OTA_TEST_RESPONSE_DELAY_MAX_MS);
+}
+
 /** Signed OTA app image; the device authenticates with its device token. */
 export class DownloadOta extends BaseRoute {
 	public schema = {
@@ -172,12 +184,9 @@ export class DownloadOta extends BaseRoute {
 		// into kernel buffers, so SIGSTOP/SIGKILL truly stops/cuts the transfer.
 		// Test-only (ignored outside NODE_ENV=test); the body stays a normal
 		// fixed-length Response so production semantics (Content-Length) match.
-		const rawDelay =
-			process.env.NODE_ENV === "test"
-				? Number(process.env.DEVICESDK_OTA_TEST_RESPONSE_DELAY_MS)
-				: 0;
-		if (Number.isFinite(rawDelay) && rawDelay > 0) {
-			await new Promise((resolve) => setTimeout(resolve, rawDelay));
+		const delayMs = otaTestResponseDelayMs();
+		if (delayMs > 0) {
+			await new Promise((resolve) => setTimeout(resolve, delayMs));
 		}
 		return new Response(bytes, { headers });
 	}

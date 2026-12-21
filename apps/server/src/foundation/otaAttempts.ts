@@ -18,6 +18,8 @@ export interface OtaAttemptRow {
 
 export const ATTEMPT_TTL_MS = 15 * 60 * 1000;
 export const MAX_DOWNLOAD_REQUESTS = 5;
+/** Quiet period before an old-build handshake turns downloading/verifying into rolled_back. */
+export const OTA_ROLLBACK_INFER_QUIET_MS = 10_000;
 
 export function activeOtaAttempt(
 	db: Database,
@@ -32,6 +34,26 @@ export function activeOtaAttempt(
 				"SELECT * FROM ota_attempts WHERE device_id = ?1 AND status IN ('offered','downloading','verifying') ORDER BY id DESC LIMIT 1",
 			)
 			.get(deviceId) as OtaAttemptRow | null) ?? null
+	);
+}
+
+/**
+ * Latest rolled-back attempt for this device/build still inside its TTL.
+ * Used to revive an attempt when the device later boots the target build and
+ * asks for ota_commit (the protocol handshake carries build_seq, not the nonce).
+ */
+export function rolledBackOtaAttempt(
+	db: Database,
+	deviceId: string,
+	build: number,
+): OtaAttemptRow | null {
+	const cutoff = Date.now() - ATTEMPT_TTL_MS;
+	return (
+		(db
+			.query(
+				"SELECT * FROM ota_attempts WHERE device_id = ?1 AND build = ?2 AND status = 'rolled_back' AND created_at >= ?3 ORDER BY id DESC LIMIT 1",
+			)
+			.get(deviceId, build, cutoff) as OtaAttemptRow | null) ?? null
 	);
 }
 
@@ -99,9 +121,20 @@ export function markOtaAttempt(
 	db: Database,
 	id: number,
 	status: string,
-	extra: { bytes?: number; resultCode?: string | null } = {},
+	extra: {
+		bytes?: number;
+		resultCode?: string | null;
+		clearResultCode?: boolean;
+	} = {},
 ): void {
 	db.query(
-		"UPDATE ota_attempts SET status = ?1, bytes_served = COALESCE(?2, bytes_served), result_code = COALESCE(?3, result_code), updated_at = ?4 WHERE id = ?5",
-	).run(status, extra.bytes ?? null, extra.resultCode ?? null, Date.now(), id);
+		"UPDATE ota_attempts SET status = ?1, bytes_served = COALESCE(?2, bytes_served), result_code = CASE WHEN ?3 IS NOT NULL THEN ?3 WHEN ?4 = 1 THEN NULL ELSE result_code END, updated_at = ?5 WHERE id = ?6",
+	).run(
+		status,
+		extra.bytes ?? null,
+		extra.resultCode ?? null,
+		extra.clearResultCode ? 1 : 0,
+		Date.now(),
+		id,
+	);
 }

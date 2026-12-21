@@ -454,12 +454,15 @@ Tokens page, or restart the OAuth flow and grant it on the consent screen
 \`devicesdk_send_command\`, \`devicesdk_upload_script\`,
 \`devicesdk_deploy_version\` and \`devicesdk_deploy_batch\` accept
 \`dry_run:true\` to return a plan (with a single-use \`plan_token\`) instead of
-acting, and require \`confirm:true\` **plus that \`plan_token\`** when they
-would restart or block the device (and for every script deploy). Deletes,
-\`devicesdk_device_token_rotate\`, \`devicesdk_backup_create\` and
-\`devicesdk_ota_sign\` need admin **and** \`confirm:true\` with the
-\`plan_token\` from the plan; \`devicesdk_device_ota\` needs \`hardware\` and
-\`confirm:true\` with the plan token (an explicit build also needs admin).
+acting. \`confirm:true\` requires **that \`plan_token\`** where it is a gate:
+disruptive commands (reboot/watchdog), deletes, batch deploys, and upload/deploy
+while the device is connected or connectivity is unknown. Non-disruptive
+commands and known-offline upload/deploy execute directly and ignore confirm
+without needing a token. Deletes, \`devicesdk_device_token_rotate\`,
+\`devicesdk_backup_create\` and \`devicesdk_ota_sign\` need admin **and**
+\`confirm:true\` with the \`plan_token\` from the plan;
+\`devicesdk_device_ota\` needs \`hardware\` and \`confirm:true\` with the plan
+token (an explicit build also needs admin).
 Without confirm they return the plan. Plan tokens expire after 5 minutes, are
 bound to the credential, tool, exact arguments and the state seen by the
 plan, and are consumed once: if the state changed or arguments differ, run

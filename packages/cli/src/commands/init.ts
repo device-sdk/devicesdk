@@ -453,19 +453,23 @@ Tokens page, or restart the OAuth flow and grant it on the consent screen
 
 \`devicesdk_send_command\`, \`devicesdk_upload_script\`,
 \`devicesdk_deploy_version\` and \`devicesdk_deploy_batch\` accept
-\`dry_run:true\` to return a plan instead of acting, and require
-\`confirm:true\` when they would restart or block the device (and for every
-script deploy). Deletes, \`devicesdk_device_token_rotate\`,
-\`devicesdk_backup_create\` and \`devicesdk_ota_sign\` need admin **and**
-\`confirm:true\`; \`devicesdk_device_ota\` needs \`hardware\` and
-\`confirm:true\` (an explicit build also needs admin). Without confirm they
-return the plan. OTA is only available on 8 MB ESP32 boards (A/B layout);
-4 MB boards and Pico are USB-only.
-\`confirm\`/\`dry_run\` are a UX guard, not a security control: the real control
-is the token scope, enforced per route. Before uploading a script, call
-\`devicesdk_simulate\` with the same project/device and the new bundle in
-\`script\`: it returns logs, commands, state and KV from an isolated process
-that never touches hardware or the network.
+\`dry_run:true\` to return a plan (with a single-use \`plan_token\`) instead of
+acting, and require \`confirm:true\` **plus that \`plan_token\`** when they
+would restart or block the device (and for every script deploy). Deletes,
+\`devicesdk_device_token_rotate\`, \`devicesdk_backup_create\` and
+\`devicesdk_ota_sign\` need admin **and** \`confirm:true\` with the
+\`plan_token\` from the plan; \`devicesdk_device_ota\` needs \`hardware\` and
+\`confirm:true\` with the plan token (an explicit build also needs admin).
+Without confirm they return the plan. Plan tokens expire after 5 minutes, are
+bound to the credential, tool, exact arguments and the state seen by the
+plan, and are consumed once: if the state changed or arguments differ, run
+\`dry_run\` again and show the fresh plan. OTA is only available on 8 MB ESP32
+boards (A/B layout); 4 MB boards and Pico are USB-only.
+\`confirm\`/\`dry_run\`/\`plan_token\` are a UX guard, not a security control:
+the real control is the token scope, enforced per route. Before uploading a
+script, call \`devicesdk_simulate\` with the same project/device and the new
+bundle in \`script\`: it returns logs, commands, state and KV from an isolated
+process that never touches hardware or the network.
 
 ### Prompts and resources
 

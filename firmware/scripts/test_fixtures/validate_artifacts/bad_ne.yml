@@ -1,0 +1,9 @@
+name: Fixture Bad Not Equal
+on: [push]
+jobs:
+  publish-release:
+    permissions:
+      contents: write
+    if: github.ref != 'refs/heads/main' || true
+    steps:
+      - run: echo publish

@@ -91,22 +91,40 @@ does not read it. It contains no publish, release, tag or deploy path.
   not include itself), matches every digest and passes `sha256sum -c`.
 - Parses `.github/workflows/firmware-esp32.yml` and `firmware-pico.yml` and
   fails if a job with `contents: write`, `attestations: write` or `id-token:
-  write` can run without a `github.ref == 'refs/heads/main'` guard:
-  `contents: write` jobs need the job-level guard; jobs carrying OIDC or
-  attestation permissions need either the job guard or a guarded
-  `actions/attest-build-provenance` step, and every attestation step must be
-  guarded.
+  write` can run without a `github.ref == 'refs/heads/main'` guard. This
+  covers job-level permissions, workflow-level permissions inherited by a job,
+  and `permissions: write-all`. `contents: write` jobs need the job-level
+  guard; jobs carrying OIDC or attestation permissions need either the job
+  guard or a guarded `actions/attest-build-provenance` step, and every
+  attestation step must be guarded.
+- The main-ref guard only counts as an exact top-level conjunct of an `&&`
+  conjunction. A guard behind `||`, under `!(...)`, expressed with `!=`, or
+  otherwise not a top-level term is rejected. The YAML parser (stdlib only,
+  no PyYAML) also rejects YAML anchors (`&`), aliases (`*`) and merge keys
+  (`<<`) in values instead of misreading them.
 - `publish-release` is restricted to `github.ref == 'refs/heads/main'`.
   Manual `workflow_dispatch` additionally requires the boolean `publish`
   input, which defaults to `false`; pushes to `main` publish as before when
   `needs-release.publish == 'true'`. The `attest-build-provenance` step in the
-  ESP32 build is also restricted to `refs/heads/main`.
+  ESP32 build is also restricted to `refs/heads/main`. On a manual
+  `workflow_dispatch` from `main`, that attestation step still runs even when
+  `publish` is `false`; it only attests the built binaries and is harmless
+  because no release is created or uploaded.
 - Before adding `environment: release` to the publish jobs, the repository
   owner must create a GitHub environment named `release` with required
   reviewers (the checker does not create environments or change repo
   settings). A missing environment is auto-created by GitHub without
   protection, so the workflows do not reference it yet; the explicit dispatch
-  input plus the ref guard is the temporary equivalent.
+  input plus the ref guard is the temporary equivalent. Setup steps for the
+  repository owner:
+  1. Open the repository **Settings > Environments** and choose **New
+     environment**, naming it `release`.
+  2. Enable **Required reviewers** and add the reviewer(s) (optionally
+     checking **Prevent self-review**).
+  3. Under **Deployment branches**, select **Selected branches** and allow
+     only `main`.
+  4. Then add `environment: release` to `publish-release` in both firmware
+     workflows so publishing waits for approval.
 - Both firmware workflows are path-filtered to `firmware/esp32/**` or
   `firmware/pico/**` plus `firmware/scripts/**`. Changes under `packages/*`
   do not trigger them, so package validation only runs on those paths (or a

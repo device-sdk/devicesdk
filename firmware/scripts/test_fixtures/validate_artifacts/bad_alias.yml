@@ -1,0 +1,7 @@
+name: Fixture Bad Alias
+on: [push]
+jobs:
+  build:
+    permissions: *perms
+    steps:
+      - run: echo build

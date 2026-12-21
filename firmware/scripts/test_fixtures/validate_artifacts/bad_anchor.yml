@@ -1,0 +1,8 @@
+name: Fixture Bad Anchor
+on: [push]
+jobs:
+  build:
+    permissions: &perms
+      contents: read
+    steps:
+      - run: echo build

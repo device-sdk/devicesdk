@@ -1,0 +1,7 @@
+name: Fixture Bad Write All
+on: [push]
+jobs:
+  publish-release:
+    permissions: write-all
+    steps:
+      - run: echo publish

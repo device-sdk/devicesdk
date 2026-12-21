@@ -23,8 +23,9 @@ description: DeviceSDK is a free, open-source (AGPL-3.0), self-hosted IoT platfo
 
 - MCP at `POST /mcp` (Streamable HTTP). OAuth works over HTTPS or localhost. On a plain-HTTP LAN use a static API token as `Authorization: Bearer <token>`.
 - Token scopes: `read`, `write`, `hardware`, `admin`. Request only what the task needs.
+- MCP mutating tools separate plan from execute: `dry_run: true` returns a plan plus an opaque, single-use `plan_token` (5-minute expiry, bound to credential, tool, exact arguments and state). `confirm: true` requires that token; changed arguments/state or a missing/expired/used token fail with `plan_mismatch`, `plan_state_changed`, `plan_token_required`, `plan_token_invalid`, `plan_token_expired` or `plan_token_used`, and nothing executes. The REST API has no confirm/plan_token step.
 - `devicesdk_simulate` runs a script in a headless harness without a device (scope `write`); inline bundles need a usable OS sandbox.
-- OTA, TLS and backup admin tools exist (`devicesdk_ota_keys|releases|trust|sign`, `devicesdk_device_ota`, `devicesdk_device_ota_status`, `devicesdk_tls_status`, `devicesdk_backup_create|list`); they require `admin` (OTA offers also `hardware` and `confirm`) and never return private keys or backup contents.
+- OTA, TLS and backup admin tools exist (`devicesdk_ota_keys|releases|trust|sign`, `devicesdk_device_ota`, `devicesdk_device_ota_status`, `devicesdk_tls_status`, `devicesdk_backup_create|list`); they require `admin` (OTA offers also `hardware`; deletes/token rotation/OTA offers/backups/sign require `confirm: true` with the plan's `plan_token`) and never return private keys or backup contents.
 - The CLI supports `--json` on every command, with stable exit codes.
 - Every docs page has a Markdown mirror at `<page-url>/index.md`.
 

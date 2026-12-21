@@ -18,6 +18,10 @@ Send `Authorization: Bearer <token>`. Tokens come from the dashboard session or 
 
 Request the minimum scope for the task. A missing scope returns `403 insufficient_scope` with the missing scope and how to obtain it. Deletes, token rotation, backups, OTA signing/offers and other destructive actions should be confirmed by the user before the call.
 
+### MCP plan tokens (not REST)
+
+REST routes take no `confirm` flag or `plan_token`; direct HTTP callers are explicit. MCP tools that can plan an action (`devicesdk_send_command`, `devicesdk_upload_script`, `devicesdk_deploy_version`, `devicesdk_deploy_batch`, `devicesdk_update_project`/`update_device` delete, `devicesdk_device_token_rotate`, `devicesdk_backup_create`, `devicesdk_ota_sign`, `devicesdk_device_ota`) follow `dry_run` → `plan_token` → `confirm`: `dry_run: true` (or a missing-confirm plan) returns the plan and an opaque, single-use `plan_token` valid 5 minutes and bound to the credential, tool, exact arguments and state. `confirm: true` requires that token; arguments/state changes or expiry/replay are refused with `plan_mismatch`, `plan_state_changed`, `plan_token_required`, `plan_token_invalid`, `plan_token_expired` or `plan_token_used`.
+
 ## Key resources
 
 - `GET /v1/user/me` - current user, limits, and usage.

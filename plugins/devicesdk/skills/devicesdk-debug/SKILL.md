@@ -27,7 +27,7 @@ CLI equivalents: `devicesdk status`, `devicesdk logs <device> --tail`, `devicesd
 
 ## Hardware actions
 
-`devicesdk_send_command` needs scope `hardware` and `confirm: true` for disruptive commands. Explain the exact command and wait for user approval before confirming. Never send a physical command as a diagnostic guess.
+`devicesdk_send_command` needs scope `hardware`. Non-disruptive commands execute directly; disruptive commands (`reboot`, `watchdog_configure`) need `confirm: true` together with the `plan_token` returned by `dry_run: true` (or by the plan call without confirm). Explain the exact command, show the plan, wait for user approval, then call the same tool and arguments with `confirm: true` and that `plan_token`. A changed argument or state is refused (`plan_mismatch`/`plan_state_changed`) and nothing executes; plan again if needed. Never send a physical command as a diagnostic guess.
 
 ## Safety
 

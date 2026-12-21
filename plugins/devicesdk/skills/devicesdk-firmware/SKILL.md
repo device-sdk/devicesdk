@@ -41,7 +41,10 @@ guarded `scripts/flash.sh` (`flash-merged` erases NVS; `flash-app` preserves it)
 Signed OTA uses ECDSA P-256 manifests: `devicesdk ota sign` (admin) signs a
 cached `<target>-8mb-app.bin` after GitHub attestation and SHA-256 checks;
 `devicesdk ota update` is a dry run unless `--yes` (hardware + confirm; explicit
-`--build` needs admin) and `devicesdk ota status` shows the latest attempt.
+`--build` needs admin) and `devicesdk ota status` shows the latest attempt. The
+MCP tool `devicesdk_device_ota` follows the `dry_run` → `plan_token` →
+`confirm` flow: `dry_run: true` returns the plan and a single-use `plan_token`;
+`confirm: true` with that token sends the signed offer.
 The device closes its WebSocket, downloads the image over HTTPS with its pinned
 CA, device token and `X-OTA-Nonce`, verifies signature/SHA-256/image build and
 anti-downgrade rules, writes the inactive slot and reboots. It boots in
@@ -55,8 +58,12 @@ version; it does not change firmware.
 ## Hardware commands through an agent
 
 After flashing, physical commands go through `devicesdk_send_command` (scope
-`hardware`) or `devicesdk inspect`. Disruptive commands require `confirm: true`;
-show the user the plan and wait for approval before confirming. Never assume a
+`hardware`) or `devicesdk inspect`. Disruptive commands (and `devicesdk_device_ota`)
+require `dry_run: true` first, showing the returned plan to the user, then
+`confirm: true` with the `plan_token` from that plan. The token is single-use,
+expires in 5 minutes and is bound to the exact arguments and state; if the
+server reports `plan_mismatch`, `plan_state_changed`, `plan_token_expired` or
+`plan_token_used`, nothing executed - plan again and re-approve. Never assume a
 command worked without checking the response. Capabilities are announced per
 firmware/board: a missing command returns `command_not_supported`.
 

@@ -1,6 +1,6 @@
 ---
 name: devicesdk-deploy
-description: Deploy a DeviceSDK device script safely. Use when the user asks to ship, deploy, roll back, or batch-deploy scripts. The flow is build, typecheck, test, simulate when useful, dry run, explicit user approval, confirm, then verify status and logs. Never confirm a deploy without approval.
+description: Deploy a DeviceSDK device script safely. Use when the user asks to ship, deploy, roll back, or batch-deploy scripts. The flow is build, typecheck, test, simulate when useful, dry run (returns a plan_token), explicit user approval, confirm with that plan_token, then verify status and logs. Never confirm a deploy without approval.
 ---
 
 ## Preflight
@@ -26,16 +26,19 @@ devicesdk deploy --dry-run --message "review"
 ## MCP deploy tools
 
 - `devicesdk_simulate` - run a script in a headless harness without a device. Scope `write`. It executes user code, so treat it as a deploy-adjacent action.
-- `devicesdk_upload_script` - uploads a new bundle and deploys it immediately. Scope `write`. Accepts `dry_run` and `confirm`.
-- `devicesdk_deploy_version` - activates an existing version (rollback or promote). Scope `write`. Accepts `dry_run` and `confirm`.
-- `devicesdk_deploy_batch` - deploys to many devices (up to 100 devices and 4 MB of script per call). Scope `write`. Accepts `dry_run` and `confirm`.
+- `devicesdk_upload_script` - uploads a new bundle and deploys it immediately. Scope `write`. `dry_run: true` returns a plan with a single-use `plan_token`; `confirm: true` requires that `plan_token`.
+- `devicesdk_deploy_version` - activates an existing version (rollback or promote). Scope `write`. `dry_run: true` returns a plan with a single-use `plan_token`; `confirm: true` requires that `plan_token`.
+- `devicesdk_deploy_batch` - deploys to many devices (up to 100 devices and 4 MB of script per call). Scope `write`. `dry_run: true` returns a plan with a single-use `plan_token`; `confirm: true` requires that `plan_token`.
 
 Required flow:
 
-1. Call the tool with `dry_run: true` and show the user what would change.
+1. Call the tool with `dry_run: true` and show the user what would change (the result includes the plan and a `plan_token`; keep the token for the confirm call).
 2. Wait for the user to approve that specific plan.
-3. Call again with `confirm: true`.
-4. Verify with `devicesdk_device_status`, `devicesdk_list_versions`, and `devicesdk_device_logs`.
+3. Call the same tool again with the same arguments, `confirm: true`, and the `plan_token` from step 1 (omit `dry_run` or set it false).
+4. If the server refuses with `plan_token_required`, `plan_token_invalid`, `plan_token_expired`, `plan_token_used`, `plan_mismatch` or `plan_state_changed`, nothing was executed: plan again with `dry_run: true`, show the fresh plan, and confirm with the new `plan_token`.
+5. Verify with `devicesdk_device_status`, `devicesdk_list_versions`, and `devicesdk_device_logs`.
+
+`plan_token` is opaque, single-use, expires after 5 minutes and is bound to the credential, tool, exact arguments and the state the plan saw. Never reuse a token, change arguments between `dry_run` and `confirm`, or confirm without a token; another deploy/upload/rename between plan and confirm correctly returns `plan_state_changed`. An offline upload/deploy may execute without `confirm`, but any `confirm: true` call still needs its `plan_token`.
 
 A deploy restarts a connected device. Say so before confirming. Never treat a successful upload response as proof that the script is running; check status and logs.
 
@@ -44,7 +47,7 @@ A deploy restarts a connected device. Say so before confirming. Never treat a su
 - Confirm the current version with `devicesdk_list_versions` or `devicesdk status`.
 - Read the first errors and warnings with `devicesdk_device_logs` (level filter or newest page).
 - If the device is offline, check `devicesdk_diagnostics` before rolling back.
-- To roll back, use `devicesdk_deploy_version` with the previous version id and the same dry-run, approval, confirm flow.
+- To roll back, use `devicesdk_deploy_version` with the previous version id and the same dry-run, approval, confirm-with-`plan_token` flow.
 
 ## Scopes and safety
 

@@ -24,6 +24,7 @@ import { TOOL_ANNOTATIONS, TOOL_OUTPUT_SCHEMAS } from "./contracts";
 import { errorEnvelope, errorResult } from "./errors";
 import {
 	deviceIdParam,
+	planTokenParam,
 	projectIdParam,
 	slugRegex,
 	type ToolDeps,
@@ -40,12 +41,26 @@ const MAX_BATCH_SCRIPT_BYTES = 4 * 1024 * 1024;
  * tools implement plans: dry_run and a missing confirm both answer with what
  * would happen, and only a confirmed call reaches the REST route.
  */
+/** Prefix a plan/confirm list with the plan token binding (plans/025). */
+function devicePlanState(
+	snapshot: Awaited<ReturnType<ToolHelpers["fetchDeviceSnapshot"]>>,
+): Record<string, unknown> {
+	return { device: snapshot.snapshot, lookup: snapshot.lookup };
+}
+
 export function registerWriteTools(
 	server: McpServer,
 	helpers: ToolHelpers,
 	deps: ToolDeps,
 ): void {
-	const { call, rest, guarded, fetchDeviceSnapshot } = helpers;
+	const {
+		call,
+		rest,
+		guarded,
+		fetchDeviceSnapshot,
+		issuePlanToken,
+		requirePlanToken,
+	} = helpers;
 	const { scopes } = deps;
 
 	// --- Mutating tools --------------------------------------------------
@@ -141,8 +156,9 @@ export function registerWriteTools(
 					"`device_offline` (503) if the device isn't connected, `device_timeout` (504) " +
 					"if it doesn't answer in time, and `command_not_supported` (400) when the " +
 					"firmware did not announce that command. Disruptive commands (reboot, " +
-					"watchdog_configure) return a plan unless called with confirm: true; pass " +
-					"dry_run: true to get that plan without touching the device.",
+					"watchdog_configure) return a plan with a single-use plan_token unless called " +
+					"with confirm: true AND that plan_token; pass dry_run: true to validate and " +
+					"get a plan_token without touching the device.",
 			),
 			inputSchema: z.object({
 				projectId: projectIdParam,
@@ -166,6 +182,7 @@ export function registerWriteTools(
 					.describe(
 						"Required for disruptive commands (reboot, watchdog_configure). A UX guard, not a security control: the hardware scope is the control.",
 					),
+				plan_token: planTokenParam,
 			}),
 			outputSchema: TOOL_OUTPUT_SCHEMAS.devicesdk_send_command,
 			annotations: TOOL_ANNOTATIONS.devicesdk_send_command,
@@ -179,6 +196,7 @@ export function registerWriteTools(
 				payload,
 				dry_run,
 				confirm,
+				plan_token,
 			}: {
 				projectId: string;
 				deviceId: string;
@@ -186,18 +204,23 @@ export function registerWriteTools(
 				payload?: Record<string, unknown>;
 				dry_run?: boolean;
 				confirm?: boolean;
+				plan_token?: string;
 			}) => {
 				const dryRun = dry_run === true;
 				const disruptive = requiresConfirmation(type);
 				const confirmed = confirm === true;
+				const actionArgs = {
+					projectId,
+					deviceId,
+					type,
+					payload: payload ?? {},
+				};
 
 				// A dry run never touches the device; a disruptive command without
 				// confirm returns the same plan so the agent can ask the user first.
 				if (dryRun || (disruptive && !confirmed)) {
-					const { snapshot, lookup } = await fetchDeviceSnapshot(
-						projectId,
-						deviceId,
-					);
+					const fetched = await fetchDeviceSnapshot(projectId, deviceId);
+					const { snapshot, lookup } = fetched;
 					// "Does not exist" is not a plan: it is a 404 for the caller.
 					if (lookup === "not_found") {
 						return errorResult(
@@ -209,6 +232,11 @@ export function registerWriteTools(
 					}
 					const body = payload ?? {};
 					const payloadBytes = commandPayloadBytes(body);
+					const planToken = await issuePlanToken(
+						"devicesdk_send_command",
+						actionArgs,
+						devicePlanState(fetched),
+					);
 					return commandPlan({
 						projectId,
 						deviceId,
@@ -220,7 +248,27 @@ export function registerWriteTools(
 						payloadBytes,
 						dryRun,
 						requiresConfirmation: disruptive && !confirmed,
+						planToken,
 					});
+				}
+
+				if (confirmed) {
+					const fetched = await fetchDeviceSnapshot(projectId, deviceId);
+					const denied = await requirePlanToken(
+						"devicesdk_send_command",
+						actionArgs,
+						devicePlanState(fetched),
+						plan_token,
+					);
+					if (denied) return denied;
+					if (fetched.lookup === "not_found") {
+						return errorResult(
+							errorEnvelope("not_found", {
+								message: "Project or device not found.",
+								details: { projectId, deviceId },
+							}),
+						);
+					}
 				}
 
 				return call(
@@ -244,8 +292,9 @@ export function registerWriteTools(
 					"must be already-bundled JavaScript (a single file, no bare imports) - build " +
 					"TypeScript device projects with `devicesdk build` or the CLI deploy flow first; " +
 					"this tool cannot bundle TypeScript itself. When the device is connected, " +
-					"call with confirm: true after showing the user the plan; pass dry_run: true " +
-					"to validate the script and get the plan without storing anything. Writing a " +
+					"call dry_run: true, show the user the plan, then call again with confirm: true " +
+					"and the plan_token from that plan; dry_run validates the script and returns " +
+					"the plan without storing anything. Writing a " +
 					"script needs only the `write` scope, and `write` can run code on your devices " +
 					"- grant it only to agents you trust with your scripts.",
 			),
@@ -275,8 +324,9 @@ export function registerWriteTools(
 					.boolean()
 					.optional()
 					.describe(
-						"Required when the device is connected (the upload restarts it). A UX guard, not a security control: the write scope is the control.",
+						"Required when the device is connected (the upload restarts it), with the plan_token from the plan. A UX guard, not a security control: the write scope is the control.",
 					),
+				plan_token: planTokenParam,
 			}),
 			outputSchema: TOOL_OUTPUT_SCHEMAS.devicesdk_upload_script,
 			annotations: TOOL_ANNOTATIONS.devicesdk_upload_script,
@@ -291,6 +341,7 @@ export function registerWriteTools(
 				message,
 				dry_run,
 				confirm,
+				plan_token,
 			}: {
 				projectId: string;
 				deviceId: string;
@@ -299,9 +350,17 @@ export function registerWriteTools(
 				message?: string;
 				dry_run?: boolean;
 				confirm?: boolean;
+				plan_token?: string;
 			}) => {
 				const dryRun = dry_run === true;
 				const scriptBytes = Buffer.byteLength(script, "utf8");
+				const actionArgs = {
+					projectId,
+					deviceId,
+					script,
+					entrypoint,
+					message: message ?? null,
+				};
 
 				if (dryRun) {
 					// Local, side-effect-free validation: the same static check the
@@ -332,10 +391,8 @@ export function registerWriteTools(
 							}),
 						);
 					}
-					const { snapshot, lookup } = await fetchDeviceSnapshot(
-						projectId,
-						deviceId,
-					);
+					const fetched = await fetchDeviceSnapshot(projectId, deviceId);
+					const { snapshot, lookup } = fetched;
 					if (lookup === "not_found") {
 						return errorResult(
 							errorEnvelope("not_found", {
@@ -344,6 +401,11 @@ export function registerWriteTools(
 							}),
 						);
 					}
+					const planToken = await issuePlanToken(
+						"devicesdk_upload_script",
+						actionArgs,
+						devicePlanState(fetched),
+					);
 					return uploadPlan({
 						projectId,
 						deviceId,
@@ -353,13 +415,21 @@ export function registerWriteTools(
 						lookup,
 						dryRun: true,
 						requiresConfirmation: snapshot.connected !== false,
+						planToken,
 					});
 				}
 
-				const { snapshot, lookup } = await fetchDeviceSnapshot(
-					projectId,
-					deviceId,
-				);
+				const fetched = await fetchDeviceSnapshot(projectId, deviceId);
+				const { snapshot, lookup } = fetched;
+				if (confirm === true) {
+					const denied = await requirePlanToken(
+						"devicesdk_upload_script",
+						actionArgs,
+						devicePlanState(fetched),
+						plan_token,
+					);
+					if (denied) return denied;
+				}
 				if (lookup === "not_found") {
 					return errorResult(
 						errorEnvelope("not_found", {
@@ -375,6 +445,11 @@ export function registerWriteTools(
 				// authority and `confirm` is only a UX guard.
 				const needsConfirmation = snapshot.connected !== false;
 				if (needsConfirmation && confirm !== true) {
+					const planToken = await issuePlanToken(
+						"devicesdk_upload_script",
+						actionArgs,
+						devicePlanState(fetched),
+					);
 					return uploadPlan({
 						projectId,
 						deviceId,
@@ -384,6 +459,7 @@ export function registerWriteTools(
 						lookup,
 						dryRun: false,
 						requiresConfirmation: true,
+						planToken,
 					});
 				}
 
@@ -406,9 +482,10 @@ export function registerWriteTools(
 				"Activate a previously-uploaded script version on a device (rollback or " +
 					"promote); this restarts the device with the selected version - the version " +
 					"must already exist per devicesdk_list_versions. When the device is " +
-					"connected, call with confirm: true after showing the user the plan " +
-					"(current version -> target); pass dry_run: true to get that plan without " +
-					"deploying. Deploying needs only `write`, and `write` can run code on your " +
+					"connected, pass dry_run: true, show the user the plan (current version -> " +
+					"target), then call again with confirm: true and the plan_token from that " +
+					"plan; dry_run returns the plan without deploying. Deploying needs only " +
+					"`write`, and `write` can run code on your " +
 					"devices - grant it only to agents you trust with your scripts.",
 			),
 			inputSchema: z.object({
@@ -430,8 +507,9 @@ export function registerWriteTools(
 					.boolean()
 					.optional()
 					.describe(
-						"Required when the device is connected (deploying restarts it). A UX guard, not a security control: the write scope is the control.",
+						"Required when the device is connected (deploying restarts it), with the plan_token from the plan. A UX guard, not a security control: the write scope is the control.",
 					),
+				plan_token: planTokenParam,
 			}),
 			outputSchema: TOOL_OUTPUT_SCHEMAS.devicesdk_deploy_version,
 			annotations: TOOL_ANNOTATIONS.devicesdk_deploy_version,
@@ -444,19 +522,81 @@ export function registerWriteTools(
 				versionId,
 				dry_run,
 				confirm,
+				plan_token,
 			}: {
 				projectId: string;
 				deviceId: string;
 				versionId: string;
 				dry_run?: boolean;
 				confirm?: boolean;
+				plan_token?: string;
 			}) => {
 				const dryRun = dry_run === true;
-				const { snapshot, lookup } = await fetchDeviceSnapshot(
-					projectId,
-					deviceId,
-				);
+				const actionArgs = { projectId, deviceId, versionId };
+				const fetched = await fetchDeviceSnapshot(projectId, deviceId);
+				const { snapshot, lookup } = fetched;
+				const fetchVersionState = async () => {
+					let versionExists: boolean | null = null;
+					let versionsState: Record<string, unknown> | null = null;
+					if (hasScope(scopes, "read")) {
+						const versions = await rest("devicesdk_list_versions", "GET", [
+							"v1",
+							"projects",
+							projectId,
+							"devices",
+							deviceId,
+							"script",
+							"versions",
+						]);
+						const listed = (versions.body as { result?: unknown } | undefined)
+							?.result;
+						if (versions.status === 200 && Array.isArray(listed)) {
+							const items = listed.map((entry) => {
+								const item = entry as {
+									version_id?: unknown;
+									is_current?: unknown;
+								};
+								return {
+									version_id:
+										typeof item.version_id === "string"
+											? item.version_id
+											: null,
+									is_current: item.is_current === true,
+								};
+							});
+							versionExists = items.some(
+								(entry) => entry.version_id === versionId,
+							);
+							versionsState = {
+								status: versions.status,
+								items,
+							};
+						} else {
+							versionsState = {
+								status: versions.status,
+								items: null,
+							};
+						}
+					} else {
+						versionsState = { status: "forbidden", items: null };
+					}
+					return { versionExists, versionsState };
+				};
+
 				if (lookup === "not_found") {
+					if (confirm === true) {
+						const { versionsState } = await fetchVersionState();
+						const denied = await requirePlanToken(
+							"devicesdk_deploy_version",
+							actionArgs,
+							{
+								...devicePlanState(fetched),
+								versions: versionsState,
+							},
+							plan_token,
+						);
+						if (denied) return denied;
+					}
 					return errorResult(
 						errorEnvelope("not_found", {
 							message: "Project or device not found.",
@@ -471,26 +611,15 @@ export function registerWriteTools(
 				if (dryRun || (needsConfirmation && confirm !== true)) {
 					// Check the target version when the token can read the list; a
 					// token without `read` still gets a plan, flagged as unverified.
-					let versionExists: boolean | null = null;
-					if (hasScope(scopes, "read")) {
-						const versions = await rest("devicesdk_list_versions", "GET", [
-							"v1",
-							"projects",
-							projectId,
-							"devices",
-							deviceId,
-							"script",
-							"versions",
-						]);
-						const listed = (versions.body as { result?: unknown } | undefined)
-							?.result;
-						if (versions.status === 200 && Array.isArray(listed)) {
-							versionExists = listed.some(
-								(entry) =>
-									(entry as { version_id?: string }).version_id === versionId,
-							);
-						}
-					}
+					const { versionExists, versionsState } = await fetchVersionState();
+					const planToken = await issuePlanToken(
+						"devicesdk_deploy_version",
+						actionArgs,
+						{
+							...devicePlanState(fetched),
+							versions: versionsState,
+						},
+					);
 					return deployPlan({
 						projectId,
 						deviceId,
@@ -501,7 +630,22 @@ export function registerWriteTools(
 						lookup,
 						dryRun,
 						requiresConfirmation: needsConfirmation && confirm !== true,
+						planToken,
 					});
+				}
+
+				if (confirm === true) {
+					const { versionsState } = await fetchVersionState();
+					const denied = await requirePlanToken(
+						"devicesdk_deploy_version",
+						actionArgs,
+						{
+							...devicePlanState(fetched),
+							versions: versionsState,
+						},
+						plan_token,
+					);
+					if (denied) return denied;
 				}
 
 				return call("devicesdk_deploy_version", "POST", [
@@ -528,7 +672,7 @@ export function registerWriteTools(
 				"Upload and deploy a script to many devices in one request (per-device result: " +
 					"success, partial or failed). Device slugs that do not exist yet are created. " +
 					"Every device gets its own version and each connected device restarts, so this " +
-					"always needs `confirm: true`; `dry_run` " +
+					"always needs confirm: true together with the plan_token from dry_run; `dry_run` " +
 					"validates the scripts and returns the plan (target device list, restart " +
 					"effects) without storing or deploying anything.",
 			),
@@ -566,8 +710,9 @@ export function registerWriteTools(
 					.boolean()
 					.optional()
 					.describe(
-						"Required: connected devices restart. A UX guard; the write scope is the control.",
+						"Required: connected devices restart. Must be paired with the plan_token from dry_run. A UX guard; the write scope is the control.",
 					),
+				plan_token: planTokenParam,
 			}),
 			outputSchema: TOOL_OUTPUT_SCHEMAS.devicesdk_deploy_batch,
 			annotations: TOOL_ANNOTATIONS.devicesdk_deploy_batch,
@@ -580,12 +725,14 @@ export function registerWriteTools(
 				message,
 				dry_run,
 				confirm,
+				plan_token,
 			}: {
 				projectId: string;
 				devices: Record<string, { script: string; entrypoint: string }>;
 				message?: string;
 				dry_run?: boolean;
 				confirm?: boolean;
+				plan_token?: string;
 			}) => {
 				const dryRun = dry_run === true;
 				const deviceIds = Object.keys(devices);
@@ -596,6 +743,16 @@ export function registerWriteTools(
 						}),
 					);
 				}
+				const actionArgs = { projectId, devices, message: message ?? null };
+				const batchState = async (ids: string[]) => {
+					const entries = await Promise.all(
+						ids.map(async (id) => {
+							const fetched = await fetchDeviceSnapshot(projectId, id);
+							return [id, devicePlanState(fetched)] as const;
+						}),
+					);
+					return { devices: Object.fromEntries(entries) };
+				};
 
 				// Aggregate size gate before any per-script parsing: a batch of
 				// 100 large bundles must not be validated (or buffered) first.
@@ -650,6 +807,11 @@ export function registerWriteTools(
 						);
 					}
 
+					const planToken = await issuePlanToken(
+						"devicesdk_deploy_batch",
+						actionArgs,
+						await batchState(deviceIds),
+					);
 					return confirmationPlan({
 						tool: "devicesdk_deploy_batch",
 						plan: {
@@ -668,10 +830,19 @@ export function registerWriteTools(
 						},
 						dryRun,
 						requiresConfirmation: confirm !== true,
+						planToken,
 						howToConfirm:
-							"Show this plan to the user, then call devicesdk_deploy_batch again with confirm: true (and dry_run omitted) to deploy.",
+							"Show this plan to the user, then call devicesdk_deploy_batch again with confirm: true and the plan_token from this plan (and dry_run omitted) to deploy.",
 					});
 				}
+
+				const denied = await requirePlanToken(
+					"devicesdk_deploy_batch",
+					actionArgs,
+					await batchState(deviceIds),
+					plan_token,
+				);
+				if (denied) return denied;
 
 				return call(
 					"devicesdk_deploy_batch",

@@ -79,11 +79,22 @@ describe("devicesdk_backup_* tools", () => {
 		const planResult = plan.result?.result as Record<string, unknown>;
 		expect(planResult.requires_confirmation).toBe(true);
 		expect(planResult.executed).toBe(false);
+		expect(typeof planResult.plan_token).toBe("string");
+
+		const notePlan = await callTool("devicesdk_backup_create", {
+			note: "from mcp",
+		});
+		expect(notePlan.isError).toBe(false);
+		const notePlanResult = notePlan.result?.result as Record<string, unknown>;
+		expect(typeof notePlanResult.plan_token).toBe("string");
 
 		const dryRun = await callTool("devicesdk_backup_create", { dry_run: true });
 		expect((dryRun.result?.result as Record<string, unknown>).dry_run).toBe(
 			true,
 		);
+		expect(
+			typeof (dryRun.result?.result as Record<string, unknown>).plan_token,
+		).toBe("string");
 
 		const reader = await srv.post("/v1/tokens", {
 			token: owner.token,
@@ -101,6 +112,7 @@ describe("devicesdk_backup_* tools", () => {
 		const created = await callTool("devicesdk_backup_create", {
 			confirm: true,
 			note: "from mcp",
+			plan_token: notePlanResult.plan_token,
 		});
 		expect(created.isError).toBe(false);
 		const backup = (

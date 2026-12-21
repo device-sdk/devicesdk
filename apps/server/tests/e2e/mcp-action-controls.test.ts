@@ -152,6 +152,7 @@ describe("send_command confirmation and dry_run", () => {
 		expect(planBody.command).toBe("reboot");
 		expect(planBody.command_class).toBe("disrupt");
 		expect(plan.result?.how_to_confirm).toContain("confirm: true");
+		expect(typeof plan.result?.plan_token).toBe("string");
 		const validation = plan.result?.validation as Record<string, unknown>;
 		expect(validation.device_connected).toBe(true);
 		expect(validation.command_supported).toBe(true);
@@ -182,6 +183,7 @@ describe("send_command confirmation and dry_run", () => {
 				deviceId: "dev",
 				type: "reboot",
 				confirm: true,
+				plan_token: plan.result?.plan_token,
 			},
 		);
 		const frame = await pending;
@@ -295,6 +297,7 @@ describe("upload_script / deploy_version plans", () => {
 		expect(unconfirmed.isError).toBe(false);
 		expect(unconfirmed.result?.requires_confirmation).toBe(true);
 		expect(unconfirmed.result?.executed).toBe(false);
+		expect(typeof unconfirmed.result?.plan_token).toBe("string");
 		expect(await versionCount()).toBe(before);
 
 		// Confirmed upload stores a version and restarts the connected device.
@@ -309,6 +312,7 @@ describe("upload_script / deploy_version plans", () => {
 				script: deviceScriptSource("v2"),
 				entrypoint: "v2",
 				confirm: true,
+				plan_token: unconfirmed.result?.plan_token,
 			},
 		);
 		expect(confirmed.isError).toBe(false);
@@ -354,6 +358,7 @@ describe("upload_script / deploy_version plans", () => {
 			},
 		);
 		expect(unconfirmed.result?.requires_confirmation).toBe(true);
+		expect(typeof unconfirmed.result?.plan_token).toBe("string");
 		await expectNoCommand(device as DeviceSim);
 
 		const rebootFrame = device?.nextCommand();
@@ -366,6 +371,7 @@ describe("upload_script / deploy_version plans", () => {
 				deviceId: "dev",
 				versionId: target.version_id,
 				confirm: true,
+				plan_token: unconfirmed.result?.plan_token,
 			},
 		);
 		expect(confirmed.isError).toBe(false);
@@ -421,6 +427,10 @@ describe("instructions promise implemented behaviour", () => {
 			expect({ name, dryRun: "dry_run" in properties }).toEqual({
 				name,
 				dryRun: true,
+			});
+			expect({ name, planToken: "plan_token" in properties }).toEqual({
+				name,
+				planToken: true,
 			});
 		}
 	});

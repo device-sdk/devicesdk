@@ -6,6 +6,7 @@ import { TOOL_ANNOTATIONS, TOOL_OUTPUT_SCHEMAS } from "./contracts";
 import { errorEnvelope, errorResult, toolResultFromLoopback } from "./errors";
 import {
 	deviceIdParam,
+	planTokenParam,
 	projectIdParam,
 	type ToolDeps,
 	type ToolHelpers,
@@ -52,7 +53,15 @@ export function registerProjectTools(
 	helpers: ToolHelpers,
 	_deps: ToolDeps,
 ): void {
-	const { call, rest, guarded, denyUnlessScope, fetchDeviceSnapshot } = helpers;
+	const {
+		call,
+		rest,
+		guarded,
+		denyUnlessScope,
+		fetchDeviceSnapshot,
+		issuePlanToken,
+		requirePlanToken,
+	} = helpers;
 
 	server.registerTool(
 		"devicesdk_create_project",
@@ -100,7 +109,8 @@ export function registerProjectTools(
 				"devicesdk_update_project",
 				'Rename/re-describe a project, or delete it with `action: "delete"`. Deleting ' +
 					"removes the project with every device, script version, log, KV entry and token " +
-					"in one transaction; it needs the `admin` scope and `confirm: true`, and without " +
+					"in one transaction; it needs the `admin` scope and `confirm: true` with the " +
+					"plan_token returned by the plan call, and without " +
 					"confirm it returns a plan instead of deleting. The project slug cannot change.",
 			),
 			inputSchema: z.object({
@@ -117,8 +127,9 @@ export function registerProjectTools(
 					.boolean()
 					.optional()
 					.describe(
-						"Required for action=delete. A UX guard; the admin scope is the control.",
+						"Required for action=delete, together with the plan_token from the plan. A UX guard; the admin scope is the control.",
 					),
+				plan_token: planTokenParam,
 			}),
 			outputSchema: TOOL_OUTPUT_SCHEMAS.devicesdk_update_project,
 			annotations: TOOL_ANNOTATIONS.devicesdk_update_project,
@@ -131,23 +142,44 @@ export function registerProjectTools(
 				name,
 				description,
 				confirm,
+				plan_token,
 			}: {
 				projectId: string;
 				action?: "update" | "delete";
 				name?: string;
 				description?: string;
 				confirm?: boolean;
+				plan_token?: string;
 			}) => {
 				if (action === "delete") {
 					const denied = denyUnlessScope("admin");
 					if (denied) return denied;
-					// Do not hand back a plan for something that does not exist:
-					// probe with the caller's own credential when it can read.
 					const probe = await rest("devicesdk_update_project", "GET", [
 						"v1",
 						"projects",
 						projectId,
 					]);
+					const exists = probe.status === 200;
+					const actionArgs = { projectId, action: "delete" };
+					const state = {
+						status: probe.status,
+						project:
+							probe.status === 200
+								? ((probe.body as { result?: unknown } | undefined)?.result ??
+									null)
+								: null,
+					};
+					if (confirm === true) {
+						// Validate the plan token before existence/status branches so a
+						// foreign token or changed arguments still get the plan error.
+						const tokenDenied = await requirePlanToken(
+							"devicesdk_update_project",
+							actionArgs,
+							state,
+							plan_token,
+						);
+						if (tokenDenied) return tokenDenied;
+					}
 					if (probe.status === 404) {
 						return errorResult(
 							errorEnvelope("not_found", {
@@ -159,8 +191,14 @@ export function registerProjectTools(
 					if (probe.status !== 200 && probe.status !== 403) {
 						return toolResultFromLoopback(probe, ["v1", "projects", projectId]);
 					}
-					const exists = probe.status === 200;
 					if (confirm !== true) {
+						// Do not hand back a plan for something that does not exist:
+						// probe with the caller's own credential when it can read.
+						const planToken = await issuePlanToken(
+							"devicesdk_update_project",
+							actionArgs,
+							state,
+						);
 						return confirmationPlan({
 							tool: "devicesdk_update_project",
 							plan: {
@@ -176,8 +214,9 @@ export function registerProjectTools(
 										? "verified"
 										: "not verified (token has no read scope)",
 							},
+							planToken,
 							howToConfirm:
-								'Show this plan to the user, then call devicesdk_update_project again with action: "delete" and confirm: true.',
+								'Show this plan to the user, then call devicesdk_update_project again with action: "delete", confirm: true and the plan_token from this plan.',
 						});
 					}
 					return call("devicesdk_update_project", "DELETE", [
@@ -259,7 +298,8 @@ export function registerProjectTools(
 				"devicesdk_update_device",
 				'Rename/re-describe a device, or delete it with `action: "delete"`. Deleting ' +
 					"removes the device with its scripts, logs, KV, entities and token and closes " +
-					"its WebSocket; it needs the `admin` scope and `confirm: true`, and without " +
+					"its WebSocket; it needs the `admin` scope and `confirm: true` with the " +
+					"plan_token returned by the plan call, and without " +
 					"confirm it returns a plan instead of deleting. The device slug cannot change.",
 			),
 			inputSchema: z.object({
@@ -277,8 +317,9 @@ export function registerProjectTools(
 					.boolean()
 					.optional()
 					.describe(
-						"Required for action=delete. A UX guard; the admin scope is the control.",
+						"Required for action=delete, together with the plan_token from the plan. A UX guard; the admin scope is the control.",
 					),
+				plan_token: planTokenParam,
 			}),
 			outputSchema: TOOL_OUTPUT_SCHEMAS.devicesdk_update_device,
 			annotations: TOOL_ANNOTATIONS.devicesdk_update_device,
@@ -292,6 +333,7 @@ export function registerProjectTools(
 				name,
 				description,
 				confirm,
+				plan_token,
 			}: {
 				projectId: string;
 				deviceId: string;
@@ -299,11 +341,24 @@ export function registerProjectTools(
 				name?: string;
 				description?: string;
 				confirm?: boolean;
+				plan_token?: string;
 			}) => {
 				if (action === "delete") {
 					const denied = denyUnlessScope("admin");
 					if (denied) return denied;
-					const { lookup } = await fetchDeviceSnapshot(projectId, deviceId);
+					const fetched = await fetchDeviceSnapshot(projectId, deviceId);
+					const { snapshot, lookup } = fetched;
+					const actionArgs = { projectId, deviceId, action: "delete" };
+					const state = { device: snapshot, lookup };
+					if (confirm === true) {
+						const tokenDenied = await requirePlanToken(
+							"devicesdk_update_device",
+							actionArgs,
+							state,
+							plan_token,
+						);
+						if (tokenDenied) return tokenDenied;
+					}
 					if (lookup === "not_found") {
 						return errorResult(
 							errorEnvelope("not_found", {
@@ -313,6 +368,11 @@ export function registerProjectTools(
 						);
 					}
 					if (confirm !== true) {
+						const planToken = await issuePlanToken(
+							"devicesdk_update_device",
+							actionArgs,
+							state,
+						);
 						return confirmationPlan({
 							tool: "devicesdk_update_device",
 							plan: {
@@ -329,8 +389,9 @@ export function registerProjectTools(
 										? "verified"
 										: "not verified (token has no read scope)",
 							},
+							planToken,
 							howToConfirm:
-								'Show this plan to the user, then call devicesdk_update_device again with action: "delete" and confirm: true.',
+								'Show this plan to the user, then call devicesdk_update_device again with action: "delete", confirm: true and the plan_token from this plan.',
 						});
 					}
 					return call("devicesdk_update_device", "DELETE", [

@@ -9,6 +9,7 @@ import { logger as serverLogger } from "../foundation/logger";
 import type { AppContext, Env } from "../types";
 import { errorEnvelope } from "./errors";
 import { buildMcpServer } from "./mcpServer";
+import { PlanTokenStore } from "./planTokens";
 import {
 	consumeRateLimit,
 	createToolRateLimiter,
@@ -426,6 +427,8 @@ export function createMcpPostRoute(appLike: AppRequester) {
 						identity,
 					),
 					identity,
+					userId: c.get("user").id,
+					planTokens: new PlanTokenStore(c.env.DB, c.env.config.apiTokenSecret),
 					simulate: simulatePolicy,
 				}),
 			{

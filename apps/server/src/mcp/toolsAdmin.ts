@@ -6,6 +6,7 @@ import { TOOL_ANNOTATIONS, TOOL_OUTPUT_SCHEMAS } from "./contracts";
 import { errorEnvelope, errorResult } from "./errors";
 import {
 	deviceIdParam,
+	planTokenParam,
 	projectIdParam,
 	type ToolDeps,
 	type ToolHelpers,
@@ -21,7 +22,14 @@ export function registerAdminTools(
 	helpers: ToolHelpers,
 	_deps: ToolDeps,
 ): void {
-	const { call, guarded, fetchDeviceSnapshot } = helpers;
+	const {
+		call,
+		rest,
+		guarded,
+		fetchDeviceSnapshot,
+		issuePlanToken,
+		requirePlanToken,
+	} = helpers;
 
 	server.registerTool(
 		"devicesdk_backup_create",
@@ -36,8 +44,8 @@ export function registerAdminTools(
 					"contents and takes no passphrase (secrets must not transit an agent). Encrypted " +
 					"archives are created with `devicesdk backup create --passphrase-file` or the REST " +
 					"route. Restoring is offline-only (`bun run restore`) and deliberately has no " +
-					"tool. Needs `admin` and `confirm: true`; `dry_run` or a missing confirm returns " +
-					"a plan. One backup runs at a time (409 `backup_in_progress`).",
+					"tool. Needs `admin` and `confirm: true` with the plan_token from dry_run; " +
+					"`dry_run` or a missing confirm returns a plan with plan_token. One backup runs at a time (409 `backup_in_progress`).",
 			),
 			inputSchema: z.object({
 				note: z
@@ -53,8 +61,9 @@ export function registerAdminTools(
 					.boolean()
 					.optional()
 					.describe(
-						"Required: a backup writes a secret-bearing archive on the server. A UX guard; admin is the control.",
+						"Required: a backup writes a secret-bearing archive on the server. Pair with the plan_token from dry_run. A UX guard; admin is the control.",
 					),
+				plan_token: planTokenParam,
 			}),
 			outputSchema: TOOL_OUTPUT_SCHEMAS.devicesdk_backup_create,
 			annotations: TOOL_ANNOTATIONS.devicesdk_backup_create,
@@ -65,12 +74,35 @@ export function registerAdminTools(
 				note,
 				dry_run,
 				confirm,
+				plan_token,
 			}: {
 				note?: string;
 				dry_run?: boolean;
 				confirm?: boolean;
+				plan_token?: string;
 			}) => {
+				const actionArgs = { note: note ?? null };
+				const backupState = async () => {
+					const listed = await rest("devicesdk_backup_list", "GET", [
+						"v1",
+						"admin",
+						"backups",
+					]);
+					return {
+						status: listed.status,
+						backups:
+							listed.status === 200
+								? ((listed.body as { result?: unknown } | undefined)?.result ??
+									null)
+								: null,
+					};
+				};
 				if (dry_run === true || confirm !== true) {
+					const planToken = await issuePlanToken(
+						"devicesdk_backup_create",
+						actionArgs,
+						await backupState(),
+					);
 					return confirmationPlan({
 						tool: "devicesdk_backup_create",
 						plan: {
@@ -86,10 +118,18 @@ export function registerAdminTools(
 							running: null,
 						},
 						dryRun: dry_run === true,
+						planToken,
 						howToConfirm:
-							"Show this plan to the user, then call devicesdk_backup_create again with confirm: true (and dry_run omitted or false).",
+							"Show this plan to the user, then call devicesdk_backup_create again with confirm: true and the plan_token from this plan (and dry_run omitted or false).",
 					});
 				}
+				const tokenDenied = await requirePlanToken(
+					"devicesdk_backup_create",
+					actionArgs,
+					await backupState(),
+					plan_token,
+				);
+				if (tokenDenied) return tokenDenied;
 
 				return call(
 					"devicesdk_backup_create",
@@ -141,7 +181,8 @@ export function registerAdminTools(
 					"exactly once, in structuredContent AND in the text result (`token`), alongside " +
 					"`last_four`; an agent must not repeat the token to the user beyond `last_four`, " +
 					"must store it only in the firmware image, and must never log it. Needs `admin` " +
-					"and `confirm: true`; without confirm it returns a plan instead of rotating. " +
+					"and `confirm: true` with the plan_token from the plan; without confirm it " +
+					"returns a plan with plan_token instead of rotating. " +
 					"Budgeted on its own low `admin` rate-limit bucket.",
 			),
 			inputSchema: z.object({
@@ -151,8 +192,9 @@ export function registerAdminTools(
 					.boolean()
 					.optional()
 					.describe(
-						"Required: rotation disconnects the device until it is reflashed. A UX guard; admin is the control.",
+						"Required: rotation disconnects the device until it is reflashed. Pair with the plan_token from the plan. A UX guard; admin is the control.",
 					),
+				plan_token: planTokenParam,
 			}),
 			outputSchema: TOOL_OUTPUT_SCHEMAS.devicesdk_device_token_rotate,
 			annotations: TOOL_ANNOTATIONS.devicesdk_device_token_rotate,
@@ -163,14 +205,28 @@ export function registerAdminTools(
 				projectId,
 				deviceId,
 				confirm,
+				plan_token,
 			}: {
 				projectId: string;
 				deviceId: string;
 				confirm?: boolean;
+				plan_token?: string;
 			}) => {
 				// Never plan for a device that does not exist (the token has admin,
 				// so it can always read; a missing device is a real 404).
-				const { lookup } = await fetchDeviceSnapshot(projectId, deviceId);
+				const fetched = await fetchDeviceSnapshot(projectId, deviceId);
+				const { snapshot, lookup } = fetched;
+				const actionArgs = { projectId, deviceId };
+				const state = { device: snapshot, lookup };
+				if (confirm === true) {
+					const tokenDenied = await requirePlanToken(
+						"devicesdk_device_token_rotate",
+						actionArgs,
+						state,
+						plan_token,
+					);
+					if (tokenDenied) return tokenDenied;
+				}
 				if (lookup === "not_found") {
 					return errorResult(
 						errorEnvelope("not_found", {
@@ -180,6 +236,11 @@ export function registerAdminTools(
 					);
 				}
 				if (confirm !== true) {
+					const planToken = await issuePlanToken(
+						"devicesdk_device_token_rotate",
+						actionArgs,
+						state,
+					);
 					return confirmationPlan({
 						tool: "devicesdk_device_token_rotate",
 						plan: {
@@ -197,8 +258,9 @@ export function registerAdminTools(
 									? "verified"
 									: "not verified (token has no read scope)",
 						},
+						planToken,
 						howToConfirm:
-							"Show this plan to the user, then call devicesdk_device_token_rotate again with confirm: true. Download/flash the device firmware afterwards.",
+							"Show this plan to the user, then call devicesdk_device_token_rotate again with confirm: true and the plan_token from this plan. Download/flash the device firmware afterwards.",
 					});
 				}
 
@@ -296,7 +358,7 @@ export function registerAdminTools(
 			title: TOOL_ANNOTATIONS.devicesdk_ota_sign.title,
 			description: scopedDescription(
 				"devicesdk_ota_sign",
-				"Sign a cached app image after verifying its sha256/size and GitHub build attestation. Needs admin and confirm:true; dry_run/missing confirm returns a plan. Uses the server's active ECDSA key; the private key is never exposed.",
+				"Sign a cached app image after verifying its sha256/size and GitHub build attestation. Needs admin and confirm:true with the plan_token from dry_run; dry_run/missing confirm returns a plan with plan_token. Uses the server's active ECDSA key; the private key is never exposed.",
 			),
 			inputSchema: z.object({
 				target: z.string(),
@@ -307,26 +369,72 @@ export function registerAdminTools(
 				version: z.string().optional(),
 				dry_run: z.boolean().optional(),
 				confirm: z.boolean().optional(),
+				plan_token: planTokenParam,
 			}),
 			outputSchema: TOOL_OUTPUT_SCHEMAS.devicesdk_ota_sign,
 			annotations: TOOL_ANNOTATIONS.devicesdk_ota_sign,
 		},
 		guarded("devicesdk_ota_sign", async (args) => {
+			const actionArgs = {
+				target: args.target,
+				build: args.build,
+				min_build: args.min_build ?? null,
+				sha256: args.sha256,
+				size: args.size,
+				version: args.version ?? null,
+			};
+			const otaSignState = async () => {
+				const listed = await rest("devicesdk_ota_releases", "GET", [
+					"v1",
+					"admin",
+					"ota",
+					"releases",
+				]);
+				return {
+					status: listed.status,
+					releases:
+						listed.status === 200
+							? ((listed.body as { result?: unknown } | undefined)?.result ??
+								null)
+							: null,
+				};
+			};
 			if (args.dry_run === true || args.confirm !== true) {
+				const planToken = await issuePlanToken(
+					"devicesdk_ota_sign",
+					actionArgs,
+					await otaSignState(),
+				);
 				return confirmationPlan({
 					tool: "devicesdk_ota_sign",
-					plan: { ...args, dry_run: undefined, confirm: undefined },
+					plan: actionArgs,
 					validation: { artifact: "not checked in dry-run" },
+					planToken,
 					dryRun: args.dry_run === true,
 					howToConfirm:
-						"Call again with confirm:true after reviewing the plan.",
+						"Show this plan to the user, then call devicesdk_ota_sign again with confirm: true and the plan_token from this plan.",
 				});
 			}
+			const tokenDenied = await requirePlanToken(
+				"devicesdk_ota_sign",
+				actionArgs,
+				await otaSignState(),
+				args.plan_token,
+			);
+			if (tokenDenied) return tokenDenied;
+			const body = {
+				target: args.target,
+				build: args.build,
+				...(args.min_build !== undefined ? { min_build: args.min_build } : {}),
+				sha256: args.sha256,
+				size: args.size,
+				...(args.version !== undefined ? { version: args.version } : {}),
+			};
 			return call(
 				"devicesdk_ota_sign",
 				"POST",
 				["v1", "admin", "ota", "sign"],
-				{ body: args },
+				{ body },
 				(body) => body.result as Record<string, unknown>,
 			);
 		}),
@@ -338,7 +446,7 @@ export function registerAdminTools(
 			title: TOOL_ANNOTATIONS.devicesdk_device_ota.title,
 			description: scopedDescription(
 				"devicesdk_device_ota",
-				"Send a signed OTA offer to one connected 8 MB ESP32 device: it downloads the image over HTTPS with its pinned CA, verifies signature/SHA-256/build and reboots. Needs hardware and confirm:true; an explicit build needs admin. Track it with devicesdk_device_ota_status.",
+				"Send a signed OTA offer to one connected 8 MB ESP32 device: it downloads the image over HTTPS with its pinned CA, verifies signature/SHA-256/build and reboots. Needs hardware and confirm:true with the plan_token from dry_run; an explicit build needs admin. Track it with devicesdk_device_ota_status.",
 			),
 			inputSchema: z.object({
 				projectId: projectIdParam,
@@ -346,25 +454,66 @@ export function registerAdminTools(
 				build: z.number().int().positive().optional(),
 				dry_run: z.boolean().optional(),
 				confirm: z.boolean().optional(),
+				plan_token: planTokenParam,
 			}),
 			outputSchema: TOOL_OUTPUT_SCHEMAS.devicesdk_device_ota,
 			annotations: TOOL_ANNOTATIONS.devicesdk_device_ota,
 		},
 		guarded("devicesdk_device_ota", async (args) => {
+			const actionArgs = {
+				projectId: args.projectId,
+				deviceId: args.deviceId,
+				build: args.build ?? null,
+			};
+			const deviceOtaState = async () => {
+				const fetched = await fetchDeviceSnapshot(
+					args.projectId,
+					args.deviceId,
+				);
+				const status = await rest("devicesdk_device_ota_status", "GET", [
+					"v1",
+					"projects",
+					args.projectId,
+					"devices",
+					args.deviceId,
+					"ota",
+				]);
+				return {
+					device: fetched.snapshot,
+					lookup: fetched.lookup,
+					ota_status: {
+						status: status.status,
+						result:
+							status.status === 200
+								? ((status.body as { result?: unknown } | undefined)?.result ??
+									null)
+								: null,
+					},
+				};
+			};
 			if (args.dry_run === true || args.confirm !== true) {
+				const planToken = await issuePlanToken(
+					"devicesdk_device_ota",
+					actionArgs,
+					await deviceOtaState(),
+				);
 				return confirmationPlan({
 					tool: "devicesdk_device_ota",
-					plan: {
-						projectId: args.projectId,
-						deviceId: args.deviceId,
-						build: args.build ?? null,
-					},
+					plan: actionArgs,
 					validation: { sent: false },
+					planToken,
 					dryRun: args.dry_run === true,
 					howToConfirm:
-						"Show this plan to the user, then call again with confirm:true to send the signed OTA offer; the device will download, verify and reboot.",
+						"Show this plan to the user, then call devicesdk_device_ota again with confirm: true and the plan_token from this plan to send the signed OTA offer; the device will download, verify and reboot.",
 				});
 			}
+			const tokenDenied = await requirePlanToken(
+				"devicesdk_device_ota",
+				actionArgs,
+				await deviceOtaState(),
+				args.plan_token,
+			);
+			if (tokenDenied) return tokenDenied;
 			return call(
 				"devicesdk_device_ota",
 				"POST",

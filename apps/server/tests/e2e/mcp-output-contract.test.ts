@@ -266,13 +266,21 @@ function runOutputContractSuite(
 				dry_run: true,
 			});
 
-			// upload_script: real (confirmed) and dry-run plan.
+			// upload_script: plan + real (confirmed) and dry-run plan.
+			const uploadPlan = await callAndValidate("devicesdk_upload_script", {
+				projectId: "contracts",
+				deviceId: "dev",
+				script: deviceScriptSource("Second"),
+				entrypoint: "Second",
+				dry_run: true,
+			});
 			await callAndValidate("devicesdk_upload_script", {
 				projectId: "contracts",
 				deviceId: "dev",
 				script: deviceScriptSource("Second"),
 				entrypoint: "Second",
 				confirm: true,
+				plan_token: (uploadPlan.result as Record<string, unknown>).plan_token,
 			});
 			await callAndValidate("devicesdk_upload_script", {
 				projectId: "contracts",
@@ -282,14 +290,21 @@ function runOutputContractSuite(
 				dry_run: true,
 			});
 
-			// deploy_version: real (confirmed) and dry-run plan.
+			// deploy_version: plan + real (confirmed) and dry-run plan.
 			expect(versions.length).toBeGreaterThan(0);
 			const first = versions[versions.length - 1];
+			const deployPlan = await callAndValidate("devicesdk_deploy_version", {
+				projectId: "contracts",
+				deviceId: "dev",
+				versionId: first,
+				dry_run: true,
+			});
 			await callAndValidate("devicesdk_deploy_version", {
 				projectId: "contracts",
 				deviceId: "dev",
 				versionId: first,
 				confirm: true,
+				plan_token: (deployPlan.result as Record<string, unknown>).plan_token,
 			});
 			await callAndValidate("devicesdk_deploy_version", {
 				projectId: "contracts",

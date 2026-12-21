@@ -172,6 +172,7 @@ describe("project lifecycle", () => {
 		});
 		expect(plan.requires_confirmation).toBe(true);
 		expect(plan.executed).toBe(false);
+		expect(typeof plan.plan_token).toBe("string");
 
 		// A read+write token cannot delete (the delete branch is admin).
 		const writer = await makeToken(["read", "write"]);
@@ -191,10 +192,16 @@ describe("project lifecycle", () => {
 		);
 		expect(updated.description).toBe("by writer");
 
+		// Plan after the update so the state precondition is current.
+		const deletePlan = await expectOk("devicesdk_update_project", {
+			projectId: "to-delete",
+			action: "delete",
+		});
 		const deleted = await expectOk("devicesdk_update_project", {
 			projectId: "to-delete",
 			action: "delete",
 			confirm: true,
+			plan_token: deletePlan.plan_token,
 		});
 		expect(deleted.deleted).toBe(true);
 		expect(deleted.project_slug).toBe("to-delete");
@@ -230,6 +237,7 @@ describe("device lifecycle", () => {
 			action: "delete",
 		});
 		expect(plan.requires_confirmation).toBe(true);
+		expect(typeof plan.plan_token).toBe("string");
 
 		const writer = await makeToken(["read", "write"]);
 		const denied = await call(
@@ -249,6 +257,7 @@ describe("device lifecycle", () => {
 			deviceId: "dev2",
 			action: "delete",
 			confirm: true,
+			plan_token: plan.plan_token,
 		});
 		expect(deleted.deleted).toBe(true);
 	});
@@ -315,6 +324,10 @@ describe("deploy_batch", () => {
 			"Script does not export",
 		);
 
+		device = await srv.connectDevice(owner.token, "catalog", "dev");
+		device.startAutoAck();
+		device.sendConnected();
+
 		const plan = await expectOk("devicesdk_deploy_batch", {
 			projectId: "catalog",
 			devices: {
@@ -322,11 +335,8 @@ describe("deploy_batch", () => {
 			},
 		});
 		expect(plan.requires_confirmation).toBe(true);
+		expect(typeof plan.plan_token).toBe("string");
 		expect((plan.plan as Record<string, unknown>).device_count).toBe(1);
-
-		device = await srv.connectDevice(owner.token, "catalog", "dev");
-		device.startAutoAck();
-		device.sendConnected();
 
 		const deployed = await expectOk("devicesdk_deploy_batch", {
 			projectId: "catalog",
@@ -334,6 +344,7 @@ describe("deploy_batch", () => {
 				dev: { script: deviceScriptSource("Batch"), entrypoint: "Batch" },
 			},
 			confirm: true,
+			plan_token: plan.plan_token,
 		});
 		expect(deployed.status).toBe("success");
 		const versions = deployed.versions as { device_id: string }[];
@@ -383,13 +394,18 @@ describe("deploy_batch", () => {
 	test("a device slug that does not exist yet is created by the batch route", async () => {
 		// The REST batch route auto-creates unknown devices (documented), so the
 		// batch succeeds and the project now lists the new device.
-		const mixed = await expectOk("devicesdk_deploy_batch", {
+		const batchArgs = {
 			projectId: "catalog",
 			devices: {
 				dev: { script: deviceScriptSource("Batch2"), entrypoint: "Batch2" },
 				ghost: { script: deviceScriptSource("Ghost"), entrypoint: "Ghost" },
 			},
+		};
+		const plan = await expectOk("devicesdk_deploy_batch", batchArgs);
+		const mixed = await expectOk("devicesdk_deploy_batch", {
+			...batchArgs,
 			confirm: true,
+			plan_token: plan.plan_token,
 		});
 		expect(mixed.status).toBe("success");
 		const devices = await srv.get("/v1/projects/catalog/devices", {
@@ -438,10 +454,17 @@ describe("device_token_rotate", () => {
 		const first = await rotateViaRest("rotate-dev");
 		const sim = await srv.connectDevice(first, "catalog", "rotate-dev");
 
+		const rotatePlan = await expectOk("devicesdk_device_token_rotate", {
+			projectId: "catalog",
+			deviceId: "rotate-dev",
+		});
+		expect(typeof rotatePlan.plan_token).toBe("string");
+
 		const rotated = await expectOk("devicesdk_device_token_rotate", {
 			projectId: "catalog",
 			deviceId: "rotate-dev",
 			confirm: true,
+			plan_token: rotatePlan.plan_token,
 		});
 		expect(typeof rotated.token).toBe("string");
 		expect(rotated.token_shown_once).toBe(true);

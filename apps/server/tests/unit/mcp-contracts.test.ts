@@ -61,6 +61,27 @@ describe("MCP tool contracts", () => {
 		}
 	});
 
+	test("plan-capable tools declare plan_token in their output schema", () => {
+		for (const name of [
+			"devicesdk_send_command",
+			"devicesdk_upload_script",
+			"devicesdk_deploy_version",
+			"devicesdk_deploy_batch",
+			"devicesdk_update_project",
+			"devicesdk_update_device",
+			"devicesdk_device_token_rotate",
+			"devicesdk_backup_create",
+			"devicesdk_ota_sign",
+			"devicesdk_device_ota",
+		] as const) {
+			const json = JSON.stringify(z.toJSONSchema(TOOL_OUTPUT_SCHEMAS[name]));
+			expect({ name, hasPlanToken: json.includes('"plan_token"') }).toEqual({
+				name,
+				hasPlanToken: true,
+			});
+		}
+	});
+
 	test("annotations are complete and use the MCP defaults deliberately", () => {
 		for (const name of names) {
 			const annotations = TOOL_ANNOTATIONS[name];

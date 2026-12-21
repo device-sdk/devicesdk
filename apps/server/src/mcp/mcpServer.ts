@@ -38,16 +38,22 @@ Physical actions: devicesdk_send_command, devicesdk_upload_script,
 devicesdk_deploy_version and devicesdk_deploy_batch can move hardware, run
 arbitrary code on the device, and restart it. Confirm intent with the user
 before destructive commands and scripts. "confirm: true" is required for
-commands that restart or block the device and for every script deploy;
-"confirm"/"dry_run" are a UX guard, not a security control - the real control
-is the token scope (hardware/write), enforced on the server per route.
+commands that restart or block the device and for every script deploy, and it
+must be paired with the plan_token returned by dry_run (or by the missing-
+confirm plan): plan tokens are single-use, expire after 5 minutes and are bound
+to the credential, tool, exact arguments and the state the plan saw. If the
+state changed or arguments differ the server refuses with plan_mismatch /
+plan_state_changed / plan_token_used / plan_token_expired - run dry_run again
+and show the fresh plan. "confirm"/"dry_run" are a UX guard, not a security
+control - the real control is the token scope (hardware/write), enforced on the
+server per route.
 
 Lifecycle: devicesdk_create_project/create_device create (the device result
 carries the flash instructions), devicesdk_update_project/update_device rename
 or delete with action: "delete". Deletes and devicesdk_device_token_rotate need
-the admin scope AND confirm: true; without confirm they return a plan that
-spells out the cascade. Prefer a token that cannot delete unless the user asked
-for it.
+the admin scope AND confirm: true with the plan_token from the plan; without
+confirm they return a plan with plan_token that spells out the cascade. Prefer
+a token that cannot delete unless the user asked for it.
 
 Scripts: devicesdk_list_versions lists versions, devicesdk_get_script_version
 reads one (or the current script), devicesdk_upload_script/deploy_version/

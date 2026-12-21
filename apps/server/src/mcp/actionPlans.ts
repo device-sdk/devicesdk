@@ -67,6 +67,7 @@ interface PlanResultInput {
 	requiresConfirmation: boolean;
 	dryRun: boolean;
 	howToConfirm: string;
+	planToken: string;
 }
 
 function planResult(input: PlanResultInput): CallToolResult {
@@ -78,6 +79,7 @@ function planResult(input: PlanResultInput): CallToolResult {
 			executed: false,
 			plan: input.plan,
 			validation: input.validation,
+			plan_token: input.planToken,
 			how_to_confirm: input.howToConfirm,
 		},
 	});
@@ -93,6 +95,7 @@ export function confirmationPlan(options: {
 	plan: Record<string, unknown>;
 	validation?: Record<string, unknown>;
 	howToConfirm: string;
+	planToken: string;
 	dryRun?: boolean;
 	requiresConfirmation?: boolean;
 }): CallToolResult {
@@ -102,6 +105,7 @@ export function confirmationPlan(options: {
 		requiresConfirmation: options.requiresConfirmation ?? true,
 		dryRun: options.dryRun ?? false,
 		howToConfirm: options.howToConfirm,
+		planToken: options.planToken,
 	});
 }
 
@@ -116,6 +120,7 @@ export function commandPlan(options: {
 	payloadBytes: number;
 	dryRun: boolean;
 	requiresConfirmation: boolean;
+	planToken: string;
 }): CallToolResult {
 	const { device, type } = options;
 	const commandSupported =
@@ -134,10 +139,10 @@ export function commandPlan(options: {
 			"Fix the payload first: it must be a JSON object of at most 4096 bytes when serialized. Nothing was sent.";
 	} else if (options.lookup === "forbidden") {
 		howToConfirm =
-			"This token has no `read` scope, so the device state could not be verified. Show the plan to the user and call again with confirm: true to execute it anyway, or add `read` to see the validation.";
+			"This token has no `read` scope, so the device state could not be verified. Show the plan to the user and call again with confirm: true and the plan_token from this plan to execute it anyway, or add `read` to see the validation.";
 	} else if (options.requiresConfirmation) {
 		howToConfirm =
-			"Show this plan to the user, then call devicesdk_send_command again with confirm: true (and dry_run omitted or false) to execute it.";
+			"Show this plan to the user, then call devicesdk_send_command again with confirm: true and the plan_token from this plan (dry_run omitted or false) to execute it.";
 	} else {
 		howToConfirm = `No confirmation needed for a ${commandClass(type)} command: call devicesdk_send_command again without dry_run to execute it.`;
 	}
@@ -172,6 +177,7 @@ export function commandPlan(options: {
 		requiresConfirmation: options.requiresConfirmation,
 		dryRun: options.dryRun,
 		howToConfirm,
+		planToken: options.planToken,
 	});
 }
 
@@ -184,6 +190,7 @@ export function uploadPlan(options: {
 	lookup: DeviceLookup;
 	dryRun: boolean;
 	requiresConfirmation: boolean;
+	planToken: string;
 }): CallToolResult {
 	const restartsDevice = options.device.connected === true;
 	return planResult({
@@ -214,9 +221,10 @@ export function uploadPlan(options: {
 		dryRun: options.dryRun,
 		howToConfirm: options.requiresConfirmation
 			? options.lookup === "forbidden"
-				? "This token has no `read` scope, so the device state could not be verified. Show the plan to the user and call again with confirm: true to upload (it may restart a connected device)."
-				: "Show this plan to the user, then call devicesdk_upload_script again with confirm: true to upload and restart the device."
+				? "This token has no `read` scope, so the device state could not be verified. Show the plan to the user and call again with confirm: true and the plan_token from this plan to upload (it may restart a connected device)."
+				: "Show this plan to the user, then call devicesdk_upload_script again with confirm: true and the plan_token from this plan to upload and restart the device."
 			: "The device is not connected, so this upload will not restart it: call again without dry_run to execute it.",
+		planToken: options.planToken,
 	});
 }
 
@@ -230,6 +238,7 @@ export function deployPlan(options: {
 	lookup: DeviceLookup;
 	dryRun: boolean;
 	requiresConfirmation: boolean;
+	planToken: string;
 }): CallToolResult {
 	const restartsDevice = options.device.connected === true;
 	return planResult({
@@ -258,8 +267,9 @@ export function deployPlan(options: {
 		dryRun: options.dryRun,
 		howToConfirm: options.requiresConfirmation
 			? options.lookup === "forbidden"
-				? "This token has no `read` scope, so the target version and device state could not be verified. Show the plan to the user and call again with confirm: true to deploy (it may restart a connected device)."
-				: "Show this plan to the user, then call devicesdk_deploy_version again with confirm: true to deploy and restart the device."
+				? "This token has no `read` scope, so the target version and device state could not be verified. Show the plan to the user and call again with confirm: true and the plan_token from this plan to deploy (it may restart a connected device)."
+				: "Show this plan to the user, then call devicesdk_deploy_version again with confirm: true and the plan_token from this plan to deploy and restart the device."
 			: "The device is not connected, so deploying will not restart it now: call again without dry_run to execute it.",
+		planToken: options.planToken,
 	});
 }

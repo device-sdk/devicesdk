@@ -6,12 +6,13 @@ import { TestServer, type TestUser } from "../harness";
 /**
  * Legacy 2025-era equivalence (plans/024 review): the snapshot in
  * tests/fixtures/mcp-legacy-snapshot.json was captured from origin/main
- * (b92913a) with the equivalent initialize (protocolVersion 2025-06-18) and
- * tools/list calls. The v2 dual-era server must keep answering legacy clients
- * with the same handshake and catalogue. JSON Schema dialect ($schema) and the
- * v1-only `execution` hint are ignored in the comparison; everything else
- * relevant (instructions, capabilities, serverInfo, tool names/order, titles,
- * descriptions, annotations, input/output schemas) must match.
+ * (b92913a) and refreshed for plans/025 (plan_token input/output field and
+ * instructions); the initialize (protocolVersion 2025-06-18) and tools/list
+ * wire shape must stay stable for legacy clients. JSON Schema dialect
+ * ($schema) and the v1-only `execution` hint are ignored in the comparison;
+ * everything else relevant (instructions, capabilities, serverInfo, tool
+ * names/order, titles, descriptions, annotations, input/output schemas) must
+ * match.
  */
 const HEADERS = {
 	"content-type": "application/json",

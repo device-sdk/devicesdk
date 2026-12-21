@@ -36,6 +36,12 @@ export const MCP_ERROR_CODES = [
 	"rate_limited",
 	"docs_index_missing",
 	"missing_query",
+	"plan_token_required",
+	"plan_token_invalid",
+	"plan_token_expired",
+	"plan_token_used",
+	"plan_mismatch",
+	"plan_state_changed",
 	"internal_error",
 ] as const;
 
@@ -157,6 +163,36 @@ const ERROR_SPECS: Record<McpErrorCode, ErrorSpec> = {
 		retryable: false,
 		docs: `${SITE}/errors/missing_query/`,
 		hint: "Pass a non-empty search query.",
+	},
+	plan_token_required: {
+		retryable: false,
+		docs: `${SITE}/errors/plan_token_required/`,
+		hint: "Call the tool with dry_run: true (or without confirm) first, show the returned plan to the user, then repeat the call with confirm: true and the plan_token from that plan.",
+	},
+	plan_token_invalid: {
+		retryable: false,
+		docs: `${SITE}/errors/plan_token_invalid/`,
+		hint: "The plan token is unknown, tampered, or was issued to another user, credential or tool. Call dry_run: true again with the same credential to get a fresh plan_token.",
+	},
+	plan_token_expired: {
+		retryable: false,
+		docs: `${SITE}/errors/plan_token_expired/`,
+		hint: "Plan tokens expire after 5 minutes. Call dry_run: true again, show the fresh plan to the user and confirm with the new plan_token.",
+	},
+	plan_token_used: {
+		retryable: false,
+		docs: `${SITE}/errors/plan_token_used/`,
+		hint: "Plan tokens are single-use. Call dry_run: true again to review a fresh plan before executing again.",
+	},
+	plan_mismatch: {
+		retryable: false,
+		docs: `${SITE}/errors/plan_mismatch/`,
+		hint: "The confirm call's tool or arguments differ from the approved plan. Repeat the call with exactly the dry_run arguments, or run dry_run again for the new arguments and ask the user to approve that plan.",
+	},
+	plan_state_changed: {
+		retryable: false,
+		docs: `${SITE}/errors/plan_state_changed/`,
+		hint: "The target state changed after the plan was made (for example a deploy, upload, rename or connection change). Run dry_run: true again and show the updated plan before confirming.",
 	},
 	internal_error: {
 		retryable: false,

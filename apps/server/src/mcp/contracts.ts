@@ -35,6 +35,7 @@ const actionPlan = z.object({
 	executed: z.literal(false),
 	plan: z.record(z.string(), z.unknown()),
 	validation: z.record(z.string(), z.unknown()),
+	plan_token: z.string(),
 	how_to_confirm: z.string(),
 });
 

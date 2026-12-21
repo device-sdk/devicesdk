@@ -19,9 +19,15 @@ import {
 	errorEnvelope,
 	errorResult,
 	type LoopbackResult,
+	type McpErrorEnvelope,
 	successResult,
 	toolResultFromLoopback,
 } from "./errors";
+import type {
+	PlanConsumeFailure,
+	PlanScope,
+	PlanTokenStore,
+} from "./planTokens";
 import type { ToolRateLimiter } from "./rateLimit";
 import type { SimulationPolicy } from "./simulationPolicy";
 
@@ -61,6 +67,10 @@ export interface ToolDeps {
 	consumeRateLimit: ToolRateLimiter;
 	/** Stable credential identity (`token:<id>` / `user:<id>`), for fairness. */
 	identity: string;
+	/** Authenticated user id; plan tokens are bound to it as well as the credential. */
+	userId: string;
+	/** Server-stored, single-use dry_run/confirm plan tokens (plans/025). */
+	planTokens: PlanTokenStore;
 	/** Resolved execution policy for devicesdk_simulate. */
 	simulate: SimulationPolicy;
 }
@@ -89,6 +99,14 @@ export const deviceIdParam = z
 	.regex(slugRegex)
 	.describe(
 		"Device slug (the device_id field from devicesdk_list_devices - not the id UUID).",
+	);
+export const planTokenParam = z
+	.string()
+	.min(1)
+	.max(512)
+	.optional()
+	.describe(
+		"Opaque plan_token returned by dry_run (or by a plan call without confirm). Required with confirm: true; single-use, expires in 5 minutes, and is bound to this credential, tool, arguments and the state the plan was built from.",
 	);
 export const windowParam = z
 	.enum(["1h", "12h", "7d"])
@@ -198,6 +216,79 @@ export interface ToolHelpers {
 		projectId: string,
 		deviceId: string,
 	) => Promise<DeviceSnapshotLookup>;
+	/**
+	 * Issues an opaque plan token for a dry_run/missing-confirm plan, bound to
+	 * the current user/credential, tool, canonical arguments and state hash.
+	 */
+	issuePlanToken: (
+		tool: ToolName,
+		args: unknown,
+		state: unknown,
+	) => Promise<string>;
+	/**
+	 * Verifies and atomically consumes a plan token for an execution with
+	 * `confirm: true`. Returns the refusal envelope, or null when it matched.
+	 */
+	requirePlanToken: (
+		tool: ToolName,
+		args: unknown,
+		state: unknown,
+		planToken: string | undefined,
+	) => Promise<CallToolResult | null>;
+}
+
+function planFailureEnvelope(
+	failure: PlanConsumeFailure,
+	tool: ToolName,
+): McpErrorEnvelope {
+	const base = { tool, reason: failure };
+	switch (failure) {
+		case "missing":
+			return errorEnvelope("plan_token_required", {
+				message:
+					"confirm: true requires the plan_token returned by dry_run (or by a plan call without confirm).",
+				details: base,
+			});
+		case "invalid":
+			return errorEnvelope("plan_token_invalid", {
+				message: "The plan_token is unknown or malformed.",
+				details: base,
+			});
+		case "binding_mismatch":
+			return errorEnvelope("plan_token_invalid", {
+				message:
+					"This plan_token was issued to a different user or credential. Use the same credential that ran dry_run.",
+				details: base,
+			});
+		case "expired":
+			return errorEnvelope("plan_token_expired", {
+				message:
+					"The plan_token has expired. Plan tokens are valid for 5 minutes.",
+				details: base,
+			});
+		case "used":
+			return errorEnvelope("plan_token_used", {
+				message: "The plan_token was already used. Plan tokens are single-use.",
+				details: base,
+			});
+		case "tool_mismatch":
+			return errorEnvelope("plan_mismatch", {
+				message: `This plan_token belongs to a different tool, not ${tool}.`,
+				details: base,
+			});
+		case "args_mismatch":
+			return errorEnvelope("plan_mismatch", {
+				message:
+					"The confirmed arguments differ from the plan that was approved (dry_run).",
+				details: base,
+			});
+		case "state_changed":
+			return errorEnvelope("plan_state_changed", {
+				message:
+					"The target state changed after the plan was made. Run dry_run again and review the updated plan.",
+				details: base,
+			});
+	}
 }
 
 export function createToolHelpers(deps: ToolDeps): ToolHelpers {
@@ -323,5 +414,33 @@ export function createToolHelpers(deps: ToolDeps): ToolHelpers {
 		}
 	};
 
-	return { rest, call, guarded, denyUnlessScope, fetchDeviceSnapshot };
+	const scope: PlanScope = { userId: deps.userId, credential: deps.identity };
+
+	const issuePlanToken: ToolHelpers["issuePlanToken"] = (tool, args, state) =>
+		deps.planTokens.issue(scope, { tool, args, state });
+
+	const requirePlanToken: ToolHelpers["requirePlanToken"] = async (
+		tool,
+		args,
+		state,
+		planToken,
+	) => {
+		const result = await deps.planTokens.consume(
+			scope,
+			{ tool, args, state },
+			planToken,
+		);
+		if (result.ok) return null;
+		return errorResult(planFailureEnvelope(result.reason, tool));
+	};
+
+	return {
+		rest,
+		call,
+		guarded,
+		denyUnlessScope,
+		fetchDeviceSnapshot,
+		issuePlanToken,
+		requirePlanToken,
+	};
 }

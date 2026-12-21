@@ -4,6 +4,7 @@ import type { ServerConfig } from "./config";
 import type { BunSqliteQB } from "./db/bunSqliteQB";
 import type { D1CompatDatabase } from "./db/d1Compat";
 import type { RequestAuth } from "./foundation/scopes";
+import type { CimdService } from "./oauth/cimd/service";
 import type { DeviceHub } from "./runtime/deviceHub";
 import type { FsBlobStore } from "./storage/fsBlobStore";
 
@@ -22,6 +23,8 @@ export interface Env {
 	DB: D1CompatDatabase;
 	ENV: "local" | "production";
 	config: ServerConfig;
+	/** OAuth CIMD resolver/cache/rate-limit service (always constructed). */
+	cimd: CimdService;
 	/**
 	 * The Bun server handle - hono's bun adapter resolves it from c.env.server
 	 * to perform WebSocket upgrades. Assigned right after Bun.serve() returns.
@@ -149,8 +152,10 @@ export type tableOauthClients = {
 	/** JSON-encoded array of exact-match redirect URIs. */
 	redirect_uris: string;
 	created_at: number;
-	/** Stamped on every successful token exchange; NULL for never-used rows. */
+	/** Stamped on code issuance (CIMD) and every token exchange. */
 	last_used_at: number | null;
+	/** Registration mechanism: dynamic client registration or CIMD URL. */
+	kind?: "dcr" | "cimd";
 };
 
 export type tableOauthAuthCodes = {

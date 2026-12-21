@@ -14,8 +14,9 @@ const OAUTH_CLIENT_RETENTION_MS = 180 * 24 * 60 * 60 * 1000; // 180 days
  * sessions, expired CLI auth codes, expired CLI tokens, expired OAuth
  * authorization codes, expired API tokens (OAuth-minted tokens carry a real
  * expires_at; NULL-expiry tokens never match and are left alone), stale OAuth
- * client registrations (their auth codes cascade away with them), device logs
- * past retention, and usage buckets past the longest metrics window.
+ * client registrations that have no still-valid authorization codes (their
+ * auth codes cascade away with them), device logs past retention, and usage
+ * buckets past the longest metrics window.
  */
 export function runJanitor(qb: BunSqliteQB): void {
 	const now = Date.now();
@@ -26,9 +27,10 @@ export function runJanitor(qb: BunSqliteQB): void {
 		qb.db.query("DELETE FROM oauth_auth_codes WHERE expires_at < ?1").run(now);
 		qb.db
 			.query(
-				"DELETE FROM oauth_clients WHERE COALESCE(last_used_at, created_at) < ?1",
+				"DELETE FROM oauth_clients WHERE COALESCE(last_used_at, created_at) < ?1 " +
+					"AND NOT EXISTS (SELECT 1 FROM oauth_auth_codes WHERE oauth_auth_codes.client_id = oauth_clients.id AND oauth_auth_codes.expires_at > ?2)",
 			)
-			.run(now - OAUTH_CLIENT_RETENTION_MS);
+			.run(now - OAUTH_CLIENT_RETENTION_MS, now);
 		qb.db
 			.query(
 				"DELETE FROM tokens WHERE expires_at IS NOT NULL AND expires_at < ?1",

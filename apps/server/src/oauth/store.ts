@@ -5,16 +5,20 @@ import type {
 	tableOauthAuthCodes,
 	tableOauthClients,
 } from "../types";
+import type { CimdClientMetadata } from "./cimd/document";
 
 export const AUTH_CODE_TTL_MS = 10 * 60 * 1000; // 10 minutes
 export const ACCESS_TOKEN_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
 export const ACCESS_TOKEN_TTL_SECONDS = Math.floor(ACCESS_TOKEN_TTL_MS / 1000);
+
+export type OauthClientKind = "dcr" | "cimd";
 
 export interface OauthClient {
 	id: string;
 	client_name: string;
 	redirect_uris: string[];
 	created_at: number;
+	kind: OauthClientKind;
 }
 
 function parseClientRow(row: tableOauthClients): OauthClient {
@@ -31,6 +35,7 @@ function parseClientRow(row: tableOauthClients): OauthClient {
 		client_name: row.client_name,
 		redirect_uris: redirectUris,
 		created_at: row.created_at,
+		kind: row.kind === "cimd" ? "cimd" : "dcr",
 	};
 }
 
@@ -40,6 +45,9 @@ export async function insertClient(
 	params: { clientName: string; redirectUris: string[] },
 ): Promise<OauthClient> {
 	const id = crypto.randomUUID();
+	if (id.startsWith("https://")) {
+		throw new Error("DCR client IDs must never be https:// URLs");
+	}
 	const created_at = Date.now();
 	await c
 		.get("qb")
@@ -50,6 +58,7 @@ export async function insertClient(
 				client_name: params.clientName,
 				redirect_uris: JSON.stringify(params.redirectUris),
 				created_at,
+				kind: "dcr",
 			},
 		})
 		.execute();
@@ -58,6 +67,7 @@ export async function insertClient(
 		client_name: params.clientName,
 		redirect_uris: params.redirectUris,
 		created_at,
+		kind: "dcr",
 	};
 }
 
@@ -73,6 +83,74 @@ export async function getClient(
 		})
 		.execute();
 	return res.results ? parseClientRow(res.results) : null;
+}
+
+/**
+ * Issues a CIMD authorization code and creates/updates the minimal CIMD client
+ * row in the same transaction. The client row is never written before code
+ * issuance, the document itself is not persisted, and a row belonging to
+ * another kind (DCR) is never overwritten.
+ */
+export async function issueCimdAuthCode(
+	c: AppContext,
+	params: {
+		metadata: CimdClientMetadata;
+		userId: string;
+		redirectUri: string;
+		codeChallenge: string;
+		scope: string;
+	},
+): Promise<
+	{ ok: true; code: string } | { ok: false; reason: "kind_conflict" }
+> {
+	const rawCode = crypto.randomUUID().replaceAll("-", "");
+	const codeHash = await hashToken(rawCode, c.env.config.apiTokenSecret);
+	const now = Date.now();
+	const db = c.get("qb").db;
+	const tx = db.transaction(() => {
+		const existing = db
+			.query("SELECT kind FROM oauth_clients WHERE id = ?1")
+			.get(params.metadata.client_id) as { kind: string } | null;
+		if (existing && existing.kind !== "cimd") {
+			return { ok: false as const, reason: "kind_conflict" as const };
+		}
+		const redirectUris = JSON.stringify(params.metadata.redirect_uris);
+		if (existing) {
+			db.query(
+				"UPDATE oauth_clients SET client_name = ?1, redirect_uris = ?2, last_used_at = ?3 WHERE id = ?4 AND kind = 'cimd'",
+			).run(
+				params.metadata.client_name,
+				redirectUris,
+				now,
+				params.metadata.client_id,
+			);
+		} else {
+			db.query(
+				"INSERT INTO oauth_clients (id, client_name, redirect_uris, created_at, last_used_at, kind) VALUES (?1, ?2, ?3, ?4, ?5, 'cimd')",
+			).run(
+				params.metadata.client_id,
+				params.metadata.client_name,
+				redirectUris,
+				now,
+				now,
+			);
+		}
+		db.query(
+			"INSERT INTO oauth_auth_codes (id, code_hash, client_id, user_id, redirect_uri, code_challenge, scope, created_at, expires_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+		).run(
+			crypto.randomUUID(),
+			codeHash,
+			params.metadata.client_id,
+			params.userId,
+			params.redirectUri,
+			params.codeChallenge,
+			params.scope,
+			now,
+			now + AUTH_CODE_TTL_MS,
+		);
+		return { ok: true as const, code: rawCode };
+	});
+	return tx();
 }
 
 export interface StoredAuthCode {

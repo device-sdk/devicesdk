@@ -180,8 +180,9 @@ export async function mcpAuth(c: AppContext, next: Next) {
 			// LAN, advertising resource_metadata would send MCP clients into an
 			// OAuth flow that is refused - point them at static Bearer tokens
 			// instead by announcing the bare scheme.
+			const origin = c.env?.config?.httpsIssuer ?? new URL(c.req.url).origin;
 			const www = requestUsesHttps(c)
-				? `Bearer resource_metadata="${new URL(c.req.url).origin}/.well-known/oauth-protected-resource"`
+				? `Bearer resource_metadata="${origin}/.well-known/oauth-protected-resource"`
 				: "Bearer";
 			const headers = new Headers(response.headers);
 			headers.set("WWW-Authenticate", www);
@@ -312,7 +313,7 @@ function insufficientScopeResponse(
 	required: Scope,
 	auth: RequestAuth,
 ) {
-	const origin = new URL(c.req.url).origin;
+	const origin = c.env?.config?.httpsIssuer ?? new URL(c.req.url).origin;
 	// RFC 6750 section 3.1: `scope` is the space-delimited set of scopes needed
 	// for this request; `resource_metadata` lets MCP/OAuth clients rediscover
 	// how to obtain a broader token.

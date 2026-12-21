@@ -8,7 +8,7 @@ import type { AppContext } from "../types";
  */
 const windows = new Map<string, { count: number; resetAt: number }>();
 
-function clientIp(c: AppContext): string {
+export function clientIp(c: AppContext): string {
 	const headers = c.req.raw.headers;
 	const trustProxy = c.env.config.trustProxy;
 

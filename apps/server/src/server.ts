@@ -37,6 +37,7 @@ import {
 } from "./foundation/tlsRotation";
 import { app } from "./index";
 import { startJanitor } from "./janitor";
+import { CimdService } from "./oauth/cimd/service";
 import { installConsoleCapture } from "./runtime/consoleCapture";
 import { installCrashIsolation } from "./runtime/crashIsolation";
 import { DeviceHub } from "./runtime/deviceHub";
@@ -228,6 +229,8 @@ const hub = new DeviceHub({
 });
 hub.resetConnectionState();
 
+const cimd = new CimdService(config.oauthCimd);
+
 const services: Env = {
 	SCRIPTS: scripts,
 	FIRMWARES: firmwares,
@@ -236,6 +239,7 @@ const services: Env = {
 	DB: new D1CompatDatabase(db),
 	ENV: config.env,
 	config,
+	cimd,
 	server: undefined,
 };
 

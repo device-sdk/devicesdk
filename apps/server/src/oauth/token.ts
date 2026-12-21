@@ -1,12 +1,14 @@
 import { formatScopeListForWire, parseScopeList } from "../foundation/scopes";
 import { hashToken } from "../foundation/tokenHash";
 import type { AppContext, tableTokens } from "../types";
+import { isCimdClientIdCandidate } from "./cimd/clientId";
 import {
 	ACCESS_TOKEN_TTL_MS,
 	ACCESS_TOKEN_TTL_SECONDS,
 	consumeAuthCode,
 	findAuthCodeByRawCode,
 	getClient,
+	type OauthClient,
 	oauthJsonError,
 } from "./store";
 
@@ -107,7 +109,23 @@ export async function handleTokenExchange(c: AppContext) {
 		);
 	}
 
-	const client = await getClient(c, clientId);
+	const isCimd = isCimdClientIdCandidate(clientId);
+	let client: OauthClient | null;
+	if (isCimd) {
+		// CIMD is resolved from the persisted client row created with the code;
+		// this endpoint never re-fetches the metadata document. A persisted CIMD
+		// row is rejected when the feature is disabled or the host is no longer
+		// allowlisted, and there is no fallback to DCR.
+		const policy = c.env.cimd.checkClientIdForUse(clientId);
+		if (!policy.ok) {
+			return oauthJsonError(c, 401, "invalid_client", "Unknown client_id.");
+		}
+		const found = await getClient(c, clientId);
+		client = found && found.kind === "cimd" ? found : null;
+	} else {
+		const found = await getClient(c, clientId);
+		client = found && found.kind === "dcr" ? found : null;
+	}
 	if (!client) {
 		return oauthJsonError(c, 401, "invalid_client", "Unknown client_id.");
 	}

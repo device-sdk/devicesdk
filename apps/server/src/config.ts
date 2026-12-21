@@ -3,6 +3,20 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { networkInterfaces, hostname as osHostname } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { parseCimdAllowedHosts } from "./oauth/cimd/allowlist";
+import {
+	CIMD_CACHE_DEFAULT_TTL_SECONDS,
+	CIMD_CACHE_MAX_TTL_SECONDS,
+	CIMD_CACHE_MIN_TTL_SECONDS,
+	CIMD_DEFAULT_CACHE_MAX_ENTRIES,
+	CIMD_DEFAULT_MAX_CONCURRENCY,
+	CIMD_DEFAULT_RATE_GLOBAL_PER_MIN,
+	CIMD_DEFAULT_RATE_PER_HOST_PER_MIN,
+	CIMD_DEFAULT_RATE_PER_IP_PER_MIN,
+	CIMD_DEFAULT_RATE_PER_URL_PER_MIN,
+	CIMD_MAX_BYTES,
+	CIMD_TIMEOUT_MS,
+} from "./oauth/cimd/constants";
 
 export type SimulateSandboxMode = "auto" | "off" | "unsafe";
 
@@ -15,6 +29,25 @@ export interface SimulateConfig {
 	mode: SimulateSandboxMode;
 	/** Accept a caller-supplied `script`; SIMULATE_INLINE=false keeps deployed-only. */
 	inlineEnabled: boolean;
+}
+
+export interface OAuthCimdConfig {
+	/** OAUTH_CIMD_ENABLED: accept https:// client_id metadata documents. */
+	enabled: boolean;
+	/** Parsed OAUTH_CIMD_ALLOWED_HOSTS entries (exact, *.suffix or *). */
+	allowedHosts: string[];
+	/** Default cache TTL when no max-age is present, and bounds for clamping. */
+	cacheTtlSeconds: number;
+	cacheMinTtlSeconds: number;
+	cacheMaxTtlSeconds: number;
+	cacheMaxEntries: number;
+	timeoutMs: number;
+	maxBytes: number;
+	maxConcurrency: number;
+	ratePerUrlPerMinute: number;
+	ratePerHostPerMinute: number;
+	rateGlobalPerMinute: number;
+	ratePerIpPerMinute: number;
 }
 
 export interface McpRateLimits {
@@ -103,6 +136,15 @@ export interface ServerConfig {
 	 */
 	publicUrl: string | null;
 	/**
+	 * Canonical https issuer derived from PUBLIC_URL (trailing slashes
+	 * removed); null when PUBLIC_URL is absent or not https. When set, the
+	 * server emits `iss` on authorization redirects and advertises
+	 * authorization_response_iss_parameter_supported.
+	 */
+	httpsIssuer: string | null;
+	/** OAuth Client ID Metadata Documents (CIMD) settings. */
+	oauthCimd: OAuthCimdConfig;
+	/**
 	 * Hostnames accepted in the `Host` and `Origin` headers on `/mcp`
 	 * (DNS-rebinding / cross-origin protection). Snapshot computed once at
 	 * startup: loopback, the mDNS name, the OS hostname, local interface
@@ -183,6 +225,94 @@ function parsePublicUrl(raw: string | undefined): {
 		);
 	}
 	return { url: value, hostname: parsed.hostname.toLowerCase() };
+}
+
+function parsePositiveCount(
+	raw: string | undefined,
+	fallback: number,
+	name: string,
+): number {
+	const value = parseCount(raw, fallback, name);
+	if (value < 1) {
+		throw new Error(`Invalid ${name} "${raw}": expected an integer >= 1`);
+	}
+	return value;
+}
+
+function parseCimdCacheTtl(raw: string | undefined): number {
+	if (raw === undefined || raw.trim() === "") {
+		return CIMD_CACHE_DEFAULT_TTL_SECONDS;
+	}
+	const value = Number(raw);
+	if (
+		!Number.isInteger(value) ||
+		value < CIMD_CACHE_MIN_TTL_SECONDS ||
+		value > CIMD_CACHE_MAX_TTL_SECONDS
+	) {
+		throw new Error(
+			`Invalid OAUTH_CIMD_CACHE_TTL_SECONDS "${raw}": expected an integer between ${CIMD_CACHE_MIN_TTL_SECONDS} and ${CIMD_CACHE_MAX_TTL_SECONDS}`,
+		);
+	}
+	return value;
+}
+
+function parseOAuthCimdConfig(
+	env: Record<string, string | undefined>,
+	httpsIssuer: string | null,
+): OAuthCimdConfig {
+	const enabled = parseBool(env.OAUTH_CIMD_ENABLED, false);
+	const allowedHosts = parseCimdAllowedHosts(env.OAUTH_CIMD_ALLOWED_HOSTS);
+	if (enabled) {
+		if (!httpsIssuer) {
+			throw new Error(
+				"OAUTH_CIMD_ENABLED requires PUBLIC_URL to be an absolute https URL (it becomes the canonical issuer)",
+			);
+		}
+		if (allowedHosts.length === 0) {
+			throw new Error(
+				"OAUTH_CIMD_ENABLED requires OAUTH_CIMD_ALLOWED_HOSTS with at least one exact host, *.suffix or *",
+			);
+		}
+	}
+	return {
+		enabled,
+		allowedHosts,
+		cacheTtlSeconds: parseCimdCacheTtl(env.OAUTH_CIMD_CACHE_TTL_SECONDS),
+		cacheMinTtlSeconds: CIMD_CACHE_MIN_TTL_SECONDS,
+		cacheMaxTtlSeconds: CIMD_CACHE_MAX_TTL_SECONDS,
+		cacheMaxEntries: parsePositiveCount(
+			env.OAUTH_CIMD_CACHE_MAX_ENTRIES,
+			CIMD_DEFAULT_CACHE_MAX_ENTRIES,
+			"OAUTH_CIMD_CACHE_MAX_ENTRIES",
+		),
+		timeoutMs: CIMD_TIMEOUT_MS,
+		maxBytes: CIMD_MAX_BYTES,
+		maxConcurrency: parsePositiveCount(
+			env.OAUTH_CIMD_MAX_CONCURRENCY,
+			CIMD_DEFAULT_MAX_CONCURRENCY,
+			"OAUTH_CIMD_MAX_CONCURRENCY",
+		),
+		ratePerUrlPerMinute: parseCount(
+			env.OAUTH_CIMD_RATE_PER_URL_PER_MIN,
+			CIMD_DEFAULT_RATE_PER_URL_PER_MIN,
+			"OAUTH_CIMD_RATE_PER_URL_PER_MIN",
+		),
+		ratePerHostPerMinute: parseCount(
+			env.OAUTH_CIMD_RATE_PER_HOST_PER_MIN,
+			CIMD_DEFAULT_RATE_PER_HOST_PER_MIN,
+			"OAUTH_CIMD_RATE_PER_HOST_PER_MIN",
+		),
+		rateGlobalPerMinute: parseCount(
+			env.OAUTH_CIMD_RATE_GLOBAL_PER_MIN,
+			CIMD_DEFAULT_RATE_GLOBAL_PER_MIN,
+			"OAUTH_CIMD_RATE_GLOBAL_PER_MIN",
+		),
+		ratePerIpPerMinute: parseCount(
+			env.OAUTH_CIMD_RATE_PER_IP_PER_MIN,
+			CIMD_DEFAULT_RATE_PER_IP_PER_MIN,
+			"OAUTH_CIMD_RATE_PER_IP_PER_MIN",
+		),
+	};
 }
 
 function parseMcpLegacyClients(raw: string | undefined): McpLegacyClients {
@@ -336,6 +466,11 @@ export function loadConfig(
 		);
 	}
 	const publicUrl = parsePublicUrl(env.PUBLIC_URL);
+	const httpsIssuer =
+		publicUrl.url && new URL(publicUrl.url).protocol === "https:"
+			? publicUrl.url.replace(/\/+$/, "")
+			: null;
+	const oauthCimd = parseOAuthCimdConfig(env, httpsIssuer);
 	return {
 		port: parsePort(env.PORT),
 		dataDir,
@@ -382,6 +517,8 @@ export function loadConfig(
 		},
 		mcpLegacyClients: parseMcpLegacyClients(env.MCP_LEGACY_CLIENTS),
 		publicUrl: publicUrl.url,
+		httpsIssuer,
+		oauthCimd,
 		mcpAllowedHosts: parseMcpAllowedHosts(
 			env.MCP_ALLOWED_HOSTS,
 			env.MDNS_HOSTNAME || "devicesdk",

@@ -1179,23 +1179,36 @@ export class DeviceSession {
 			}
 			return;
 		}
-		// Infer a rollback only when the download actually started and the
-		// attempt has been quiet for a while, so a queued ota_result is applied
-		// first instead of being overwritten by this inference.
-		const quietSince = Date.now() - attempt.updated_at;
-		if (
-			(attempt.status === "downloading" || attempt.status === "verifying") &&
-			quietSince > 60_000 &&
-			(buildSeq ?? 0) < attempt.build
-		) {
-			markOtaAttempt(this.deps.db, attempt.id, "rolled_back", {
-				resultCode: "rollback_detected",
-			});
-			this.deps.logger.warn("OTA rolled back after boot", {
-				deviceId: this.deviceId,
-				from: attempt.build,
-				to: buildSeq ?? 0,
-			});
+		// A device that reconnects on an older build after an active attempt
+		// starts (download began, image was booted, or the offer was dropped by
+		// a reboot) has lost that attempt. Clear it immediately so a fresh offer
+		// is not blocked for the 15-minute TTL; a queued ota_result still wins
+		// because it is applied on the next frame and overwrites the status.
+		if ((buildSeq ?? 0) < attempt.build) {
+			if (attempt.status === "downloading" || attempt.status === "verifying") {
+				markOtaAttempt(this.deps.db, attempt.id, "rolled_back", {
+					resultCode: "rollback_detected",
+				});
+				this.deps.logger.warn("OTA rolled back after boot", {
+					deviceId: this.deviceId,
+					from: attempt.build,
+					to: buildSeq ?? 0,
+				});
+			} else if (
+				attempt.status === "offered" &&
+				Date.now() - attempt.updated_at > 2_000
+			) {
+				// Grace period: the initial device_connected frame can be
+				// processed a few ms after a fresh offer was created on the
+				// same connection; do not discard that offer.
+				markOtaAttempt(this.deps.db, attempt.id, "failed", {
+					resultCode: "offer_lost",
+				});
+				this.deps.logger.warn("OTA offer lost before download", {
+					deviceId: this.deviceId,
+					build: attempt.build,
+				});
+			}
 		}
 	}
 

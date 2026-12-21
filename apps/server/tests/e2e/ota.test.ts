@@ -658,6 +658,41 @@ describe("OTA attempts: download, results and recovery", () => {
 		await reconnected.close();
 	});
 
+	test("a fresh offer survives a handshake race and an old offered attempt is cleared", async () => {
+		const { setup, device, row, slug } = await offerOta("ota-grace", 105, 104);
+		// A device_connected frame a few ms after the offer (same connection)
+		// must not discard the fresh attempt.
+		device.sendConnected({
+			capabilities: ["ota"],
+			flashSize: 8_388_608,
+			buildSeq: 104,
+			deviceType: "esp32c61",
+		});
+		await Bun.sleep(80);
+		const fresh = srv.db
+			.query("SELECT status FROM ota_attempts WHERE id = ?1")
+			.get(row.id) as { status: string };
+		expect(fresh.status).toBe("offered");
+		// An old offered attempt on an older build is cleared so it cannot
+		// block a new offer for the 15-minute TTL.
+		srv.db
+			.query("UPDATE ota_attempts SET updated_at = ?1 WHERE id = ?2")
+			.run(Date.now() - 5_000, row.id);
+		device.sendConnected({
+			capabilities: ["ota"],
+			flashSize: 8_388_608,
+			buildSeq: 104,
+			deviceType: "esp32c61",
+		});
+		await Bun.sleep(120);
+		const stale = srv.db
+			.query("SELECT status, result_code FROM ota_attempts WHERE id = ?1")
+			.get(row.id) as { status: string; result_code: string };
+		expect(stale.status).toBe("failed");
+		expect(stale.result_code).toBe("offer_lost");
+		await device.close();
+	});
+
 	test("a manual flash to the offered build commits instead of sticking", async () => {
 		const { setup, device, row, slug } = await offerOta("ota-manual", 150, 149);
 		const token = await deviceToken(slug, setup.auth.token);

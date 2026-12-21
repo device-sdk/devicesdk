@@ -162,12 +162,23 @@ export class DownloadOta extends BaseRoute {
 				409,
 			);
 		}
-		return new Response(bytes, {
-			headers: {
-				"Content-Type": "application/octet-stream",
-				"Content-Length": String(bytes.length),
-				"Cache-Control": "no-store",
-			},
-		});
+		const headers = {
+			"Content-Type": "application/octet-stream",
+			"Content-Length": String(bytes.length),
+			"Cache-Control": "no-store",
+		};
+		// Hardware reliability tests need a window in which the server process
+		// is already handling the download request but has not queued the body
+		// into kernel buffers, so SIGSTOP/SIGKILL truly stops/cuts the transfer.
+		// Test-only (ignored outside NODE_ENV=test); the body stays a normal
+		// fixed-length Response so production semantics (Content-Length) match.
+		const rawDelay =
+			process.env.NODE_ENV === "test"
+				? Number(process.env.DEVICESDK_OTA_TEST_RESPONSE_DELAY_MS)
+				: 0;
+		if (Number.isFinite(rawDelay) && rawDelay > 0) {
+			await new Promise((resolve) => setTimeout(resolve, rawDelay));
+		}
+		return new Response(bytes, { headers });
 	}
 }

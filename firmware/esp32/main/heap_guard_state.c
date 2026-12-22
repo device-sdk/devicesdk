@@ -34,3 +34,20 @@ bool devicesdk_heap_record_reduced_failure(
     if (out_count) *out_count = next;
     return true;
 }
+
+void devicesdk_ws_retry_guard_mark_start(volatile bool *guard_done_on_start) {
+    if (guard_done_on_start) *guard_done_on_start = true;
+}
+
+bool devicesdk_ws_retry_guard_should_guard(volatile bool *guard_done_on_start) {
+    if (!guard_done_on_start) return true;
+    if (*guard_done_on_start) {
+        *guard_done_on_start = false;
+        return false;
+    }
+    return true;
+}
+
+void devicesdk_ws_retry_guard_cancel_start(volatile bool *guard_done_on_start) {
+    if (guard_done_on_start) *guard_done_on_start = false;
+}

@@ -34,4 +34,16 @@ bool devicesdk_heap_record_reduced_failure(
     volatile bool *reduced_attempt,
     uint8_t *out_count);
 
+/**
+ * Tracks the first WEBSOCKET_EVENT_BEFORE_CONNECT after ws_client_start().
+ * ws_client_start() already evaluates heap_guard() before creating the client
+ * task, so the first BEFORE_CONNECT must not log/re-evaluate it; every later
+ * automatic reconnect attempt must re-enter heap_guard(). The flag is set by
+ * ws_client_start() (websocket_task) and consumed by the WS event task; it is
+ * volatile because it is a single-byte cross-task handoff like ws_stop_by_us.
+ */
+void devicesdk_ws_retry_guard_mark_start(volatile bool *guard_done_on_start);
+bool devicesdk_ws_retry_guard_should_guard(volatile bool *guard_done_on_start);
+void devicesdk_ws_retry_guard_cancel_start(volatile bool *guard_done_on_start);
+
 #endif // DEVICESDK_HEAP_GUARD_STATE_H

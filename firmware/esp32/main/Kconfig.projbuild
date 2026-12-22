@@ -138,4 +138,17 @@ menu "DeviceSDK Configuration"
             the same image instead of rolling back. check-sdkconfig.py fails
             release/CI builds if this is active.
 
+    config DEVICESDK_FAULT_INJECT_HEAP_FRAG
+        bool "Fault injection: force fragmented heap window before TLS connect (test builds only)"
+        default n
+        depends on IDF_TARGET_ESP32C61
+        help
+            Test-only fault injection: while the persisted heap_low counter is
+            zero, heap_guard observes a fragmented TLS-connect window (free >= 42 KB,
+            largest ~21.5 KB) so the reduced-threshold TLS retry and low-heap
+            restart path can be exercised on hardware without an OTA. The first
+            restart persists heap_low=1 and disables the injection, allowing the
+            recovery boot to connect. check-sdkconfig.py fails release/CI builds
+            if this or any CONFIG_DEVICESDK_FAULT_INJECT_* option is active.
+
 endmenu

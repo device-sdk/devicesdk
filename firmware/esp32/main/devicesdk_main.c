@@ -74,7 +74,8 @@ _Static_assert(DEVICESDK_WORKER_CORE >= 0 && DEVICESDK_WORKER_CORE < configNUM_C
 // release/CI builds (check-sdkconfig.py fails if any is active).
 #if defined(CONFIG_DEVICESDK_FAULT_INJECT_PANIC_PENDING) || \
     defined(CONFIG_DEVICESDK_FAULT_INJECT_WDT_PENDING) || \
-    defined(CONFIG_DEVICESDK_FAULT_INJECT_PANIC_AFTER_VALID)
+    defined(CONFIG_DEVICESDK_FAULT_INJECT_PANIC_AFTER_VALID) || \
+    defined(CONFIG_DEVICESDK_FAULT_INJECT_HEAP_FRAG)
 #if !defined(CONFIG_IDF_TARGET_ESP32C61)
 #error "DEVICESDK_FAULT_INJECT_* is only supported on ESP32-C61 test builds"
 #endif
@@ -141,6 +142,10 @@ static int ws_auth_failure_count = 0;
 static volatile bool ws_rate_limit_stop_requested = false;
 static volatile bool ws_auth_stop_requested = false;
 static volatile bool ws_reconnect_stop_requested = false;
+// ws_client_start() already evaluated heap_guard; the first BEFORE_CONNECT of
+// that client skips the duplicate check, while every automatic retry after a
+// TLS/link failure re-enters heap_guard (see devicesdk_ws_retry_guard_*).
+static volatile bool s_ws_guard_done_on_start = false;
 static volatile bool ws_stop_by_us = false;
 static volatile bool ws_auth_suspended = false;
 static uint32_t ws_auth_retry_at_ms = 0;
@@ -771,6 +776,18 @@ static void websocket_event_handler(void *handler_args, esp_event_base_t base, i
             ESP_LOGI("Heap", "before TLS/WS: free=%u largest=%u",
                      (unsigned)esp_get_free_heap_size(),
                      (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_DEFAULT));
+            // The client library's automatic reconnects bypass ws_client_start,
+            // so evaluate heap_guard here before every retry as well. This
+            // counts consecutive reduced-threshold TLS failures (heap_frag) and
+            // reaches the bounded heap_low restart path after the budget.
+            if (s_use_tls &&
+                devicesdk_ws_retry_guard_should_guard(&s_ws_guard_done_on_start)) {
+                if (!heap_guard(DEVICESDK_HEAP_STAGE_TLS_CONNECT)) {
+                    // Restart path: esp_restart() does not return; keep a safe
+                    // fallback request if it ever did.
+                    ws_reconnect_stop_requested = true;
+                }
+            }
             break;
         case WEBSOCKET_EVENT_CONNECTED:
             ESP_LOGI(TAG, "WEBSOCKET_EVENT_CONNECTED");
@@ -1065,10 +1082,30 @@ static const devicesdk_heap_counters_t s_heap_counters = {
 };
 
 static bool heap_guard(devicesdk_heap_stage_t stage) {
+    const uint32_t actual_free = esp_get_free_heap_size();
+    const uint32_t actual_largest = heap_caps_get_largest_free_block(MALLOC_CAP_DEFAULT);
+    uint32_t free_heap = actual_free;
+    uint32_t largest = actual_largest;
+#if defined(CONFIG_DEVICESDK_FAULT_INJECT_HEAP_FRAG)
+    // Test-only: force the fragmented TLS-connect window on the first boot
+    // (heap_low still 0) so the reduced retry -> low-heap restart path can be
+    // exercised without an OTA. The RESTART branch persists heap_low=1 before
+    // rebooting, disabling the injection for the recovery boot.
+    if (stage == DEVICESDK_HEAP_STAGE_TLS_CONNECT &&
+        devicesdk_heap_counter_get(&s_heap_counters, "heap_low") == 0) {
+        free_heap = CONFIG_DEVICESDK_HEAP_MIN_FREE +
+                    CONFIG_DEVICESDK_HEAP_FRAG_FREE_MARGIN + 1000u;
+        largest = CONFIG_DEVICESDK_HEAP_OTA_MIN_LARGEST + 3072u;
+        ESP_LOGW(TAG, "FAULT_INJECT: forcing fragmented heap before TLS connect "
+                 "(actual free=%u largest=%u -> free=%u largest=%u)",
+                 (unsigned)actual_free, (unsigned)actual_largest,
+                 (unsigned)free_heap, (unsigned)largest);
+    }
+#endif
     devicesdk_heap_guard_input_t in = {
         .stage = stage,
-        .free_heap = esp_get_free_heap_size(),
-        .largest = heap_caps_get_largest_free_block(MALLOC_CAP_DEFAULT),
+        .free_heap = free_heap,
+        .largest = largest,
         .min_free = CONFIG_DEVICESDK_HEAP_MIN_FREE,
         .min_largest = CONFIG_DEVICESDK_HEAP_MIN_LARGEST,
         .ota_min_largest = CONFIG_DEVICESDK_HEAP_OTA_MIN_LARGEST,
@@ -1093,21 +1130,26 @@ static bool heap_guard(devicesdk_heap_stage_t stage) {
         return true;
     }
 
-    const uint8_t next_low =
-        devicesdk_heap_counter_inc(&s_heap_counters, "heap_low");
-    ESP_LOGE(TAG, "heap too low before %s (free=%u largest=%u, tries=%u)",
-             heap_stage_name(stage), (unsigned)in.free_heap,
-             (unsigned)in.largest, (unsigned)next_low);
     if (decision == DEVICESDK_HEAP_RESTART) {
+        const uint8_t next_low =
+            devicesdk_heap_counter_inc(&s_heap_counters, "heap_low");
+        ESP_LOGE(TAG, "heap too low before %s (free=%u largest=%u, tries=%u)",
+                 heap_stage_name(stage), (unsigned)in.free_heap,
+                 (unsigned)in.largest, (unsigned)next_low);
         vTaskDelay(pdMS_TO_TICKS(500));
         esp_restart();
         return false;
     }
     // Degraded mode: after the restart budget, keep trying instead of staying
-    // offline forever. The retry loop backs off (~5 s and up) and the
-    // heap_low NVS counter plus the heartbeat heap log expose the condition.
-    ESP_LOGW(TAG, "heap still low after %u restarts; attempting %s in degraded mode",
-             (unsigned)next_low, heap_stage_name(stage));
+    // offline forever. Do not increment heap_low on every retry (the guard runs
+    // on each automatic reconnect); the retry loop backs off and the heap_low
+    // counter plus the heartbeat heap log expose the condition.
+    const uint8_t low_count =
+        devicesdk_heap_counter_get(&s_heap_counters, "heap_low");
+    ESP_LOGW(TAG, "heap still low after %u restarts; attempting %s in degraded mode "
+             "(free=%u largest=%u)",
+             (unsigned)low_count, heap_stage_name(stage),
+             (unsigned)in.free_heap, (unsigned)in.largest);
     s_heap_reduced_attempt = false;
     return true;
 }
@@ -1134,7 +1176,12 @@ static bool ws_client_start(void) {
         ESP_LOGE(TAG, "TLS required but the trust store has no CA; refusing ws:// fallback");
         return false;
     }
-    if (s_use_tls && !heap_guard(DEVICESDK_HEAP_STAGE_TLS_CONNECT)) return false;
+    if (s_use_tls) {
+        if (!heap_guard(DEVICESDK_HEAP_STAGE_TLS_CONNECT)) return false;
+        // Set before start(): the client task may dispatch BEFORE_CONNECT
+        // before esp_websocket_client_start() returns to this task.
+        devicesdk_ws_retry_guard_mark_start(&s_ws_guard_done_on_start);
+    }
     esp_err_t err = esp_websocket_client_start(ws_client);
     if (err == ESP_OK) {
         ws_client_running = true;
@@ -1142,11 +1189,14 @@ static bool ws_client_start(void) {
     }
     if (ws_client_running) {
         // ESP_FAIL is also what "The client has started" returns; the task is
-        // alive and will reconnect by itself.
+        // alive and will reconnect by itself. No new attempt was started here,
+        // so the pending first-BEFORE_CONNECT handoff is cancelled.
+        devicesdk_ws_retry_guard_cancel_start(&s_ws_guard_done_on_start);
         ESP_LOGW(TAG, "esp_websocket_client_start: %s (already started)",
                  esp_err_to_name(err));
         return true;
     }
+    devicesdk_ws_retry_guard_cancel_start(&s_ws_guard_done_on_start);
     ESP_LOGE(TAG, "esp_websocket_client_start failed: %s", esp_err_to_name(err));
     heap_guard_note_connect_failure();
     return false;

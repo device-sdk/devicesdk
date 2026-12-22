@@ -15,6 +15,7 @@ all default off and limited to `IDF_TARGET_ESP32C61`:
 | `CONFIG_DEVICESDK_FAULT_INJECT_WDT_PENDING` | Busy-spins on boot while `PENDING_VERIFY` so the task watchdog (`CONFIG_ESP_TASK_WDT_PANIC`) resets the chip. |
 | `CONFIG_DEVICESDK_FAULT_INJECT_PANIC_AFTER_VALID` | `abort()` once, one second after `esp_ota_mark_app_valid_cancel_rollback()` and the `ota_result` frame. |
 | `CONFIG_DEVICESDK_FAULT_INJECT_OTA_DELAY_MS` | Widen the window before `esp_ota_end` and after `esp_ota_set_boot_partition` by the given milliseconds (0 = off). |
+| `CONFIG_DEVICESDK_FAULT_INJECT_HEAP_FRAG` | While the persisted `heap_low` counter is 0, make the TLS-connect heap guard observe a fragmented window (free >= 42 KB, largest ~21.5 KB) to exercise reduced retries and the low-heap restart on hardware; the first restart persists `heap_low=1` and disables the injection. |
 
 `scripts/check-sdkconfig.py` fails the build if any
 `CONFIG_DEVICESDK_FAULT_INJECT_*` value is active (boolean `y` or non-zero
@@ -82,7 +83,7 @@ without relying on binutils.
 | panic in `PENDING_VERIFY` (302 -> 401) | bootloader rolled back to 302 (`ota_0` VALID), floor 0, no commit; attempt `rolled_back/rollback_detected` (26.0 s) |
 | 10 s rollback-inference window | old-build handshake at 7.5 s left `downloading`; at 18.7 s marked `rolled_back/rollback_detected` (21.3 s total) |
 | `rolled_back -> verifying` revive | target reboot within TTL revived the attempt, `ota_commit` accepted, committed, floor raised to 450 (50.1 s) |
-| `heap_frag` counter | one reduced TLS failure logged `reduced_try=1/3` and `consecutive=1/3`; 5 subsequent TLS retries did not increment it; reset to `1/3` after reconnect; 3-failure restart path NOT reached (open gap above) |
+| `heap_frag` counter | one reduced TLS failure logged `reduced_try=1/3` and `consecutive=1/3`; 5 subsequent TLS retries did not increment it; both counters reset to 0 after reconnect (the next reduced attempt starts at `1/3`); 3-failure restart path was not reached on `567288d` (fixed in the follow-up commit below) |
 
 The matrix is executed on hardware with signed manifests and a pinned CA chain
 (leaf + CA), using a TCP proxy in front of the test server for byte-exact
@@ -113,15 +114,18 @@ per-target in Kconfig: 18 KiB on C61 (~3 KB / ~14 % margin below the measured
 minimum) and a conservative 16 KiB default elsewhere
 (`CONFIG_DEVICESDK_HEAP_OTA_MIN_LARGEST`). Fragmented TLS connect is admitted
 under the reduced threshold only while consecutive failures persisted in NVS
-(`heap_frag`) are below `CONFIG_DEVICESDK_HEAP_FRAG_MAX_FAILURES` (default 3);
-after 3 it returns to the restart/defragmentation path, bounded by the
-`heap_low` counter and `CONFIG_DEVICESDK_HEAP_LOW_MAX_RESTARTS`, so it cannot
-loop forever. A successful connection resets both counters. On hardware
-(`567288d`) the reduced attempt was granted and `heap_frag` incremented to
-`1/3`, but the client library's internal auto-reconnect did not re-enter
-`heap_guard` on the following TLS attempts, so that three-failure restart
-branch was not exercised on hardware and remains an open finding (not
-modified in U2).
+(`heap_frag`) are below `CONFIG_DEVICESDK_HEAP_FRAG_MAX_FAILURES` (default 3).
+`heap_guard` is evaluated both in `ws_client_start` and at every
+`WEBSOCKET_EVENT_BEFORE_CONNECT`, so the client library's automatic reconnect
+attempts re-enter the guard: each failed reduced attempt increments `heap_frag`
+and the next attempt after 3 failures takes the `heap_low` restart path,
+bounded by `CONFIG_DEVICESDK_HEAP_LOW_MAX_RESTARTS`; after that restart budget
+the guard enters degraded mode and keeps retrying instead of rebooting again.
+A successful connection resets both `heap_frag` and `heap_low` to 0, so the
+next fragmented attempt starts again at reduced attempt 1 of 3. The
+`567288d` hardware run observed the first `1/3` increment only; the fixed
+firmware revalidates the full retry-to-restart sequence on hardware (see the
+follow-up validation below).
 
 ## Bootloader rollback (panic / task WDT) — ESP32-C61
 

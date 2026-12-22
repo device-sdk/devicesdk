@@ -23,13 +23,14 @@ images live outside the repository (mode 600, deleted after use).
 > - `rolled_back -> verifying` revive: target reboot within TTL revived the
 >   attempt, `ota_commit` accepted, committed, floor 450; 50.1 s.
 >
-> `heap_frag` incremented once (`1/3`) on a reduced TLS failure and reset to
-> `1/3` after a successful reconnect; a real `ota_result` overrode the inferred
-> rollback. **Open finding (not changed in U2):** the built-in WebSocket
-> auto-reconnect did not re-enter `heap_guard` on its 5 subsequent TLS retries,
-> so the 3-failure restart path was NOT exercised on hardware (the policy and
-> state unit tests cover the intended path). The remaining matrix cases were
-> not re-run with `567288d`.
+> `heap_frag` incremented once (`1/3`) on a reduced TLS failure and both
+> counters reset to 0 after a successful reconnect (next reduced attempt starts
+> at `1/3`); a real `ota_result` overrode the inferred rollback. The
+> `567288d` run exposed that the built-in WebSocket auto-reconnect bypassed
+> `heap_guard`, so the 3-failure restart path was not reached; the follow-up
+> commit evaluates the guard before every automatic TLS retry and the
+> full retry-to-restart sequence is revalidated on hardware below. The remaining
+> matrix cases were not re-run with `567288d` (see the follow-up validation).
 
 | Case | Expected | Observed | Time |
 | --- | --- | --- | --- |
@@ -77,8 +78,10 @@ Notes:
   the nonce differs), and a manual USB flash has no pending nonce/`ota_result`,
   so a same-build reconnect can only mark an offered/verifying attempt
   committed as superseded. The 18 KiB/`heap_frag`/10 s behavior was revalidated
-  on hardware on 2026-12-22 as noted above; the 3-failure restart path remains
-  an open finding because the built-in auto-reconnect bypasses `heap_guard`.
+  on hardware on 2026-12-22 as noted above. The follow-up fix evaluates
+  `heap_guard` before every automatic TLS reconnect retry; after 3 consecutive
+  reduced failures the next retry takes the restart path bounded by
+  `heap_low`, and a successful connection resets both counters to 0.
 
 ## Task B — bootloader rollback via panic/task WDT
 

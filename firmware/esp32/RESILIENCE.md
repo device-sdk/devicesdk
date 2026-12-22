@@ -116,8 +116,11 @@ fault-injection images were C61-only test builds (default off, rejected by
 | fault-injection flags in release/CI | `check-sdkconfig.py` rejects every active `CONFIG_DEVICESDK_FAULT_INJECT_*` option; `build-variants.sh` rejects `FAULT_INJECT` strings in all three release targets; host tests cover the new heap-frag flag |
 
 No new long TLS/WSS soak was run for the follow-up fix; the 12 h and 24 min
-soak results below remain from `698934f` and `567288d`. Physical power cut
-remains untested.
+soak results below remain from `698934f` and `567288d`. Panic in
+`PENDING_VERIFY`, the 10 s rollback-inference window and the
+`rolled_back -> verifying` revive were NOT repeated on hardware with the
+heap-guard follow-up fix; those results remain from `567288d`/`698934f`.
+Physical power cut remains untested.
 
 The matrix is executed on hardware with signed manifests and a pinned CA chain
 (leaf + CA), using a TCP proxy in front of the test server for byte-exact

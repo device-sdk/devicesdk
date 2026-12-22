@@ -113,7 +113,7 @@ jobs:
 
       - name: Run protocol tests
         working-directory: firmware/esp32
-        run: ../../.venv/bin/python -m pytest test_websocket_mock.py test_message_handler.py test_integration.py test_rtos_config.py test/test_flash_guard.py ../../firmware/scripts/test_check_build_seq.py ../../firmware/scripts/test_validate_artifacts.py -v
+        run: ../../.venv/bin/python -m pytest test_websocket_mock.py test_message_handler.py test_integration.py test_rtos_config.py test/test_flash_guard.py test/test_heap_guard_wiring.py ../../firmware/scripts/test_check_build_seq.py ../../firmware/scripts/test_validate_artifacts.py -v
 
       - name: Check the trust-store NVS budget
         working-directory: firmware/esp32

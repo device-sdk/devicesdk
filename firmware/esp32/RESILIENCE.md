@@ -56,11 +56,33 @@ without relying on binutils.
 
 > **Validation status:** the matrix below was executed with the firmware at
 > commit `698934f`, BEFORE `b192384` (OTA guard at 20,000 B, no `heap_frag`
-> consecutive-failure counter, no 10 s server rollback-inference window).
-> Hardware revalidation of the corrected firmware via `revalidate-after-fix.sh`
-> is **PENDING**. The 18 KiB threshold, the `heap_frag`/`heap_low` counter
-> behavior and the 10 s inference window are covered by host tests and release
-> builds only, not yet validated on hardware.
+> consecutive-failure counter, no 10 s server rollback-inference window). The
+> corrected firmware (`567288d`) was revalidated on hardware on 2026-12-22:
+> network cuts at 0 / 50 / 99 % and a reset just after `set_boot` with the
+> server stopped passed (old build kept, `failed/download_failed`, otadata
+> unchanged, no low-heap restart; the corrected firmware reconnected with the
+> reduced fragmented-heap threshold); reset while the target was
+> `PENDING_VERIFY` rolled back, the 10 s inference window and the
+> `rolled_back -> verifying` revive on target-build reconnect passed on
+> hardware. One gap remains open (not changed in U2): the `heap_frag` counter
+> incremented once (`1/3`) on a reduced TLS failure and reset after a
+> successful reconnect, but the built-in WebSocket auto-reconnect did not
+> re-enter `heap_guard` on its subsequent TLS retries, so three consecutive
+> failures and the `heap_low` restart path were not reached on hardware (the
+> policy/state unit tests cover the intended path). The remaining matrix
+> cases (server SIGSTOP/SIGKILL, slow/truncated/corrupt, concurrent offers)
+> were not re-run with `567288d`; their timings below remain from `698934f`.
+
+### Corrected-firmware hardware revalidation (2026-12-22, `567288d`)
+
+| Case | Measurement |
+| --- | --- |
+| network cuts at 0 / 50 / 99 % (300 -> 301) | old build kept, `failed/download_failed`, otadata unchanged, no low-heap restart; 9.5 / 11.4 / 16.5 s; reduced-heap reconnect observed |
+| reset just after `set_boot`, server stopped (302 -> 350) | target booted `PENDING_VERIFY` with no WS, committed on server return, floor 350 (25.6 s) |
+| panic in `PENDING_VERIFY` (302 -> 401) | bootloader rolled back to 302 (`ota_0` VALID), floor 0, no commit; attempt `rolled_back/rollback_detected` (26.0 s) |
+| 10 s rollback-inference window | old-build handshake at 7.5 s left `downloading`; at 18.7 s marked `rolled_back/rollback_detected` (21.3 s total) |
+| `rolled_back -> verifying` revive | target reboot within TTL revived the attempt, `ota_commit` accepted, committed, floor raised to 450 (50.1 s) |
+| `heap_frag` counter | one reduced TLS failure logged `reduced_try=1/3` and `consecutive=1/3`; 5 subsequent TLS retries did not increment it; reset to `1/3` after reconnect; 3-failure restart path NOT reached (open gap above) |
 
 The matrix is executed on hardware with signed manifests and a pinned CA chain
 (leaf + CA), using a TCP proxy in front of the test server for byte-exact
@@ -94,14 +116,25 @@ under the reduced threshold only while consecutive failures persisted in NVS
 (`heap_frag`) are below `CONFIG_DEVICESDK_HEAP_FRAG_MAX_FAILURES` (default 3);
 after 3 it returns to the restart/defragmentation path, bounded by the
 `heap_low` counter and `CONFIG_DEVICESDK_HEAP_LOW_MAX_RESTARTS`, so it cannot
-loop forever. A successful connection resets both counters.
+loop forever. A successful connection resets both counters. On hardware
+(`567288d`) the reduced attempt was granted and `heap_frag` incremented to
+`1/3`, but the client library's internal auto-reconnect did not re-enter
+`heap_guard` on the following TLS attempts, so that three-failure restart
+branch was not exercised on hardware and remains an open finding (not
+modified in U2).
 
 ## Bootloader rollback (panic / task WDT) — ESP32-C61
 
 > **Validation status:** the 3 rollback cases and the 10-minute timer check
-> below were also executed with the firmware at `698934f`; hardware
-> revalidation of the corrected firmware via `revalidate-after-fix.sh` is
-> **PENDING**.
+> below were executed with the firmware at `698934f`. On 2026-12-22 the
+> corrected firmware (`567288d`) was revalidated on hardware for the
+> `PENDING_VERIFY` panic/rollback case (302 -> 401): bootloader rolled back to
+> 302 (`ota_0` VALID), floor stayed 0, no commit happened and the server
+> recorded `rolled_back/rollback_detected` (26.0 s). A real reset in
+> `PENDING_VERIFY` followed by target reboot also exercised rollback inference
+> and revive on hardware. The task-WDT case, the post-`mark_valid` panic case
+> and the 10-minute timer combination were not re-run with `567288d`; their
+> results below remain from `698934f`.
 
 | Scenario | Observation |
 | --- | --- |
@@ -128,6 +161,22 @@ listener restarts, drops the WebSocket and the device reconnects with the new
 leaf (first forced rotation: reconnect after ~2.2 s). State is persisted in a
 resumable JSON/CSV directory outside the repository; re-running the same
 command resumes from the saved deadline and counters.
+
+Measured 12 h soak (firmware `698934f`, build 200, 2026-12-21T17:15:41Z to
+2026-12-22T05:15:41Z, 30 s cycle): 1441 cycles, 1434 commands succeeded, 0
+command errors, 7 timeouts (1 warm-up, 1 at the first forced rotation and 5
+during a ~3 minute Wi-Fi link loss around 03:00-03:03Z, recovering
+automatically); 25 forced TLS leaf rotations observed; 28 reconnects in total
+(including the capture-process restart at 17:30Z and the Wi-Fi loss); 2
+`power_on` boots (start and capture restart), no panic/WDT/OTA-timer reset.
+Minimum free heap 15,016 B; minimum largest block 11,776 B; minimum task stack
+high-water marks: WebSocket 3,624 B and worker 12,496 B; RSSI -52..-50 dBm.
+
+Corrected-firmware 24 minute soak (`567288d`, build 400, 2026-12-22
+06:19:46Z-06:43:46Z): 48 cycles, 47/47 commands succeeded, 0 errors and 0
+timeouts, 2 forced leaf rotations (both reconnected), min free heap 15,528 B,
+min largest block 11,776 B, min stack high-water marks WebSocket 3,616 B /
+worker 12,488 B.
 
 ## Physical power cut: NOT tested
 

@@ -7,12 +7,29 @@ images live outside the repository (mode 600, deleted after use).
 
 ## Task A — download interruption matrix
 
-> **Validation status:** these 15/15 cases were obtained with the firmware at
-> `698934f`, BEFORE `b192384` (OTA guard at 20,000 B, no `heap_frag` counter,
-> no 10 s rollback-inference window). Hardware revalidation of the corrected
-> firmware via `revalidate-after-fix.sh` is **PENDING**; the 18 KiB threshold,
-> counter behavior and 10 s window are host-tested/built only, not yet
-> validated on hardware.
+> **Validation status:** the 15/15 matrix below was obtained with the firmware
+> at `698934f`, BEFORE `b192384` (OTA guard at 20,000 B, no `heap_frag`
+> counter, no 10 s rollback-inference window). On 2026-12-22 the corrected
+> firmware (`567288d`) was revalidated on hardware:
+> - cuts at 0 / 50 / 99 % (300 -> 301): old build kept,
+>   `failed/download_failed`, otadata unchanged, no low-heap restart,
+>   reduced-heap reconnect observed; 9.5 / 11.4 / 16.5 s;
+> - reset just after `set_boot` with server stopped (302 -> 350): pending then
+>   committed on reconnect, floor 350; 25.6 s;
+> - panic in `PENDING_VERIFY` (302 -> 401): rolled back to 302, floor 0, no
+>   commit, attempt `rolled_back/rollback_detected`; 26.0 s;
+> - 10 s inference window: old-build handshake at 7.5 s left `downloading`;
+>   handshake at 18.7 s marked `rolled_back/rollback_detected`; 21.3 s total;
+> - `rolled_back -> verifying` revive: target reboot within TTL revived the
+>   attempt, `ota_commit` accepted, committed, floor 450; 50.1 s.
+>
+> `heap_frag` incremented once (`1/3`) on a reduced TLS failure and reset to
+> `1/3` after a successful reconnect; a real `ota_result` overrode the inferred
+> rollback. **Open finding (not changed in U2):** the built-in WebSocket
+> auto-reconnect did not re-enter `heap_guard` on its 5 subsequent TLS retries,
+> so the 3-failure restart path was NOT exercised on hardware (the policy and
+> state unit tests cover the intended path). The remaining matrix cases were
+> not re-run with `567288d`.
 
 | Case | Expected | Observed | Time |
 | --- | --- | --- | --- |
@@ -59,14 +76,20 @@ Notes:
   the active attempt and takes precedence (the old attempt is not revived and
   the nonce differs), and a manual USB flash has no pending nonce/`ota_result`,
   so a same-build reconnect can only mark an offered/verifying attempt
-  committed as superseded. The 18 KiB/`heap_frag`/10 s behavior above is not
-  yet hardware-validated (see validation note).
+  committed as superseded. The 18 KiB/`heap_frag`/10 s behavior was revalidated
+  on hardware on 2026-12-22 as noted above; the 3-failure restart path remains
+  an open finding because the built-in auto-reconnect bypasses `heap_guard`.
 
 ## Task B — bootloader rollback via panic/task WDT
 
 > **Validation status:** the 3/3 cases and timer check below were obtained with
-> the firmware at `698934f`; hardware revalidation of the corrected firmware
-> via `revalidate-after-fix.sh` is **PENDING**.
+> the firmware at `698934f`. On 2026-12-22 the corrected firmware (`567288d`)
+> was revalidated on hardware for the `PENDING_VERIFY` panic rollback case
+> (302 -> 401: rolled back to 302, floor 0, no commit, server
+> `rolled_back/rollback_detected`, 26.0 s); the corrected firmware also passed
+> a real reset in `PENDING_VERIFY` -> rollback inference -> target reboot
+> revive (committed, floor 450). The task-WDT, post-`mark_valid` panic and
+> 10-minute timer cases were not re-run with `567288d`.
 
 Test-only flags `CONFIG_DEVICESDK_FAULT_INJECT_*` (C61 only, default off) are
 rejected by `scripts/check-sdkconfig.py`; host tests in
@@ -99,6 +122,19 @@ post-`set_boot` windows to 2 s for the reset tests.
   reconnects with the new leaf. First forced rotation (17:29:54Z): device
   reconnected ~2.2 s later with the pinned CA.
 - Resume/read commands are in the machine-local notes outside the repo.
+- Result (firmware `698934f`, 2026-12-21T17:15:41Z to 2026-12-22T05:15:41Z):
+  1441 cycles, 1434 commands succeeded, 0 errors, 7 timeouts (1 warm-up, 1 at
+  the first forced rotation and 5 during a ~3 minute Wi-Fi link loss around
+  03:00-03:03Z with automatic recovery); 25 forced leaf rotations; 28
+  reconnects in total (including the capture restart at 17:30Z and the Wi-Fi
+  loss); 2 `power_on` boots; no panic/WDT/OTA-timer reset. Minimum free heap
+  15,016 B; minimum largest block 11,776 B; min stack high-water marks:
+  WebSocket 3,624 B / worker 12,496 B; RSSI -52..-50 dBm.
+- Corrected firmware 24 minute soak (`567288d`, build 400, 2026-12-22
+  06:19:46Z-06:43:46Z): 48 cycles, 47/47 commands succeeded, 0 errors and 0
+  timeouts, 2 forced leaf rotations, 2 reconnects, min free heap 15,528 B,
+  min largest block 11,776 B, min stack high-water marks WebSocket 3,616 B /
+  worker 12,488 B.
 
 ## Task D — physical power cut: NOT tested
 

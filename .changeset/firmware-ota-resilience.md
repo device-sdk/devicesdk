@@ -4,7 +4,7 @@
 
 Harden OTA resilience on the ESP32-C61: add test-only
 `CONFIG_DEVICESDK_FAULT_INJECT_*` hooks (panic/WDT rollback windows, timing
-delays) that `check-sdkconfig.py` rejects in release/CI, log the OTA boot
+delays, fragmented-heap TLS window) that `check-sdkconfig.py` rejects in release/CI, log the OTA boot
 state/rollback availability and download validation stages, tune the
 per-target OTA largest-block heap guard (18 KiB C61 with documented margin,
 16 KiB default elsewhere), re-evaluate the heap guard before every automatic

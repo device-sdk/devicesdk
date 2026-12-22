@@ -65,14 +65,16 @@ without relying on binutils.
 > reduced fragmented-heap threshold); reset while the target was
 > `PENDING_VERIFY` rolled back, the 10 s inference window and the
 > `rolled_back -> verifying` revive on target-build reconnect passed on
-> hardware. One gap remains open (not changed in U2): the `heap_frag` counter
-> incremented once (`1/3`) on a reduced TLS failure and reset after a
-> successful reconnect, but the built-in WebSocket auto-reconnect did not
-> re-enter `heap_guard` on its subsequent TLS retries, so three consecutive
-> failures and the `heap_low` restart path were not reached on hardware (the
-> policy/state unit tests cover the intended path). The remaining matrix
-> cases (server SIGSTOP/SIGKILL, slow/truncated/corrupt, concurrent offers)
-> were not re-run with `567288d`; their timings below remain from `698934f`.
+> hardware. That run exposed a gap: the built-in WebSocket auto-reconnect did
+> not re-enter `heap_guard`, so after one reduced failure (`heap_frag=1/3`)
+> further automatic TLS retries did not increment it and the `heap_low`
+> restart path was not reached. The follow-up fix (`f2d7d33`, rebased onto
+> current `main` without code changes as `dc38fa0`) re-evaluates the guard on
+> every automatic retry and was revalidated on hardware on 2026-12-22,
+> including the remaining matrix cases (SIGSTOP/SIGKILL, slow/truncated/
+> corrupted, concurrent offers) and the full reduced-retry-to-restart cycle
+> with recovery; see the follow-up table below. The `698934f` timings remain
+> as historical baseline.
 
 ### Corrected-firmware hardware revalidation (2026-12-22, `567288d`)
 
@@ -84,6 +86,38 @@ without relying on binutils.
 | 10 s rollback-inference window | old-build handshake at 7.5 s left `downloading`; at 18.7 s marked `rolled_back/rollback_detected` (21.3 s total) |
 | `rolled_back -> verifying` revive | target reboot within TTL revived the attempt, `ota_commit` accepted, committed, floor raised to 450 (50.1 s) |
 | `heap_frag` counter | one reduced TLS failure logged `reduced_try=1/3` and `consecutive=1/3`; 5 subsequent TLS retries did not increment it; both counters reset to 0 after reconnect (the next reduced attempt starts at `1/3`); 3-failure restart path was not reached on `567288d` (fixed in the follow-up commit below) |
+
+### Follow-up fix hardware revalidation (2026-12-22, `f2d7d33` / rebased `dc38fa0`)
+
+The follow-up fix was tested on the same C61 8 MB bench with signed manifests,
+the pinned CA chain and the same machine-local proxy/fault scripts. All
+fault-injection images were C61-only test builds (default off, rejected by
+`check-sdkconfig.py` and checked for fault strings by `build-variants.sh`).
+
+| Case | Measurement |
+| --- | --- |
+| `heap_frag` auto-retry -> restart (test build 500 with `FAULT_INJECT_HEAP_FRAG`, server stopped) | `reduced_try=1/3` -> `consecutive=1/3`; automatic retries re-entered the guard at `2/3` and `3/3`, each failed attempt incrementing `heap_frag` once; the next `BEFORE_CONNECT` logged `heap too low before TLS connect (... tries=1)` and took the restart path (software reset). Recovery boot (`heap_low=1`, injection disabled) made 4 TLS retries with no further restart while the server stayed down. After server return the device reconnected and reset both counters (second cycle repeated `1/3 -> 2/3 -> 3/3 -> restart`). |
+| smoke cuts at 0 / 50 / 99 % (500 -> 501) | old build 500 kept, `failed/download_failed`, otadata unchanged, no low-heap restart; 10.5 / 11.6 / 16.4 s |
+| truncated response (~50 % EOF) | old build 500 kept, `failed/download_failed`, otadata unchanged; 13.7 s |
+| slow response (50 KB/s throttle) | download completed, build 501 committed, floor 501; 37.0 s |
+| corrupted body (SHA-256 mismatch, 502 -> 504) | `OTA sha256 mismatch`, old build 502 kept, `failed/download_failed`, otadata unchanged; 17.8 s |
+| two concurrent `POST /ota` | statuses `[200, 409]` with `ota_in_progress`; winning cut failed cleanly (`failed/download_failed`), old build 501 kept; 11.0 s |
+| server `SIGSTOP` while serving download | read timeout, old build 501 kept, `failed/download_failed`, otadata unchanged; 65.0 s |
+| server `SIGKILL` while serving download + restart | immediate failure, old build 501 kept, `failed/download_failed`, otadata unchanged; 10.0 s |
+| reset just after `set_boot`, server stopped (delay base 507 -> 508) | target booted `PENDING_VERIFY`, no WS while server down; after server return `ota_commit` accepted, attempt `committed`, floor 508; 25.7 s |
+
+### Bootloader rollback revalidation (2026-12-22, `f2d7d33` / `dc38fa0`)
+
+| Case | Measurement |
+| --- | --- |
+| task WDT in `PENDING_VERIFY` (base 502 -> 504) | busy spin; `Task watchdog got triggered` and reset reason `task_wdt` after 4.71 s; bootloader rolled back to old build 502; no commit; attempt `rolled_back/rollback_detected`; 31.2 s |
+| panic after `mark_valid` (base 502 -> 505) | commit accepted and `ota_result` sent; panic 1 s later restarted the same VALID build 505 (floor 505), one commit, no second panic; attempt `committed`; 34.6 s |
+| 10-minute timer after `mark_valid` (build 508 from the set_boot case) | stayed connected 662 s on the same connection with no reboot, reconnect or rollback; attempt remained `committed`; the pending timer is disarmed once `mark_valid` succeeds |
+| fault-injection flags in release/CI | `check-sdkconfig.py` rejects every active `CONFIG_DEVICESDK_FAULT_INJECT_*` option; `build-variants.sh` rejects `FAULT_INJECT` strings in all three release targets; host tests cover the new heap-frag flag |
+
+No new long TLS/WSS soak was run for the follow-up fix; the 12 h and 24 min
+soak results below remain from `698934f` and `567288d`. Physical power cut
+remains untested.
 
 The matrix is executed on hardware with signed manifests and a pinned CA chain
 (leaf + CA), using a TCP proxy in front of the test server for byte-exact
@@ -123,9 +157,10 @@ bounded by `CONFIG_DEVICESDK_HEAP_LOW_MAX_RESTARTS`; after that restart budget
 the guard enters degraded mode and keeps retrying instead of rebooting again.
 A successful connection resets both `heap_frag` and `heap_low` to 0, so the
 next fragmented attempt starts again at reduced attempt 1 of 3. The
-`567288d` hardware run observed the first `1/3` increment only; the fixed
-firmware revalidates the full retry-to-restart sequence on hardware (see the
-follow-up validation below).
+`567288d` hardware run observed the first `1/3` increment only; the follow-up
+fix revalidated the full retry-to-restart-recovery sequence on hardware (see
+the follow-up table above). Host tests cover the policy, the state glue and
+the `BEFORE_CONNECT`/`ws_client_start` wiring (`test_heap_guard_wiring.py`).
 
 ## Bootloader rollback (panic / task WDT) — ESP32-C61
 
@@ -136,9 +171,12 @@ follow-up validation below).
 > 302 (`ota_0` VALID), floor stayed 0, no commit happened and the server
 > recorded `rolled_back/rollback_detected` (26.0 s). A real reset in
 > `PENDING_VERIFY` followed by target reboot also exercised rollback inference
-> and revive on hardware. The task-WDT case, the post-`mark_valid` panic case
-> and the 10-minute timer combination were not re-run with `567288d`; their
-> results below remain from `698934f`.
+> and revive on hardware. The task-WDT case and the post-`mark_valid` panic
+> case were re-run with the follow-up fix (`f2d7d33`, rebased as `dc38fa0`)
+> on 2026-12-22 and passed (see the rollback revalidation table above); the
+> 10-minute timer was checked on the committed build 508 (result in that
+> table). The original `698934f` results remain below as historical
+> baseline.
 
 | Scenario | Observation |
 | --- | --- |

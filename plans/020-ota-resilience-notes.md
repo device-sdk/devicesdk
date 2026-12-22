@@ -29,8 +29,36 @@ images live outside the repository (mode 600, deleted after use).
 > `567288d` run exposed that the built-in WebSocket auto-reconnect bypassed
 > `heap_guard`, so the 3-failure restart path was not reached; the follow-up
 > commit evaluates the guard before every automatic TLS retry and the
-> full retry-to-restart sequence is revalidated on hardware below. The remaining
-> matrix cases were not re-run with `567288d` (see the follow-up validation).
+> full retry-to-restart sequence was revalidated on hardware with the
+> follow-up fix (`f2d7d33`, rebased onto current `main` without code changes
+> as `dc38fa0`) on 2026-12-22:
+> - `heap_frag` auto-retry/recovery (C61 test build with
+>   `CONFIG_DEVICESDK_FAULT_INJECT_HEAP_FRAG`, server down): `1/3 -> 2/3 -> 3/3`
+>   with one `consecutive` increment per failed reduced attempt, then
+>   `heap_low` restart (`tries=1`) and software reset; recovery boot with
+>   `heap_low=1` (injection off) made 4 TLS retries without another restart
+>   while the server was down; after server return both counters reset and a
+>   second cycle repeated the sequence;
+> - smoke cuts 0 / 50 / 99 % (500 -> 501): old build kept,
+>   `failed/download_failed`, otadata unchanged, no low-heap restart;
+>   10.5 / 11.6 / 16.4 s;
+> - truncated (~50 % EOF): old build 500 kept, `failed/download_failed`,
+>   otadata unchanged, 13.7 s;
+> - slow (50 KB/s throttle): build 501 committed, floor 501, 37.0 s;
+> - corrupted SHA-256 (502 -> 504): `OTA sha256 mismatch`, old build 502
+>   kept, `failed/download_failed`, otadata unchanged, 17.8 s;
+> - concurrent `POST /ota`: `[200, 409]` with `ota_in_progress`, winning cut
+>   failed cleanly, old build 501 kept, 11.0 s;
+> - server `SIGSTOP` / `SIGKILL` mid-download: old build 501 kept,
+>   `failed/download_failed`, otadata unchanged; 65.0 / 10.0 s (SIGKILL case
+>   restarted the server);
+> - reset after `set_boot` with server down (delay base 507 -> 508): target
+>   `PENDING_VERIFY` with no WS, committed on server return, floor 508,
+>   25.7 s.
+>
+> The `567288d` 10 s inference window, revive, panic-in-`PENDING_VERIFY` and
+> reset-during-download cases were not re-run with the follow-up fix; their
+> results remain from `567288d`. No new long soak was run for the follow-up.
 
 | Case | Expected | Observed | Time |
 | --- | --- | --- | --- |
@@ -81,7 +109,10 @@ Notes:
   on hardware on 2026-12-22 as noted above. The follow-up fix evaluates
   `heap_guard` before every automatic TLS reconnect retry; after 3 consecutive
   reduced failures the next retry takes the restart path bounded by
-  `heap_low`, and a successful connection resets both counters to 0.
+  `heap_low`, and a successful connection resets both counters to 0. The full
+  retry-to-restart and recovery sequence was revalidated on hardware with the
+  follow-up fix (see Task A bullets above), and host tests cover the retry
+  wiring as well as policy/state.
 
 ## Task B — bootloader rollback via panic/task WDT
 
@@ -92,7 +123,19 @@ Notes:
 > `rolled_back/rollback_detected`, 26.0 s); the corrected firmware also passed
 > a real reset in `PENDING_VERIFY` -> rollback inference -> target reboot
 > revive (committed, floor 450). The task-WDT, post-`mark_valid` panic and
-> 10-minute timer cases were not re-run with `567288d`.
+> set_boot-reset cases were re-run on 2026-12-22 with the follow-up fix
+> (`f2d7d33`, rebased as `dc38fa0`):
+> - task WDT in `PENDING_VERIFY` (base 502 -> 504): watchdog/reset reason
+>   `task_wdt` after 4.71 s, bootloader rolled back to build 502, no commit,
+>   attempt `rolled_back/rollback_detected`, 31.2 s;
+> - panic after `mark_valid` (base 502 -> 505): commit accepted, panic 1 s
+>   later restarted the same VALID 505 (floor 505), one commit, no second
+>   panic, attempt `committed`, 34.6 s;
+> - 10-minute timer after `mark_valid`: build 508 stayed connected 662 s on
+>   the same connection with no reboot/reconnect/rollback; attempt remained
+>   `committed`.
+> The panic-in-`PENDING_VERIFY` case was not re-run with the follow-up fix;
+> its `567288d` result remains below.
 
 Test-only flags `CONFIG_DEVICESDK_FAULT_INJECT_*` (C61 only, default off) are
 rejected by `scripts/check-sdkconfig.py`; host tests in

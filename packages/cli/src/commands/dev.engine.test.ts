@@ -3,7 +3,10 @@ import http from "node:http";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
-import { buildDeviceConnectedFrame } from "@devicesdk/core";
+import {
+	buildDeviceConnectedFrame,
+	WS_MAX_PAYLOAD_BYTES,
+} from "@devicesdk/core";
 import { afterEach, describe, expect, it } from "vitest";
 import { WebSocket } from "ws";
 import {
@@ -715,6 +718,97 @@ ${withGlobal ? 'setInterval(() => { if ((globalThis as any).__devGlobalError) th
 				).length >= 2,
 			8_000,
 		);
+	}, 20_000);
+
+	it("enforces the shared WebSocket payload cap without dropping the dev worker", async () => {
+		const dir = await tempDir("dev-wslimit-");
+		const assets = path.join(dir, "assets");
+		await fs.mkdir(assets, { recursive: true });
+		await fs.writeFile(path.join(assets, "index.html"), "<h1>sim</h1>");
+		const entry = path.join(dir, "device.ts");
+		await fs.writeFile(
+			entry,
+			`export class LimitDemo {
+	env: any;
+	constructor(_ctx: unknown, env: unknown) { this.env = env; }
+	async onDeviceConnect() { console.log("limit-connected"); }
+}`,
+		);
+		await fs.mkdir(path.join(dir, ".devicesdk"), { recursive: true });
+		const bundle = await buildDevWorkerBundle(
+			deviceOptions(dir, "LimitDemo", entry),
+		);
+		const { port } = await startServer(assets, bundle);
+		const logs = () =>
+			events
+				.filter((event) => event.event === "dev_log")
+				.map((event) => String(event.data.message));
+
+		const ws = await new Promise<WebSocket>((resolve, reject) => {
+			const socket = new WebSocket(`ws://127.0.0.1:${port}/ws/demo`);
+			sockets.push(socket);
+			socket.once("open", () => resolve(socket));
+			socket.once("error", reject);
+			socket.on("error", () => {});
+		});
+		// Giant extras still fit under the frame cap; the shared parser drops
+		// them and accepts the handshake.
+		const handshake = JSON.stringify({
+			type: "device_connected",
+			payload: {
+				protocol: 1,
+				firmware_version: "0.4.0-simulator",
+				device_type: "esp32c61",
+				capabilities: ["reboot"],
+				limits: {
+					max_frame_bytes: 4608,
+					max_command_payload_bytes: 4096,
+					future_big: "L".repeat(10_000),
+				},
+				telemetry: {
+					uptime_ms: 9,
+					reset_reason: "power_on",
+					future_big: "T".repeat(10_000),
+				},
+			},
+		});
+		expect(handshake.length).toBeLessThan(WS_MAX_PAYLOAD_BYTES);
+		ws.send(handshake);
+		await waitFor(
+			() => logs().find((line) => line.includes("limit-connected")),
+			8_000,
+		);
+
+		const prefix = '{"type":"command_ack","payload":{"pad":"';
+		const suffix = '"}}';
+		const atLimit =
+			prefix +
+			"x".repeat(WS_MAX_PAYLOAD_BYTES - prefix.length - suffix.length) +
+			suffix;
+		expect(atLimit.length).toBe(WS_MAX_PAYLOAD_BYTES);
+		ws.send(atLimit);
+		await new Promise((resolve) => setTimeout(resolve, 200));
+		expect(ws.readyState).toBe(WebSocket.OPEN);
+
+		const closed = new Promise<{ code: number; reason: string }>((resolve) => {
+			ws.once("close", (code, reason) =>
+				resolve({ code, reason: reason.toString() }),
+			);
+		});
+		ws.send("x".repeat(WS_MAX_PAYLOAD_BYTES + 1));
+		const closeEvent = await closed;
+		// `ws` rejects the oversized frame itself with 1009 (empty reason).
+		expect(closeEvent.code).toBe(1009);
+
+		const health = await fetch(`http://127.0.0.1:${port}/health`);
+		expect(health.status).toBe(200);
+		const next = await openDevice(port);
+		await waitFor(
+			() =>
+				logs().filter((line) => line.includes("limit-connected")).length >= 2,
+			8_000,
+		);
+		next.close();
 	}, 20_000);
 
 	it("supports DEVICES RPC between two project devices", async () => {

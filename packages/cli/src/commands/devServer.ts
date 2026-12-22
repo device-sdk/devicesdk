@@ -6,6 +6,7 @@ import { Worker } from "node:worker_threads";
 import {
 	parseDeviceHandshake,
 	WS_CLOSE_FIRMWARE_TOO_OLD,
+	WS_MAX_PAYLOAD_BYTES,
 } from "@devicesdk/core";
 import { type WebSocket, WebSocketServer } from "ws";
 
@@ -158,7 +159,10 @@ export class DevEngineServer {
 			});
 		});
 
-		this.wss = new WebSocketServer({ noServer: true });
+		this.wss = new WebSocketServer({
+			noServer: true,
+			maxPayload: WS_MAX_PAYLOAD_BYTES,
+		});
 		this.http?.on("upgrade", (req, socket, head) => {
 			if (!this.hostAllowed(req.headers.host)) {
 				socket.write("HTTP/1.1 421 Misdirected Request\r\n\r\n");

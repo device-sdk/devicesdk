@@ -1,5 +1,30 @@
 # @devicesdk/website
 
+## 0.1.10
+
+### Patch Changes
+
+- a2b8341: Add the DeviceSDK Claude Code plugin and marketplace: seven end-user skills, a
+  `device-doctor` agent, and a safe MCP configuration that prompts for the server
+  URL and an optional scoped API token. Agent skills now live in the plugin and
+  are mirrored into the agentskills.io manifest at build time. Add "Claude Code
+  plugin" and "Agent setup" docs, `SoftwareApplication` and `FAQPage` structured
+  data, and refresh the llms files for the current MCP catalogue.
+- 147e6bc: Make the CLI agent-friendly end to end: `--json` on every command with a stable
+  `{ok, command, data}` / `{ok, command, error}` stdout envelope, NDJSON events for
+  long-running commands, actionable `hint` fields, non-interactive `login` and
+  `inspect`, and a strict `init --json --yes`. `init` also writes a richer
+  `AGENTS.md` plus an `opencode.json` MCP config, and the docs/website llms files
+  now point at `/mcp`, static tokens, and the CLI JSON contract.
+- 3472aa3: Deploy documentation and marketing website automatically on pushes to `main`
+  (path-filtered, concurrency-cancelled, least-privilege `contents: read`), with
+  build before deploy and manual `workflow_dispatch` still available.
+- 84a12d3: Align the generated project AGENTS.md and the agent-facing docs with the real
+  24-tool MCP catalog: per-tool scopes, `confirm`/`dry_run`, diagnostics, prompts
+  and `devicesdk://` resources, the structured error envelope, and the OpenCode V2
+  `mcp.servers` shape. A CLI test now fails if the generated AGENTS.md cites a tool
+  that does not exist in the server catalog.
+
 ## 0.1.9
 
 ### Patch Changes

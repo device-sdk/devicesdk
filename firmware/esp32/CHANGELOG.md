@@ -1,5 +1,264 @@
 # @devicesdk/firmware-esp32
 
+## 1.0.0
+
+### Major Changes
+
+- 174984e: Pinned-CA TLS and WSS by default (P4 of plans/017).
+  - Server: minimal zero-dependency X.509 builder with active/standby ECDSA
+    P-256 CAs, cross-signed standby, rotatable 90-day leaf and SANs from the
+    configured hostname/.local/real interface IPs plus loopback (Docker/bridge
+    excluded). The listener serves leaf+active CA (the standby/cross stay on disk
+    for rotation; the C61 measured ~2 KB more free heap than the 4-cert chain);
+    rotation compares the
+    in-memory leaf, serializes material generation and falls back to the previous
+    leaf if the rebind fails and closes active WS (they reconnect). `Bun.serve`
+    listens with TLS; a corrupt trust document or failed CA trust update logs and
+    keeps serving, with OTA/ESP32 downloads returning 503; an operator CA can be
+    replaced without exceeding the 3 slots. Production requires WSS; plaintext needs the
+    explicit `DEVICESDK_ALLOW_PLAINTEXT=1` development flag. `TLS_PINNED_CA_FILE`
+    supports an operator CA/proxy. Only `tls/` private files are 0600 and in the
+    encrypted backup.
+  - Trust/download: active+standby CA DERs enter the signed trust_update (new
+    trust_seq for existing P2 data) and USB downloads patch both CA slots. Pico
+    downloads reject legacy UF2 images without the CA slots with an actionable
+    error (no compatibility path), and markers split across a UF2 payload
+    boundary are still found.
+  - ESP32: pinned CA PEM from the trust store, `cert_pem`/`cert_len`,
+    `skip_cert_common_name_check=false`, public crt bundle removed; no automatic
+    `wss`→`ws`; certificate dates ignored (no RTC/SNTP) and no revocation.
+  - Pico: Google GTS root removed; two placeholder CA PEMs (with an operator
+    pin: operator + server active CA; without: active + standby), hostname/SNI
+    kept and plaintext behind `PICO_ALLOW_PLAINTEXT`; legacy/oversized CA errors
+    return an actionable 400. Changing `TLS_PINNED_CA_FILE` replaces the old
+    operator CA, so installed devices keep their old pin until reflashed.
+  - CLI `devicesdk tls status|fingerprint` verifies the chain against the
+    presented self-signed CA before any authenticated request, then pins the CA
+    fingerprint (not the leaf) in `known_hosts.json`; a leaf rotation keeps the
+    pin, a different CA or a leaf-only server is refused. Standby CA confirm keeps
+    the P2 error codes and disk errors map to 500.
+  - **BREAKING / migration:** firmware now refuses `ws://` on a `host:port`
+    unless built with `CONFIG_DEVICESDK_ALLOW_PLAINTEXT`; previously flashed
+    LAN devices must be reflashed with the new image and the server CA. Servers
+    behind a TLS proxy must set `TLS_ENABLED=0`,
+    `DEVICESDK_ALLOW_PLAINTEXT=1`, `TLS_PINNED_CA_FILE` and `TRUST_PROXY=1`.
+    `ENV=local` servers without `TLS_ENABLED=1` now require
+    `DEVICESDK_ALLOW_PLAINTEXT=1`; sessions/cookies are no longer Secure on
+    plaintext. Server backups now include `tls/` and need a passphrase when
+    signing keys exist. Old release binaries cannot be attested/signed.
+  - Tests: X.509 chain/SAN/openssl verification, host mbedTLS chain and shared
+    OTA vectors, three target builds, a real CLI-vs-server TLS e2e (pin, wrong
+    CA, leaf rotation), and a C61 wss handshake with the leaf+CA chain, wrong-CA
+    refusal and a 20+ minute soak. Heap thresholds are Kconfig per target
+    (C61 measured; ESP32/C3 defaults still to measure) and a low-heap device
+    degrades to retrying instead of rebooting forever.
+
+### Minor Changes
+
+- b750b10: Announce capabilities in the `device_connected` handshake: protocol version,
+  firmware/device identity, the command types the firmware implements and its
+  frame limits. Each firmware derives the list from its own dispatch table and
+  refuses commands outside it, so the server can gate unsupported commands
+  before the 5 second timeout. Requires a server that speaks protocol 1;
+  firmware older than this handshake is rejected.
+- 3b0ca1c: Per-flash-size ESP32 layouts: OTA only on 8 MB boards.
+  - Firmware: `partitions-4mb-factory.csv` (unchanged factory layout, no OTA) and
+    `partitions-8mb-ota.csv` (ota_0/ota_1/otadata/nvs/coredump), selected by
+    `sdkconfig.defaults.4mb|8mb`; bootloader rollback and coredump only on 8 MB,
+    with explicit anti-rollback/secure-boot/flash-encryption guards and WDT panic.
+    The `device_connected` handshake now carries optional `flash_size` and the
+    derived `ota` capability (`esp_ota_get_next_update_partition() != NULL`).
+  - CI builds the matrix esp32-4mb, esp32c3-4mb, esp32c61-8mb, publishes
+    `<target>-<size>-client.bin`, `<target>-8mb-app.bin`, per-asset sidecars and
+    `SHA256SUMS`, enforces the 90% slot gate and counts release assets from the
+    matrix (asset names change: breaking, same PR).
+  - Server: `firmwareSync` fetches the sized assets (404s tolerated for legacy
+    releases); `downloadFirmware` accepts `flash_size`, serves the matching image
+    with the legacy name as a fallback cache, and recalculates the ESP checksum at
+    the layout's app offset (0x10000 factory, 0x20000 OTA).
+  - CLI: `devicesdk flash --flash-size 4|8`, defaulting per target (8 for the
+    C61, 4 otherwise); a C61 flashed with the old 4 MB default is now rejected by
+    the server with `FLASH_SIZE_NOT_SUPPORTED`, so use `--flash-size 8`.
+  - Flashing is guarded by `firmware/esp32/scripts/flash.sh` (repo-local, no
+    private paths): merged/app/reset-otadata/ota-state with sidecar (`kind`
+    merged|app, slot size), flash-id and partition-table checks; app-only
+    preserves NVS and the OTA floor and writes the versioned 8 KB
+    `ota_data_initial.bin` separately. `scripts/build-variants.sh` is the single
+    build path for CI and local builds (per-variant sdkconfig guard included).
+
+- 70aa974: Trust store, `cfg_hash` seeding and monotonic `build_seq` (P1b of plans/017).
+  - Firmware: the ESP32 image now carries a fixed `TRUST_BLOCK` placeholder with
+    an invalid CRC, so booting an unpatched release/OTA image never overwrites
+    NVS. The server patches it on USB download to a neutral inactive record
+    (zero keys/CAs) with a valid CRC. The firmware loads the trust state from two
+    CRC-protected NVS blobs (`trust_a`/`trust_b`), writes rotations into the slot
+    with the lower `trust_seq` and commits before returning; a power cut leaves
+    one valid copy. Seeding from the patched block is gated by a SHA-256 config
+    hash and never lowers `trust_seq`; failed hash writes are capped at three
+    boots and an identical store is not rewritten.
+  - 4 MB boards use a reduced trust-store profile (1 OTA key, 2 CAs <=1 KB) to
+    fit the six NVS pages: the page/chunk model needs three blob pages plus the GC
+    page (4/6), while the full 2-key/3-CA store needs 7/6. 8 MB boards keep the full profile. Boot uses
+    heap-allocated decode buffers and frees them before Wi-Fi; only the active
+    store stays resident (19,280 B less .bss on every target).
+  - `firmware/BUILD_SEQ` is appended to the firmware version as
+    `MAJOR.MINOR.PATCH+SSSSSSSSSS` (e.g. `0.3.3+0000000042`); pre-release
+    versions such as `0.3.3-rc.1` keep their package version without a build_seq
+    suffix. The firmware reads it from `esp_app_get_description()` and CI rejects
+    a value that did not advance past the last `firmware-esp32@v*` tag. The gate
+    is two-mode: an untagged package version must advance; a re-run for a version
+    whose tag already exists must match the BUILD_SEQ stored in that tag, so
+    completing a partial release is not blocked. The NVS build floor and
+    anti-downgrade policy are implemented and host-tested; they only advance on
+    an OTA commit in P3.
+  - The download patcher refuses to rewrite a TRUST_BLOCK unless there is
+    exactly one candidate and it is pristine (zero tail/CRC) or already the
+    neutral record with a valid CRC; unrelated `TRST` byte sequences are an
+    error, never an overwrite.
+  - Handshake: optional `build_seq`, `trust_seq`, `ota_key_ids[]` and `ca_ids[]`.
+    The server parses each field in isolation (like `flash_size`/telemetry),
+    exposes them in device status/diagnostics, and never rejects a handshake for
+    a malformed or hostile value. Older firmware and older servers remain
+    compatible.
+  - Tests/docs: host tests for CRC, A/B selection, equal/truncated sequences,
+    the version parser, the anti-downgrade policy and fingerprint ids; NVS budget
+    script; firmware and architecture notes.
+
+- c10e8b8: OTA signing keys, canonical manifests and trust history (P2 of plans/017).
+  - Server: generates an active + standby ECDSA P-256 pair on first boot
+    (`.ota-signing-key`, 0600) and persists the signed initial `trust_update`
+    (`trust_seq=1`, both public keys, no CAs until P4). `key_id` is the first 8
+    bytes of SHA-256(SPKI DER). The standby private key can be exported once
+    encrypted with scrypt/AES-256-GCM; the server deletes its copy only after the
+    client writes and decrypts the blob and confirms with a hash of the decrypted
+    PEM, so a lost response is repeatable; pending state expires after 15 min and
+    five failed proofs; confirm responses keep the real `mismatch`/`expired`/
+    `locked`/`no_pending` code and map disk errors to 500. Key files are written
+    atomically (0600) and loaded with mode/owner checks; unreadable keys fail
+    startup, while OTA routes answer 503 and Pico/UF2 downloads keep working.
+  - Canonical JSON (`format`/`type`/fixed field order) and DER ECDSA signatures
+    for `ota_manifest` and `trust_update`; signing refuses size/sha256
+    mismatches, downgrades, +1000 build jumps, bad versions and duplicate bytes,
+    serializes concurrent signs per target, and requires a GitHub build
+    attestation on a private 0600 snapshot of the artifact, pinned to the release
+    workflow/ref with a 60 s timeout (`gh attestation verify`; the test seam is
+    ignored outside NODE_ENV=test). The firmware workflow now emits
+    `actions/attest-build-provenance` (pinned by commit) for the merged/app
+    binaries; the release publishes those same artifact bytes; firmware releases
+    published before this change have no attestation, so they cannot be signed
+    until rebuilt and republished.
+  - Admin API (scope `admin`, rate-limited, audited): list public keys, export +
+    confirm standby, sign release, list signed manifests and trust history.
+    Backups that contain signing keys now require a passphrase; this is a
+    deliberate break after the first boot with keys. Rotation of the active key
+    via trust_update is deferred to P3. MCP tools and `devicesdk ota`
+    subcommands mirror the surface; private keys are never returned.
+  - Device `POST /ota` (scope `hardware` + confirm) validates the `ota`
+    capability, 8 MB flash and current build, selects a signed manifest and
+    returns a plan without sending it (P3 performs the transfer).
+  - USB firmware downloads patch TRUST_BLOCK with the active+standby key slots
+    and current trust_seq instead of the neutral placeholder; the OTA guard runs
+    only for ESP32 images so a broken trust state never blocks Pico/UF2.
+  - Shared Node/mbedTLS vectors cover both canonical documents; host gtest
+    verifies them with mbedTLS and rejects type/field/signature mutations.
+
+- fc5a671: OTA client and signed install (P3 of plans/017).
+  - Device `ota_begin` over WS (canonical signed manifest, DER ECDSA, key_id in a
+    trust slot), HTTPS download of the signed app image with `X-OTA-Nonce`,
+    pinned CA and no redirects; streaming SHA-256, exact size, image
+    build_seq/anti-downgrade/min_build and `esp_ota_set_boot_partition` only
+    after all checks. WS is closed during download; failures leave the running
+    image untouched.
+  - Config now lives in NVS (seeded by the patched USB image) so unpatched OTA
+    images recover Wi-Fi/token/URL/IDs; a single unpatched-image marker lets the
+    same binary tell a USB-patched boot from an OTA boot. Trust stays in NVS;
+    NVS is unencrypted and needs physical-access protection.
+  - `PENDING_VERIFY`: `ota_commit` from the server after a successful handshake
+    enables `mark_app_valid_cancel_rollback` and raises the build floor; a
+    10-minute timeout **from boot** rolls back, including an image that never
+    gets an IP or one that connects but never receives a commit. A panicking
+    image is reverted by the bootloader; if the server keeps offering the same
+    bad build the device can repeat install/rollback until the offer is stopped.
+    OTA attempts expire after 15 minutes, and a dropped download may be retried
+    up to five times with the same nonce while the attempt stays active.
+  - ESP32 main task stack is 5120 bytes on all targets (enforced by
+    `check-sdkconfig.py`) and the heap guard runs before the OTA HTTPS download;
+    concurrent `POST /ota` returns 409 `ota_in_progress` and the download route
+    enforces the 15-minute attempt TTL (`409 ota_expired`).
+  - USB downloads clear the ESP32 unpatched-image marker only for ESP32 images
+    (Pico never touches it); a marker-less ESP32 asset is refused with 400
+    `firmware_predates_config_marker`. Config NVS seeding/refresh writes the hash
+    only when every field committed and rolls back partial writes.
+  - Server: signed app image endpoint with nonce/one active attempt, bounded
+    download retries, attempt state/results, commit on reconnect, rollback
+    detection, rate limit and audit; `POST /ota` sends the offer (`hardware`+confirm, `admin` for build).
+  - CLI `devicesdk ota update|status` (`update` is a dry run unless `--yes`); MCP honors the existing dry-run/one-device
+    contract. Docs cover 4 MB/no-OTA, USB vs OTA, rollback/no-IP limitation and
+    recovery.
+
+- ed6431d: Report boot telemetry in the `device_connected` handshake, matching the Pico
+  firmware: `payload.telemetry` now carries `uptime_ms`, `free_heap_bytes`,
+  `largest_free_block_bytes`, `rssi_dbm` and `reset_reason`. The reset reason
+  uses the shared vocabulary (`power_on`, `watchdog`, `task_wdt`, `panic`,
+  `brownout`, `command_reboot`, ...); an operator-requested reboot is recorded in
+  NVS before the reset so it is not reported as a crash. The object is additive,
+  fits the existing 1024-byte handshake buffer and is covered by host tests.
+
+### Patch Changes
+
+- 9115fbf: Drive addressable RGB LEDs (WS2812) from ESP32 firmware:
+  - Implement `pio_ws2812_configure` and `pio_ws2812_update` in
+    `firmware/esp32` (HAL + command dispatch) for targets built with
+    `CONFIG_DEVICESDK_LED_IS_ADDRESSABLE`, reusing the `led_strip` component:
+    RMT where the chip has it, SPI backend (2.5 MHz, 3 SPI bits per WS2812 bit)
+    on the ESP32-C61. The classic ESP32 default does not enable or announce them.
+  - Advertise both commands in the `device_connected` capability handshake, so
+    `DeviceSender.pioWs2812Configure/Update` works end to end instead of failing
+    with `command_not_supported`.
+  - Validate pins like the other GPIO commands (integer 0..255 at the parser,
+    target output-capable range in the HAL) and cap updates at the 291 pixels
+    that fit in the server's 4096-byte payload. Reconfiguring a strip restores
+    the previous one on failure, and all strip access is mutex-protected because
+    blink runs on the main task while commands run on the worker.
+  - The command names stay shared with the Pico firmware (only Pico uses PIO);
+    docs now list ESP32 support and the SPI fallback.
+
+- aeeab17: Harden the ESP32 client against server restarts, malformed frames and
+  half-open links: reconnect after a server-initiated close, back off with
+  jitter, suspend a rejected token instead of hammering it, reject deeply nested
+  JSON before parsing, accept frames of exactly the announced 4608 bytes, handle
+  fragmented WebSocket messages, answer malformed commands with `command_error`,
+  never drive flash/console pins, and add an opt-in diagnostic heartbeat.
+
+  Behaviour changes worth noting: SPI/UART payloads with more than 1024 entries
+  are now rejected with `command_error` instead of being silently truncated, and
+  `uart_read.timeout_ms` above 10 s is rejected by both the firmware and the
+  core-side `uartRead()` helper (previously accepted up to 60 s), and SPI,
+  OneWire and DHT commands on a reserved flash/console pin now fail with
+  `command_error` instead of being configured. The REST command endpoint now
+  validates the body with the shared core validator and answers `400
+invalid_argument` (with a hint) instead of forwarding invalid fields to the
+  device, and hex byte arrays are capped at 1024 entries. The reassembly state
+  machine moved to `main/ws_rx_state.c` and the reconnect policy to
+  `main/ws_reconnect.c`, so both are host-tested.
+
+- 33a0229: Harden the ESP32 WebSocket client and command handling: reassemble frames
+  larger than the client rx buffer instead of parsing truncated JSON, answer
+  validation failures with `command_error` instead of leaving the server to time
+  out, parse hex addresses and data strictly, include the bus/port in SPI and
+  UART read responses, cap SPI/UART read requests at the response buffer size,
+  acknowledge `configure_gpio_input_monitoring` disable requests, bound the send
+  timeout, and stop reconnecting after repeated HTTP 401 handshake rejections.
+- 277de7a: Point the ESP32-C61 default LED pin at GPIO 8, where the ESP32-C61-DevKitC-1
+  wires its addressable RGB LED, so the boot blink codes and remote control on
+  virtual pin 99 actually light the onboard LED. Only the esp32c61 default
+  changes; the ESP32 (GPIO 2) and ESP32-C3 (GPIO 8) targets are untouched.
+- c07a5ca: Validate firmware command inputs at the boundary: display_update segment offsets
+  and lengths are checked before any cast (rejecting negative, NaN, infinite and
+  out-of-range doubles and preventing the `offset + length` overflow), and PWM/GPIO
+  calls reject pins outside the hardware range. PWM also rejects a zero frequency
+  and clamps the duty cycle.
+
 ## 0.3.3
 
 ### Patch Changes

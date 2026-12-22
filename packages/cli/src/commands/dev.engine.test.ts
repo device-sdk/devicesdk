@@ -83,7 +83,9 @@ async function startServer(
 		blockTimeoutMs: 2_000,
 		logger: {
 			log() {},
-			warn() {},
+			warn(message) {
+				events.push({ event: "warning", data: { message } });
+			},
 			emit(event, data) {
 				events.push({ event, data });
 			},
@@ -799,6 +801,17 @@ ${withGlobal ? 'setInterval(() => { if ((globalThis as any).__devGlobalError) th
 		const closeEvent = await closed;
 		// `ws` rejects the oversized frame itself with 1009 (empty reason).
 		expect(closeEvent.code).toBe(1009);
+		const warning = await waitFor(
+			() =>
+				events.find(
+					(event) =>
+						event.event === "warning" &&
+						String(event.data.message).includes("demo") &&
+						String(event.data.message).includes(String(WS_MAX_PAYLOAD_BYTES)),
+				),
+			2_000,
+		);
+		expect(warning.data.message).toContain("max payload");
 
 		const health = await fetch(`http://127.0.0.1:${port}/health`);
 		expect(health.status).toBe(200);

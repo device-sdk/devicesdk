@@ -450,7 +450,15 @@ export class DevEngineServer {
 			this.connections.delete(deviceId);
 			this.worker?.postMessage({ type: "disconnect", deviceId });
 		});
-		ws.on("error", () => {
+		ws.on("error", (error) => {
+			if (
+				(error as Error & { code?: string }).code ===
+				"WS_ERR_UNSUPPORTED_MESSAGE_LENGTH"
+			) {
+				this.options.logger.warn(
+					`[${deviceId}] WebSocket frame exceeded max payload (${WS_MAX_PAYLOAD_BYTES} bytes); closing connection`,
+				);
+			}
 			/* close follows */
 		});
 	}

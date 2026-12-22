@@ -262,6 +262,14 @@ function runOutputContractSuite(
 			await callAndValidate("devicesdk_send_command", {
 				projectId: "contracts",
 				deviceId: "dev",
+				type: "get_pin_state",
+				payload: { pin: 1, mode: "digital" },
+				confirm: true,
+				plan_token: "unused-token-contract-check",
+			});
+			await callAndValidate("devicesdk_send_command", {
+				projectId: "contracts",
+				deviceId: "dev",
 				type: "reboot",
 				dry_run: true,
 			});

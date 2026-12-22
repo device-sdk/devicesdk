@@ -82,7 +82,9 @@ returns `plan_token_required` where `confirm` is a gate: disruptive commands,
 deletes, token rotation, backups, OTA actions, batch deploys, and upload/deploy
 while the device is connected or connectivity is unknown. Non-disruptive
 commands and known-offline upload/deploy execute directly and ignore `confirm`
-without needing a token. Tokens are spent once (`plan_token_used`) and expire
+without needing a token; when that happens the result carries an optional
+`notices` array (`confirm_ignored` and/or `plan_token_ignored`) and never echoes
+the token. Tokens are spent once (`plan_token_used`) and expire
 (`plan_token_expired`). Physical commands require the `hardware` scope;
 disruptive commands need `confirm: true` plus the `plan_token` from their plan.
 The REST API is unchanged (plan tokens are MCP-only).

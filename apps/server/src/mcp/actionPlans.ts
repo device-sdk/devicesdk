@@ -28,6 +28,55 @@ export interface DeviceSnapshot {
 	current_version_id: string | null;
 }
 
+/** Additive advisory attached to an executed write result (plans/025). */
+export interface ToolNotice {
+	code: "confirm_ignored" | "plan_token_ignored";
+	message: string;
+}
+
+/**
+ * Notices for a call that executed directly even though its caller sent
+ * `confirm: true` and/or a `plan_token`; neither control was needed or
+ * consumed on that path. The token value is never copied into a notice.
+ */
+export function ignoredControlNotices(options: {
+	confirm?: boolean;
+	planToken?: string;
+	confirmMessage: string;
+}): ToolNotice[] {
+	const notices: ToolNotice[] = [];
+	if (options.confirm === true) {
+		notices.push({ code: "confirm_ignored", message: options.confirmMessage });
+	}
+	if (options.planToken !== undefined) {
+		notices.push({
+			code: "plan_token_ignored",
+			message:
+				"plan_token was not consumed: this call does not require a plan token, so it remains unused.",
+		});
+	}
+	return notices;
+}
+
+/** Adds `notices` inside the REST success `result`; leaves empty lists out. */
+export function attachNotices(
+	body: Record<string, unknown>,
+	notices: ToolNotice[],
+): Record<string, unknown> {
+	if (notices.length === 0) return body;
+	const result = body.result;
+	if (!result || typeof result !== "object" || Array.isArray(result)) {
+		return body;
+	}
+	return {
+		...body,
+		result: {
+			...(result as Record<string, unknown>),
+			notices,
+		},
+	};
+}
+
 export const UNVERIFIED_DEVICE: DeviceSnapshot = {
 	connected: null,
 	firmware_version: null,

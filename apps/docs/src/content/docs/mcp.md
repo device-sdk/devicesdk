@@ -650,6 +650,28 @@ exact operation that was returned in a plan.
   keep working without a token. `dry_run: true` still returns a plan plus a
   `plan_token` from every plan-capable tool.
 
+  On those ignored-control executions the response adds an optional,
+  additive `notices` array inside `result` (absent on normal calls):
+
+  ```json
+  {
+    "notices": [
+      {
+        "code": "confirm_ignored",
+        "message": "confirm: true was ignored: ..."
+      },
+      {
+        "code": "plan_token_ignored",
+        "message": "plan_token was not consumed: ..."
+      }
+    ]
+  }
+  ```
+
+  `confirm_ignored` means `confirm: true` was sent where confirmation is not
+  a gate; `plan_token_ignored` means a `plan_token` was supplied but not
+  consumed. The token value itself is never copied into the response.
+
   The token is stored server-side only as an HMAC hash and is bound to:
 
   - the authenticated **user** and **credential** (a different API/OAuth token

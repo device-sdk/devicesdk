@@ -2399,6 +2399,22 @@
 												"type": "string"
 											},
 											"additionalProperties": {}
+										},
+										"notices": {
+											"type": "array",
+											"items": {
+												"type": "object",
+												"properties": {
+													"code": {
+														"type": "string"
+													},
+													"message": {
+														"type": "string"
+													}
+												},
+												"required": ["code", "message"],
+												"additionalProperties": {}
+											}
 										}
 									},
 									"required": ["type"],
@@ -2554,6 +2570,22 @@
 										},
 										"reboot_reason": {
 											"type": "string"
+										},
+										"notices": {
+											"type": "array",
+											"items": {
+												"type": "object",
+												"properties": {
+													"code": {
+														"type": "string"
+													},
+													"message": {
+														"type": "string"
+													}
+												},
+												"required": ["code", "message"],
+												"additionalProperties": {}
+											}
 										}
 									},
 									"required": ["version_id"],
@@ -2684,6 +2716,22 @@
 										},
 										"reboot_reason": {
 											"type": "string"
+										},
+										"notices": {
+											"type": "array",
+											"items": {
+												"type": "object",
+												"properties": {
+													"code": {
+														"type": "string"
+													},
+													"message": {
+														"type": "string"
+													}
+												},
+												"required": ["code", "message"],
+												"additionalProperties": {}
+											}
 										}
 									},
 									"required": ["version_id"],

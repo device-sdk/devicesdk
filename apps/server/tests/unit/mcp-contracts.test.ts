@@ -61,6 +61,20 @@ describe("MCP tool contracts", () => {
 		}
 	});
 
+	test("ignored-control write tools declare optional notices in their output schema", () => {
+		for (const name of [
+			"devicesdk_send_command",
+			"devicesdk_upload_script",
+			"devicesdk_deploy_version",
+		] as const) {
+			const json = JSON.stringify(z.toJSONSchema(TOOL_OUTPUT_SCHEMAS[name]));
+			expect({ name, hasNotices: json.includes('"notices"') }).toEqual({
+				name,
+				hasNotices: true,
+			});
+		}
+	});
+
 	test("plan-capable tools declare plan_token in their output schema", () => {
 		for (const name of [
 			"devicesdk_send_command",

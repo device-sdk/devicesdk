@@ -43,6 +43,19 @@ const actionPlan = z.object({
 const okOrPlan = <T extends z.ZodType>(result: T) =>
 	z.object({ success: z.literal(true), result: z.union([result, actionPlan]) });
 
+/**
+ * Additive advisory on an executed write result (plans/025): lets the client
+ * know when a control field it sent was ignored because it was not needed.
+ * Absent on normal calls.
+ */
+const noticeShape = z
+	.object({
+		code: z.string(),
+		message: z.string(),
+	})
+	.passthrough();
+const notices = z.array(noticeShape).optional();
+
 const num = z.number().optional();
 const str = z.string().optional();
 
@@ -460,6 +473,7 @@ export const TOOL_OUTPUT_SCHEMAS = {
 				id: z.string().optional(),
 				type: z.string(),
 				payload: z.record(z.string(), z.unknown()).optional(),
+				notices,
 			})
 			.passthrough(),
 	),
@@ -539,6 +553,7 @@ export const TOOL_OUTPUT_SCHEMAS = {
 				created_at: num,
 				device_rebooted: z.boolean().optional(),
 				reboot_reason: str,
+				notices,
 			})
 			.passthrough(),
 	),
@@ -550,6 +565,7 @@ export const TOOL_OUTPUT_SCHEMAS = {
 				deployed_at: num,
 				device_rebooted: z.boolean().optional(),
 				reboot_reason: str,
+				notices,
 			})
 			.passthrough(),
 	),

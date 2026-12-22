@@ -14,9 +14,11 @@ import {
 import { hasScope } from "../foundation/scopes";
 import { validateUserScript } from "../foundation/scriptValidator";
 import {
+	attachNotices,
 	commandPlan,
 	confirmationPlan,
 	deployPlan,
+	ignoredControlNotices,
 	uploadPlan,
 } from "./actionPlans";
 import { COMMAND_TYPES, scopedDescription } from "./catalog";
@@ -271,11 +273,22 @@ export function registerWriteTools(
 					}
 				}
 
+				const notices = !disruptive
+					? ignoredControlNotices({
+							confirm,
+							planToken: plan_token,
+							confirmMessage:
+								"confirm: true was ignored: this command does not require confirmation and was executed directly.",
+						})
+					: [];
 				return call(
 					"devicesdk_send_command",
 					"POST",
 					["v1", "projects", projectId, "devices", deviceId, "command"],
 					{ body: { type, payload: payload ?? {} } },
+					notices.length > 0
+						? (body) => attachNotices(body, notices)
+						: undefined,
 				);
 			},
 		),
@@ -479,11 +492,22 @@ export function registerWriteTools(
 					});
 				}
 
+				const notices = !needsConfirmation
+					? ignoredControlNotices({
+							confirm,
+							planToken: plan_token,
+							confirmMessage:
+								"confirm: true was ignored: the device is offline, so uploading does not require confirmation.",
+						})
+					: [];
 				return call(
 					"devicesdk_upload_script",
 					"PUT",
 					["v1", "projects", projectId, "devices", deviceId, "script"],
 					{ body: { script, entrypoint, message } },
+					notices.length > 0
+						? (body) => attachNotices(body, notices)
+						: undefined,
 				);
 			},
 		),
@@ -653,17 +677,33 @@ export function registerWriteTools(
 					});
 				}
 
-				return call("devicesdk_deploy_version", "POST", [
-					"v1",
-					"projects",
-					projectId,
-					"devices",
-					deviceId,
-					"script",
-					"versions",
-					versionId,
-					"deploy",
-				]);
+				const notices = !needsConfirmation
+					? ignoredControlNotices({
+							confirm,
+							planToken: plan_token,
+							confirmMessage:
+								"confirm: true was ignored: the device is offline, so deploying does not require confirmation.",
+						})
+					: [];
+				return call(
+					"devicesdk_deploy_version",
+					"POST",
+					[
+						"v1",
+						"projects",
+						projectId,
+						"devices",
+						deviceId,
+						"script",
+						"versions",
+						versionId,
+						"deploy",
+					],
+					undefined,
+					notices.length > 0
+						? (body) => attachNotices(body, notices)
+						: undefined,
+				);
 			},
 		),
 	);

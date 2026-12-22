@@ -77,6 +77,7 @@ let owner: TestUser;
 let outsider: TestUser;
 let ownerApiToken: string;
 let secondOwnerApiToken: string;
+let noticesApiToken: string;
 const connectedSims: DeviceSim[] = [];
 const simByKey = new Map<string, DeviceSim>();
 
@@ -202,6 +203,9 @@ beforeAll(async () => {
 
 	ownerApiToken = await makeApiToken(["read", "write"]);
 	secondOwnerApiToken = await makeApiToken(["read", "write"]);
+	// Dedicated credential for the ignored-control notice test so its extra
+	// writes do not consume the shared token's per-class rate budget.
+	noticesApiToken = await makeApiToken(["read", "write", "hardware"]);
 
 	// Connect the devices used by token-binding tests: upload/deploy only
 	// require confirm + plan_token while the device is connected (or unknown).
@@ -284,6 +288,9 @@ describe("MCP plan_token binding", () => {
 		});
 		expect(command.isError).toBe(false);
 		expect(command.result?.type).toBe("command_result");
+		expect(command.result?.notices).toEqual([
+			{ code: "confirm_ignored", message: expect.any(String) },
+		]);
 
 		// Known-offline upload: nothing restarts, so confirm:true without a
 		// plan_token stores the version directly.
@@ -294,6 +301,9 @@ describe("MCP plan_token binding", () => {
 		expect(upload.isError).toBe(false);
 		expect(typeof upload.result?.version_id).toBe("string");
 		expect(upload.result?.device_rebooted).toBe(false);
+		expect(upload.result?.notices).toEqual([
+			{ code: "confirm_ignored", message: expect.any(String) },
+		]);
 		expect(await versionCount("offline", "off")).toBe(beforeOffline + 1);
 
 		// Known-offline deploy: same rule.
@@ -317,6 +327,122 @@ describe("MCP plan_token binding", () => {
 		expect(deploy.isError).toBe(false);
 		expect(deploy.result?.version_id).toBe(target.version_id);
 		expect(deploy.result?.device_rebooted).toBe(false);
+		expect(deploy.result?.notices).toEqual([
+			{ code: "confirm_ignored", message: expect.any(String) },
+		]);
+	});
+
+	test("ignored plan_token and confirm add notices without echoing the token", async () => {
+		const fakeToken = "unused-plan-token-value-9f3a";
+		const codes = (result: Record<string, unknown> | undefined) =>
+			(result?.notices as { code: string; message: string }[] | undefined)?.map(
+				(notice) => notice.code,
+			);
+
+		// Non-disruptive command with both confirm and an unused plan_token.
+		const command = await mcpCall(
+			srv,
+			noticesApiToken,
+			"devicesdk_send_command",
+			{
+				projectId: "plans",
+				deviceId: "off",
+				type: "set_gpio_state",
+				payload: { pin: 6, state: "low" },
+				confirm: true,
+				plan_token: fakeToken,
+			},
+		);
+		expect(command.isError).toBe(false);
+		expect(codes(command.result)).toEqual([
+			"confirm_ignored",
+			"plan_token_ignored",
+		]);
+		expect(JSON.stringify(command.result)).not.toContain(fakeToken);
+
+		// Known-offline upload with both controls.
+		const upload = await mcpCall(
+			srv,
+			noticesApiToken,
+			"devicesdk_upload_script",
+			{
+				...uploadArgs("offline", "off", "IgnoredToken"),
+				confirm: true,
+				plan_token: fakeToken,
+			},
+		);
+		expect(upload.isError).toBe(false);
+		expect(codes(upload.result)).toEqual([
+			"confirm_ignored",
+			"plan_token_ignored",
+		]);
+		expect(JSON.stringify(upload.result)).not.toContain(fakeToken);
+
+		// Known-offline upload with only an unused plan_token.
+		const uploadTokenOnly = await mcpCall(
+			srv,
+			noticesApiToken,
+			"devicesdk_upload_script",
+			{
+				...uploadArgs("offline", "off", "TokenOnly"),
+				plan_token: fakeToken,
+			},
+		);
+		expect(uploadTokenOnly.isError).toBe(false);
+		expect(codes(uploadTokenOnly.result)).toEqual(["plan_token_ignored"]);
+		expect(JSON.stringify(uploadTokenOnly.result)).not.toContain(fakeToken);
+
+		// Known-offline deploy with both controls.
+		const versions = await srv.get(
+			"/v1/projects/offline/devices/off/script/versions",
+			{ token: noticesApiToken },
+		);
+		const target = (versions.body as { result: { version_id: string }[] })
+			.result[0];
+		expect(target).toBeDefined();
+		if (!target) return;
+		const deploy = await mcpCall(
+			srv,
+			noticesApiToken,
+			"devicesdk_deploy_version",
+			{
+				projectId: "offline",
+				deviceId: "off",
+				versionId: target.version_id,
+				confirm: true,
+				plan_token: fakeToken,
+			},
+		);
+		expect(deploy.isError).toBe(false);
+		expect(codes(deploy.result)).toEqual([
+			"confirm_ignored",
+			"plan_token_ignored",
+		]);
+		expect(JSON.stringify(deploy.result)).not.toContain(fakeToken);
+
+		// Calls without ignored controls do not carry the field.
+		const normalCommand = await mcpCall(
+			srv,
+			noticesApiToken,
+			"devicesdk_send_command",
+			{
+				projectId: "plans",
+				deviceId: "off",
+				type: "set_gpio_state",
+				payload: { pin: 6, state: "high" },
+			},
+		);
+		expect(normalCommand.isError).toBe(false);
+		expect(normalCommand.result).not.toHaveProperty("notices");
+
+		const normalUpload = await mcpCall(
+			srv,
+			noticesApiToken,
+			"devicesdk_upload_script",
+			uploadArgs("offline", "off", "NoControls"),
+		);
+		expect(normalUpload.isError).toBe(false);
+		expect(normalUpload.result).not.toHaveProperty("notices");
 	});
 
 	test("plans return distinct opaque tokens with a 5 minute expiry", async () => {

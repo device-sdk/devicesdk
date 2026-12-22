@@ -96,6 +96,18 @@ cap, aggregate and per-script size, syntax, entrypoint export) validate before
 the token is consumed before the REST call; a failure in the REST route still
 burns it and requires a fresh `dry_run`.
 
+### Notices for ignored controls
+
+When an executed call sends `confirm: true` where confirmation is not a gate
+(non-disruptive `send_command`; `upload_script`/`deploy_version` on a device
+known to be offline), or sends a `plan_token` that is not consumed, the success
+result carries an optional additive `notices` array inside `result`:
+`{ code: "confirm_ignored", message }` and/or
+`{ code: "plan_token_ignored", message }`. The field is absent on normal calls
+and the token value is never included in the response. The output contracts
+for those three tools declare `notices` optionally, and the legacy tools/list
+snapshot changes only for those output schemas.
+
 ### Behaviour change
 
 Every `confirm: true` execution where `confirm` is a gate (table above) now
@@ -120,3 +132,7 @@ where exactly one executes; and no-token confirm succeeding where it is not a
 gate. `tests/unit/plan-tokens.test.ts` covers canonical JSON preserving all
 own keys (`__proto__`, `constructor`), different hashes, the helper's
 `plan_mismatch` mapping, and compact OTA attempt/release state hashes.
+`tests/e2e/mcp-plan-binding.test.ts` also asserts the additive `notices`
+(`confirm_ignored`, `plan_token_ignored`) on ignored-control executions, that
+the `plan_token` value is never echoed, and that `notices` is absent on normal
+executions.

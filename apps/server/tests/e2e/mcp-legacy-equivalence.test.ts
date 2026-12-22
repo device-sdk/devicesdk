@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import pkg from "../../package.json" with { type: "json" };
 import { TestServer, type TestUser } from "../harness";
 
 /**
@@ -12,7 +13,8 @@ import { TestServer, type TestUser } from "../harness";
  * ($schema) and the v1-only `execution` hint are ignored in the comparison;
  * everything else relevant (instructions, capabilities, serverInfo, tool
  * names/order, titles, descriptions, annotations, input/output schemas) must
- * match.
+ * match. serverInfo.version is the one exception: it tracks package.json, so it
+ * is checked against that instead of the version frozen in the snapshot.
  */
 const HEADERS = {
 	"content-type": "application/json",
@@ -21,7 +23,9 @@ const HEADERS = {
 
 interface Snapshot {
 	initializeStatus: number;
-	initializeResult: Record<string, unknown>;
+	initializeResult: Record<string, unknown> & {
+		serverInfo: { name: string; version: string };
+	};
 	toolsListStatus: number;
 	toolsListResult: {
 		tools: {
@@ -99,9 +103,13 @@ describe("legacy 2025-era wire equivalence with origin/main", () => {
 			},
 		});
 		expect(res.status).toBe(snapshot.initializeStatus);
-		expect((res.body as { result?: unknown }).result).toEqual(
-			snapshot.initializeResult,
-		);
+		expect((res.body as { result?: unknown }).result).toEqual({
+			...snapshot.initializeResult,
+			serverInfo: {
+				...snapshot.initializeResult.serverInfo,
+				version: pkg.version,
+			},
+		});
 	});
 
 	test("tools/list catalogue matches shape and order", async () => {

@@ -21,10 +21,12 @@ export const WS_CLOSE_FIRMWARE_TOO_OLD = 4400;
 
 /**
  * Largest WebSocket frame payload accepted by the server and `devicesdk dev`.
- * Firmware-to-server frames peak below 2 KiB (256-byte hex read results, 1.5 KiB
- * handshake buffer); the simulator can answer a 4096-byte read with ~28.8 KiB of
- * `"0x00"` hex entries. 64 KiB leaves clear headroom for both while replacing
- * Bun's 16 MiB and `ws`'s 100 MiB defaults.
+ * Normal device-to-server frames stay below 2 KiB (256-byte hex read results,
+ * 1.5 KiB handshake buffer); the worst known case (the Pico echoes an
+ * untruncated command id in a command_error) is still far below 64 KiB. The
+ * simulator can answer a 4096-byte read with ~28.8 KiB of `"0x00"` hex entries.
+ * 64 KiB leaves clear headroom for both while replacing Bun's 16 MiB and
+ * `ws`'s 100 MiB defaults.
  */
 export const WS_MAX_PAYLOAD_BYTES = 64 * 1024;
 

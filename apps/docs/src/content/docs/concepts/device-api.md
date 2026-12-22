@@ -224,7 +224,7 @@ The same gate applies to `this.env.DEVICE.*` calls from a script: the error carr
 
 ## WebSocket frame limit
 
-Both the server and `devicesdk dev` accept inbound WebSocket frames up to the shared `WS_MAX_PAYLOAD_BYTES` cap (64 KiB). Real devices send at most ~2 KiB per frame (256-byte hex read results and a 1.5 KiB handshake buffer), while the simulator can answer a 4096-byte read with ~29 KiB of hex data; 64 KiB leaves clear headroom for both while replacing Bun's 16 MiB and `ws`'s 100 MiB defaults. Outbound command frames are unchanged: they stay bounded by the 4096-byte command payload and the device's 4608-byte `max_frame_bytes`.
+Both the server and `devicesdk dev` accept inbound WebSocket frames up to the shared `WS_MAX_PAYLOAD_BYTES` cap (64 KiB). Normal device frames stay below 2 KiB (256-byte hex read results and a 1.5 KiB handshake buffer); the worst known case, the Pico echoing an untruncated command id in a `command_error`, is still far below 64 KiB. The simulator can answer a 4096-byte read with ~29 KiB of hex data; 64 KiB leaves clear headroom for all of these while replacing Bun's 16 MiB and `ws`'s 100 MiB defaults. Outbound command frames are unchanged: they stay bounded by the 4096-byte command payload and the device's 4608-byte `max_frame_bytes`.
 
 - **Server (Bun):** a larger frame is never delivered to a message handler. Bun 1.3.14 closes the socket at transport level; the server `close` callback reports code `1006` with reason `Received too big message`, and the peer observes `1006` without a WebSocket close frame (not RFC 6455 `1009`).
 - **`devicesdk dev` (`ws`):** a larger frame makes `ws` reject the frame and close the client with `1009` (empty reason); the dev server and worker stay up for the next connection.

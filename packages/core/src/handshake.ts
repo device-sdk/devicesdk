@@ -19,10 +19,28 @@ import {
  */
 export const WS_CLOSE_FIRMWARE_TOO_OLD = 4400;
 
+/**
+ * Largest WebSocket frame payload accepted by the server and `devicesdk dev`.
+ * Firmware-to-server frames peak below 2 KiB (256-byte hex read results, 1.5 KiB
+ * handshake buffer); the simulator can answer a 4096-byte read with ~28.8 KiB of
+ * `"0x00"` hex entries. 64 KiB leaves clear headroom for both while replacing
+ * Bun's 16 MiB and `ws`'s 100 MiB defaults.
+ */
+export const WS_MAX_PAYLOAD_BYTES = 64 * 1024;
+
+/**
+ * Serialized UTF-8 byte budgets for the optional handshake objects. Known
+ * fields are always retained; unknown extras from newer firmware are dropped
+ * once they no longer fit, without rejecting an otherwise valid device.
+ */
+export const MAX_HANDSHAKE_LIMITS_BYTES = 1024;
+export const MAX_HANDSHAKE_TELEMETRY_BYTES = 2048;
+
 const SEMVER = /^\d+\.\d+\.\d+([-.+][0-9A-Za-z.-]+)?$/;
 const FINGERPRINT_ID = /^[0-9a-f]{16}$/;
 const MAX_HANDSHAKE_BYTES = 1024 * 1024;
 const DEVICE_TYPE_LIST = DEVICE_TYPES.map((value) => `"${value}"`).join("|");
+const LIMITS_KEYS = new Set(["max_frame_bytes", "max_command_payload_bytes"]);
 const TELEMETRY_KEYS = new Set([
 	"uptime_ms",
 	"free_heap_bytes",
@@ -30,6 +48,12 @@ const TELEMETRY_KEYS = new Set([
 	"rssi_dbm",
 	"reset_reason",
 ]);
+// Unknown extras are advisory: bound their shape before serialising so a
+// hostile or accidental giant object cannot exhaust CPU, stack or storage.
+const MAX_HANDSHAKE_EXTRA_KEYS = 64;
+const MAX_HANDSHAKE_EXTRA_DEPTH = 4;
+const MAX_HANDSHAKE_EXTRA_NODES = 128;
+const UTF8_ENCODER = new TextEncoder();
 
 export interface FirmwareCapabilityMatrix {
 	protocol: number;
@@ -72,6 +96,119 @@ export function handshakeRejectionMessage(
 
 function isRecord(value: unknown): value is Record<string, unknown> {
 	return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function utf8ByteLength(text: string): number {
+	return UTF8_ENCODER.encode(text).length;
+}
+
+/**
+ * Iterative shape/size guard for an unknown extra value. Depth, node count and
+ * string sizes are checked before JSON.stringify so nested/deep input cannot
+ * blow the stack; cycles and non-JSON values (bigint, functions, symbols) are
+ * rejected. Scalar roots and shallow JSON trees pass.
+ */
+function isBoundedExtraValue(value: unknown, maxBytes: number): boolean {
+	const stack: Array<{ value: unknown; depth: number }> = [{ value, depth: 1 }];
+	const seen = new Set<object>();
+	let nodes = 1;
+	while (stack.length > 0) {
+		const item = stack.pop() as { value: unknown; depth: number };
+		const current = item.value;
+		if (current === null) continue;
+		switch (typeof current) {
+			case "string":
+				if (current.length > maxBytes || utf8ByteLength(current) > maxBytes) {
+					return false;
+				}
+				continue;
+			case "boolean":
+			case "number":
+				continue;
+			case "object": {
+				if (item.depth > MAX_HANDSHAKE_EXTRA_DEPTH) return false;
+				const container = current as object;
+				if (seen.has(container)) return false;
+				seen.add(container);
+				if (Array.isArray(container)) {
+					if (nodes + container.length > MAX_HANDSHAKE_EXTRA_NODES) {
+						return false;
+					}
+					nodes += container.length;
+					for (let index = container.length - 1; index >= 0; index--) {
+						stack.push({ value: container[index], depth: item.depth + 1 });
+					}
+					continue;
+				}
+				let keys = 0;
+				for (const key in container) {
+					if (!Object.hasOwn(container, key)) continue;
+					keys++;
+					nodes++;
+					if (
+						keys > MAX_HANDSHAKE_EXTRA_NODES ||
+						nodes > MAX_HANDSHAKE_EXTRA_NODES ||
+						key.length > maxBytes ||
+						utf8ByteLength(key) > maxBytes
+					) {
+						return false;
+					}
+					let child: unknown;
+					try {
+						child = (container as Record<string, unknown>)[key];
+					} catch {
+						return false;
+					}
+					stack.push({ value: child, depth: item.depth + 1 });
+				}
+				continue;
+			}
+			default:
+				return false;
+		}
+	}
+	return true;
+}
+
+/**
+ * Copies unknown keys from `source` into `out` while the serialized UTF-8 size
+ * of `out` stays within `maxBytes`. Excess, oversized or too-complex extras are
+ * skipped; known fields already present in `out` are never removed.
+ */
+function appendBoundedExtras(
+	out: Record<string, unknown>,
+	source: Record<string, unknown>,
+	knownKeys: Set<string>,
+	maxBytes: number,
+): void {
+	let examined = 0;
+	for (const key in source) {
+		if (!Object.hasOwn(source, key) || knownKeys.has(key)) continue;
+		if (examined >= MAX_HANDSHAKE_EXTRA_KEYS) break;
+		examined++;
+		if (
+			key.length > maxBytes ||
+			utf8ByteLength(JSON.stringify(key)) > maxBytes
+		) {
+			continue;
+		}
+		try {
+			const value = source[key];
+			if (!isBoundedExtraValue(value, maxBytes)) continue;
+			if (value === undefined) continue;
+			Object.defineProperty(out, key, {
+				value,
+				enumerable: true,
+				configurable: true,
+				writable: true,
+			});
+			if (utf8ByteLength(JSON.stringify(out)) > maxBytes) {
+				delete out[key];
+			}
+		} catch {
+			/* hostile getters/non-serialisable values are dropped, not fatal */
+		}
+	}
 }
 
 function sanitizeUint32(value: unknown): number | undefined {
@@ -152,12 +289,15 @@ function sanitizeTelemetry(value: unknown): FirmwareTelemetry | undefined {
 		// left nothing; JSON serialisation drops it either way.
 		out.reset_reason = cleaned.length > 0 ? cleaned : undefined;
 	}
-	// Unknown telemetry keys pass through untouched: newer firmware may add
-	// diagnostics without an older server rejecting or stripping them.
-	for (const [key, entry] of Object.entries(value)) {
-		if (TELEMETRY_KEYS.has(key)) continue;
-		out[key] = entry;
-	}
+	// Unknown telemetry keys pass through while within the byte/shape budget:
+	// newer firmware may add diagnostics without an older server rejecting the
+	// device, but excess extras are dropped instead of stored/forwarded.
+	appendBoundedExtras(
+		out,
+		value,
+		TELEMETRY_KEYS,
+		MAX_HANDSHAKE_TELEMETRY_BYTES,
+	);
 	return out as FirmwareTelemetry;
 }
 
@@ -291,12 +431,12 @@ function validateRequired(record: Record<string, unknown>): {
 		max_frame_bytes: rawLimits.max_frame_bytes,
 		max_command_payload_bytes: rawLimits.max_command_payload_bytes,
 	};
-	for (const [key, value] of Object.entries(rawLimits)) {
-		if (key === "max_frame_bytes" || key === "max_command_payload_bytes") {
-			continue;
-		}
-		limits[key] = value;
-	}
+	appendBoundedExtras(
+		limits,
+		rawLimits,
+		LIMITS_KEYS,
+		MAX_HANDSHAKE_LIMITS_BYTES,
+	);
 	return { issues, limits: limits as unknown as FirmwareLimits };
 }
 

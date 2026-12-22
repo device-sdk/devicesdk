@@ -1,8 +1,11 @@
 import { describe, expect, test } from "vitest";
 import {
 	handshakeRejectionMessage,
+	MAX_HANDSHAKE_LIMITS_BYTES,
+	MAX_HANDSHAKE_TELEMETRY_BYTES,
 	parseDeviceHandshake,
 	WS_CLOSE_FIRMWARE_TOO_OLD,
+	WS_MAX_PAYLOAD_BYTES,
 } from "../src/handshake.js";
 import {
 	buildDeviceConnectedFrame,
@@ -151,5 +154,169 @@ describe("shared device handshake validation", () => {
 		expect(result.matrix.otaKeyIds).toBeUndefined();
 		expect(result.matrix.caIds).toBeUndefined();
 		expect(result.matrix.telemetry).toBeUndefined();
+	});
+});
+
+const utf8Bytes = (value: unknown) =>
+	new TextEncoder().encode(JSON.stringify(value)).length;
+
+describe("handshake extras budget", () => {
+	test("exports the shared frame and extras budgets", () => {
+		expect(WS_MAX_PAYLOAD_BYTES).toBe(64 * 1024);
+		expect(MAX_HANDSHAKE_LIMITS_BYTES).toBe(1024);
+		expect(MAX_HANDSHAKE_TELEMETRY_BYTES).toBe(2048);
+		expect(MAX_HANDSHAKE_LIMITS_BYTES).toBeLessThan(WS_MAX_PAYLOAD_BYTES);
+		expect(MAX_HANDSHAKE_TELEMETRY_BYTES).toBeLessThan(WS_MAX_PAYLOAD_BYTES);
+	});
+
+	test("keeps small unknown keys in limits and telemetry", () => {
+		const result = parseDeviceHandshake(
+			payload({
+				limits: {
+					max_frame_bytes: 4608,
+					max_command_payload_bytes: 4096,
+					future_limit: 123,
+				},
+				telemetry: { uptime_ms: 7, future_metric: { ok: true } },
+			}),
+		);
+		expect(result.ok).toBe(true);
+		if (!result.ok) return;
+		expect(result.matrix.limits).toEqual({
+			max_frame_bytes: 4608,
+			max_command_payload_bytes: 4096,
+			future_limit: 123,
+		});
+		expect(result.matrix.telemetry).toEqual({
+			uptime_ms: 7,
+			future_metric: { ok: true },
+		});
+	});
+
+	test("drops oversized unknown extras but keeps known fields and accepts the device", () => {
+		const result = parseDeviceHandshake(
+			payload({
+				limits: {
+					max_frame_bytes: 4608,
+					max_command_payload_bytes: 4096,
+					giant: "x".repeat(100_000),
+				},
+				telemetry: {
+					uptime_ms: 1234,
+					reset_reason: "power_on",
+					giant: "y".repeat(100_000),
+				},
+			}),
+		);
+		expect(result.ok).toBe(true);
+		if (!result.ok) return;
+		expect(result.matrix.limits).toEqual({
+			max_frame_bytes: 4608,
+			max_command_payload_bytes: 4096,
+		});
+		expect(result.matrix.telemetry).toEqual({
+			uptime_ms: 1234,
+			reset_reason: "power_on",
+		});
+		expect("giant" in result.matrix.limits).toBe(false);
+		expect("giant" in (result.matrix.telemetry ?? {})).toBe(false);
+		expect(utf8Bytes(result.matrix.limits)).toBeLessThanOrEqual(
+			MAX_HANDSHAKE_LIMITS_BYTES,
+		);
+		expect(utf8Bytes(result.matrix.telemetry)).toBeLessThanOrEqual(
+			MAX_HANDSHAKE_TELEMETRY_BYTES,
+		);
+	});
+
+	test("caps excessive key counts and keeps serialized budgets", () => {
+		const many = (prefix: string) =>
+			Object.fromEntries(
+				Array.from({ length: 500 }, (_, index) => [`${prefix}_${index}`, "x"]),
+			);
+		const result = parseDeviceHandshake(
+			payload({
+				limits: {
+					max_frame_bytes: 4608,
+					max_command_payload_bytes: 4096,
+					...many("limit"),
+				},
+				telemetry: { uptime_ms: 1, ...many("metric") },
+			}),
+		);
+		expect(result.ok).toBe(true);
+		if (!result.ok) return;
+		expect(result.matrix.limits.max_frame_bytes).toBe(4608);
+		expect(result.matrix.telemetry?.uptime_ms).toBe(1);
+		expect(Object.keys(result.matrix.limits).length).toBeLessThanOrEqual(
+			2 + 64,
+		);
+		expect(
+			Object.keys(result.matrix.telemetry ?? {}).length,
+		).toBeLessThanOrEqual(1 + 64);
+		expect(utf8Bytes(result.matrix.limits)).toBeLessThanOrEqual(
+			MAX_HANDSHAKE_LIMITS_BYTES,
+		);
+		expect(utf8Bytes(result.matrix.telemetry)).toBeLessThanOrEqual(
+			MAX_HANDSHAKE_TELEMETRY_BYTES,
+		);
+	});
+
+	test("drops overly deep or cyclic unknown extras without throwing", () => {
+		let deep: Record<string, unknown> = { leaf: 1 };
+		for (let i = 0; i < 10_000; i++) deep = { nested: deep };
+		const cyclic: Record<string, unknown> = {};
+		cyclic.self = cyclic;
+		const result = parseDeviceHandshake(
+			payload({
+				limits: {
+					max_frame_bytes: 4608,
+					max_command_payload_bytes: 4096,
+					deep,
+					cyclic,
+				},
+				telemetry: { uptime_ms: 2, deep, cyclic },
+			}),
+		);
+		expect(result.ok).toBe(true);
+		if (!result.ok) return;
+		expect(result.matrix.limits).toEqual({
+			max_frame_bytes: 4608,
+			max_command_payload_bytes: 4096,
+		});
+		expect(result.matrix.telemetry).toEqual({ uptime_ms: 2 });
+	});
+
+	test("measures the budget in UTF-8 bytes, not string length", () => {
+		const result = parseDeviceHandshake(
+			payload({
+				limits: {
+					max_frame_bytes: 4608,
+					max_command_payload_bytes: 4096,
+					// 500 two-byte chars = 1000 bytes; plus the wrapper exceeds 1024.
+					wide: "é".repeat(500),
+				},
+				telemetry: {
+					uptime_ms: 3,
+					tooWide: "é".repeat(1100),
+					big: "é".repeat(400),
+				},
+			}),
+		);
+		expect(result.ok).toBe(true);
+		if (!result.ok) return;
+		expect(utf8Bytes(result.matrix.limits)).toBeLessThanOrEqual(
+			MAX_HANDSHAKE_LIMITS_BYTES,
+		);
+		expect(utf8Bytes(result.matrix.telemetry)).toBeLessThanOrEqual(
+			MAX_HANDSHAKE_TELEMETRY_BYTES,
+		);
+		// 800 bytes fits telemetry (2048) but not limits once the 58-byte base
+		// and key wrapper are counted; 2200 bytes exceeds telemetry on its own.
+		expect(result.matrix.telemetry).toEqual({
+			uptime_ms: 3,
+			big: "é".repeat(400),
+		});
+		expect("tooWide" in (result.matrix.telemetry ?? {})).toBe(false);
+		expect("wide" in result.matrix.limits).toBe(false);
 	});
 });

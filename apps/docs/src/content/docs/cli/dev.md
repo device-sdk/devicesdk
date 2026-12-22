@@ -68,7 +68,12 @@ Do not publish or attach those streams without reviewing them.
   with close code `4400` and the same reflash message as the server; the
   capabilities announced by the UI gate commands like the server. Custom dev
   clients must send the full handshake payload (for example with
-  `buildDeviceConnectedFrame`) rather than only `capabilities`.
+  `buildDeviceConnectedFrame`) rather than only `capabilities`. Unknown
+  `limits`/`telemetry` extras are bounded and excess keys dropped by the shared
+  parser, so oversized extras do not reject an otherwise valid handshake.
+- Inbound WebSocket frames are capped at the shared `WS_MAX_PAYLOAD_BYTES`
+  (64 KiB). A larger frame closes that connection with `1009` without stopping
+  the dev server or worker.
 - The simulator answers stateless commands with the same deterministic defaults
   as the headless harness: `21.5°C` temperature, `45%` relative humidity, an
   analog midpoint of `2048`, the canned DS18B20 ROM

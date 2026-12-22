@@ -202,6 +202,7 @@ The handshake is also the capability contract. The first frame after the WebSock
 - `protocol` is the wire protocol version the firmware speaks. A server that speaks a different version closes the connection instead of guessing.
 - `capabilities` lists exactly the command types that firmware implements. Each firmware derives the list from its own dispatch table, so it cannot drift from what the device actually runs. There is no platform-wide command list assumption: `pio_ws2812_*` exists only on Pico, `set_pin_config` is not implemented by any current firmware, and targets can gain or lose commands between releases.
 - `limits` is informational for now: the server stores and reports it but does not size or split frames from it yet.
+- `limits` and `telemetry` are bounded when serialized as UTF-8 JSON: `MAX_HANDSHAKE_LIMITS_BYTES` (1024 bytes) and `MAX_HANDSHAKE_TELEMETRY_BYTES` (2048 bytes). Known fields are always kept; unknown keys from newer firmware are kept only while they fit the byte budget and a bounded key count/depth, and excess unknown keys are dropped without rejecting the handshake. `limits` is what gets persisted and reported; `telemetry` is live-only and returned to clients while connected.
 
 The server persists the matrix (protocol, capabilities, limits) on the device, so `GET /v1/projects/<project>/devices/<device>/status` reports `protocol`, `capabilities` and `limits` even while the device is offline, and watchers receive them in the `status` event.
 
@@ -220,6 +221,13 @@ Sending a command the firmware did not announce fails immediately, before any fr
 The same gate applies to `this.env.DEVICE.*` calls from a script: the error carries `code: "command_not_supported"` plus a `hint`. A socket that opens but never sends `device_connected` (or a reconnect that skips it) is not authorized by the previous handshake: commands fail with HTTP 503 `handshake_incomplete` until the device announces itself again.
 
 > Firmware that predates the capabilities handshake (no `protocol`/`capabilities` in the handshake) is **rejected** on connect with close code `4400` and a `firmware too old: reflash` line in the device log. There is no legacy compatibility mode: reflash the device once, and it keeps working.
+
+## WebSocket frame limit
+
+Both the server and `devicesdk dev` accept inbound WebSocket frames up to the shared `WS_MAX_PAYLOAD_BYTES` cap (64 KiB). Real devices send at most ~2 KiB per frame (256-byte hex read results and a 1.5 KiB handshake buffer), while the simulator can answer a 4096-byte read with ~29 KiB of hex data; 64 KiB leaves clear headroom for both while replacing Bun's 16 MiB and `ws`'s 100 MiB defaults. Outbound command frames are unchanged: they stay bounded by the 4096-byte command payload and the device's 4608-byte `max_frame_bytes`.
+
+- **Server (Bun):** a larger frame is never delivered to a message handler. Bun 1.3.14 closes the socket at transport level; the server `close` callback reports code `1006` with reason `Received too big message`, and the peer observes `1006` without a WebSocket close frame (not RFC 6455 `1009`).
+- **`devicesdk dev` (`ws`):** a larger frame makes `ws` reject the frame and close the client with `1009` (empty reason); the dev server and worker stay up for the next connection.
 
 ## Related
 

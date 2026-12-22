@@ -1929,8 +1929,9 @@ def validate_signing(
 		gtest_build = work / "esp32-gtest-build"
 		gtest_env = os.environ.copy()
 		gtest_env["TMPDIR"] = str(work)
+		# CMake 4 rejects cJSON's cmake_minimum_required(<3.5); allow it on ubuntu-latest.
 		run_cmd(
-			[cmake, "-S", str(repo / "firmware/esp32/test"), "-B", str(gtest_build), "-G", "Ninja"],
+			[cmake, "-S", str(repo / "firmware/esp32/test"), "-B", str(gtest_build), "-G", "Ninja", "-DCMAKE_POLICY_VERSION_MINIMUM=3.5"],
 			cwd=repo,
 			env=gtest_env,
 			timeout=900,

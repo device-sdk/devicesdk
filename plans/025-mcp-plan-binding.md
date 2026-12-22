@@ -100,11 +100,13 @@ burns it and requires a fresh `dry_run`.
 
 When an executed call sends `confirm: true` where confirmation is not a gate
 (non-disruptive `send_command`; `upload_script`/`deploy_version` on a device
-known to be offline), or sends a `plan_token` that is not consumed, the success
+known to be offline), or sends a `plan_token` that is ignored, the success
 result carries an optional additive `notices` array inside `result`:
 `{ code: "confirm_ignored", message }` and/or
-`{ code: "plan_token_ignored", message }`. The field is absent on normal calls
-and the token value is never included in the response. The output contracts
+`{ code: "plan_token_ignored", message }`. A supplied `plan_token` on this path
+is neither checked nor consumed. The field is absent on normal calls, plans,
+gated executions and errors, and the token value is never included in the
+response. The output contracts
 for those three tools declare `notices` optionally, and the legacy tools/list
 snapshot changes only for those output schemas.
 
@@ -133,6 +135,8 @@ gate. `tests/unit/plan-tokens.test.ts` covers canonical JSON preserving all
 own keys (`__proto__`, `constructor`), different hashes, the helper's
 `plan_mismatch` mapping, and compact OTA attempt/release state hashes.
 `tests/e2e/mcp-plan-binding.test.ts` also asserts the additive `notices`
-(`confirm_ignored`, `plan_token_ignored`) on ignored-control executions, that
-the `plan_token` value is never echoed, and that `notices` is absent on normal
-executions.
+(`confirm_ignored`, `plan_token_ignored`) on ignored-control executions, the
+new `plan_token_ignored` message, that the `plan_token` value is never echoed,
+and that `notices` is absent on normal executions, dry_run plans, gated
+executions and errors (`device_offline`) even with those controls; a real plan
+token ignored by a non-gate call remains consumable by its gated confirm.

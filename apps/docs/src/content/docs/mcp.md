@@ -662,15 +662,16 @@ exact operation that was returned in a plan.
       },
       {
         "code": "plan_token_ignored",
-        "message": "plan_token was not consumed: ..."
+        "message": "plan_token was ignored: this call does not require one, so it was neither checked nor consumed."
       }
     ]
   }
   ```
 
   `confirm_ignored` means `confirm: true` was sent where confirmation is not
-  a gate; `plan_token_ignored` means a `plan_token` was supplied but not
-  consumed. The token value itself is never copied into the response.
+  a gate; `plan_token_ignored` means a `plan_token` was supplied but ignored
+  (neither checked nor consumed). The token value itself is never copied into
+  the response.
 
   The token is stored server-side only as an HMAC hash and is bound to:
 

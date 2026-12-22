@@ -36,8 +36,9 @@ export interface ToolNotice {
 
 /**
  * Notices for a call that executed directly even though its caller sent
- * `confirm: true` and/or a `plan_token`; neither control was needed or
- * consumed on that path. The token value is never copied into a notice.
+ * `confirm: true` and/or a `plan_token`; neither control was needed. A supplied
+ * plan token is ignored without being checked or consumed, and its value is
+ * never copied into a notice.
  */
 export function ignoredControlNotices(options: {
 	confirm?: boolean;
@@ -52,7 +53,7 @@ export function ignoredControlNotices(options: {
 		notices.push({
 			code: "plan_token_ignored",
 			message:
-				"plan_token was not consumed: this call does not require a plan token, so it remains unused.",
+				"plan_token was ignored: this call does not require one, so it was neither checked nor consumed.",
 		});
 	}
 	return notices;

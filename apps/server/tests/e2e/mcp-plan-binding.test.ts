@@ -143,6 +143,13 @@ function uploadArgs(project: string, device: string, entrypoint: string) {
 	};
 }
 
+function noticeCodes(result: Record<string, unknown> | undefined) {
+	const notices = result?.notices as
+		| { code: string; message: string }[]
+		| undefined;
+	return notices?.map((notice) => notice.code);
+}
+
 async function makeApiToken(scopes: string[]): Promise<string> {
 	const created = await srv.post("/v1/tokens", {
 		token: owner.token,
@@ -333,13 +340,9 @@ describe("MCP plan_token binding", () => {
 	});
 
 	test("ignored plan_token and confirm add notices without echoing the token", async () => {
-		const fakeToken = "unused-plan-token-value-9f3a";
-		const codes = (result: Record<string, unknown> | undefined) =>
-			(result?.notices as { code: string; message: string }[] | undefined)?.map(
-				(notice) => notice.code,
-			);
+		const fakeToken = "ignored-plan-token-value-9f3a";
 
-		// Non-disruptive command with both confirm and an unused plan_token.
+		// Non-disruptive command with both confirm and an ignored plan_token.
 		const command = await mcpCall(
 			srv,
 			noticesApiToken,
@@ -354,10 +357,15 @@ describe("MCP plan_token binding", () => {
 			},
 		);
 		expect(command.isError).toBe(false);
-		expect(codes(command.result)).toEqual([
+		expect(noticeCodes(command.result)).toEqual([
 			"confirm_ignored",
 			"plan_token_ignored",
 		]);
+		expect(command.result?.notices).toContainEqual({
+			code: "plan_token_ignored",
+			message:
+				"plan_token was ignored: this call does not require one, so it was neither checked nor consumed.",
+		});
 		expect(JSON.stringify(command.result)).not.toContain(fakeToken);
 
 		// Known-offline upload with both controls.
@@ -372,13 +380,13 @@ describe("MCP plan_token binding", () => {
 			},
 		);
 		expect(upload.isError).toBe(false);
-		expect(codes(upload.result)).toEqual([
+		expect(noticeCodes(upload.result)).toEqual([
 			"confirm_ignored",
 			"plan_token_ignored",
 		]);
 		expect(JSON.stringify(upload.result)).not.toContain(fakeToken);
 
-		// Known-offline upload with only an unused plan_token.
+		// Known-offline upload with only an ignored plan_token.
 		const uploadTokenOnly = await mcpCall(
 			srv,
 			noticesApiToken,
@@ -389,7 +397,7 @@ describe("MCP plan_token binding", () => {
 			},
 		);
 		expect(uploadTokenOnly.isError).toBe(false);
-		expect(codes(uploadTokenOnly.result)).toEqual(["plan_token_ignored"]);
+		expect(noticeCodes(uploadTokenOnly.result)).toEqual(["plan_token_ignored"]);
 		expect(JSON.stringify(uploadTokenOnly.result)).not.toContain(fakeToken);
 
 		// Known-offline deploy with both controls.
@@ -414,7 +422,7 @@ describe("MCP plan_token binding", () => {
 			},
 		);
 		expect(deploy.isError).toBe(false);
-		expect(codes(deploy.result)).toEqual([
+		expect(noticeCodes(deploy.result)).toEqual([
 			"confirm_ignored",
 			"plan_token_ignored",
 		]);
@@ -443,6 +451,104 @@ describe("MCP plan_token binding", () => {
 		);
 		expect(normalUpload.isError).toBe(false);
 		expect(normalUpload.result).not.toHaveProperty("notices");
+	});
+
+	test("notices are absent on dry_run, gated executions and errors, and ignored real tokens stay consumable", async () => {
+		const fakeToken = "ignored-control-token-4c2e";
+
+		// dry_run returns a plan, not an execution: no notices even with controls.
+		const dry = await mcpCall(srv, noticesApiToken, "devicesdk_upload_script", {
+			...uploadArgs("plans", "off", "DryRunControls"),
+			dry_run: true,
+			confirm: true,
+			plan_token: fakeToken,
+		});
+		expect(dry.isError).toBe(false);
+		expect(dry.result?.executed).toBe(false);
+		expect(dry.result).not.toHaveProperty("notices");
+
+		// A real gated execution consumes its token: no notices.
+		const gatedArgs = uploadArgs("plans", "off", "GatedNoNotices");
+		const gatedPlan = await mcpCall(
+			srv,
+			noticesApiToken,
+			"devicesdk_upload_script",
+			{ ...gatedArgs, dry_run: true },
+		);
+		expect(gatedPlan.isError).toBe(false);
+		const gated = await mcpCall(
+			srv,
+			noticesApiToken,
+			"devicesdk_upload_script",
+			{
+				...gatedArgs,
+				confirm: true,
+				plan_token: String(gatedPlan.result?.plan_token),
+			},
+		);
+		expect(gated.isError).toBe(false);
+		expect(typeof gated.result?.version_id).toBe("string");
+		expect(gated.result).not.toHaveProperty("notices");
+
+		// An error response with those controls is an error envelope, no notices.
+		const offline = await mcpCall(
+			srv,
+			noticesApiToken,
+			"devicesdk_send_command",
+			{
+				projectId: "offline",
+				deviceId: "off",
+				type: "set_gpio_state",
+				payload: { pin: 1, state: "high" },
+				confirm: true,
+				plan_token: fakeToken,
+			},
+		);
+		expect(offline.isError).toBe(true);
+		expect(offline.error?.code).toBe("device_offline");
+		expect(offline.result).toBeUndefined();
+		expect(JSON.stringify(offline)).not.toContain('"notices"');
+
+		// A real plan token ignored by a non-gate call was neither checked nor
+		// consumed: its gated confirm still succeeds.
+		const realArgs = uploadArgs("plans", "off", "RealIgnored");
+		const realPlan = await mcpCall(
+			srv,
+			noticesApiToken,
+			"devicesdk_upload_script",
+			{ ...realArgs, dry_run: true },
+		);
+		expect(realPlan.isError).toBe(false);
+		const realToken = String(realPlan.result?.plan_token);
+		expect(realToken.length).toBeGreaterThanOrEqual(32);
+		const ignored = await mcpCall(
+			srv,
+			noticesApiToken,
+			"devicesdk_send_command",
+			{
+				projectId: "plans",
+				deviceId: "off",
+				type: "set_gpio_state",
+				payload: { pin: 7, state: "high" },
+				confirm: true,
+				plan_token: realToken,
+			},
+		);
+		expect(ignored.isError).toBe(false);
+		expect(noticeCodes(ignored.result)).toEqual([
+			"confirm_ignored",
+			"plan_token_ignored",
+		]);
+		expect(JSON.stringify(ignored.result)).not.toContain(realToken);
+		const confirmed = await mcpCall(
+			srv,
+			noticesApiToken,
+			"devicesdk_upload_script",
+			{ ...realArgs, confirm: true, plan_token: realToken },
+		);
+		expect(confirmed.isError).toBe(false);
+		expect(typeof confirmed.result?.version_id).toBe("string");
+		expect(confirmed.result).not.toHaveProperty("notices");
 	});
 
 	test("plans return distinct opaque tokens with a 5 minute expiry", async () => {

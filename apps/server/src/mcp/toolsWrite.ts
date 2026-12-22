@@ -451,7 +451,8 @@ export function registerWriteTools(
 				const needsConfirmation = snapshot.connected !== false;
 				// `confirm` is only a gate when confirmation is actually needed
 				// (connected or unknown connectivity). For an offline device it is
-				// ignored: no plan_token is required and any supplied one is unused.
+				// ignored: no plan_token is required and any supplied one is
+				// neither checked nor consumed.
 				// The token is checked before not_found so a token from another
 				// device still reports the binding error.
 				if (needsConfirmation && confirm === true) {

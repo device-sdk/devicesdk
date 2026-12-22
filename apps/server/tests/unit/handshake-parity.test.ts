@@ -6,6 +6,8 @@ import {
 	type FirmwareTelemetry,
 	type HandshakeParseResult,
 	type HandshakeRejectionCode,
+	MAX_HANDSHAKE_LIMITS_BYTES,
+	MAX_HANDSHAKE_TELEMETRY_BYTES,
 	parseDeviceHandshake as parseCoreHandshake,
 	parseFirmwareBuildSeq,
 } from "@devicesdk/core";
@@ -255,6 +257,48 @@ describe("handshake validator parity (core vs server)", () => {
 				expect(core.message).toBe(server.message);
 			}
 		}
+	});
+});
+
+describe("handshake extras budget parity (core vs server)", () => {
+	test("drops giant extras identically while keeping known fields", () => {
+		const fixture = {
+			protocol: DEVICE_PROTOCOL_VERSION,
+			firmware_version: "0.4.0",
+			device_type: "esp32c61",
+			capabilities: ["reboot"],
+			limits: {
+				max_frame_bytes: 4608,
+				max_command_payload_bytes: 4096,
+				giant: "x".repeat(50_000),
+			},
+			telemetry: {
+				uptime_ms: 9,
+				reset_reason: "power_on",
+				giant: "y".repeat(50_000),
+			},
+		};
+		const core = parseCoreHandshake(fixture);
+		const server = parseServerHandshake(fixture);
+		expect(core.ok).toBe(true);
+		expect(server.ok).toBe(true);
+		if (!core.ok || !server.ok) return;
+		expect(server.matrix).toEqual(core.matrix);
+		expect(core.matrix.limits).toEqual({
+			max_frame_bytes: 4608,
+			max_command_payload_bytes: 4096,
+		});
+		expect(core.matrix.telemetry).toEqual({
+			uptime_ms: 9,
+			reset_reason: "power_on",
+		});
+		const enc = new TextEncoder();
+		expect(
+			enc.encode(JSON.stringify(core.matrix.limits)).length,
+		).toBeLessThanOrEqual(MAX_HANDSHAKE_LIMITS_BYTES);
+		expect(
+			enc.encode(JSON.stringify(core.matrix.telemetry)).length,
+		).toBeLessThanOrEqual(MAX_HANDSHAKE_TELEMETRY_BYTES);
 	});
 });
 

@@ -112,6 +112,11 @@ export class DeviceSim {
 		this.ws.send(JSON.stringify(frame));
 	}
 
+	/** Pre-serialized device→server frame (used for exact-size limit tests). */
+	sendRaw(frame: string): void {
+		this.ws.send(frame);
+	}
+
 	/**
 	 * Announce a fresh connect with the mandatory capabilities handshake,
 	 * waking the user script's onDeviceConnect. Tests that need a firmware

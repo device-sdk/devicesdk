@@ -1,12 +1,13 @@
 import type { Database } from "bun:sqlite";
 import { pathToFileURL } from "node:url";
-import type {
-	DeviceCommand,
-	DeviceCommandType,
-	DeviceResponse,
-	DeviceType,
-	FirmwareLimits,
-	FirmwareTelemetry,
+import {
+	type DeviceCommand,
+	type DeviceCommandType,
+	type DeviceResponse,
+	type DeviceType,
+	type FirmwareLimits,
+	type FirmwareTelemetry,
+	WS_MAX_PAYLOAD_BYTES,
 } from "@devicesdk/core";
 import type { EngineBridge } from "@devicesdk/core/engine";
 import {
@@ -676,6 +677,19 @@ export class DeviceSession {
 
 	handleDeviceClose(ws: RuntimeSocket, code: number, reason: string): void {
 		if (ws !== this.deviceWs) return;
+		// Bun rejects frames above maxPayloadLength at transport level and
+		// reports this specific abnormal close. Log the limit (never the frame)
+		// so operators can tell an oversized message from a normal disconnect.
+		if (code === 1006 && reason === "Received too big message") {
+			this.deps.logger.warn(
+				"Device WebSocket frame exceeded the payload limit",
+				{
+					deviceId: this.deviceId,
+					code,
+					limit: WS_MAX_PAYLOAD_BYTES,
+				},
+			);
+		}
 		this.handleConnectionLost(
 			`WebSocket closed. Code: ${code}, Reason: ${reason}`,
 		);

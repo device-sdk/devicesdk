@@ -265,7 +265,7 @@ function deriveAgentPreconditions(calls: CallRecord[]): Precondition[] {
 }
 
 const FIXTURE_SETUP_NOTE =
-	"Provisioned by the harness before the scripted agent acts; not counted as agent calls. A real agent would need a human or operator for these steps, most importantly logging in and minting the admin API token (for example through the dashboard). No project or device is created by the fixture: scenarios create them through the scripted agent's CLI/MCP calls and those calls are counted.";
+	"Provisioned by the harness before the scripted agent acts; not counted as agent calls. A real agent would need a human or operator for these steps, most importantly logging in and minting the admin API token (for example through the dashboard). No project or device is created by the fixture: scenarios create them through the scripted agent's CLI/MCP calls and those calls are counted. The Fixture preconditions column and fixture_preconditions total sum each scenario's recorded fixture steps (preconditions.fixture.length), so shared steps are counted once per scenario; that total is not the number of distinct human actions. The shared setup list below is deduplicated.";
 
 function uniqueFixturePreconditions(
 	scenarios: ScenarioReport[],
@@ -309,6 +309,10 @@ function renderMarkdown(report: {
 	}
 	lines.push(
 		`| **Total** | ${report.totals.passed}/${report.totals.scenarios} passed | ${report.totals.mcp_calls} | ${report.totals.cli_calls} | ${report.totals.calls} | ${report.totals.human_interventions} | ${report.totals.fixture_preconditions} | ${formatDuration(report.totals.wall_ms)} |`,
+	);
+	lines.push("");
+	lines.push(
+		"`Fixture preconditions` is the sum of per-scenario fixture steps (`preconditions.fixture.length`), not the number of distinct human actions: shared steps are counted once per scenario that records them. The deduplicated shared setup is listed under Fixture setup / preconditions below.",
 	);
 	lines.push("");
 	lines.push("## Fixture setup / preconditions");

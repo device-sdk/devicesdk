@@ -56,6 +56,13 @@ calls, and those calls are counted. Reports list `fixtureSetup`,
 alongside `humanInterventions`, so zero agent interventions is not presented
 as zero human prerequisites.
 
+`fixture_preconditions` (and the report's total "Fixture preconditions" cell)
+is the sum of `preconditions.fixture.length` across scenarios, not the number
+of distinct human actions or distinct setup items: each scenario records its
+own fixture steps, so shared steps such as the server boot, docs index, admin
+token and offline modules are counted once per scenario that records them. The
+deduplicated shared setup is `fixtureSetup.shared`.
+
 ## Running it
 
 ```bash
@@ -78,6 +85,8 @@ Each metric in the report has a precise meaning:
   a hint or an id only exposed in the dashboard), recorded with a reason;
 - **fixture preconditions**: setup provided by the harness before the agent
   acts, counted separately with the human equivalent a real agent would need;
+  the total is the sum of per-scenario fixture steps (`preconditions.fixture.length`),
+  not the number of distinct human actions;
 - **duration**: scenario wall-clock time.
 
 ## Adding scenarios

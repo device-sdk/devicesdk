@@ -110,6 +110,15 @@ agent's CLI or MCP calls (`devicesdk init`, `devicesdk_create_project`,
 create projects or devices. The REST fixture is only used for account/token
 preconditions and for waiting on device status/logs.
 
+The `fixture_preconditions` total (the `Fixture preconditions` column and
+total in `report.md`) is the **sum of `preconditions.fixture.length` across
+scenarios**, not the number of distinct human actions or distinct setup items.
+Every scenario records its own fixture steps, so shared steps (server, docs
+index, admin token, offline `node_modules`, and the simulated device when
+used) are counted once per scenario that records them. The deduplicated list
+of shared setup is `fixtureSetup.shared` (and the "Fixture setup /
+preconditions" section of the Markdown report).
+
 ## Metrics
 
 Each scenario report includes:
@@ -126,7 +135,9 @@ Each scenario report includes:
   the run had no human prerequisites;
 - **fixture preconditions** - setup provisioned by the harness before the agent
   acts, listed with the real-agent human equivalent; counted separately from
-  agent interventions in the totals (`fixture_preconditions`);
+  agent interventions in the totals (`fixture_preconditions`, which sums the
+  per-scenario `preconditions.fixture.length` values rather than counting
+  distinct human actions);
 - **preconditions.agent** - project/device setup performed by the scripted
   agent through CLI/MCP and counted in calls (`countedInCalls: true`);
 - **duration** - wall-clock milliseconds for that scenario;

@@ -15,8 +15,11 @@
  * used because it would disable verification process-wide for anything else
  * running in the same process.
  *
- * The total budget (Docker timeout is 3 s) is split across attempts so both
- * schemes fit even when one of them hangs.
+ * The total budget (Docker timeout is 3 s) is shared across attempts: each
+ * attempt may use all remaining time. A slow TLS `/health` response is not cut
+ * off early, and a timeout is reported as a timeout instead of being replaced
+ * by a fallback error. Immediate transport/TLS failures on HTTPS still fall
+ * through to plaintext HTTP.
  */
 
 export type HealthcheckScheme = "https" | "http";
@@ -66,8 +69,7 @@ export async function checkHealth(
 		const scheme = SCHEMES[index];
 		const remaining = deadline - performance.now();
 		if (remaining <= 0) break;
-		const schemesLeft = SCHEMES.length - index;
-		const attemptTimeoutMs = Math.max(1, Math.floor(remaining / schemesLeft));
+		const attemptTimeoutMs = Math.max(1, Math.ceil(remaining));
 		const controller = new AbortController();
 		const timer = setTimeout(() => controller.abort(), attemptTimeoutMs);
 		try {
@@ -118,14 +120,13 @@ export async function checkHealth(
 			}
 			return { ok: true, scheme, status: res.status };
 		} catch (error) {
+			if (controller.signal.aborted) {
+				lastError = "timeout";
+				break;
+			}
 			// Transport/TLS failure on HTTPS means the listener is likely
-			// plaintext: fall through to HTTP. A timeout also falls through if
-			// budget remains, so both schemes are still tried within the total.
-			lastError = controller.signal.aborted
-				? "timeout"
-				: error instanceof Error
-					? error.message
-					: String(error);
+			// plaintext: fall through to HTTP with the remaining budget.
+			lastError = error instanceof Error ? error.message : String(error);
 		} finally {
 			clearTimeout(timer);
 		}

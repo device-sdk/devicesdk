@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { createServer, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ensureTlsMaterial } from "../../src/foundation/tlsCerts";
@@ -15,9 +16,14 @@ const HEALTH_BODY = JSON.stringify({
 });
 
 let tempRoot = "";
+let tlsMaterial: Awaited<ReturnType<typeof ensureTlsMaterial>>;
 
 beforeAll(async () => {
 	tempRoot = await mkdtemp(join(tmpdir(), "dsdk-healthcheck-"));
+	tlsMaterial = await ensureTlsMaterial(tempRoot, {
+		hostname: "health-test-host",
+		mdnsHostname: "devicesdk",
+	});
 });
 
 afterAll(async () => {
@@ -48,14 +54,33 @@ describe("Docker healthcheck probe", () => {
 	});
 
 	test("passes against HTTPS with the generated self-signed CA", async () => {
-		const material = await ensureTlsMaterial(tempRoot, {
-			hostname: "health-test-host",
-			mdnsHostname: "devicesdk",
-		});
 		const server = serve(okHealth, {
-			cert: material.chainPem,
-			key: material.leafKeyPem,
+			cert: tlsMaterial.chainPem,
+			key: tlsMaterial.leafKeyPem,
 		});
+		try {
+			const result = await checkHealth({ port: server.port as number });
+			expect(result).toEqual({
+				ok: true,
+				scheme: "https",
+				status: 200,
+			});
+		} finally {
+			server.stop(true);
+		}
+	});
+
+	test("does not cut off a slow TLS response at half the budget", async () => {
+		const server = serve(
+			async () => {
+				await Bun.sleep(1250);
+				return okHealth();
+			},
+			{
+				cert: tlsMaterial.chainPem,
+				key: tlsMaterial.leafKeyPem,
+			},
+		);
 		try {
 			const result = await checkHealth({ port: server.port as number });
 			expect(result).toEqual({
@@ -178,6 +203,41 @@ describe("Docker healthcheck probe", () => {
 			expect(elapsed).toBeLessThan(800);
 		} finally {
 			server.stop(true);
+		}
+	});
+
+	test("reports timeout when HTTPS exhausts the budget instead of a fallback error", async () => {
+		// First connection (HTTPS) hangs; a second connection (HTTP fallback)
+		// would be destroyed immediately and return a different error.
+		let connections = 0;
+		const sockets: Socket[] = [];
+		const server = createServer((socket) => {
+			sockets.push(socket);
+			socket.on("error", () => {});
+			connections++;
+			if (connections > 1) socket.destroy();
+		});
+		await new Promise<void>((resolve, reject) => {
+			server.once("error", reject);
+			server.listen(0, "127.0.0.1", () => resolve());
+		});
+		const address = server.address();
+		if (!address || typeof address === "string") {
+			throw new Error("expected a TCP address");
+		}
+		try {
+			const started = performance.now();
+			const result = await checkHealth({
+				port: address.port,
+				timeoutMs: 400,
+			});
+			const elapsed = performance.now() - started;
+			expect(result.ok).toBe(false);
+			expect(result.error).toBe("timeout");
+			expect(elapsed).toBeLessThan(800);
+		} finally {
+			for (const socket of sockets) socket.destroy();
+			server.close();
 		}
 	});
 });

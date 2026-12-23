@@ -306,6 +306,46 @@ describe("state command", () => {
 		}
 	});
 
+	it("tail: a transient network error keeps reconnecting", async () => {
+		const originalApiUrl = process.env.DEVICESDK_API_URL;
+		const originalExitCode = process.exitCode;
+		process.env.DEVICESDK_API_URL = "https://127.0.0.1:28443";
+		vi.useFakeTimers();
+		try {
+			apiMocks.getWatchUrl.mockResolvedValueOnce(
+				"wss://127.0.0.1:28443/v1/projects/test-project/devices/sensor-1/watch",
+			);
+			const captured = state("sensor-1", "temperature", {
+				tail: true,
+			}).catch((error: Error) => error);
+			await vi.advanceTimersByTimeAsync(0);
+			const ws = wsInstances[0];
+			ws.emit(
+				"error",
+				Object.assign(new Error("read ECONNRESET"), {
+					code: "ECONNRESET",
+				}),
+			);
+			ws.emit("close");
+			await vi.advanceTimersByTimeAsync(1_500);
+			expect(wsInstances.length).toBe(2);
+
+			process.emit("SIGINT");
+			await captured;
+			expect(consoleErrorSpy.mock.calls.flat().join("\n")).toContain(
+				"Reconnecting",
+			);
+		} finally {
+			vi.useRealTimers();
+			process.exitCode = originalExitCode;
+			if (originalApiUrl === undefined) {
+				delete process.env.DEVICESDK_API_URL;
+			} else {
+				process.env.DEVICESDK_API_URL = originalApiUrl;
+			}
+		}
+	});
+
 	it("tail prints replayed and live frames, filtered by entity", async () => {
 		const captured = state("sensor-1", "temperature", {
 			tail: true,

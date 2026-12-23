@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { ensureTlsMaterial } from "../../../apps/server/src/foundation/tlsCerts";
+import { classifyTransportError } from "../src/api/shared.js";
 
 const execFileAsync = promisify(execFile);
 const here = dirname(fileURLToPath(import.meta.url));
@@ -403,6 +404,7 @@ describe("CLI TLS error codes and hints against a real TLS server", () => {
 		expect(json.error.hint).toContain(`https://127.0.0.1:${PORT}`);
 		expect(json.error.hint).toContain("DATA_DIR/tls/ca.pem");
 		expect(json.error.hint).toContain("NODE_EXTRA_CA_CERTS");
+		expect(json.error.hint).toContain("revoke/rotate the token");
 
 		const human = await runCliArgs(home, ["whoami"], {
 			DEVICESDK_TOKEN: token,
@@ -411,6 +413,85 @@ describe("CLI TLS error codes and hints against a real TLS server", () => {
 		expect(human.code).toBe(1);
 		expect(human.stderr).toContain(`https://127.0.0.1:${PORT}`);
 		expect(human.stderr).toContain("NODE_EXTRA_CA_CERTS");
+	}, 30_000);
+
+	test("tls status and tls fingerprint against http:// return tls_required with hint", async () => {
+		const plainApi = `http://127.0.0.1:${PORT}`;
+		for (const [args, command] of [
+			[["tls", "status", "--json"], "tls status"],
+			[["tls", "fingerprint", "--json"], "tls fingerprint"],
+		] as const) {
+			const result = await runCliArgs(home, [...args], {
+				DEVICESDK_TOKEN: token,
+				DEVICESDK_API_URL: plainApi,
+			});
+			expect(result.code).not.toBe(0);
+			expect(result.stderr).toBe("");
+			const json = JSON.parse(result.stdout.trim()) as {
+				ok: boolean;
+				command: string;
+				error: { code: string; hint: string };
+			};
+			expect(json).toMatchObject({
+				ok: false,
+				command,
+				error: { code: "tls_required" },
+			});
+			expect(json.error.hint).toContain(`https://127.0.0.1:${PORT}`);
+			expect(json.error.hint).toContain("DATA_DIR/tls/ca.pem");
+			expect(json.error.hint).toContain("NODE_EXTRA_CA_CERTS");
+		}
+
+		const human = await runCliArgs(home, ["tls", "status"], {
+			DEVICESDK_TOKEN: token,
+			DEVICESDK_API_URL: plainApi,
+		});
+		expect(human.code).not.toBe(0);
+		expect(human.stderr).toContain("TLS commands require an https:// URL");
+		expect(human.stderr).toContain(`https://127.0.0.1:${PORT}`);
+		expect(human.stderr).toContain("NODE_EXTRA_CA_CERTS");
+	}, 30_000);
+
+	test("tls_required probe sends no application bytes or Authorization", async () => {
+		const probeDir = await mkdtemp(join(tmpdir(), "dsdk-cli-tls-probe-"));
+		const material = await ensureTlsMaterial(probeDir, {
+			hostname: "127.0.0.1",
+			mdnsHostname: "devicesdk",
+		});
+		const received: Buffer[] = [];
+		let connections = 0;
+		const server = createTlsServer(
+			{ cert: material.leafPem, key: material.leafKeyPem },
+			(socket) => {
+				connections++;
+				socket.on("data", (chunk: Buffer) => {
+					received.push(Buffer.from(chunk));
+				});
+			},
+		);
+		await new Promise<void>((resolve) =>
+			server.listen(0, "127.0.0.1", resolve),
+		);
+		const address = server.address();
+		const port = typeof address === "object" && address ? address.port : 0;
+		try {
+			const fetchError = Object.assign(new TypeError("fetch failed"), {
+				cause: Object.assign(new Error("socket hang up"), {
+					code: "ECONNRESET",
+				}),
+			});
+			const classified = await classifyTransportError(
+				fetchError,
+				`http://127.0.0.1:${port}/v1/user/me?token=must-not-leak`,
+			);
+			expect(classified?.code).toBe("tls_required");
+			await new Promise((resolve) => setTimeout(resolve, 100));
+			expect(connections).toBe(1);
+			expect(Buffer.concat(received).toString("utf-8")).toBe("");
+		} finally {
+			await new Promise<void>((resolve) => server.close(() => resolve()));
+			await rm(probeDir, { recursive: true, force: true });
+		}
 	}, 30_000);
 
 	test("login against the TLS server without the CA reports tls_untrusted_ca", async () => {

@@ -1,3 +1,4 @@
+import { createServer as createNetServer } from "node:net";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DeviceSDKApiError, DeviceSDKNetworkError, request } from "./shared.js";
 
@@ -126,9 +127,47 @@ describe("transport error classification", () => {
 		expect(error.hint).toContain("NODE_EXTRA_CA_CERTS");
 	});
 
+	it("does not map ENOTFOUND for a name containing altname to a certificate mismatch", async () => {
+		process.env.DEVICESDK_API_URL = "https://altname.example:28443";
+		fetchMock.mockRejectedValueOnce(
+			withCause(
+				codeError("ENOTFOUND", "getaddrinfo ENOTFOUND altname.example"),
+			),
+		);
+
+		const error = await requestFailure();
+		expect(error).toBeInstanceOf(TypeError);
+		expect(error).not.toBeInstanceOf(DeviceSDKNetworkError);
+		expect((error as TypeError).message).toBe("fetch failed");
+	});
+
 	it("leaves unrelated network failures untouched", async () => {
 		fetchMock.mockRejectedValueOnce(
 			withCause(codeError("ECONNREFUSED", "connect ECONNREFUSED")),
+		);
+
+		const error = await requestFailure();
+		expect(error).toBeInstanceOf(TypeError);
+		expect(error).not.toBeInstanceOf(DeviceSDKNetworkError);
+		expect((error as TypeError).message).toBe("fetch failed");
+	});
+
+	it("keeps ECONNREFUSED on http:// as the original generic error", async () => {
+		const server = createNetServer();
+		const port = await new Promise<number>((resolve, reject) => {
+			server.once("error", reject);
+			server.listen(0, "127.0.0.1", () => {
+				const address = server.address();
+				server.close(() => {
+					resolve(typeof address === "object" && address ? address.port : 1);
+				});
+			});
+		});
+		process.env.DEVICESDK_API_URL = `http://127.0.0.1:${port}`;
+		fetchMock.mockRejectedValueOnce(
+			withCause(
+				codeError("ECONNREFUSED", `connect ECONNREFUSED 127.0.0.1:${port}`),
+			),
 		);
 
 		const error = await requestFailure();

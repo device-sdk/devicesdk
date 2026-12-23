@@ -525,6 +525,46 @@ describe("logs command (WS)", () => {
 		}
 	});
 
+	it("tail: a transient network error keeps reconnecting", async () => {
+		const originalApiUrl = process.env.DEVICESDK_API_URL;
+		process.env.DEVICESDK_API_URL = "https://127.0.0.1:28443";
+		vi.useFakeTimers();
+		try {
+			const captured = logs("proj", "dev", {
+				tail: true,
+				lines: 10,
+			}).catch((e: Error) => e);
+			await vi.advanceTimersByTimeAsync(0);
+			expect(wsInstances).toHaveLength(1);
+			const ws = wsInstances[0];
+
+			ws.emit(
+				"error",
+				Object.assign(new Error("read ECONNRESET"), {
+					code: "ECONNRESET",
+				}),
+			);
+			ws.emit("close");
+			await vi.advanceTimersByTimeAsync(1_500);
+			expect(wsInstances.length).toBe(2);
+
+			try {
+				process.emit("SIGINT");
+			} catch {
+				/* exitSpy throws */
+			}
+			const err = (await captured) as Error;
+			expect(err.message).toMatch(/exit:0/);
+		} finally {
+			vi.useRealTimers();
+			if (originalApiUrl === undefined) {
+				delete process.env.DEVICESDK_API_URL;
+			} else {
+				process.env.DEVICESDK_API_URL = originalApiUrl;
+			}
+		}
+	});
+
 	it("non-tail: a stalled handshake is still a clear fatal error", async () => {
 		const captured = logs("proj", "dev", { tail: false, lines: 10 }).catch(
 			(e: Error) => e,

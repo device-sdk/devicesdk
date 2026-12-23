@@ -1,0 +1,5 @@
+---
+"@devicesdk/server": patch
+---
+
+Fix the Docker image `HEALTHCHECK` to probe loopback `/health` over HTTPS (with certificate verification disabled only for this local loopback probe, never via `NODE_TLS_REJECT_UNAUTHORIZED`) and fall back to plaintext HTTP, splitting the budget inside Docker's 3 s timeout so TLS-by-default containers no longer report `unhealthy`.

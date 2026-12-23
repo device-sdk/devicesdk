@@ -32,6 +32,7 @@ COPY --from=build /repo /repo
 # deployed-script-only simulation; see docs/mcp.md.
 RUN cd apps/server \
 	&& bun build src/mcp/simulateChild.ts --target=bun --format=esm --outfile /out/simulateChild.js \
+	&& bun build src/healthcheck.ts --target=bun --format=esm --outfile /out/healthcheck.js \
 	&& bun build src/server.ts --target=bun --outfile /out/server.js
 # Build-time SQLite FTS5 index of apps/docs/src/content/docs (all .md/.mdx)
 # for devicesdk_docs_search / devicesdk_docs_read (offline, version-pinned to
@@ -46,6 +47,7 @@ FROM oven/bun:1.3.14-slim
 WORKDIR /app
 COPY --from=serverbuild /out/server.js /app/server.js
 COPY --from=serverbuild /out/simulateChild.js /app/simulateChild.js
+COPY --from=serverbuild /out/healthcheck.js /app/healthcheck.js
 COPY --from=serverbuild /out/docs-index.sqlite /app/docs-index.sqlite
 COPY --from=build /repo/apps/server/migrations /app/migrations
 COPY --from=build /repo/apps/dashboard/dist/spa /app/public
@@ -66,6 +68,6 @@ EXPOSE 8080
 VOLUME /data
 
 HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \
-	CMD bun -e "fetch('http://localhost:' + (process.env.PORT || 8080) + '/health').then(r => r.ok ? process.exit(0) : process.exit(1)).catch(() => process.exit(1))"
+	CMD ["bun", "/app/healthcheck.js"]
 
 CMD ["bun", "run", "/app/server.js"]

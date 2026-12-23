@@ -3,10 +3,16 @@ name: Firmware — Pico
 on:
   push:
     branches: [main]
-    paths: [firmware/pico/**, firmware/scripts/**]
+    paths:
+      - '.github/workflows/firmware-pico.yml'
+      - 'firmware/pico/**'
+      - 'firmware/scripts/**'
   pull_request:
     branches: [main]
-    paths: [firmware/pico/**, firmware/scripts/**]
+    paths:
+      - '.github/workflows/firmware-pico.yml'
+      - 'firmware/pico/**'
+      - 'firmware/scripts/**'
   workflow_dispatch:
     inputs:
       publish:
@@ -70,15 +76,45 @@ jobs:
         # via $GITHUB_ENV here so later steps can use ${{ env.PICO_SDK_PATH }}.
         run: echo "PICO_SDK_PATH=$RUNNER_TEMP/pico-sdk" >> "$GITHUB_ENV"
 
+      - name: Read runner OS release
+        id: os-release
+        run: |
+          . /etc/os-release
+          echo "value=${ID}-${VERSION_ID}" >> "$GITHUB_OUTPUT"
+
+      - name: Cache ARM toolchain .deb packages
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/firmware-pico-apt
+          # Include the runner OS release because package versions/hashes change
+          # between Ubuntu images. apt still verifies every cached .deb against
+          # the signed package indices, so a tampered or stale file is ignored
+          # and downloaded again.
+          key: firmware-pico-apt-${{ runner.os }}-${{ steps.os-release.outputs.value }}-gcc-arm-none-eabi-libnewlib-arm-none-eabi
+
       # cmake, ninja, and build-essential are preinstalled on ubuntu-latest; the
       # ARM cross toolchain is not. Do NOT install picotool from apt: apt ships
       # 1.1.x and pico-sdk 2.3.0 fatal-errors on any mismatched system picotool
       # (pico_init_picotool). With no picotool installed the SDK builds the
       # exact required version (2.3.0) itself via FetchContent.
       - name: Install ARM cross toolchain
+        timeout-minutes: 15
         run: |
-          sudo apt-get update
-          sudo apt-get install -y gcc-arm-none-eabi libnewlib-arm-none-eabi
+          set -euo pipefail
+          # Cache only the downloaded .deb files, not the apt lists. apt uses a
+          # cached .deb only when its size and hash match the signed indices and
+          # retries downloads with bounded timeouts on failure.
+          cache="$HOME/.cache/firmware-pico-apt"
+          mkdir -p "$cache/partial"
+          apt_opts=(
+            -o "Dir::Cache::archives=$cache/"
+            -o Acquire::Retries=5
+            -o Acquire::http::Timeout=60
+            -o Acquire::https::Timeout=60
+            -o APT::Sandbox::User=root
+          )
+          sudo apt-get "${apt_opts[@]}" update
+          sudo apt-get "${apt_opts[@]}" install -y gcc-arm-none-eabi libnewlib-arm-none-eabi
 
       - name: Restore pico-sdk cache
         id: restore-pico-sdk

@@ -97,6 +97,7 @@ actionable `hint` when TLS or the URL scheme is wrong:
 | `tls_cert_expired` / `tls_cert_not_yet_valid` | Certificate clock/validity problem | Restart the server to rotate the leaf under `DATA_DIR/tls/` or fix the client clock; trust the CA with `NODE_EXTRA_CA_CERTS` if it changed. |
 | `tls_required` | `http://` was used against a TLS server | Switch to `https://<host>:<port>` and trust `DATA_DIR/tls/ca.pem` with `NODE_EXTRA_CA_CERTS` before Node starts. If any request went over `http://` on an untrusted network, revoke/rotate the token you used: it may have been sent in cleartext. |
 | `plaintext_server` | `https://` was used against a server answering plain HTTP | Use `http://<host>:<port>` only if this is your own server in explicit plaintext mode (`TLS_ENABLED=0` + `DEVICESDK_ALLOW_PLAINTEXT=1`), or enable TLS. |
+| `tls_identity_unavailable` | `tls status` (without `--insecure`) or `tls fingerprint` was pointed at `http://` where no TLS identity could be inspected | Use an `https://` URL for a server with TLS enabled or an HTTPS reverse proxy; a plain HTTP endpoint has no TLS identity to inspect at that URL. |
 
 When no scheme is given (`--host <host:port>` or `DEVICESDK_API_URL`), the CLI
 keeps assuming `http://` for backwards compatibility with plaintext servers;

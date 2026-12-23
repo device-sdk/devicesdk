@@ -63,11 +63,23 @@ firmware, or Vue components.
    generated CA is `apps/server/data/tls/ca.pem`; copy it over a channel you
    already trust and set `NODE_EXTRA_CA_CERTS` before running the CLI, or use a
    reverse proxy with a publicly trusted certificate). The first account you
-   register becomes the admin. For an explicit plaintext development server run
-   the server with `TLS_ENABLED=0` and `DEVICESDK_ALLOW_PLAINTEXT=1` (for
-   example `ENV=local TLS_ENABLED=0 DEVICESDK_ALLOW_PLAINTEXT=1 pnpm --filter
-   @devicesdk/server dev`) and point `local:login`/`local:deploy` at
-   `http://localhost:8080`.
+   register becomes the admin.
+
+   The dashboard development server reads `apps/dashboard/src/config/apiHost.ts`,
+   which defaults to `http://localhost:8080`, so dashboard development needs an
+   explicit plaintext server:
+
+   ```bash
+   ENV=local TLS_ENABLED=0 DEVICESDK_ALLOW_PLAINTEXT=1 pnpm --filter @devicesdk/server dev
+   ```
+
+   The root `local:login`/`local:deploy` scripts pin
+   `https://localhost:8080`, so in plaintext mode invoke the CLI directly instead:
+
+   ```bash
+   DEVICESDK_API_URL=http://localhost:8080 pnpm --filter @devicesdk/example-basic exec devicesdk login
+   DEVICESDK_API_URL=http://localhost:8080 pnpm --filter @devicesdk/example-basic run deploy
+   ```
 
 ## Linting and type checking
 

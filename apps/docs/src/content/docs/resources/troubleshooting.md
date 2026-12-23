@@ -33,7 +33,7 @@ sidebar:
 
 ### TLS Certificate / Connection Errors
 
-**Symptom**: `devicesdk whoami --json`, `devicesdk env list --json`, `devicesdk logs` or `devicesdk login` fails with `fetch failed` (older CLI) or `error.code` `tls_untrusted_ca`, `tls_hostname_mismatch`, `tls_cert_expired`, `tls_required` or `plaintext_server`.
+**Symptom**: `devicesdk whoami --json`, `devicesdk env list --json`, `devicesdk logs` or `devicesdk login` fails with `fetch failed` (older CLI) or `error.code` `tls_untrusted_ca`, `tls_hostname_mismatch`, `tls_cert_expired`, `tls_required`, `plaintext_server` or `tls_identity_unavailable`.
 
 **Solutions**:
 1. Production DeviceSDK servers serve HTTPS/WSS by default with a generated CA at `DATA_DIR/tls/ca.pem` (default `./data/tls/ca.pem`). Copy that file from the server over a channel you already trust (e.g. `scp`/SSH) and make Node trust it **before** starting the CLI:
@@ -46,7 +46,8 @@ sidebar:
 3. `tls_hostname_mismatch`: connect with a hostname/IP listed in the certificate SANs (or issue a certificate covering that name). `tls_cert_expired`: restart the server so it rotates the leaf, or fix the client clock.
 4. `tls_required`: you used `http://` (or mDNS discovery returned `http://`) against a TLS server. Use `https://<server>:8080` and trust the CA as above. If any request went over `http://` on an untrusted network, revoke/rotate the token you used: it may have been sent in cleartext.
 5. `plaintext_server`: you used `https://` against a server answering plain HTTP. Use `http://<server>:8080` only if this is your own server in explicit plaintext mode (`TLS_ENABLED=0` + `DEVICESDK_ALLOW_PLAINTEXT=1`), or enable TLS.
-6. If you front the server with a reverse proxy that has a publicly trusted certificate, use that `https://` URL instead; Node trusts it without `NODE_EXTRA_CA_CERTS`.
+6. `tls_identity_unavailable`: `tls status` (without `--insecure`) or `tls fingerprint` was pointed at `http://` where no TLS server/identity could be inspected. Use an `https://` URL for a TLS-enabled server or HTTPS reverse proxy; a plain HTTP endpoint has no TLS identity at that URL.
+7. If you front the server with a reverse proxy that has a publicly trusted certificate, use that `https://` URL instead; Node trusts it without `NODE_EXTRA_CA_CERTS`.
 
 ### Command Not Found
 

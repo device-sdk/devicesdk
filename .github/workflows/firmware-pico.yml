@@ -76,44 +76,50 @@ jobs:
         # via $GITHUB_ENV here so later steps can use ${{ env.PICO_SDK_PATH }}.
         run: echo "PICO_SDK_PATH=$RUNNER_TEMP/pico-sdk" >> "$GITHUB_ENV"
 
-      - name: Read runner OS release
-        id: os-release
-        run: |
-          . /etc/os-release
-          echo "value=${ID}-${VERSION_ID}" >> "$GITHUB_OUTPUT"
-
-      - name: Cache ARM toolchain .deb packages
-        uses: actions/cache@v6
-        with:
-          path: ~/.cache/firmware-pico-apt
-          # Include the runner OS release because package versions/hashes change
-          # between Ubuntu images. apt still verifies every cached .deb against
-          # the signed package indices, so a tampered or stale file is ignored
-          # and downloaded again.
-          key: firmware-pico-apt-${{ runner.os }}-${{ steps.os-release.outputs.value }}-gcc-arm-none-eabi-libnewlib-arm-none-eabi
-
       # cmake, ninja, and build-essential are preinstalled on ubuntu-latest; the
       # ARM cross toolchain is not. Do NOT install picotool from apt: apt ships
       # 1.1.x and pico-sdk 2.3.0 fatal-errors on any mismatched system picotool
       # (pico_init_picotool). With no picotool installed the SDK builds the
       # exact required version (2.3.0) itself via FetchContent.
       - name: Install ARM cross toolchain
-        timeout-minutes: 15
+        timeout-minutes: 20
         run: |
           set -euo pipefail
-          # Cache only the downloaded .deb files, not the apt lists. apt uses a
-          # cached .deb only when its size and hash match the signed indices and
-          # retries downloads with bounded timeouts on failure.
-          cache="$HOME/.cache/firmware-pico-apt"
-          mkdir -p "$cache/partial"
+          # A single apt download of libstdc++-arm-none-eabi-newlib (~487 MB)
+          # can stall behind a slow mirror for the whole job. Download the
+          # packages in bounded attempts first: apt keeps partial files under
+          # /var/cache/apt/archives/partial, so a slow but continuous mirror
+          # resumes across attempts. Run timeout through sudo so it is root and
+          # can signal apt plus its download helpers, and use -k so they are
+          # killed if they ignore TERM; that releases the apt/dpkg locks. Only
+          # install after a complete download, and fail with a clear message if
+          # every download attempt fails or times out.
           apt_opts=(
-            -o "Dir::Cache::archives=$cache/"
-            -o Acquire::Retries=5
-            -o Acquire::http::Timeout=60
-            -o Acquire::https::Timeout=60
-            -o APT::Sandbox::User=root
+            -o Acquire::Retries=3
+            -o Acquire::http::Timeout=30
+            -o Acquire::https::Timeout=30
           )
-          sudo apt-get "${apt_opts[@]}" update
+          if ! sudo timeout -k 10s 120s apt-get "${apt_opts[@]}" update; then
+            echo "::error::apt-get update failed or timed out" >&2
+            exit 1
+          fi
+          download_attempts=3
+          download_timeout=240
+          downloaded=0
+          for attempt in $(seq 1 "$download_attempts"); do
+            echo "Downloading ARM toolchain packages (attempt $attempt/$download_attempts, ${download_timeout}s limit)"
+            if sudo timeout -k 20s "${download_timeout}s" \
+              apt-get "${apt_opts[@]}" install -y --download-only \
+                gcc-arm-none-eabi libnewlib-arm-none-eabi; then
+              downloaded=1
+              break
+            fi
+            echo "::warning::ARM toolchain download attempt $attempt/$download_attempts failed or timed out"
+          done
+          if [ "$downloaded" -ne 1 ]; then
+            echo "::error::Failed to download gcc-arm-none-eabi and libnewlib-arm-none-eabi after $download_attempts attempts of ${download_timeout}s" >&2
+            exit 1
+          fi
           sudo apt-get "${apt_opts[@]}" install -y gcc-arm-none-eabi libnewlib-arm-none-eabi
 
       - name: Restore pico-sdk cache

@@ -333,7 +333,26 @@ const UNTRUSTED_CA_CODES = new Set([
 ]);
 
 const TLS_CA_GUIDANCE =
-	"The server CA is DATA_DIR/tls/ca.pem (default ./data/tls/ca.pem) on the DeviceSDK server; an authenticated admin can also read ca_pem from GET /v1/admin/tls or `devicesdk tls status --json`. Copy that file to this machine and start Node with NODE_EXTRA_CA_CERTS=/path/to/ca.pem — the variable must be set before the Node process starts (for example `NODE_EXTRA_CA_CERTS=/path/to/ca.pem devicesdk login --host https://<server>:8080`). If you obtain the CA another way, confirm its SHA-256 fingerprint with the server operator (`devicesdk tls fingerprint` prints the verified fingerprint) before trusting it. Never disable TLS certificate verification.";
+	"Copy the server's DATA_DIR/tls/ca.pem over a channel you already trust (e.g. scp/SSH), compare the output of `openssl x509 -in <DATA_DIR>/tls/ca.pem -noout -fingerprint -sha256` run on the server with the same command on the received file, and set NODE_EXTRA_CA_CERTS=/path/to/ca.pem before the Node process starts. Use `devicesdk tls status` or GET /v1/admin/tls only from a machine that already trusts the CA. Never disable TLS verification.";
+
+function tlsRequiredHint(host: string): string {
+	return `Use https://${host} for this server (for example \`devicesdk login --host https://${host}\` or DEVICESDK_API_URL=https://${host}). If any request already went over http:// on an untrusted network, revoke/rotate the token you used: it may have been sent in cleartext. ${TLS_CA_GUIDANCE}`;
+}
+
+export function tlsRequiredError(
+	rawUrl: string,
+	options: { cause?: unknown; message?: string } = {},
+): DeviceSDKNetworkError {
+	const url = parseRequestUrl(rawUrl);
+	const host = url?.host ?? rawUrl;
+	return new DeviceSDKNetworkError(
+		options.message ??
+			`The server at ${host} is speaking TLS (HTTPS), but the CLI connected with http://.`,
+		"tls_required",
+		tlsRequiredHint(host),
+		options.cause,
+	);
+}
 
 interface NetworkClassification {
 	code: string;
@@ -365,7 +384,7 @@ function classifyNetworkDiagnostics(
 	const host = url.host;
 	if (
 		diag.codes.has("ERR_TLS_CERT_ALTNAME_INVALID") ||
-		/altnames?|hostname\/ip does not match|does not match certificate|hostname mismatch|ip address mismatch/.test(
+		/hostname\/ip does not match certificate'?s? altnames?|is not in the cert'?s? altnames?|does not match certificate|hostname mismatch|ip address mismatch/.test(
 			text,
 		)
 	) {
@@ -428,8 +447,8 @@ function classifyNetworkDiagnostics(
 		if (wrongVersion) {
 			return {
 				code: "plaintext_server",
-				message: `The server at ${host} speaks plain HTTP, but the CLI connected with https://.`,
-				hint: `This is an explicit plaintext development server (TLS_ENABLED=0 + DEVICESDK_ALLOW_PLAINTEXT=1): use http://${host} for it. Production DeviceSDK servers serve TLS by default and require trusting DATA_DIR/tls/ca.pem with NODE_EXTRA_CA_CERTS=/path/to/ca.pem set before Node starts. Do not disable TLS verification.`,
+				message: `The server at ${host} answered plain HTTP, but the CLI connected with https://.`,
+				hint: `Use http://${host} only if this is your own server running in explicit plaintext mode (TLS_ENABLED=0 + DEVICESDK_ALLOW_PLAINTEXT=1). Production DeviceSDK servers serve TLS by default; trust DATA_DIR/tls/ca.pem with NODE_EXTRA_CA_CERTS=/path/to/ca.pem set before the Node process starts. Do not disable TLS verification.`,
 			};
 		}
 	}
@@ -444,11 +463,33 @@ async function probeTlsServer(url: URL): Promise<boolean> {
 	const { connect } = await import("node:tls");
 	return new Promise((resolve) => {
 		let settled = false;
-		const finish = (value: boolean, socket?: { destroy: () => void }) => {
+		const finish = (
+			value: boolean,
+			socket?: {
+				destroy: () => void;
+				end: () => void;
+				unref?: () => void;
+			},
+		) => {
 			if (settled) return;
 			settled = true;
 			try {
-				socket?.destroy();
+				if (value && socket) {
+					// Finish the handshake gracefully without sending application
+					// data, then release the socket briefly later.
+					socket.end();
+					socket.unref?.();
+					const timer = setTimeout(() => {
+						try {
+							socket.destroy();
+						} catch {
+							// best effort
+						}
+					}, 50);
+					timer.unref?.();
+				} else {
+					socket?.destroy();
+				}
 			} catch {
 				// best effort
 			}
@@ -498,13 +539,7 @@ export async function classifyTransportError(
 		);
 	}
 	if (url.protocol === "http:" && (await probeTlsServer(url))) {
-		const host = url.host;
-		return new DeviceSDKNetworkError(
-			`The server at ${host} is speaking TLS (HTTPS), but the CLI connected with http://.`,
-			"tls_required",
-			`Use https://${host} for this server (for example \`devicesdk login --host https://${host}\` or DEVICESDK_API_URL=https://${host}). ${TLS_CA_GUIDANCE}`,
-			error,
-		);
+		return tlsRequiredError(url.toString(), { cause: error });
 	}
 	return null;
 }

@@ -134,7 +134,10 @@ export async function envSet(
 					hint: error.hint,
 					docs,
 				});
-			else console.error(`✗ ${error.message}`);
+			else {
+				console.error(`✗ ${error.message}`);
+				if (error.hint) console.error(`  ${error.hint}`);
+			}
 			process.exit(EXIT.GENERIC);
 		}
 		throw error;

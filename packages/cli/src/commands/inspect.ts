@@ -785,6 +785,7 @@ async function executeCommand(
 			} else {
 				console.error(`\x1b[31mError: ${error.message}\x1b[0m`);
 			}
+			if (error.hint) console.error(`  ${error.hint}`);
 		} else {
 			console.error(`\x1b[31mError: ${(error as Error).message}\x1b[0m`);
 		}

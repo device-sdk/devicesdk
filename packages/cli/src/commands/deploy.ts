@@ -50,6 +50,7 @@ async function ensureProjectExists(
 					console.error(
 						`\n✗ Failed to create project "${projectId}": ${createError.message}`,
 					);
+					if (createError.hint) console.error(`  ${createError.hint}`);
 					if (createError.responseBody) {
 						console.error(JSON.stringify(createError.responseBody, null, 2));
 					}
@@ -330,7 +331,10 @@ export default async function deploy(
 							hint: error.hint,
 							docs: error.docs ?? DEPLOY_DOCS,
 						});
-					else console.error(`\n✗ ${deviceId}: ${error.message}`);
+					else {
+						console.error(`\n✗ ${deviceId}: ${error.message}`);
+						if (error.hint) console.error(`  ${error.hint}`);
+					}
 				} else {
 					throw error;
 				}
@@ -408,7 +412,10 @@ export default async function deploy(
 							hint: error.hint,
 							docs: error.docs ?? DEPLOY_DOCS,
 						});
-					else console.error(`\n✗ Deploy failed: ${error.message}`);
+					else {
+						console.error(`\n✗ Deploy failed: ${error.message}`);
+						if (error.hint) console.error(`  ${error.hint}`);
+					}
 				} else {
 					throw error;
 				}

@@ -162,7 +162,6 @@ async function tailStates(
 	let attempts = 0;
 	let delay = RECONNECT_INITIAL_MS;
 	let openedAt: number | undefined;
-	let pendingClassification: Promise<void> | null = null;
 
 	const finish = (reason?: string, code?: string, hint?: string) => {
 		if (finished) return;
@@ -231,48 +230,34 @@ async function tailStates(
 		socket.on("close", () => {
 			ws = null;
 			if (finished) return;
-			const scheduleReconnect = () => {
-				if (finished) return;
-				const opened = openedAt;
-				openedAt = undefined;
-				if (
-					opened !== undefined &&
-					Date.now() - opened >= RECONNECT_MIN_LIFETIME_MS
-				) {
-					attempts = 0;
-				}
-				attempts++;
-				if (attempts >= MAX_RECONNECT_ATTEMPTS) {
-					finish(
-						`Failed to reconnect after ${MAX_RECONNECT_ATTEMPTS} attempts.`,
-					);
-					return;
-				}
-				const wait = delay;
-				delay = Math.min(delay * 2, RECONNECT_MAX_MS);
-				if (!json) console.error(`⚠ Reconnecting in ${wait / 1000}s...`);
-				setTimeout(() => void open(), wait);
-			};
-			if (pendingClassification) {
-				void pendingClassification.then(scheduleReconnect);
+			const opened = openedAt;
+			openedAt = undefined;
+			if (
+				opened !== undefined &&
+				Date.now() - opened >= RECONNECT_MIN_LIFETIME_MS
+			) {
+				attempts = 0;
+			}
+			attempts++;
+			if (attempts >= MAX_RECONNECT_ATTEMPTS) {
+				finish(`Failed to reconnect after ${MAX_RECONNECT_ATTEMPTS} attempts.`);
 				return;
 			}
-			scheduleReconnect();
+			const wait = delay;
+			delay = Math.min(delay * 2, RECONNECT_MAX_MS);
+			if (!json) console.error(`⚠ Reconnecting in ${wait / 1000}s...`);
+			setTimeout(() => void open(), wait);
 		});
 		socket.on("error", (err: Error) => {
-			// `close` follows and owns the reconnect path, except for classified
-			// TLS/scheme failures which will never succeed by retrying.
-			const task: Promise<void> = classifyTransportError(err, url)
+			// `close` owns the reconnect path; classified TLS/scheme failures
+			// will never succeed by retrying, so finish with the hint instead.
+			void classifyTransportError(err, url)
 				.then((classified) => {
 					if (classified) {
 						finish(classified.message, classified.code, classified.hint);
 					}
 				})
-				.catch(() => undefined)
-				.finally(() => {
-					if (pendingClassification === task) pendingClassification = null;
-				});
-			pendingClassification = task;
+				.catch(() => undefined);
 		});
 	};
 

@@ -3,11 +3,11 @@ import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { isIP } from "node:net";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { getApiUrl } from "../api/shared.js";
+import { getApiUrl, tlsRequiredError } from "../api/shared.js";
 import { type TlsStatus, tlsStatus } from "../api/tls.js";
 import { requireAuth } from "../credentials.js";
 import { EXIT } from "../exitCodes.js";
-import { emitJsonSuccess, isJsonMode } from "../output.js";
+import { emitJsonError, emitJsonSuccess, isJsonMode } from "../output.js";
 
 interface TlsOptions {
 	json?: boolean;
@@ -15,6 +15,35 @@ interface TlsOptions {
 }
 
 const knownHosts = () => join(homedir(), ".devicesdk", "known_hosts.json");
+
+/** TLS subcommands only work against an explicit https:// URL. */
+async function requireHttpsApiUrl(): Promise<string> {
+	const apiUrl = await getApiUrl();
+	let protocol = "";
+	try {
+		protocol = new URL(apiUrl).protocol;
+	} catch {
+		// fall through to the tls_required error below
+	}
+	if (protocol !== "https:") {
+		const error = tlsRequiredError(apiUrl, {
+			message:
+				"TLS commands require an https:// URL, but the CLI is configured with http://.",
+		});
+		if (isJsonMode()) {
+			emitJsonError(error.message, {
+				code: error.code,
+				hint: error.hint,
+				docs: "https://docs.devicesdk.com/cli/tls/",
+			});
+		} else {
+			console.error(`✗ Error: ${error.message}`);
+			if (error.hint) console.error(`  ${error.hint}`);
+		}
+		process.exit(EXIT.DEPLOY_ERROR);
+	}
+	return apiUrl;
+}
 
 interface PeerChain {
 	leafPem: string;
@@ -236,7 +265,7 @@ async function verifiedTlsStatus(
 }
 
 async function status(options: TlsOptions): Promise<void> {
-	const apiUrl = await getApiUrl();
+	const apiUrl = await requireHttpsApiUrl();
 	const host = hostKey(apiUrl);
 	const chain = await verifiedCa(apiUrl, options, host);
 	const token = await requireAuth();
@@ -271,7 +300,7 @@ export async function tlsStatusCommand(options: TlsOptions): Promise<void> {
 export async function tlsFingerprintCommand(
 	options: TlsOptions,
 ): Promise<void> {
-	const apiUrl = await getApiUrl();
+	const apiUrl = await requireHttpsApiUrl();
 	const chain = await verifiedCa(apiUrl, options, hostKey(apiUrl));
 	const fingerprint = chain.caFingerprint;
 	if (!fingerprint) process.exit(EXIT.DEPLOY_ERROR);
@@ -304,6 +333,7 @@ export async function tlsExportStandbyCommand(
 		out?: string;
 	},
 ): Promise<void> {
+	await requireHttpsApiUrl();
 	const token = await requireAuth();
 	if (!options.passphraseFile || !options.out) {
 		console.error("✗ --passphrase-file and --out are required");
@@ -342,6 +372,7 @@ export async function tlsConfirmStandbyCommand(
 		passphraseFile?: string;
 	},
 ): Promise<void> {
+	await requireHttpsApiUrl();
 	const token = await requireAuth();
 	if (!options.file || !options.passphraseFile) {
 		console.error("✗ --file and --passphrase-file are required");

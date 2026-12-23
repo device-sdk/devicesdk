@@ -293,6 +293,33 @@ describe("Docker healthcheck probe", () => {
 		}
 	});
 
+	test("treats redirects as failures instead of following them", async () => {
+		const server = serve(
+			(req) => {
+				if (new URL(req.url).pathname === "/health") {
+					return new Response(null, {
+						status: 302,
+						headers: { location: "/ok" },
+					});
+				}
+				return okHealth();
+			},
+			{
+				cert: tlsMaterial.chainPem,
+				key: tlsMaterial.leafKeyPem,
+			},
+		);
+		try {
+			const result = await checkHealth({ port: server.port as number });
+			expect(result.ok).toBe(false);
+			expect(result.scheme).toBe("https");
+			expect(result.status).toBe(302);
+			expect(result.error).toBe("HTTP 302");
+		} finally {
+			server.stop(true);
+		}
+	});
+
 	test("clears proxy env before probing HTTP and TLS in a child process", async () => {
 		const proxyUrl = await closedProxyUrl();
 		const httpServer = serve(okHealth);

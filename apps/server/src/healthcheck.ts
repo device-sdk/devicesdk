@@ -103,6 +103,7 @@ export async function checkHealth(
 		try {
 			const init: BunFetchRequestInit = {
 				method: "GET",
+				redirect: "manual",
 				signal: controller.signal,
 			};
 			if (scheme === "https") {

@@ -53,7 +53,11 @@ async function requireHttpsApiUrl(): Promise<string> {
 		const probe = await probeTlsEndpoint(apiUrl);
 		if (probe === "tls") {
 			const error = tlsRequiredError(apiUrl);
-			failTlsIdentity(error.message, error.hint ?? "", error.code);
+			failTlsIdentity(
+				error.message,
+				error.hint ?? "",
+				error.code ?? "tls_required",
+			);
 		}
 		if (probe === "not_tls") {
 			failTlsIdentity(

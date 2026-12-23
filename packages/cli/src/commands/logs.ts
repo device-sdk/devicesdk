@@ -136,6 +136,9 @@ function finish(state: SessionState, result: SessionResult): void {
  */
 async function openSession(state: SessionState): Promise<void> {
 	if (state.finished) return;
+	const pending = state.pendingClassification;
+	if (pending) await pending;
+	if (state.finished) return;
 
 	const url = await getWatchUrl(state.projectId, state.deviceId, {
 		backfillLimit: state.lines,
@@ -257,51 +260,52 @@ async function openSession(state: SessionState): Promise<void> {
 	const handleClose = () => {
 		state.currentSocket = undefined;
 		if (state.finished) return;
-		if (!state.tail) {
-			const pending = state.pendingClassification;
-			if (pending) {
-				void pending.then(() => {
-					if (!state.finished) {
-						finish(state, {
-							exitCode: EXIT.GENERIC,
-							reason: "Connection closed before logs were received.",
-						});
-					}
+		const pending = state.pendingClassification;
+		state.pendingClassification = undefined;
+		const proceedClose = () => {
+			if (state.finished) return;
+			if (!state.tail) {
+				finish(state, {
+					exitCode: EXIT.GENERIC,
+					reason: "Connection closed before logs were received.",
 				});
 				return;
 			}
-			finish(state, {
-				exitCode: EXIT.GENERIC,
-				reason: "Connection closed before logs were received.",
-			});
-			return;
-		}
 
-		// A connection that survived the minimum lifetime was healthy - treat
-		// its death as a fresh start. Short-lived connections (server opens
-		// then immediately closes) count against the budget. Clear openedAt
-		// once consumed: otherwise the next five failed connects (no open)
-		// would each see the old timestamp and reset the budget forever.
-		const openedAt = state.openedAt;
-		state.openedAt = undefined;
-		if (
-			openedAt !== undefined &&
-			Date.now() - openedAt >= RECONNECT_MIN_LIFETIME_MS
-		) {
-			state.reconnectAttempts = 0;
-		}
-		state.reconnectAttempts++;
-		if (state.reconnectAttempts >= MAX_RECONNECT_ATTEMPTS) {
-			finish(state, {
-				exitCode: EXIT.GENERIC,
-				reason: `Failed to reconnect after ${MAX_RECONNECT_ATTEMPTS} attempts.`,
-			});
-			return;
-		}
+			// A connection that survived the minimum lifetime was healthy - treat
+			// its death as a fresh start. Short-lived connections (server opens
+			// then immediately closes) count against the budget. Clear openedAt
+			// once consumed: otherwise the next five failed connects (no open)
+			// would each see the old timestamp and reset the budget forever.
+			const openedAt = state.openedAt;
+			state.openedAt = undefined;
+			if (
+				openedAt !== undefined &&
+				Date.now() - openedAt >= RECONNECT_MIN_LIFETIME_MS
+			) {
+				state.reconnectAttempts = 0;
+			}
+			state.reconnectAttempts++;
+			if (state.reconnectAttempts >= MAX_RECONNECT_ATTEMPTS) {
+				finish(state, {
+					exitCode: EXIT.GENERIC,
+					reason: `Failed to reconnect after ${MAX_RECONNECT_ATTEMPTS} attempts.`,
+				});
+				return;
+			}
 
-		const delay = state.reconnectDelay;
-		state.reconnectDelay = Math.min(state.reconnectDelay * 2, RECONNECT_MAX_MS);
-		setTimeout(() => void openSession(state), delay);
+			const delay = state.reconnectDelay;
+			state.reconnectDelay = Math.min(
+				state.reconnectDelay * 2,
+				RECONNECT_MAX_MS,
+			);
+			setTimeout(() => void openSession(state), delay);
+		};
+		if (pending) {
+			void pending.then(() => proceedClose());
+		} else {
+			proceedClose();
+		}
 	};
 
 	ws.on("close", handleClose);

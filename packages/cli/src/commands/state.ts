@@ -162,6 +162,9 @@ async function tailStates(
 	let attempts = 0;
 	let delay = RECONNECT_INITIAL_MS;
 	let openedAt: number | undefined;
+	let pendingClassification:
+		| ReturnType<typeof classifyTransportError>
+		| undefined;
 
 	const finish = (reason?: string, code?: string, hint?: string) => {
 		if (finished) return;
@@ -189,6 +192,15 @@ async function tailStates(
 
 	const open = async () => {
 		if (finished) return;
+		const pending = pendingClassification;
+		if (pending) {
+			const classified = await pending;
+			if (finished) return;
+			if (classified) {
+				finish(classified.message, classified.code, classified.hint);
+				return;
+			}
+		}
 		const url = await getWatchUrl(projectId, deviceId);
 		const socket = new WebSocket(url, {
 			headers: { Authorization: `Bearer ${token}` },
@@ -230,34 +242,54 @@ async function tailStates(
 		socket.on("close", () => {
 			ws = null;
 			if (finished) return;
-			const opened = openedAt;
-			openedAt = undefined;
-			if (
-				opened !== undefined &&
-				Date.now() - opened >= RECONNECT_MIN_LIFETIME_MS
-			) {
-				attempts = 0;
-			}
-			attempts++;
-			if (attempts >= MAX_RECONNECT_ATTEMPTS) {
-				finish(`Failed to reconnect after ${MAX_RECONNECT_ATTEMPTS} attempts.`);
-				return;
-			}
-			const wait = delay;
-			delay = Math.min(delay * 2, RECONNECT_MAX_MS);
-			if (!json) console.error(`⚠ Reconnecting in ${wait / 1000}s...`);
-			setTimeout(() => void open(), wait);
-		});
-		socket.on("error", (err: Error) => {
-			// `close` owns the reconnect path; classified TLS/scheme failures
-			// will never succeed by retrying, so finish with the hint instead.
-			void classifyTransportError(err, url)
-				.then((classified) => {
+			const pending = pendingClassification;
+			pendingClassification = undefined;
+			const continueClose = () => {
+				if (finished) return;
+				const opened = openedAt;
+				openedAt = undefined;
+				if (
+					opened !== undefined &&
+					Date.now() - opened >= RECONNECT_MIN_LIFETIME_MS
+				) {
+					attempts = 0;
+				}
+				attempts++;
+				if (attempts >= MAX_RECONNECT_ATTEMPTS) {
+					finish(
+						`Failed to reconnect after ${MAX_RECONNECT_ATTEMPTS} attempts.`,
+					);
+					return;
+				}
+				const wait = delay;
+				delay = Math.min(delay * 2, RECONNECT_MAX_MS);
+				if (!json) console.error(`⚠ Reconnecting in ${wait / 1000}s...`);
+				setTimeout(() => void open(), wait);
+			};
+			if (pending) {
+				void pending.then((classified) => {
+					if (finished) return;
 					if (classified) {
 						finish(classified.message, classified.code, classified.hint);
+						return;
 					}
-				})
-				.catch(() => undefined);
+					continueClose();
+				});
+			} else {
+				continueClose();
+			}
+		});
+		socket.on("error", (err: Error) => {
+			// Classify TLS/scheme failures before `close` decides whether to
+			// reconnect: fatal errors finish with their code/hint instead of
+			// printing "Reconnecting" or opening a second socket during a probe.
+			const task = classifyTransportError(err, url).catch(() => null);
+			pendingClassification = task;
+			void task.then((classified) => {
+				if (classified && !finished) {
+					finish(classified.message, classified.code, classified.hint);
+				}
+			});
 		});
 	};
 

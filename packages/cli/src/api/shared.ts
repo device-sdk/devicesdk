@@ -455,16 +455,19 @@ function classifyNetworkDiagnostics(
 	return null;
 }
 
-/** True when a plaintext HTTP URL's host/port completes a TLS handshake. */
-async function probeTlsServer(url: URL): Promise<boolean> {
-	if (url.protocol !== "http:") return false;
+export type TlsProbeResult = "tls" | "not_tls" | "unreachable";
+
+/** Probe whether an http:// host/port completes a TLS handshake. */
+async function probeTlsUrl(url: URL): Promise<TlsProbeResult> {
+	if (url.protocol !== "http:") return "unreachable";
 	const hostname = url.hostname.replace(/^\[|\]$/g, "");
 	const port = Number(url.port || 80);
 	const { connect } = await import("node:tls");
 	return new Promise((resolve) => {
 		let settled = false;
+		let tcpConnected = false;
 		const finish = (
-			value: boolean,
+			value: TlsProbeResult,
 			socket?: {
 				destroy: () => void;
 				end: () => void;
@@ -474,7 +477,7 @@ async function probeTlsServer(url: URL): Promise<boolean> {
 			if (settled) return;
 			settled = true;
 			try {
-				if (value && socket) {
+				if (value === "tls" && socket) {
 					// Finish the handshake gracefully without sending application
 					// data, then release the socket briefly later.
 					socket.end();
@@ -504,14 +507,29 @@ async function probeTlsServer(url: URL): Promise<boolean> {
 					...(isIP(hostname) ? {} : { servername: hostname }),
 					rejectUnauthorized: false,
 				},
-				() => finish(true, socket),
+				() => finish("tls", socket),
 			);
-			socket.setTimeout(1500, () => finish(false, socket));
-			socket.on("error", () => finish(false, socket));
+			socket.on("connect", () => {
+				tcpConnected = true;
+			});
+			socket.setTimeout(1500, () => {
+				finish(tcpConnected ? "not_tls" : "unreachable", socket);
+			});
+			socket.on("error", () => {
+				finish(tcpConnected ? "not_tls" : "unreachable", socket);
+			});
 		} catch {
-			resolve(false);
+			resolve("unreachable");
 		}
 	});
+}
+
+export async function probeTlsEndpoint(
+	rawUrl: string,
+): Promise<TlsProbeResult> {
+	const url = parseRequestUrl(rawUrl);
+	if (!url) return "unreachable";
+	return probeTlsUrl(url);
 }
 
 /**
@@ -538,7 +556,7 @@ export async function classifyTransportError(
 			error,
 		);
 	}
-	if (url.protocol === "http:" && (await probeTlsServer(url))) {
+	if (url.protocol === "http:" && (await probeTlsUrl(url)) === "tls") {
 		return tlsRequiredError(url.toString(), { cause: error });
 	}
 	return null;

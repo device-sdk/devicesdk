@@ -3,7 +3,11 @@ import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { isIP } from "node:net";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { getApiUrl, tlsRequiredError } from "../api/shared.js";
+import {
+	getApiUrl,
+	probeTlsEndpoint,
+	tlsRequiredError,
+} from "../api/shared.js";
 import { type TlsStatus, tlsStatus } from "../api/tls.js";
 import { requireAuth } from "../credentials.js";
 import { EXIT } from "../exitCodes.js";
@@ -16,33 +20,59 @@ interface TlsOptions {
 
 const knownHosts = () => join(homedir(), ".devicesdk", "known_hosts.json");
 
-/** TLS subcommands only work against an explicit https:// URL. */
+function failTlsIdentity(message: string, hint: string, code: string): never {
+	if (isJsonMode()) {
+		emitJsonError(message, {
+			code,
+			hint,
+			docs: "https://docs.devicesdk.com/cli/tls/",
+		});
+	} else {
+		console.error(`✗ Error: ${message}`);
+		console.error(`  ${hint}`);
+	}
+	process.exit(EXIT.DEPLOY_ERROR);
+}
+
+/**
+ * Identity-inspecting TLS subcommands need an explicit https:// URL. On
+ * http:// only claim the server speaks TLS when the probe actually confirms
+ * a TLS handshake at that host/port; otherwise explain that a TLS identity
+ * cannot be inspected without claiming the endpoint is a TLS server.
+ */
 async function requireHttpsApiUrl(): Promise<string> {
 	const apiUrl = await getApiUrl();
-	let protocol = "";
+	let url: URL | null = null;
 	try {
-		protocol = new URL(apiUrl).protocol;
+		url = new URL(apiUrl);
 	} catch {
-		// fall through to the tls_required error below
+		// fall through to the generic https-required error below
 	}
-	if (protocol !== "https:") {
-		const error = tlsRequiredError(apiUrl, {
-			message:
-				"TLS commands require an https:// URL, but the CLI is configured with http://.",
-		});
-		if (isJsonMode()) {
-			emitJsonError(error.message, {
-				code: error.code,
-				hint: error.hint,
-				docs: "https://docs.devicesdk.com/cli/tls/",
-			});
-		} else {
-			console.error(`✗ Error: ${error.message}`);
-			if (error.hint) console.error(`  ${error.hint}`);
+	if (url?.protocol === "https:") return apiUrl;
+	if (url?.protocol === "http:") {
+		const probe = await probeTlsEndpoint(apiUrl);
+		if (probe === "tls") {
+			const error = tlsRequiredError(apiUrl);
+			failTlsIdentity(error.message, error.hint ?? "", error.code);
 		}
-		process.exit(EXIT.DEPLOY_ERROR);
+		if (probe === "not_tls") {
+			failTlsIdentity(
+				`The server at ${url.host} does not speak TLS at ${apiUrl}; a plain HTTP endpoint has no TLS identity to inspect.`,
+				"TLS identity commands require an https:// URL for a server with TLS enabled (or an HTTPS reverse proxy). A plain HTTP endpoint has no TLS identity to inspect at that URL.",
+				"tls_identity_unavailable",
+			);
+		}
+		failTlsIdentity(
+			`Could not reach ${url.host} to inspect a TLS identity.`,
+			`TLS identity commands require an https:// URL for a server with TLS enabled (or an HTTPS reverse proxy). Check that a server is reachable at ${apiUrl}; no TLS identity was observed.`,
+			"tls_identity_unavailable",
+		);
 	}
-	return apiUrl;
+	failTlsIdentity(
+		`TLS identity commands require an https:// URL, but the CLI is configured with ${apiUrl}.`,
+		"Set DEVICESDK_API_URL or --host to an https:// URL for a server with TLS enabled (or an HTTPS reverse proxy).",
+		"tls_identity_unavailable",
+	);
 }
 
 interface PeerChain {
@@ -265,7 +295,9 @@ async function verifiedTlsStatus(
 }
 
 async function status(options: TlsOptions): Promise<void> {
-	const apiUrl = await requireHttpsApiUrl();
+	const apiUrl = options.insecure
+		? await getApiUrl()
+		: await requireHttpsApiUrl();
 	const host = hostKey(apiUrl);
 	const chain = await verifiedCa(apiUrl, options, host);
 	const token = await requireAuth();
@@ -333,7 +365,6 @@ export async function tlsExportStandbyCommand(
 		out?: string;
 	},
 ): Promise<void> {
-	await requireHttpsApiUrl();
 	const token = await requireAuth();
 	if (!options.passphraseFile || !options.out) {
 		console.error("✗ --passphrase-file and --out are required");
@@ -372,7 +403,6 @@ export async function tlsConfirmStandbyCommand(
 		passphraseFile?: string;
 	},
 ): Promise<void> {
-	await requireHttpsApiUrl();
 	const token = await requireAuth();
 	if (!options.file || !options.passphraseFile) {
 		console.error("✗ --file and --passphrase-file are required");

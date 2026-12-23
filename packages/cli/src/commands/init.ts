@@ -320,7 +320,7 @@ When the user says "the device", clarify whether they mean the *script*
 | \`devicesdk flash <device>\` | Flash matching firmware onto a connected board |
 | \`devicesdk ota update <project> <device>\` | Send a signed OTA offer to an 8 MB ESP32 board (dry run unless \`--yes\`; \`--build\` needs admin) |
 | \`devicesdk backup create/list/download/verify\` | Full server backups (restore is offline on the server host) |
-| \`devicesdk tls status\` | Verify the server TLS chain and pin its CA fingerprint (TOFU) |
+| \`devicesdk tls status\` | Verify the server TLS chain and pin its CA fingerprint (TOFU; only from a host that already trusts DATA_DIR/tls/ca.pem) |
 | \`devicesdk logs <device> --tail\` | Stream live logs (project from devicesdk.ts) |
 | \`devicesdk inspect <device>\` | Interactive hardware inspection |
 | \`devicesdk env set KEY=VALUE [--secret] [--no-secret]\` | Set a project-scoped env var (\`--secret\` encrypts it at rest; omit flags to keep existing state) |
@@ -389,9 +389,14 @@ every other command with \`data.devices[].errors\`.
 Your server exposes its own Model Context Protocol endpoint at
 \`https://<server>:8080/mcp\` (Streamable HTTP, stateless, no install, no extra
 process). Production servers use HTTPS with a self-signed CA at
-\`DATA_DIR/tls/ca.pem\`; trust it on the client (for Node-based agents set
-\`NODE_EXTRA_CA_CERTS=/path/to/data/tls/ca.pem\` before starting the process) or
-use a reverse proxy with a publicly trusted certificate. An explicit plaintext
+\`DATA_DIR/tls/ca.pem\`; copy it from the server over a channel you already trust
+(e.g. scp/SSH), compare
+\`openssl x509 -in <DATA_DIR>/tls/ca.pem -noout -fingerprint -sha256\` on the
+server with the same command on the received file, then trust it on the client
+(for Node-based agents set \`NODE_EXTRA_CA_CERTS=/path/to/data/tls/ca.pem\` before
+starting the process) or use a reverse proxy with a publicly trusted
+certificate. Use \`devicesdk tls status\`/GET /v1/admin/tls only from a host that
+already trusts that CA. An explicit plaintext
 development server (\`TLS_ENABLED=0\` + \`DEVICESDK_ALLOW_PLAINTEXT=1\`) uses
 \`http://<server>:8080/mcp\`. The generated \`.mcp.json\` (Claude Code, Cursor) and \`opencode.json\`
 (OpenCode) point at it. \`opencode.json\` uses the OpenCode **V2** shape

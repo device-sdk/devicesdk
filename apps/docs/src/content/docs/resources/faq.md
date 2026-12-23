@@ -92,7 +92,7 @@ Point the CLI at your server and log in:
 NODE_EXTRA_CA_CERTS=/path/to/ca.pem devicesdk login --host https://<server>:8080
 ```
 
-The server's built-in TLS CA is `DATA_DIR/tls/ca.pem`; point Node's `NODE_EXTRA_CA_CERTS` at it (or use a reverse proxy with a publicly trusted certificate). Credentials are stored at `~/.devicesdk/credentials.json`. For CI, set `DEVICESDK_TOKEN` (and `DEVICESDK_API_URL=https://<server>:8080`).
+The server's built-in TLS CA is `DATA_DIR/tls/ca.pem`; copy it over a channel you already trust (e.g. scp/SSH), verify by comparing `openssl x509 -in <DATA_DIR>/tls/ca.pem -noout -fingerprint -sha256` on the server and on the received file, and point Node's `NODE_EXTRA_CA_CERTS` at it (or use a reverse proxy with a publicly trusted certificate). Credentials are stored at `~/.devicesdk/credentials.json`. For CI, set `DEVICESDK_TOKEN` (and `DEVICESDK_API_URL=https://<server>:8080`).
 
 ## Supported Hardware
 

@@ -38,7 +38,7 @@ REST routes take no `confirm` flag or `plan_token`; direct HTTP callers are expl
 - `POST /v1/projects/{id}/devices/{did}/token`, `DELETE .../token` - rotate/revoke a device credential (admin; reflash required after rotation).
 - `POST /v1/projects/{id}/devices/{did}/ota`, `GET .../ota`, `GET .../ota/{build}` - plan/send a signed OTA offer, read the latest attempt, and download the app image (device token + `X-OTA-Nonce`; explicit `build` and `confirm:true`; 8 MB ESP32 only).
 - `GET /v1/admin/ota/keys`, `GET /v1/admin/ota/releases`, `GET /v1/admin/ota/trust`, `POST /v1/admin/ota/sign`, `POST /v1/admin/ota/keys/standby/export|confirm` - OTA signing keys, signed manifests, trust history and standby key export (admin).
-- `GET /v1/admin/tls`, `POST /v1/admin/tls/standby/export|confirm` - TLS identity/fingerprint/SANs and standby CA export (admin; private keys are never returned).
+- `GET /v1/admin/tls`, `POST /v1/admin/tls/standby/export|confirm` - TLS identity/fingerprint/SANs and standby CA export (admin; private keys are never returned). Use only from a machine that already trusts `DATA_DIR/tls/ca.pem`; obtain the CA over a channel you already trust (e.g. scp/SSH) and verify with `openssl x509 -in <DATA_DIR>/tls/ca.pem -noout -fingerprint -sha256` on the server and on the received file.
 - `POST /v1/admin/backup`, `GET /v1/admin/backups`, `GET /v1/admin/backups/{id}` - create/list/download server backups (admin; restore is offline only with `bun run restore`).
 
 ## Response envelope

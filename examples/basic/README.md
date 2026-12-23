@@ -44,7 +44,7 @@ To switch which device file is active, edit the `main:` field in `devicesdk.ts`.
 `pnpm deploy` and `pnpm flash-remote` target whichever server you logged into. Run `devicesdk login` to authenticate - the CLI discovers your server over mDNS automatically. Use `--host` if mDNS doesn't work on your network, you're using a custom hostname, or the CLI runs on the same machine as the server:
 
 ```bash
-export NODE_EXTRA_CA_CERTS=/path/to/data/tls/ca.pem        # production TLS CA on the server (or reverse-proxy CA)
+export NODE_EXTRA_CA_CERTS=/path/to/data/tls/ca.pem        # copy from server via trusted scp/SSH; verify openssl fingerprint (or reverse-proxy CA)
 devicesdk login                                      # mDNS auto-discovery (devicesdk.local) - the default
 devicesdk login --host https://localhost:8080        # CLI on same machine as the server
 devicesdk login --host https://192.168.1.42:8080     # by IP

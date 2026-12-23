@@ -19,7 +19,7 @@ devicesdk init my-project
 cd my-project
 ```
 
-Production servers use HTTPS with a self-signed CA at `DATA_DIR/tls/ca.pem`; point `NODE_EXTRA_CA_CERTS=/path/to/data/tls/ca.pem` at it before starting Node. `http://` is only for an explicit plaintext development server (`TLS_ENABLED=0` + `DEVICESDK_ALLOW_PLAINTEXT=1`).
+Production servers use HTTPS with a self-signed CA at `DATA_DIR/tls/ca.pem`; copy it from the server over a channel you already trust (e.g. scp/SSH), compare `openssl x509 -in <DATA_DIR>/tls/ca.pem -noout -fingerprint -sha256` on the server with the same command on the received file, and point `NODE_EXTRA_CA_CERTS=/path/to/data/tls/ca.pem` at it before starting Node. `http://` is only for an explicit plaintext development server (`TLS_ENABLED=0` + `DEVICESDK_ALLOW_PLAINTEXT=1`).
 
 `devicesdk init` scaffolds `devicesdk.ts`, `src/devices/`, a sample device, `AGENTS.md`, `.mcp.json`, and `opencode.json`. It does not overwrite an existing `.mcp.json`.
 

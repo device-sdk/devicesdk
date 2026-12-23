@@ -53,6 +53,8 @@ npx @devicesdk/cli login
 
 The default server uses its built-in HTTPS/WSS certificate, so make Node trust the generated CA and pass the `https://` host. If you put a reverse proxy with a publicly trusted certificate in front, use that URL instead; on an explicit plain-HTTP development server (`TLS_ENABLED=0` + `DEVICESDK_ALLOW_PLAINTEXT=1`) use `http://`.
 
+Copy `DATA_DIR/tls/ca.pem` from the server over a channel you already trust (e.g. scp/SSH) and, if needed, verify it by comparing `openssl x509 -in <DATA_DIR>/tls/ca.pem -noout -fingerprint -sha256` on the server with the same command on the received file.
+
 ```bash
 export NODE_EXTRA_CA_CERTS=./data/tls/ca.pem        # Node CLI trusts the generated DeviceSDK CA
 npx @devicesdk/cli login --host https://localhost:8080  # or your reverse-proxy URL

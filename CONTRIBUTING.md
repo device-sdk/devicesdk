@@ -59,8 +59,15 @@ firmware, or Vue components.
    ```bash
    pnpm local
    ```
-   The server starts on `http://localhost:8080`. The first account you register
-   becomes the admin.
+   The server starts on `https://localhost:8080` with built-in TLS (the
+   generated CA is `apps/server/data/tls/ca.pem`; copy it over a channel you
+   already trust and set `NODE_EXTRA_CA_CERTS` before running the CLI, or use a
+   reverse proxy with a publicly trusted certificate). The first account you
+   register becomes the admin. For an explicit plaintext development server run
+   the server with `TLS_ENABLED=0` and `DEVICESDK_ALLOW_PLAINTEXT=1` (for
+   example `ENV=local TLS_ENABLED=0 DEVICESDK_ALLOW_PLAINTEXT=1 pnpm --filter
+   @devicesdk/server dev`) and point `local:login`/`local:deploy` at
+   `http://localhost:8080`.
 
 ## Linting and type checking
 

@@ -531,12 +531,19 @@ and cross-signed CA stay on disk for future CA rotation (sending all four costs
 2-3 KB of heap on the constrained TLS clients).
 
 - Clients must trust the server CA to use the built-in HTTPS/WSS listener:
-  import `DATA_DIR/tls/ca.pem` into the browser/OS/client trust store, or for
-  Node-based tools point `NODE_EXTRA_CA_CERTS` at that file. The CLI's
-  `devicesdk tls status` verifies the presented chain before any authenticated
-  request and pins the CA fingerprint in `~/.devicesdk/known_hosts.json`
-  (`0600`, TOFU); `devicesdk tls fingerprint` prints that fingerprint. It pins
-  the CA, never the leaf, so a leaf rotation under the same CA keeps the pin; a
+  copy `DATA_DIR/tls/ca.pem` from the server over a channel you already trust
+  (e.g. `scp`/SSH), verify it by comparing
+  `openssl x509 -in <DATA_DIR>/tls/ca.pem -noout -fingerprint -sha256` on the
+  server with the same command on the received file, then import it into the
+  browser/OS/client trust store, or for Node-based tools point
+  `NODE_EXTRA_CA_CERTS` at that file before starting the process. The CLI's
+  `devicesdk tls status` verifies the presented chain and pins the CA
+  fingerprint in `~/.devicesdk/known_hosts.json` (`0600`, TOFU);
+  `devicesdk tls fingerprint` prints that fingerprint. TOFU only detects a
+  later CA change for a host you already trusted; it is not a way to establish
+  or confirm trust, and `tls status` sends your admin token after that check.
+  Run them only from a machine that already trusts the CA. It pins the CA,
+  never the leaf, so a leaf rotation under the same CA keeps the pin; a
   different CA on the same host is refused. `--insecure` skips only the pin
   comparison for a deliberate rotation, and a leaf-only server is refused.
 - `TLS_ENABLED` defaults to true in production. `TLS_ENABLED=0` requires the

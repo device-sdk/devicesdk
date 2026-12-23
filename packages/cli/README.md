@@ -16,7 +16,7 @@ Or run on-demand: `npx @devicesdk/cli --help`
 ```bash
 devicesdk login              # auto-discovers server via mDNS
 # if mDNS doesn't work: NODE_EXTRA_CA_CERTS=./data/tls/ca.pem devicesdk login --host https://localhost:8080
-# (production servers use TLS with DATA_DIR/tls/ca.pem; http:// is only for an explicit plaintext dev server)
+# (production servers use TLS: copy DATA_DIR/tls/ca.pem via trusted scp/SSH and verify with openssl x509 -fingerprint -sha256 before trusting; http:// is only for an explicit plaintext dev server)
 devicesdk init               # creates devicesdk.ts
 devicesdk build              # outputs to .devicesdk/build
 devicesdk dev                # local simulator (shared device engine)

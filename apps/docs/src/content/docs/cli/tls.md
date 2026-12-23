@@ -7,6 +7,8 @@ sidebar:
 
 Production DeviceSDK servers serve HTTPS/WSS with a self-signed CA, and devices pin that CA (never the leaf). `devicesdk tls` verifies the chain before any authenticated request, records the CA fingerprint in `~/.devicesdk/known_hosts.json` (mode `0600`, TOFU) and manages the encrypted standby CA export. See [self-hosting → TLS with a pinned CA](/guides/self-hosting/#tls-with-a-pinned-ca).
 
+`tls status` and `tls fingerprint` use trust-on-first-use against the CA presented by the peer; they are not a way to establish or confirm trust, and `tls status` sends your admin token after that check. Run them only from a machine that already trusts `DATA_DIR/tls/ca.pem`. Obtain that CA by copying it from the server over a channel you already trust (e.g. `scp`/SSH), and verify it by comparing `openssl x509 -in <DATA_DIR>/tls/ca.pem -noout -fingerprint -sha256` on the server with the same command on the received file. `tls` subcommands require an `https://` URL and return `tls_required` otherwise.
+
 All subcommands accept `--json` and emit the standard CLI envelope. Server routes are `admin`.
 
 ## `tls status`

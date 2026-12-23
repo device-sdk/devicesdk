@@ -24,9 +24,11 @@ Run these from inside the specific example directory (e.g.
    to run it themselves with `! devicesdk login` (or `! devicesdk login --host
    https://localhost:8080` if the CLI and server are on the same machine, or if
    mDNS isn't available on the network). Production servers use TLS with a CA
-   at `DATA_DIR/tls/ca.pem`; set `NODE_EXTRA_CA_CERTS=/path/to/data/tls/ca.pem`
-   before Node starts, or use a reverse-proxy URL with a publicly trusted
-   certificate. `http://` is only for an explicit plaintext development server
+   at `DATA_DIR/tls/ca.pem`; copy it from the server over a channel you already
+   trust (e.g. scp/SSH), compare `openssl x509 -in <DATA_DIR>/tls/ca.pem -noout
+   -fingerprint -sha256` on the server with the same command on the received
+   file, then set `NODE_EXTRA_CA_CERTS=/path/to/data/tls/ca.pem` before Node
+   starts, or use a reverse-proxy URL with a publicly trusted certificate. `http://` is only for an explicit plaintext development server
    (`TLS_ENABLED=0` + `DEVICESDK_ALLOW_PLAINTEXT=1`). Set `DEVICESDK_API_URL` /
    `DEVICESDK_TOKEN` for a non-interactive token instead.
 4. **Configure.** Set real WiFi credentials (and any other config) in
@@ -56,7 +58,9 @@ commands for every example.
 
 - `DEVICESDK_API_URL` overrides the API endpoint; unset, the CLI uses the host
   saved in `~/.devicesdk/credentials.json`. The `local:*` / `flash-local`
-  scripts point at `localhost:8080` for SDK contributors.
+  scripts point at `https://localhost:8080` for SDK contributors (trust the
+  server CA via `NODE_EXTRA_CA_CERTS`; use `http://` only for an explicit
+  plaintext development server).
 - Examples are **not versioned** - they need no changeset entry (a PR that only
   touches `examples/` still needs an *empty* changeset to satisfy the CI gate;
   see root AGENTS.md).

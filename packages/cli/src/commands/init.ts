@@ -387,8 +387,13 @@ every other command with \`data.devices[].errors\`.
 ## MCP server (/mcp)
 
 Your server exposes its own Model Context Protocol endpoint at
-\`http://<server>:8080/mcp\` (Streamable HTTP, stateless, no install, no extra
-process). The generated \`.mcp.json\` (Claude Code, Cursor) and \`opencode.json\`
+\`https://<server>:8080/mcp\` (Streamable HTTP, stateless, no install, no extra
+process). Production servers use HTTPS with a self-signed CA at
+\`DATA_DIR/tls/ca.pem\`; trust it on the client (for Node-based agents set
+\`NODE_EXTRA_CA_CERTS=/path/to/data/tls/ca.pem\` before starting the process) or
+use a reverse proxy with a publicly trusted certificate. An explicit plaintext
+development server (\`TLS_ENABLED=0\` + \`DEVICESDK_ALLOW_PLAINTEXT=1\`) uses
+\`http://<server>:8080/mcp\`. The generated \`.mcp.json\` (Claude Code, Cursor) and \`opencode.json\`
 (OpenCode) point at it. \`opencode.json\` uses the OpenCode **V2** shape
 (\`mcp.servers\`); OpenCode V1 instead nests the server directly under \`mcp\`
 (\`mcp.<name>\`). A client needs one of two auth flows:

@@ -9,9 +9,9 @@
     "dev": "devicesdk dev",
     "build": "devicesdk build",
     "deploy": "devicesdk deploy",
-    "local:login": "DEVICESDK_API_URL=http://localhost:8080 npx devicesdk login",
+    "local:login": "DEVICESDK_API_URL=https://localhost:8080 npx devicesdk login",
     "flash-remote": "devicesdk flash temperature-sensor",
-    "flash-local": "DEVICESDK_API_URL=http://localhost:8080 devicesdk flash temperature-sensor --host ${DEVICESDK_DEVICE_HOST:-localhost:8080}"
+    "flash-local": "DEVICESDK_API_URL=https://localhost:8080 devicesdk flash temperature-sensor --host ${DEVICESDK_DEVICE_HOST:-localhost:8080}"
   },
   "dependencies": {
     "@devicesdk/core": "workspace:*"

@@ -5,6 +5,7 @@ import {
 	DeviceSDKApiError,
 	dumpResponseBodyIfVerbose,
 	fetchAllPages,
+	fetchWithNetworkErrors,
 	getApiUrl,
 	parseErrorBody,
 	request,
@@ -136,7 +137,7 @@ export async function downloadDeviceFirmware(
 	const url = `${await getApiUrl()}/v1/projects/${projectId}/devices/${deviceId}/firmware`;
 
 	const arrayBuffer = await runWithTimeout(async (signal) => {
-		const response = await fetch(url, {
+		const response = await fetchWithNetworkErrors(url, {
 			method: "POST",
 			headers: {
 				Authorization: `Bearer ${token}`,

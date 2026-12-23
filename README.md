@@ -68,8 +68,10 @@ The `devicesdk` CLI (npm, runs on Node) builds and deploys device scripts to **y
 
 ```bash
 npx @devicesdk/cli login                               # auto-discovers via mDNS
-# if mDNS doesn't work: npx @devicesdk/cli login --host http://devicesdk.local:8080
-# same machine as server: npx @devicesdk/cli login --host http://localhost:8080
+# production servers use TLS: trust DATA_DIR/tls/ca.pem (e.g. export NODE_EXTRA_CA_CERTS=./data/tls/ca.pem first)
+# if mDNS doesn't work: npx @devicesdk/cli login --host https://devicesdk.local:8080
+# same machine as server: npx @devicesdk/cli login --host https://localhost:8080
+# http:// is only for an explicit plaintext development server (TLS_ENABLED=0 + DEVICESDK_ALLOW_PLAINTEXT=1)
 npx @devicesdk/cli init hello-world
 cd hello-world
 npx @devicesdk/cli deploy

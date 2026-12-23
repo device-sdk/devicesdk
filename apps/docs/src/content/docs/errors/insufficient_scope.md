@@ -27,7 +27,7 @@ Response shape:
 The response also carries a `WWW-Authenticate` header:
 
 ```http
-WWW-Authenticate: Bearer error="insufficient_scope", scope="hardware", resource_metadata="http://<server>:8080/.well-known/oauth-protected-resource"
+WWW-Authenticate: Bearer error="insufficient_scope", scope="hardware", resource_metadata="https://<server>:8080/.well-known/oauth-protected-resource"
 ```
 
 ## Scope needed by action

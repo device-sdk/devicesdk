@@ -6,7 +6,7 @@ import { Command } from "commander";
 const require = createRequire(import.meta.url);
 const pkg = require("../package.json") as { version: string };
 
-import { isVerboseLogging } from "./api/shared.js";
+import { DeviceSDKNetworkError, isVerboseLogging } from "./api/shared.js";
 import {
 	backupCreate,
 	backupDownload,
@@ -61,6 +61,19 @@ export { defineConfig } from "./config.js";
 // commands, SIGINT handling) do not pass through here.
 function handleFatalError(error: unknown): void {
 	const message = error instanceof Error ? error.message : String(error);
+	if (error instanceof DeviceSDKNetworkError) {
+		if (isJsonMode()) {
+			emitJsonError(error.message, {
+				code: error.code,
+				hint: error.hint,
+				docs: error.docs,
+			});
+		} else {
+			console.error(`✗ Error: ${error.message}`);
+			if (error.hint) console.error(`  ${error.hint}`);
+		}
+		process.exit(EXIT.GENERIC);
+	}
 	if (isJsonMode()) {
 		emitJsonError(`Unexpected error: ${message}`, {
 			code: "unexpected_error",
@@ -125,7 +138,7 @@ program
 	.description("Authenticate the CLI with your self-hosted DeviceSDK server")
 	.option(
 		"-H, --host <url>",
-		"Server URL (e.g. http://raspberrypi.local:8080); stored for later commands",
+		"Server URL (e.g. https://raspberrypi.local:8080); stored for later commands",
 	)
 	.option("-v, --verbose", "Enable verbose output")
 	.option("--json", "Emit NDJSON events and a final JSON document (no browser)")
@@ -133,9 +146,12 @@ program
 		"after",
 		`
 Examples:
-  $ devicesdk login --host http://raspberrypi.local:8080
+  $ NODE_EXTRA_CA_CERTS=./data/tls/ca.pem devicesdk login --host https://raspberrypi.local:8080
   $ devicesdk login
 
+Production servers serve TLS with a CA at DATA_DIR/tls/ca.pem; point
+NODE_EXTRA_CA_CERTS at that file before starting Node. Use http:// only for an
+explicit plaintext development server (TLS_ENABLED=0 + DEVICESDK_ALLOW_PLAINTEXT=1).
 With no --host, the CLI will try to discover a server on the LAN via mDNS
 (default: devicesdk.local on port 8080). Set DEVICESDK_MDNS_HOSTNAME and
 DEVICESDK_MDNS_PORT to override the defaults.
@@ -399,7 +415,7 @@ program
 	)
 	.option(
 		"--host <url>",
-		"Download firmware from a custom host (e.g., http://192.168.0.1:9000)",
+		"Download firmware from a custom host (e.g., https://192.168.0.1:9000; http:// only for plaintext dev servers)",
 	)
 	.option(
 		"--before <method>",
@@ -417,7 +433,7 @@ program
 Examples:
   $ devicesdk flash pico-w-device
   $ devicesdk flash esp32-device --port /dev/cu.usbserial-0001
-  $ devicesdk flash pico-w-device --host http://192.168.1.50:9000`,
+  $ devicesdk flash pico-w-device --host https://192.168.1.50:9000`,
 	)
 	.action((deviceId, options) => {
 		// parseInt coercion above turns garbage into NaN, which would flow

@@ -5,6 +5,7 @@ import { Readable, Transform, Writable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import {
 	DeviceSDKApiError,
+	fetchWithNetworkErrors,
 	getApiUrl,
 	parseErrorBody,
 	request,
@@ -74,7 +75,7 @@ export async function downloadBackup(
 	outPath: string,
 ): Promise<DownloadResult> {
 	const url = `${await getApiUrl()}/v1/admin/backups/${encodeURIComponent(id)}`;
-	const res = await fetch(url, {
+	const res = await fetchWithNetworkErrors(url, {
 		headers: { Authorization: `Bearer ${token}` },
 	});
 	if (!res.ok) {

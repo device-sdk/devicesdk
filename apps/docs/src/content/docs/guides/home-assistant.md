@@ -16,9 +16,9 @@ Under the hood the integration points at your self-hosted DeviceSDK server, subs
 
 ## Installation (planned)
 
-Once released, the integration will be distributed via [HACS](https://hacs.xyz) (Home Assistant Community Store). Installation will then be: open HACS in your Home Assistant instance, add the DeviceSDK custom repository, and install the integration. Then add it from **Settings → Devices & Services → Add Integration** and enter your DeviceSDK server URL (e.g. `http://<server>:8080`) plus an API token.
+Once released, the integration will be distributed via [HACS](https://hacs.xyz) (Home Assistant Community Store). Installation will then be: open HACS in your Home Assistant instance, add the DeviceSDK custom repository, and install the integration. Then add it from **Settings → Devices & Services → Add Integration** and enter your DeviceSDK server URL (e.g. `https://<server>:8080`) plus an API token.
 
-Create an API token from the dashboard at `http://<server>:8080`: **Account → API Tokens → Create token**. Tokens are shown exactly once - copy it immediately.
+Create an API token from the dashboard at `https://<server>:8080`: **Account → API Tokens → Create token**. Tokens are shown exactly once - copy it immediately.
 
 ## Declaring entities
 

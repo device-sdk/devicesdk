@@ -1,5 +1,5 @@
 import WebSocket from "ws";
-import { getWatchUrl, type LogEntry } from "../api.js";
+import { classifyTransportError, getWatchUrl, type LogEntry } from "../api.js";
 import { requireAuth } from "../credentials.js";
 import { EXIT } from "../exitCodes.js";
 import {
@@ -72,6 +72,8 @@ interface WatcherFrame {
 interface SessionResult {
 	exitCode: number;
 	reason?: string;
+	code?: string;
+	hint?: string;
 }
 
 interface SessionState {
@@ -90,6 +92,7 @@ interface SessionState {
 	openedAt?: number;
 	finished: boolean;
 	currentSocket?: WebSocket;
+	pendingClassification?: Promise<void>;
 	resolve: (result: SessionResult) => void;
 }
 
@@ -149,6 +152,7 @@ async function openSession(state: SessionState): Promise<void> {
 
 	ws.on("open", () => {
 		state.openedAt = Date.now();
+		state.pendingClassification = undefined;
 		// Only the backoff delay resets here. The attempt budget resets in the
 		// close handler once a connection has proven itself by surviving a
 		// minimum lifetime - a server that opens and immediately closes must
@@ -254,6 +258,18 @@ async function openSession(state: SessionState): Promise<void> {
 		state.currentSocket = undefined;
 		if (state.finished) return;
 		if (!state.tail) {
+			const pending = state.pendingClassification;
+			if (pending) {
+				void pending.then(() => {
+					if (!state.finished) {
+						finish(state, {
+							exitCode: EXIT.GENERIC,
+							reason: "Connection closed before logs were received.",
+						});
+					}
+				});
+				return;
+			}
 			finish(state, {
 				exitCode: EXIT.GENERIC,
 				reason: "Connection closed before logs were received.",
@@ -302,8 +318,29 @@ async function openSession(state: SessionState): Promise<void> {
 			});
 			return;
 		}
+		// TLS/scheme failures (untrusted CA, expired cert, http vs TLS) also
+		// surface on the WebSocket; classify them so the session ends with the
+		// same stable code/hint as HTTP commands instead of a generic close.
+		const task: Promise<void> = classifyTransportError(err, url)
+			.then((classified) => {
+				if (classified && !state.finished) {
+					finish(state, {
+						exitCode: EXIT.GENERIC,
+						reason: classified.message,
+						code: classified.code,
+						hint: classified.hint,
+					});
+				}
+			})
+			.catch(() => undefined)
+			.finally(() => {
+				if (state.pendingClassification === task) {
+					state.pendingClassification = undefined;
+				}
+			});
+		state.pendingClassification = task;
 		// Other errors (and tail-mode handshake timeouts) typically precede
-		// `close`; let close drive reconnect.
+		// `close`; let close drive reconnect unless classification finishes.
 	});
 }
 
@@ -419,24 +456,29 @@ export default async function logs(
 	});
 
 	if (result.reason) {
+		const code = result.code ?? "logs_session_error";
 		if (json && options.tail) {
 			// Tail is a long-running event stream; a bare envelope after the
 			// events would break "every line has an event" parsing.
 			emitEvent("error", {
 				error: {
-					code: "logs_session_error",
+					code,
 					message: result.reason,
+					...(result.hint ? { hint: result.hint } : {}),
 					docs: "https://docs.devicesdk.com/cli/logs/",
 				},
 			});
 		} else if (json) {
 			emitJsonError(result.reason, {
-				code: "logs_session_error",
-				hint: "Check the device is deployed and the server is reachable.",
+				code,
+				hint:
+					result.hint ??
+					"Check the device is deployed and the server is reachable.",
 				docs: "https://docs.devicesdk.com/cli/logs/",
 			});
 		} else {
 			console.error(`✗ ${result.reason}`);
+			if (result.hint) console.error(`  ${result.hint}`);
 		}
 	}
 	process.exit(result.exitCode);

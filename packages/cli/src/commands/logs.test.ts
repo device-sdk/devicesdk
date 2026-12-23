@@ -497,6 +497,34 @@ describe("logs command (WS)", () => {
 		}
 	});
 
+	it("non-tail: TLS failures surface the classified code and hint", async () => {
+		const originalApiUrl = process.env.DEVICESDK_API_URL;
+		process.env.DEVICESDK_API_URL = "https://127.0.0.1:28443";
+		const captured = logs("proj", "dev", { tail: false, lines: 10 }).catch(
+			(e: Error) => e,
+		);
+		await new Promise((r) => setTimeout(r, 0));
+		const ws = wsInstances[0];
+		const tlsError = Object.assign(new Error("self-signed certificate"), {
+			code: "DEPTH_ZERO_SELF_SIGNED_CERT",
+		});
+
+		ws.emit("error", tlsError);
+		ws.emit("close");
+
+		const err = (await captured) as Error;
+		expect(err.message).toMatch(/exit:1/);
+		const printed = consoleErrorSpy.mock.calls.flat().join("\n");
+		expect(printed).toContain("Could not verify the server's TLS certificate");
+		expect(printed).toContain("DATA_DIR/tls/ca.pem");
+		expect(printed).toContain("NODE_EXTRA_CA_CERTS");
+		if (originalApiUrl === undefined) {
+			delete process.env.DEVICESDK_API_URL;
+		} else {
+			process.env.DEVICESDK_API_URL = originalApiUrl;
+		}
+	});
+
 	it("non-tail: a stalled handshake is still a clear fatal error", async () => {
 		const captured = logs("proj", "dev", { tail: false, lines: 10 }).catch(
 			(e: Error) => e,

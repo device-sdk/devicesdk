@@ -31,6 +31,23 @@ sidebar:
    npx @devicesdk/cli@latest --version
    ```
 
+### TLS Certificate / Connection Errors
+
+**Symptom**: `devicesdk whoami --json`, `devicesdk env list --json`, `devicesdk logs` or `devicesdk login` fails with `fetch failed` (older CLI) or `error.code` `tls_untrusted_ca`, `tls_hostname_mismatch`, `tls_cert_expired`, `tls_required` or `plaintext_server`.
+
+**Solutions**:
+1. Production DeviceSDK servers serve HTTPS/WSS by default with a generated CA at `DATA_DIR/tls/ca.pem` (default `./data/tls/ca.pem`). Copy that file to the client host and make Node trust it **before** starting the CLI:
+   ```bash
+   export NODE_EXTRA_CA_CERTS=/path/to/data/tls/ca.pem
+   devicesdk login --host https://<server>:8080
+   ```
+   Prefixing a single command (`NODE_EXTRA_CA_CERTS=/path/to/ca.pem devicesdk whoami`) also works; setting it after Node starts does not.
+2. An authenticated admin can also read `ca_pem` from `GET /v1/admin/tls` or `devicesdk tls status --json`. If you obtain the CA from the network instead of copying it from the server host, confirm its SHA-256 fingerprint out of band with `devicesdk tls fingerprint` before trusting it. Never disable TLS verification.
+3. `tls_hostname_mismatch`: connect with a hostname/IP listed in the certificate SANs (or issue a certificate covering that name). `tls_cert_expired`: restart the server so it rotates the leaf, or fix the client clock.
+4. `tls_required`: you used `http://` (or mDNS discovery returned `http://`) against a TLS server. Use `https://<server>:8080` and trust the CA as above.
+5. `plaintext_server`: you used `https://` against an explicit plaintext development server (`TLS_ENABLED=0` + `DEVICESDK_ALLOW_PLAINTEXT=1`); use `http://<server>:8080` for that dev server, or enable TLS.
+6. If you front the server with a reverse proxy that has a publicly trusted certificate, use that `https://` URL instead; Node trusts it without `NODE_EXTRA_CA_CERTS`.
+
 ### Command Not Found
 
 **Symptom**: `devicesdk: command not found`

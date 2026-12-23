@@ -14,9 +14,9 @@ The CLI itself usually handles this transparently - `devicesdk login` writes bot
 
 ## Common causes and fixes
 
-- **You haven't logged in.** Run `devicesdk login --host http://<server>:8080`.
-- **The refresh token also expired** (typical after long inactivity). Run `devicesdk login --host http://<server>:8080` to issue a fresh pair.
-- **You revoked the token from your server's dashboard.** Run `devicesdk login --host http://<server>:8080` to issue a new one.
+- **You haven't logged in.** Run `devicesdk login --host https://<server>:8080`.
+- **The refresh token also expired** (typical after long inactivity). Run `devicesdk login --host https://<server>:8080` to issue a fresh pair.
+- **You revoked the token from your server's dashboard.** Run `devicesdk login --host https://<server>:8080` to issue a new one.
 - **You're sharing one `~/.devicesdk/credentials.json` across machines.** Each `devicesdk login` rotates the refresh token; only the most recent machine has the live one. Run `devicesdk login` again on whichever machine got 401'd.
 - **You set `DEVICESDK_TOKEN` to a non-CLI token.** Use a regular API token from your server's dashboard for that env var.
 

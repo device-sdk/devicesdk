@@ -269,6 +269,43 @@ describe("state command", () => {
 		);
 	});
 
+	it("tail: TLS failures surface the classified code and hint without reconnecting", async () => {
+		const originalApiUrl = process.env.DEVICESDK_API_URL;
+		const originalExitCode = process.exitCode;
+		process.env.DEVICESDK_API_URL = "https://127.0.0.1:28443";
+		try {
+			const captured = state("sensor-1", "temperature", {
+				tail: true,
+			}).catch((error: Error) => error);
+			await new Promise((resolve) => setTimeout(resolve, 0));
+			const ws = wsInstances[0];
+			ws.emit(
+				"error",
+				Object.assign(new Error("self-signed certificate"), {
+					code: "DEPTH_ZERO_SELF_SIGNED_CERT",
+				}),
+			);
+			ws.emit("close");
+
+			await captured;
+			const printed = consoleErrorSpy.mock.calls.flat().join("\n");
+			expect(printed).toContain(
+				"Could not verify the server's TLS certificate",
+			);
+			expect(printed).toContain("DATA_DIR/tls/ca.pem");
+			expect(printed).toContain("NODE_EXTRA_CA_CERTS");
+			expect(wsInstances).toHaveLength(1);
+			expect(process.exitCode).toBe(1);
+		} finally {
+			process.exitCode = originalExitCode;
+			if (originalApiUrl === undefined) {
+				delete process.env.DEVICESDK_API_URL;
+			} else {
+				process.env.DEVICESDK_API_URL = originalApiUrl;
+			}
+		}
+	});
+
 	it("tail prints replayed and live frames, filtered by entity", async () => {
 		const captured = state("sensor-1", "temperature", {
 			tail: true,

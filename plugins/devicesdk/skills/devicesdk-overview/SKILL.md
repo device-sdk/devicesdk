@@ -16,7 +16,7 @@ description: DeviceSDK is a free, open-source (AGPL-3.0), self-hosted IoT platfo
 - Marketing site: <https://devicesdk.com>
 - Source and releases: <https://github.com/device-sdk/devicesdk>
 - Documentation: <https://docs.devicesdk.com>
-- Dashboard, REST API, OpenAPI, and MCP are served by **your own server** at `http://<server>:8080` (dashboard `/`, API `/v1/*`, docs `/api-docs`, MCP `/mcp`). There is no hosted dashboard or API.
+- Dashboard, REST API, OpenAPI, and MCP are served by **your own server** at `https://<server>:8080` (dashboard `/`, API `/v1/*`, docs `/api-docs`, MCP `/mcp`). Production servers use built-in TLS with a CA at `DATA_DIR/tls/ca.pem`; trust that CA on clients (Node: `NODE_EXTRA_CA_CERTS=/path/to/data/tls/ca.pem` before starting the process) or terminate TLS at a reverse proxy with a publicly trusted certificate. An explicit plaintext development server (`TLS_ENABLED=0` + `DEVICESDK_ALLOW_PLAINTEXT=1`) uses `http://`. There is no hosted dashboard or API.
 - CLI: `npm i -g @devicesdk/cli`, then `devicesdk --help`.
 
 ## Agent surfaces

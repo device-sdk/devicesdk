@@ -44,19 +44,22 @@ To switch which device file is active, edit the `main:` field in `devicesdk.ts`.
 `pnpm deploy` and `pnpm flash-remote` target whichever server you logged into. Run `devicesdk login` to authenticate - the CLI discovers your server over mDNS automatically. Use `--host` if mDNS doesn't work on your network, you're using a custom hostname, or the CLI runs on the same machine as the server:
 
 ```bash
+export NODE_EXTRA_CA_CERTS=/path/to/data/tls/ca.pem        # production TLS CA on the server (or reverse-proxy CA)
 devicesdk login                                      # mDNS auto-discovery (devicesdk.local) - the default
-devicesdk login --host http://localhost:8080         # CLI on same machine as the server
-devicesdk login --host http://192.168.1.42:8080      # by IP
+devicesdk login --host https://localhost:8080        # CLI on same machine as the server
+devicesdk login --host https://192.168.1.42:8080     # by IP
 ```
 
 DeviceSDK is self-hosted, so "your server" is wherever you're running it.
 
 If you're running the server on the same machine (e.g. you're hacking on the server
-itself), the `local:*` / `flash-local` helpers point at `http://localhost:8080`:
+itself), the `local:*` / `flash-local` helpers point at `https://localhost:8080`
+(trust the server CA with `NODE_EXTRA_CA_CERTS`; use `http://` only on an
+explicit `TLS_ENABLED=0` + `DEVICESDK_ALLOW_PLAINTEXT=1` development server):
 
 ```bash
-pnpm local:login
-DEVICESDK_API_URL=http://localhost:8080 pnpm deploy
+NODE_EXTRA_CA_CERTS=/path/to/data/tls/ca.pem pnpm local:login
+NODE_EXTRA_CA_CERTS=/path/to/data/tls/ca.pem DEVICESDK_API_URL=https://localhost:8080 pnpm deploy
 DEVICESDK_DEVICE_HOST=192.168.1.42:8080 pnpm flash-local   # set to your laptop's LAN IP
 ```
 

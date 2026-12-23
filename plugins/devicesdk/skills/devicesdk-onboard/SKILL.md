@@ -5,7 +5,7 @@ description: Take a user from nothing to a connected DeviceSDK device and a firs
 
 ## Before you start
 
-1. Confirm the server is reachable: `GET http://<server>:8080/health` or `devicesdk whoami`.
+1. Confirm the server is reachable: `GET https://<server>:8080/health` (trust `DATA_DIR/tls/ca.pem` with `NODE_EXTRA_CA_CERTS` before starting Node for a built-in CA server) or `devicesdk whoami`.
 2. Confirm which board the user has: Pico W, Pico 2 W, ESP32, ESP32-C3, or ESP32-C61.
 3. Check the token scopes. `read` is enough to inspect; creating resources needs `write`; flashing and physical commands need `hardware`.
 
@@ -14,10 +14,12 @@ description: Take a user from nothing to a connected DeviceSDK device and a firs
 Preferred CLI path:
 
 ```bash
-devicesdk login                       # mDNS discovery, or --host http://<server>:8080
+devicesdk login                       # mDNS discovery, or --host https://<server>:8080
 devicesdk init my-project
 cd my-project
 ```
+
+Production servers use HTTPS with a self-signed CA at `DATA_DIR/tls/ca.pem`; point `NODE_EXTRA_CA_CERTS=/path/to/data/tls/ca.pem` at it before starting Node. `http://` is only for an explicit plaintext development server (`TLS_ENABLED=0` + `DEVICESDK_ALLOW_PLAINTEXT=1`).
 
 `devicesdk init` scaffolds `devicesdk.ts`, `src/devices/`, a sample device, `AGENTS.md`, `.mcp.json`, and `opencode.json`. It does not overwrite an existing `.mcp.json`.
 

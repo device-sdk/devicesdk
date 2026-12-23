@@ -226,6 +226,232 @@ describe("CLI TLS status against a real configured server", () => {
 	});
 });
 
+async function runCliArgs(
+	home: string,
+	args: string[],
+	envOverrides: Record<string, string | undefined> = {},
+) {
+	try {
+		const env: Record<string, string | undefined> = {
+			...process.env,
+			HOME: home,
+			DEVICESDK_API_URL: API,
+			...envOverrides,
+		};
+		if (!("NODE_EXTRA_CA_CERTS" in envOverrides)) {
+			delete env.NODE_EXTRA_CA_CERTS;
+		}
+		if (!("DEVICESDK_TOKEN" in envOverrides)) {
+			delete env.DEVICESDK_TOKEN;
+		}
+		const { stdout, stderr } = await execFileAsync(
+			process.execPath,
+			["--import", "tsx", "src/index.ts", ...args],
+			{
+				cwd: cliDir,
+				env,
+				timeout: 20_000,
+			},
+		);
+		return { code: 0, stdout, stderr };
+	} catch (error) {
+		const err = error as { code?: number; stdout?: string; stderr?: string };
+		return {
+			code: err.code ?? 1,
+			stdout: err.stdout ?? "",
+			stderr: err.stderr ?? "",
+		};
+	}
+}
+
+describe("CLI TLS error codes and hints against a real TLS server", () => {
+	let home = "";
+	let dataDir = "";
+	let server: Child | null = null;
+	let token = "";
+	let email = "";
+	const project = "cli-tls-errors";
+
+	beforeAll(async () => {
+		home = await mkdtemp(join(tmpdir(), "dsdk-cli-tls-errors-home-"));
+		dataDir = await mkdtemp(join(tmpdir(), "dsdk-cli-tls-errors-data-"));
+		server = await startServer(dataDir);
+		email = `tls-errors-${Date.now()}@example.com`;
+		const registered = await httpsJson("POST", "/v1/auth/register", {
+			email,
+			password: "password123",
+			name: "TLS Errors",
+		});
+		const cookie = registered.headers["set-cookie"]?.find((value) =>
+			value.startsWith("devicesdk-session="),
+		);
+		expect(cookie).toBeDefined();
+		token = String(cookie).split(";")[0].slice("devicesdk-session=".length);
+		await httpsJson("POST", "/v1/projects", { project_slug: project }, token);
+	}, 60_000);
+
+	afterAll(async () => {
+		await server?.stop();
+		await rm(home, { recursive: true, force: true });
+		await rm(dataDir, { recursive: true, force: true });
+	});
+
+	test("reports tls_untrusted_ca with code and hint in JSON for whoami and env list", async () => {
+		const whoami = await runCliArgs(home, ["whoami", "--json"], {
+			DEVICESDK_TOKEN: token,
+		});
+		expect(whoami.code).toBe(1);
+		expect(whoami.stderr).toBe("");
+		const whoamiJson = JSON.parse(whoami.stdout.trim()) as {
+			ok: boolean;
+			command: string;
+			error: { code: string; message: string; hint: string };
+		};
+		expect(whoamiJson).toMatchObject({
+			ok: false,
+			command: "whoami",
+			error: { code: "tls_untrusted_ca" },
+		});
+		expect(whoamiJson.error.message).toContain("not trusted");
+		expect(whoamiJson.error.hint).toContain("DATA_DIR/tls/ca.pem");
+		expect(whoamiJson.error.hint).toContain("NODE_EXTRA_CA_CERTS");
+		expect(whoamiJson.error.hint).toContain("before the Node process starts");
+
+		const envList = await runCliArgs(
+			home,
+			["env", "list", "--project", project, "--json"],
+			{ DEVICESDK_TOKEN: token },
+		);
+		expect(envList.code).toBe(1);
+		const envJson = JSON.parse(envList.stdout.trim()) as {
+			ok: boolean;
+			command: string;
+			error: { code: string; hint: string };
+		};
+		expect(envJson).toMatchObject({
+			ok: false,
+			command: "env list",
+			error: { code: "tls_untrusted_ca" },
+		});
+		expect(envJson.error.hint).toContain("DATA_DIR/tls/ca.pem");
+		expect(envJson.error.hint).toContain("NODE_EXTRA_CA_CERTS");
+	}, 30_000);
+
+	test("reports tls_untrusted_ca with the hint in human text", async () => {
+		const result = await runCliArgs(home, ["whoami"], {
+			DEVICESDK_TOKEN: token,
+		});
+		expect(result.code).toBe(1);
+		expect(result.stderr).toContain(
+			"Could not verify the server's TLS certificate",
+		);
+		expect(result.stderr).toContain("DATA_DIR/tls/ca.pem");
+		expect(result.stderr).toContain("NODE_EXTRA_CA_CERTS");
+		expect(result.stderr).toContain("before the Node process starts");
+	}, 30_000);
+
+	test("succeeds when NODE_EXTRA_CA_CERTS points at the server CA", async () => {
+		const caPath = join(dataDir, "tls", "ca.pem");
+		const whoami = await runCliArgs(home, ["whoami", "--json"], {
+			DEVICESDK_TOKEN: token,
+			NODE_EXTRA_CA_CERTS: caPath,
+		});
+		expect(whoami.code).toBe(0);
+		const whoamiJson = JSON.parse(whoami.stdout.trim()) as {
+			ok: boolean;
+			command: string;
+			data: { email: string };
+		};
+		expect(whoamiJson).toMatchObject({ ok: true, command: "whoami" });
+		expect(whoamiJson.data.email).toBe(email);
+
+		const envList = await runCliArgs(
+			home,
+			["env", "list", "--project", project, "--json"],
+			{
+				DEVICESDK_TOKEN: token,
+				NODE_EXTRA_CA_CERTS: caPath,
+			},
+		);
+		expect(envList.code).toBe(0);
+		const envJson = JSON.parse(envList.stdout.trim()) as {
+			ok: boolean;
+			data: { projectId: string; vars: unknown[] };
+		};
+		expect(envJson).toMatchObject({
+			ok: true,
+			data: { projectId: project, vars: [] },
+		});
+	}, 30_000);
+
+	test("http:// against the TLS server reports tls_required and an https hint", async () => {
+		const plainApi = `http://127.0.0.1:${PORT}`;
+		const result = await runCliArgs(home, ["whoami", "--json"], {
+			DEVICESDK_TOKEN: token,
+			DEVICESDK_API_URL: plainApi,
+		});
+		expect(result.code).toBe(1);
+		const json = JSON.parse(result.stdout.trim()) as {
+			ok: boolean;
+			error: { code: string; message: string; hint: string };
+		};
+		expect(json).toMatchObject({
+			ok: false,
+			error: { code: "tls_required" },
+		});
+		expect(json.error.message).toContain("speaking TLS");
+		expect(json.error.hint).toContain(`https://127.0.0.1:${PORT}`);
+		expect(json.error.hint).toContain("DATA_DIR/tls/ca.pem");
+		expect(json.error.hint).toContain("NODE_EXTRA_CA_CERTS");
+
+		const human = await runCliArgs(home, ["whoami"], {
+			DEVICESDK_TOKEN: token,
+			DEVICESDK_API_URL: plainApi,
+		});
+		expect(human.code).toBe(1);
+		expect(human.stderr).toContain(`https://127.0.0.1:${PORT}`);
+		expect(human.stderr).toContain("NODE_EXTRA_CA_CERTS");
+	}, 30_000);
+
+	test("login against the TLS server without the CA reports tls_untrusted_ca", async () => {
+		const result = await runCliArgs(
+			home,
+			["login", "--host", API, "--json"],
+			{},
+		);
+		expect(result.code).toBe(1);
+		const json = JSON.parse(result.stdout.trim()) as {
+			ok: boolean;
+			command: string;
+			error: { code: string; hint: string };
+		};
+		expect(json).toMatchObject({
+			ok: false,
+			command: "login",
+			error: { code: "tls_untrusted_ca" },
+		});
+		expect(json.error.hint).toContain("NODE_EXTRA_CA_CERTS");
+	}, 30_000);
+
+	test("logs WebSocket over WSS without the CA reports tls_untrusted_ca", async () => {
+		const result = await runCliArgs(home, ["logs", project, "dev1", "--json"], {
+			DEVICESDK_TOKEN: token,
+		});
+		expect(result.code).toBe(1);
+		const json = JSON.parse(result.stdout.trim()) as {
+			ok: boolean;
+			command: string;
+			error: { code: string; hint: string };
+		};
+		expect(json).toMatchObject({
+			ok: false,
+			command: "logs",
+			error: { code: "tls_untrusted_ca" },
+		});
+		expect(json.error.hint).toContain("NODE_EXTRA_CA_CERTS");
+	}, 30_000);
+});
+
 describe("CLI TLS peer without a CA chain", () => {
 	test("refuses a leaf-only server instead of guessing an anchor", async () => {
 		const material = await ensureTlsMaterial(

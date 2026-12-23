@@ -42,9 +42,10 @@ devicesdk login --host https://192.168.1.42:8080       # by IP
 Production servers use built-in HTTPS with a self-signed CA; make Node trust the
 server CA before logging in (for example
 `export NODE_EXTRA_CA_CERTS=/path/to/data/tls/ca.pem`), or terminate TLS at a
-reverse proxy with a publicly trusted certificate. Plain `http://` hosts work
-only on an explicit development server (`TLS_ENABLED=0` and
-`DEVICESDK_ALLOW_PLAINTEXT=1`).
+reverse proxy with a publicly trusted certificate. `NODE_EXTRA_CA_CERTS` must
+be set **before** the Node process starts (export it in the shell or prefix the
+command). Plain `http://` hosts work only on an explicit development server
+(`TLS_ENABLED=0` and `DEVICESDK_ALLOW_PLAINTEXT=1`).
 
 `devicesdk logout` removes `~/.devicesdk/credentials.json` and revokes the refresh token server-side.
 
@@ -80,6 +81,25 @@ Use a token with the *minimum* scope needed - most CI flows only need `deploy` a
 ```bash
 devicesdk login --host https://192.168.1.50:8080
 ```
+
+## TLS and connection errors
+
+`login` and every other command return stable JSON error codes with an
+actionable `hint` when TLS or the URL scheme is wrong:
+
+| `error.code` | Meaning | What to do |
+|---|---|---|
+| `tls_untrusted_ca` | The server's CA is not trusted by Node | Trust `DATA_DIR/tls/ca.pem` with `NODE_EXTRA_CA_CERTS=/path/to/ca.pem` before Node starts, or copy it from the server host. An authenticated admin can also read `ca_pem` from `GET /v1/admin/tls` (or `devicesdk tls status --json`). If you obtained the CA another way, confirm its SHA-256 fingerprint with `devicesdk tls fingerprint` first. Never disable TLS verification. |
+| `tls_hostname_mismatch` | The certificate SANs do not cover the host | Use a hostname/IP listed in the SANs, or regenerate the server certificate/reverse-proxy certificate for that name. |
+| `tls_cert_expired` / `tls_cert_not_yet_valid` | Certificate clock/validity problem | Restart the server to rotate the leaf under `DATA_DIR/tls/` or fix the client clock; trust the CA with `NODE_EXTRA_CA_CERTS` if it changed. |
+| `tls_required` | `http://` was used against a TLS server | Switch to `https://<host>:<port>` (for example `devicesdk login --host https://<server>:8080`) and trust `DATA_DIR/tls/ca.pem` with `NODE_EXTRA_CA_CERTS` before Node starts. |
+| `plaintext_server` | `https://` was used against an explicit plaintext dev server | Use `http://<host>:<port>` for that development server (`TLS_ENABLED=0` + `DEVICESDK_ALLOW_PLAINTEXT=1`), or enable TLS. |
+
+When no scheme is given (`--host <host:port>` or `DEVICESDK_API_URL`), the CLI
+keeps assuming `http://` for backwards compatibility with plaintext servers;
+mDNS discovery also returns `http://<ip>:<port>` because the server advertises
+only its address. Against a default TLS server this fails with `tls_required`
+and the hint tells you to use `https://` plus `NODE_EXTRA_CA_CERTS`.
 
 ## Related
 

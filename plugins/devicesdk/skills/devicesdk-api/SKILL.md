@@ -1,11 +1,11 @@
 ---
 name: devicesdk-api
-description: Use the DeviceSDK REST API to manage projects, devices, scripts, environment variables, state, and API tokens. The API is served by the user's own self-hosted server (base URL http://<server>:8080) under /v1/*, not a managed cloud host. Every endpoint requires Bearer authentication, and a token carries the scopes read, write, hardware, or admin.
+description: Use the DeviceSDK REST API to manage projects, devices, scripts, environment variables, state, and API tokens. The API is served by the user's own self-hosted server (base URL https://<server>:8080, built-in TLS with CA at DATA_DIR/tls/ca.pem) under /v1/*, not a managed cloud host. Every endpoint requires Bearer authentication, and a token carries the scopes read, write, hardware, or admin.
 ---
 
 ## Base URL
 
-The API is served by the server the user runs, under `/v1/*` (for example `http://<server>:8080/v1/...`). There is no hosted API host. Replace `<server>:8080` with wherever their server listens. The interactive OpenAPI reference is served by that same server at `/api-docs` and is published at <https://devicesdk.com/docs/api>.
+The API is served by the server the user runs, under `/v1/*` (for example `https://<server>:8080/v1/...`). Production servers serve HTTPS by default and generate a CA at `DATA_DIR/tls/ca.pem`; clients must trust that CA (for Node tools set `NODE_EXTRA_CA_CERTS=/path/to/data/tls/ca.pem` before starting the process) or use a reverse proxy with a publicly trusted certificate. `http://` is only for an explicit plaintext development server (`TLS_ENABLED=0` + `DEVICESDK_ALLOW_PLAINTEXT=1`). There is no hosted API host. Replace `<server>:8080` with wherever their server listens. The interactive OpenAPI reference is served by that same server at `/api-docs` and is published at <https://devicesdk.com/docs/api>.
 
 ## Authentication
 

@@ -3,6 +3,7 @@ import {
 	DEFAULT_REQUEST_TIMEOUT_MS,
 	DeviceSDKApiError,
 	dumpResponseBodyIfVerbose,
+	fetchWithNetworkErrors,
 	getApiUrl,
 	parseErrorBody,
 	request,
@@ -37,7 +38,7 @@ export async function startAuth(): Promise<AuthStartResponse> {
 	const url = `${await getApiUrl()}/v1/cli/auth/start`;
 
 	const responseText = await runWithTimeout(async (signal) => {
-		const response = await fetch(url, {
+		const response = await fetchWithNetworkErrors(url, {
 			method: "POST",
 			headers: {
 				"Content-Type": "application/json",

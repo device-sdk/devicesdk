@@ -5,7 +5,7 @@ description: The devicesdk CLI (npm i -g @devicesdk/cli) builds, tests, deploys,
 
 ## Commands
 
-- `devicesdk login [--host http://<server>:8080]` - authenticate against the self-hosted server (device-code flow). The CLI auto-discovers the server via mDNS (`devicesdk.local` by default). Use `--host` when mDNS is unavailable or the CLI runs on the server itself. Stores host and token in `~/.devicesdk/credentials.json`.
+- `devicesdk login [--host https://<server>:8080]` - authenticate against the self-hosted server (device-code flow). Production servers use TLS with the CA at `DATA_DIR/tls/ca.pem`; set `NODE_EXTRA_CA_CERTS=/path/to/data/tls/ca.pem` before starting Node, or use a reverse proxy certificate. `http://` is only for an explicit plaintext development server (`TLS_ENABLED=0` + `DEVICESDK_ALLOW_PLAINTEXT=1`). The CLI auto-discovers the server via mDNS (`devicesdk.local` by default). Use `--host` when mDNS is unavailable or the CLI runs on the server itself. Stores host and token in `~/.devicesdk/credentials.json`.
 - `devicesdk logout`, `devicesdk whoami` - session management.
 - `devicesdk init [project-id]` - scaffold a project with a sample device script; also writes `AGENTS.md`, `.mcp.json`, and `opencode.json`.
 - `devicesdk dev` - run the local simulator with live reload.
@@ -32,7 +32,7 @@ description: The devicesdk CLI (npm i -g @devicesdk/cli) builds, tests, deploys,
 
 ## Host selection
 
-The target server is resolved in this order: `DEVICESDK_API_URL` env var, `--host` flag, the host stored in `~/.devicesdk/credentials.json`, then mDNS auto-discovery (`devicesdk.local` by default). For CI, set `DEVICESDK_TOKEN` and `DEVICESDK_API_URL`.
+The target server is resolved in this order: `DEVICESDK_API_URL` env var, `--host` flag, the host stored in `~/.devicesdk/credentials.json`, then mDNS auto-discovery (`devicesdk.local` by default). For CI, set `DEVICESDK_TOKEN` and `DEVICESDK_API_URL` (for example `https://<server>:8080`). When TLS/connection errors occur, JSON output carries stable codes (`tls_untrusted_ca`, `tls_hostname_mismatch`, `tls_cert_expired`, `tls_required`, `plaintext_server`) and a `hint`; never disable TLS verification.
 
 ## Output contract
 

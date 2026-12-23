@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { isIP } from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { EXIT } from "../exitCodes.js";
@@ -30,7 +31,14 @@ let apiUrlOverride: string | null = null;
 let storedHostCache: string | null | undefined;
 let mdnsHostCache: string | null | undefined;
 
-/** Normalizes a user-supplied host: adds http:// when no scheme is given. */
+/**
+ * Normalizes a user-supplied host: adds http:// when no scheme is given.
+ *
+ * The default stays http:// for backwards compatibility with explicit
+ * plaintext development servers. Production servers serve TLS by default; an
+ * http:// URL sent to one fails with the stable `tls_required` code and a hint
+ * to switch to https:// instead of breaking existing plaintext setups silently.
+ */
 export function normalizeHost(host: string): string {
 	const trimmed = host.trim().replace(/\/+$/, "");
 	if (/^https?:\/\//.test(trimmed)) return trimmed;
@@ -81,7 +89,7 @@ export async function getApiUrl(): Promise<string> {
 
 	if (isJsonMode()) {
 		emitJsonError(
-			"No DeviceSDK server configured. Run `devicesdk login --host http://<server>:8080` or set DEVICESDK_API_URL.",
+			"No DeviceSDK server configured. Run `devicesdk login --host https://<server>:8080` (plaintext development servers use http://) or set DEVICESDK_API_URL.",
 			{
 				code: "no_server_configured",
 				docs: "https://docs.devicesdk.com/cli/login/",
@@ -91,7 +99,9 @@ export async function getApiUrl(): Promise<string> {
 		console.error("✗ Error: No DeviceSDK server configured.\n");
 		console.error(
 			"  Connect this CLI to your self-hosted server with:\n" +
-				"    devicesdk login --host http://<server>:8080\n\n" +
+				"    NODE_EXTRA_CA_CERTS=/path/to/data/tls/ca.pem devicesdk login --host https://<server>:8080\n\n" +
+				"  Production servers use HTTPS with the CA at DATA_DIR/tls/ca.pem;\n" +
+				"  use http://<server>:8080 only for an explicit plaintext dev server.\n" +
 				"  Or set the DEVICESDK_API_URL environment variable.",
 		);
 	}
@@ -259,8 +269,268 @@ export function dumpResponseBodyIfVerbose(
 }
 
 /**
+ * A transport-level failure with a stable CLI code and an actionable hint
+ * (untrusted/expired/mismatched TLS certificate, wrong scheme for the server).
+ * Extends DeviceSDKApiError so every command's existing code/hint handling
+ * surfaces it unchanged; `statusCode` is 0 because no HTTP response arrived.
+ */
+export class DeviceSDKNetworkError extends DeviceSDKApiError {
+	constructor(message: string, code: string, hint: string, cause?: unknown) {
+		super(message, 0, code, undefined, undefined, hint);
+		this.name = "DeviceSDKNetworkError";
+		if (cause !== undefined) {
+			(this as Error & { cause?: unknown }).cause = cause;
+		}
+	}
+}
+
+interface ErrorDiagnostics {
+	codes: Set<string>;
+	messages: string[];
+}
+
+function collectErrorDiagnostics(
+	error: unknown,
+	out: ErrorDiagnostics,
+	seen = new Set<unknown>(),
+	depth = 0,
+): void {
+	if (!error || typeof error !== "object" || depth > 6 || seen.has(error)) {
+		return;
+	}
+	seen.add(error);
+	const obj = error as {
+		code?: unknown;
+		errno?: unknown;
+		message?: unknown;
+		cause?: unknown;
+		errors?: unknown;
+	};
+	if (typeof obj.code === "string" && obj.code) out.codes.add(obj.code);
+	if (typeof obj.errno === "string" && obj.errno) out.codes.add(obj.errno);
+	if (typeof obj.message === "string" && obj.message) {
+		out.messages.push(obj.message);
+	}
+	if (obj.cause !== undefined) {
+		collectErrorDiagnostics(obj.cause, out, seen, depth + 1);
+	}
+	if (Array.isArray(obj.errors)) {
+		for (const nested of obj.errors) {
+			collectErrorDiagnostics(nested, out, seen, depth + 1);
+		}
+	}
+}
+
+const UNTRUSTED_CA_CODES = new Set([
+	"DEPTH_ZERO_SELF_SIGNED_CERT",
+	"SELF_SIGNED_CERT_IN_CHAIN",
+	"UNABLE_TO_VERIFY_LEAF_SIGNATURE",
+	"UNABLE_TO_GET_ISSUER_CERT_LOCALLY",
+	"UNABLE_TO_GET_ISSUER_CERT",
+	"CERT_UNTRUSTED",
+	"ERR_TLS_CERT_UNTRUSTED",
+	"ERR_TLS_CERT_SIGNER_NOT_FOUND",
+]);
+
+const TLS_CA_GUIDANCE =
+	"The server CA is DATA_DIR/tls/ca.pem (default ./data/tls/ca.pem) on the DeviceSDK server; an authenticated admin can also read ca_pem from GET /v1/admin/tls or `devicesdk tls status --json`. Copy that file to this machine and start Node with NODE_EXTRA_CA_CERTS=/path/to/ca.pem — the variable must be set before the Node process starts (for example `NODE_EXTRA_CA_CERTS=/path/to/ca.pem devicesdk login --host https://<server>:8080`). If you obtain the CA another way, confirm its SHA-256 fingerprint with the server operator (`devicesdk tls fingerprint` prints the verified fingerprint) before trusting it. Never disable TLS certificate verification.";
+
+interface NetworkClassification {
+	code: string;
+	message: string;
+	hint: string;
+}
+
+function parseRequestUrl(raw: string): URL | null {
+	try {
+		const url = new URL(raw);
+		if (url.protocol === "ws:") {
+			return new URL(`http://${url.host}${url.pathname}${url.search}`);
+		}
+		if (url.protocol === "wss:") {
+			return new URL(`https://${url.host}${url.pathname}${url.search}`);
+		}
+		if (url.protocol === "http:" || url.protocol === "https:") return url;
+	} catch {
+		// not a URL we can reason about
+	}
+	return null;
+}
+
+function classifyNetworkDiagnostics(
+	diag: ErrorDiagnostics,
+	url: URL,
+): NetworkClassification | null {
+	const text = diag.messages.join(" | ").toLowerCase();
+	const host = url.host;
+	if (
+		diag.codes.has("ERR_TLS_CERT_ALTNAME_INVALID") ||
+		/altnames?|hostname\/ip does not match|does not match certificate|hostname mismatch|ip address mismatch/.test(
+			text,
+		)
+	) {
+		return {
+			code: "tls_hostname_mismatch",
+			message: `The server's TLS certificate does not match ${url.hostname}.`,
+			hint: `Connect using a hostname or IP listed in the certificate SANs (configure the server's hostname/MDNS_HOSTNAME or use a reverse proxy certificate that covers ${url.hostname}), and trust the server CA DATA_DIR/tls/ca.pem with NODE_EXTRA_CA_CERTS=/path/to/ca.pem set before Node starts. Do not disable TLS verification.`,
+		};
+	}
+	if (
+		diag.codes.has("CERT_HAS_EXPIRED") ||
+		/certificate has expired|expired certificate/.test(text)
+	) {
+		return {
+			code: "tls_cert_expired",
+			message: `The server's TLS certificate for ${host} has expired.`,
+			hint: "Restart the DeviceSDK server so it rotates the expired leaf under DATA_DIR/tls/ (or fix this machine's clock). If the CA changed, trust DATA_DIR/tls/ca.pem with NODE_EXTRA_CA_CERTS=/path/to/ca.pem set before Node starts. Do not disable TLS verification.",
+		};
+	}
+	if (
+		diag.codes.has("CERT_NOT_YET_VALID") ||
+		/certificate is not yet valid|not yet valid/.test(text)
+	) {
+		return {
+			code: "tls_cert_not_yet_valid",
+			message: `The server's TLS certificate for ${host} is not valid yet.`,
+			hint: "Check this machine's clock; if it is correct, restart the DeviceSDK server to regenerate the leaf under DATA_DIR/tls/ and trust DATA_DIR/tls/ca.pem with NODE_EXTRA_CA_CERTS=/path/to/ca.pem set before Node starts. Do not disable TLS verification.",
+		};
+	}
+	for (const code of diag.codes) {
+		if (UNTRUSTED_CA_CODES.has(code)) {
+			return {
+				code: "tls_untrusted_ca",
+				message: `Could not verify the server's TLS certificate for ${host}: the CA is not trusted.`,
+				hint: TLS_CA_GUIDANCE,
+			};
+		}
+	}
+	if (
+		/self[- ]signed certificate|unable to verify the first certificate|unable to get local issuer certificate|certificate issuer.*not found|unable to get issuer certificate/.test(
+			text,
+		)
+	) {
+		return {
+			code: "tls_untrusted_ca",
+			message: `Could not verify the server's TLS certificate for ${host}: the CA is not trusted.`,
+			hint: TLS_CA_GUIDANCE,
+		};
+	}
+	if (url.protocol === "https:") {
+		const wrongVersion =
+			diag.codes.has("ERR_SSL_WRONG_VERSION_NUMBER") ||
+			diag.codes.has("ERR_SSL_PACKET_LENGTH_TOO_LONG") ||
+			diag.codes.has("ERR_SSL_UNEXPECTED_RECORD") ||
+			/wrong version number|tls_validate_record_header|packet length too long|http request sent to https port/.test(
+				text,
+			) ||
+			(/wrong version number|ssl routines/.test(text) &&
+				diag.codes.has("EPROTO"));
+		if (wrongVersion) {
+			return {
+				code: "plaintext_server",
+				message: `The server at ${host} speaks plain HTTP, but the CLI connected with https://.`,
+				hint: `This is an explicit plaintext development server (TLS_ENABLED=0 + DEVICESDK_ALLOW_PLAINTEXT=1): use http://${host} for it. Production DeviceSDK servers serve TLS by default and require trusting DATA_DIR/tls/ca.pem with NODE_EXTRA_CA_CERTS=/path/to/ca.pem set before Node starts. Do not disable TLS verification.`,
+			};
+		}
+	}
+	return null;
+}
+
+/** True when a plaintext HTTP URL's host/port completes a TLS handshake. */
+async function probeTlsServer(url: URL): Promise<boolean> {
+	if (url.protocol !== "http:") return false;
+	const hostname = url.hostname.replace(/^\[|\]$/g, "");
+	const port = Number(url.port || 80);
+	const { connect } = await import("node:tls");
+	return new Promise((resolve) => {
+		let settled = false;
+		const finish = (value: boolean, socket?: { destroy: () => void }) => {
+			if (settled) return;
+			settled = true;
+			try {
+				socket?.destroy();
+			} catch {
+				// best effort
+			}
+			resolve(value);
+		};
+		try {
+			let socket: ReturnType<typeof connect> | undefined;
+			socket = connect(
+				{
+					host: hostname,
+					port,
+					...(isIP(hostname) ? {} : { servername: hostname }),
+					rejectUnauthorized: false,
+				},
+				() => finish(true, socket),
+			);
+			socket.setTimeout(1500, () => finish(false, socket));
+			socket.on("error", () => finish(false, socket));
+		} catch {
+			resolve(false);
+		}
+	});
+}
+
+/**
+ * Classifies fetch/WebSocket transport failures from the error's `cause`
+ * chain (Node, Bun and undici shapes) into stable codes with actionable hints.
+ * Returns null for failures outside these TLS/scheme categories so existing
+ * error handling and codes stay unchanged.
+ */
+export async function classifyTransportError(
+	error: unknown,
+	rawUrl: string,
+): Promise<DeviceSDKNetworkError | null> {
+	if (error instanceof DeviceSDKNetworkError) return error;
+	const url = parseRequestUrl(rawUrl);
+	if (!url) return null;
+	const diagnostics: ErrorDiagnostics = { codes: new Set(), messages: [] };
+	collectErrorDiagnostics(error, diagnostics);
+	const match = classifyNetworkDiagnostics(diagnostics, url);
+	if (match) {
+		return new DeviceSDKNetworkError(
+			match.message,
+			match.code,
+			match.hint,
+			error,
+		);
+	}
+	if (url.protocol === "http:" && (await probeTlsServer(url))) {
+		const host = url.host;
+		return new DeviceSDKNetworkError(
+			`The server at ${host} is speaking TLS (HTTPS), but the CLI connected with http://.`,
+			"tls_required",
+			`Use https://${host} for this server (for example \`devicesdk login --host https://${host}\` or DEVICESDK_API_URL=https://${host}). ${TLS_CA_GUIDANCE}`,
+			error,
+		);
+	}
+	return null;
+}
+
+/**
+ * Wraps fetch for CLI/API calls: TLS/scheme failures become a
+ * DeviceSDKNetworkError, while aborts and all other failures propagate exactly
+ * as before (timeouts are mapped by runWithTimeout).
+ */
+export async function fetchWithNetworkErrors(
+	input: string,
+	init?: RequestInit,
+): Promise<Response> {
+	try {
+		return await fetch(input, init);
+	} catch (error) {
+		if (isAbortError(error)) throw error;
+		const classified = await classifyTransportError(error, input);
+		if (classified) throw classified;
+		throw error;
+	}
+}
+
+/**
  * Thrown when an API request is aborted by the client-side timeout. Distinct
- * from {@link DeviceSDKApiError} (HTTP failures) and raw network errors, so
+ * from {@link DeviceSDKApiError} (HTTP failures) and transport errors, so
  * callers can tell "server is unreachable / not responding" apart from "the
  * server answered with an error".
  */
@@ -377,7 +647,7 @@ export async function request<T>(
 	return runWithTimeout(async (timeoutSignal) => {
 		const combined = combineSignals(fetchOptions.signal, timeoutSignal);
 		try {
-			const response = await fetch(url, {
+			const response = await fetchWithNetworkErrors(url, {
 				...fetchOptions,
 				headers,
 				signal: combined.signal,

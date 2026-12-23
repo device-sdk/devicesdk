@@ -180,8 +180,9 @@ devicesdk flash my-device --baud 115200
 
 Flash against a specific server (e.g. its LAN IP):
 ```bash
-devicesdk flash my-device --host http://192.168.1.238:8080
+devicesdk flash my-device --host https://192.168.1.238:8080
 ```
+Plain `http://` is only for an explicit plaintext development server (`TLS_ENABLED=0` + `DEVICESDK_ALLOW_PLAINTEXT=1`); production servers serve HTTPS/WSS by default with the CA at `DATA_DIR/tls/ca.pem`.
 
 Custom timeout:
 ```bash

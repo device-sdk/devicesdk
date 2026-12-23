@@ -24,7 +24,7 @@
 		"local:login": "DEVICESDK_API_URL=http://localhost:8080 npx devicesdk login",
 		"local:flash": "pnpm --filter @devicesdk/example-basic flash-local",
 		"changeset": "changeset",
-		"version-packages": "changeset version",
+		"version-packages": "changeset version && node scripts/bump-build-seq.mjs",
 		"release": "changeset publish",
 		"prepare": "husky"
 	},

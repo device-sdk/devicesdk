@@ -630,8 +630,9 @@ o gargalo.
 
 ### Passos da release
 
-- Incrementar `firmware/BUILD_SEQ` no PR de release; a versao tem de avancar
-  para imagens novas.
+- O PR de release incrementa `firmware/BUILD_SEQ` automaticamente via
+  `pnpm version-packages` (`scripts/bump-build-seq.mjs`); a versao tem de
+  avancar para imagens novas.
 - **Attestation:** so releases de firmware produzidas depois da P2 sao
   assinaveis; o workflow de firmware tem de correr em `refs/heads/main` (o
   signer verifica attestation desse ref). Releases antigas nao podem ser

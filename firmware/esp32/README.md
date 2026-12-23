@@ -47,9 +47,16 @@ capability in the handshake; the server refuses OTA on boards without it.
   0); once the tag exists, a re-run must match the value stored in the tag, so
   completing a partial release is not blocked. Tags that predate `BUILD_SEQ`
   are ignored. `firmware/scripts/test_check_build_seq.py` covers both modes.
-  The automated **Version Packages** PR must include the `firmware/BUILD_SEQ`
-  increment together with the package version bump: the release tag records
-  the value and a re-run must match it.
+  The automated **Version Packages** PR increments `firmware/BUILD_SEQ`
+  together with the package version bump through the root `version-packages`
+  script (`changeset version` followed by `scripts/bump-build-seq.mjs`). The
+  script increments it by one when `firmware/esp32/package.json`'s version
+  differs from HEAD and `BUILD_SEQ` has not already advanced relative to HEAD,
+  so re-runs and manual advances are idempotent, while invalid or out-of-range
+  values fail. It needs no git tags (the release checkout is shallow) and
+  `scripts/bump-build-seq.test.mjs` covers it in CI. Do not edit
+  `firmware/BUILD_SEQ` manually for a release: the release tag records the
+  value and a re-run must match it.
 - `main/trust_store.c` owns the declarative OTA-key/pinned-CA state. The
   in-image `TRUST_BLOCK` is a fixed 4,830-byte placeholder with an **invalid
   CRC** (only magic/version non-zero), so booting an unpatched release/OTA image

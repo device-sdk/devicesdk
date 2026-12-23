@@ -80,6 +80,11 @@ jobs:
       (github.event_name == 'pull_request_review' && github.event.review.state == 'approved' && github.event.pull_request.user.login == 'dependabot[bot]')
     steps:
       - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: '.nvmrc'
+      - name: Test scripts/bump-build-seq.mjs
+        run: node --test scripts/bump-build-seq.test.mjs
       - name: Test firmware/scripts/release-notes.sh
         run: |
           set -euo pipefail

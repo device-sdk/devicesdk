@@ -86,8 +86,9 @@
   `version`: `MAJOR.MINOR.PATCH+SSSSSSSSSS` (10 digitos, ex.
   `0.4.0+0000000042`), dentro dos 32 bytes.
 - `build_seq` vive em `firmware/BUILD_SEQ` (ficheiro versionado), incrementado
-  pelo PR de release; o CI falha se nao for maior que o da ultima tag
-  `firmware-esp32@v*`. O servidor recusa assinar um salto > **+1000** face a
+  automaticamente pelo PR de release (script raiz
+  `scripts/bump-build-seq.mjs`); o CI falha se nao for maior que o da ultima
+  tag `firmware-esp32@v*`. O servidor recusa assinar um salto > **+1000** face a
   release mais alta em cache. Nao se usa `secure_version` do IDF.
 - O device le a descricao da imagem descarregada com
   `esp_ota_get_partition_description()` (API publica, sem procurar o magic),

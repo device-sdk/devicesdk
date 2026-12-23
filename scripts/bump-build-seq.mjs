@@ -7,8 +7,9 @@
  * compares the working tree with HEAD instead of relying on git tags:
  *
  * - only a changed `firmware/esp32/package.json` version triggers an increment;
- * - if `firmware/BUILD_SEQ` already advanced relative to HEAD (manual edit or
- *   a second invocation), it is left untouched;
+ * - an uncommitted manual advance or a second invocation is already advanced
+ *   relative to HEAD, so it is left untouched; an advance committed on main is
+ *   part of HEAD, so it receives one more increment (still monotonic and valid);
  * - an invalid/out-of-range file or an increment past 4294967295 fails.
  */
 import { execFileSync } from "node:child_process";

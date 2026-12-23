@@ -107,6 +107,16 @@ test("already advanced BUILD_SEQ is left unchanged", () => {
 	assert.equal(readSeq(root), "7\n");
 });
 
+test("advance already committed on main is incremented once more", () => {
+	const root = initRepo("1.0.0", "7");
+	writeVersion(root, "1.0.1");
+
+	const result = runBump(root);
+
+	assert.equal(result.status, 0, result.stderr);
+	assert.equal(readSeq(root), "8\n");
+});
+
 for (const invalid of ["", "abc", "0", "-1", "1.5", "4294967296"]) {
 	test(`invalid BUILD_SEQ ${JSON.stringify(invalid)} fails`, () => {
 		const root = initRepo("1.0.0", "1");

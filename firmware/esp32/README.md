@@ -51,9 +51,11 @@ capability in the handshake; the server refuses OTA on boards without it.
   together with the package version bump through the root `version-packages`
   script (`changeset version` followed by `scripts/bump-build-seq.mjs`). The
   script increments it by one when `firmware/esp32/package.json`'s version
-  differs from HEAD and `BUILD_SEQ` has not already advanced relative to HEAD,
-  so re-runs and manual advances are idempotent, while invalid or out-of-range
-  values fail. It needs no git tags (the release checkout is shallow) and
+  differs from HEAD and `BUILD_SEQ` has not already advanced relative to HEAD:
+  re-runs and uncommitted manual advances are idempotent, while an advance
+  already committed on main is part of HEAD and receives one more increment,
+  which stays monotonic and valid. Invalid or out-of-range values fail. It
+  needs no git tags (the release checkout is shallow) and
   `scripts/bump-build-seq.test.mjs` covers it in CI. Do not edit
   `firmware/BUILD_SEQ` manually for a release: the release tag records the
   value and a re-run must match it.

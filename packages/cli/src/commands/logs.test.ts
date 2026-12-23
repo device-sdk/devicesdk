@@ -1,7 +1,28 @@
 import { EventEmitter } from "node:events";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { getWatchUrl } from "../api.js";
+import { DeviceSDKNetworkError, getWatchUrl } from "../api.js";
 import logs, { formatLogLine } from "./logs.js";
+
+const classifyMock = vi.hoisted(() => ({
+	impl: null as null | ((...args: unknown[]) => Promise<unknown>),
+}));
+
+vi.mock("../api.js", async (importOriginal) => {
+	const actual = await importOriginal<typeof import("../api.js")>();
+	return {
+		...actual,
+		classifyTransportError: (
+			...args: Parameters<typeof actual.classifyTransportError>
+		) => {
+			if (classifyMock.impl) {
+				return classifyMock.impl(...args) as ReturnType<
+					typeof actual.classifyTransportError
+				>;
+			}
+			return actual.classifyTransportError(...args);
+		},
+	};
+});
 
 vi.mock("../credentials.js", () => ({
 	requireAuth: vi.fn().mockResolvedValue("test-token"),
@@ -200,6 +221,7 @@ describe("logs command (WS)", () => {
 
 	beforeEach(() => {
 		vi.clearAllMocks();
+		classifyMock.impl = null;
 		wsInstances.length = 0;
 	});
 
@@ -467,6 +489,7 @@ describe("logs command (WS)", () => {
 
 	it("tail: a stalled handshake does not end the session, it reconnects", async () => {
 		vi.useFakeTimers();
+		classifyMock.impl = async () => null;
 		try {
 			const captured = logs("proj", "dev", { tail: true, lines: 10 }).catch(
 				(e: Error) => e,
@@ -529,6 +552,7 @@ describe("logs command (WS)", () => {
 		const originalApiUrl = process.env.DEVICESDK_API_URL;
 		process.env.DEVICESDK_API_URL = "https://127.0.0.1:28443";
 		vi.useFakeTimers();
+		classifyMock.impl = async () => null;
 		try {
 			const captured = logs("proj", "dev", {
 				tail: true,
@@ -556,6 +580,157 @@ describe("logs command (WS)", () => {
 			const err = (await captured) as Error;
 			expect(err.message).toMatch(/exit:0/);
 		} finally {
+			vi.useRealTimers();
+			if (originalApiUrl === undefined) {
+				delete process.env.DEVICESDK_API_URL;
+			} else {
+				process.env.DEVICESDK_API_URL = originalApiUrl;
+			}
+		}
+	});
+
+	it("tail: waits for classification before reconnecting (fatal TLS, single socket)", async () => {
+		vi.useFakeTimers();
+		const originalApiUrl = process.env.DEVICESDK_API_URL;
+		process.env.DEVICESDK_API_URL = "https://127.0.0.1:28443";
+		let resolveClassification!: (value: unknown) => void;
+		classifyMock.impl = () =>
+			new Promise((resolve) => {
+				resolveClassification = resolve;
+			});
+		const writes: string[] = [];
+		const writeSpy = vi
+			.spyOn(process.stdout, "write")
+			.mockImplementation((chunk) => {
+				writes.push(String(chunk));
+				return true;
+			});
+		try {
+			const captured = logs("proj", "dev", {
+				tail: true,
+				lines: 10,
+				json: true,
+			}).catch((e: Error) => e);
+			await vi.advanceTimersByTimeAsync(0);
+			expect(wsInstances).toHaveLength(1);
+			const ws = wsInstances[0];
+			ws.emit(
+				"error",
+				Object.assign(new Error("self-signed certificate"), {
+					code: "DEPTH_ZERO_SELF_SIGNED_CERT",
+				}),
+			);
+			ws.emit("close");
+			await vi.advanceTimersByTimeAsync(1_500);
+			expect(wsInstances).toHaveLength(1);
+
+			resolveClassification(
+				new DeviceSDKNetworkError(
+					"Could not verify the server's TLS certificate",
+					"tls_untrusted_ca",
+					"install the server CA",
+				),
+			);
+			const err = (await captured) as Error;
+			expect(err.message).toMatch(/exit:1/);
+			expect(wsInstances).toHaveLength(1);
+			const events = writes
+				.join("")
+				.trim()
+				.split("\n")
+				.map(
+					(line) =>
+						JSON.parse(line) as {
+							event?: string;
+							error?: { code?: string; hint?: string };
+						},
+				);
+			expect(
+				events.find((event) => event.event === "error")?.error,
+			).toMatchObject({
+				code: "tls_untrusted_ca",
+				hint: "install the server CA",
+			});
+		} finally {
+			writeSpy.mockRestore();
+			vi.useRealTimers();
+			if (originalApiUrl === undefined) {
+				delete process.env.DEVICESDK_API_URL;
+			} else {
+				process.env.DEVICESDK_API_URL = originalApiUrl;
+			}
+		}
+	});
+
+	it("tail: preserves fatal classification on the last reconnect attempt", async () => {
+		vi.useFakeTimers();
+		const originalApiUrl = process.env.DEVICESDK_API_URL;
+		process.env.DEVICESDK_API_URL = "https://127.0.0.1:28443";
+		let resolveClassification!: (value: unknown) => void;
+		let calls = 0;
+		classifyMock.impl = () => {
+			calls++;
+			if (calls <= 4) return Promise.resolve(null);
+			return new Promise((resolve) => {
+				resolveClassification = resolve;
+			});
+		};
+		const writes: string[] = [];
+		const writeSpy = vi
+			.spyOn(process.stdout, "write")
+			.mockImplementation((chunk) => {
+				writes.push(String(chunk));
+				return true;
+			});
+		try {
+			const captured = logs("proj", "dev", {
+				tail: true,
+				lines: 10,
+				json: true,
+			}).catch((e: Error) => e);
+			await vi.advanceTimersByTimeAsync(0);
+			for (const delay of [1_000, 2_000, 4_000, 8_000]) {
+				const ws = wsInstances[wsInstances.length - 1];
+				ws.emit("error", new Error("read ECONNRESET"));
+				ws.emit("close");
+				await vi.advanceTimersByTimeAsync(delay);
+			}
+			expect(wsInstances).toHaveLength(5);
+			const last = wsInstances[4];
+			last.emit(
+				"error",
+				Object.assign(new Error("self-signed certificate"), {
+					code: "DEPTH_ZERO_SELF_SIGNED_CERT",
+				}),
+			);
+			last.emit("close");
+			resolveClassification(
+				new DeviceSDKNetworkError(
+					"Could not verify the server's TLS certificate",
+					"tls_untrusted_ca",
+					"install the server CA",
+				),
+			);
+			const err = (await captured) as Error;
+			expect(err.message).toMatch(/exit:1/);
+			const events = writes
+				.join("")
+				.trim()
+				.split("\n")
+				.map(
+					(line) =>
+						JSON.parse(line) as {
+							event?: string;
+							error?: { code?: string; hint?: string };
+						},
+				);
+			const errorEvent = events.find((event) => event.event === "error");
+			expect(errorEvent?.error).toMatchObject({
+				code: "tls_untrusted_ca",
+				hint: "install the server CA",
+			});
+		} finally {
+			writeSpy.mockRestore();
 			vi.useRealTimers();
 			if (originalApiUrl === undefined) {
 				delete process.env.DEVICESDK_API_URL;

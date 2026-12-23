@@ -1,5 +1,6 @@
 import { EventEmitter } from "node:events";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { DeviceSDKNetworkError } from "../api.js";
 import state, { formatStateValue, parseSince, sanitizeText } from "./state.js";
 
 vi.mock("../credentials.js", () => ({
@@ -22,6 +23,10 @@ const apiMocks = vi.hoisted(() => ({
 	),
 }));
 
+const classifyMock = vi.hoisted(() => ({
+	impl: null as null | ((...args: unknown[]) => Promise<unknown>),
+}));
+
 vi.mock("../api.js", async (importOriginal) => {
 	const original = await importOriginal<typeof import("../api.js")>();
 	return {
@@ -29,6 +34,16 @@ vi.mock("../api.js", async (importOriginal) => {
 		getDeviceState: apiMocks.getDeviceState,
 		getDeviceStateHistory: apiMocks.getDeviceStateHistory,
 		getWatchUrl: apiMocks.getWatchUrl,
+		classifyTransportError: (
+			...args: Parameters<typeof original.classifyTransportError>
+		) => {
+			if (classifyMock.impl) {
+				return classifyMock.impl(...args) as ReturnType<
+					typeof original.classifyTransportError
+				>;
+			}
+			return original.classifyTransportError(...args);
+		},
 	};
 });
 
@@ -110,6 +125,7 @@ describe("state command", () => {
 
 	beforeEach(() => {
 		vi.clearAllMocks();
+		classifyMock.impl = null;
 		wsInstances.length = 0;
 	});
 
@@ -294,6 +310,7 @@ describe("state command", () => {
 			);
 			expect(printed).toContain("DATA_DIR/tls/ca.pem");
 			expect(printed).toContain("NODE_EXTRA_CA_CERTS");
+			expect(printed).not.toContain("Reconnecting");
 			expect(wsInstances).toHaveLength(1);
 			expect(process.exitCode).toBe(1);
 		} finally {
@@ -311,6 +328,7 @@ describe("state command", () => {
 		const originalExitCode = process.exitCode;
 		process.env.DEVICESDK_API_URL = "https://127.0.0.1:28443";
 		vi.useFakeTimers();
+		classifyMock.impl = async () => null;
 		try {
 			apiMocks.getWatchUrl.mockResolvedValueOnce(
 				"wss://127.0.0.1:28443/v1/projects/test-project/devices/sensor-1/watch",
@@ -336,6 +354,158 @@ describe("state command", () => {
 				"Reconnecting",
 			);
 		} finally {
+			vi.useRealTimers();
+			process.exitCode = originalExitCode;
+			if (originalApiUrl === undefined) {
+				delete process.env.DEVICESDK_API_URL;
+			} else {
+				process.env.DEVICESDK_API_URL = originalApiUrl;
+			}
+		}
+	});
+
+	it("tail: waits for classification before reconnecting (fatal TLS, single socket)", async () => {
+		const originalApiUrl = process.env.DEVICESDK_API_URL;
+		const originalExitCode = process.exitCode;
+		process.env.DEVICESDK_API_URL = "https://127.0.0.1:28443";
+		vi.useFakeTimers();
+		let resolveClassification!: (value: unknown) => void;
+		classifyMock.impl = () =>
+			new Promise((resolve) => {
+				resolveClassification = resolve;
+			});
+		const writes: string[] = [];
+		const stdoutSpy = vi
+			.spyOn(process.stdout, "write")
+			.mockImplementation((chunk) => {
+				writes.push(String(chunk));
+				return true;
+			});
+		try {
+			const captured = state("sensor-1", "temperature", {
+				tail: true,
+				json: true,
+			}).catch((error: Error) => error);
+			await vi.advanceTimersByTimeAsync(0);
+			expect(wsInstances).toHaveLength(1);
+			const ws = wsInstances[0];
+			ws.emit("error", new Error("socket hang up"));
+			ws.emit("close");
+			await vi.advanceTimersByTimeAsync(3_000);
+			expect(wsInstances).toHaveLength(1);
+			expect(consoleErrorSpy.mock.calls.flat().join("\n")).not.toContain(
+				"Reconnecting",
+			);
+
+			resolveClassification(
+				new DeviceSDKNetworkError(
+					"Could not verify the server's TLS certificate",
+					"tls_untrusted_ca",
+					"install the server CA",
+				),
+			);
+			await captured;
+			expect(wsInstances).toHaveLength(1);
+			const events = writes
+				.join("")
+				.trim()
+				.split("\n")
+				.map(
+					(line) =>
+						JSON.parse(line) as {
+							event?: string;
+							code?: string;
+							hint?: string;
+						},
+				);
+			const errorEvent = events.find(
+				(event) => event.event === "state_session_error",
+			);
+			expect(errorEvent).toMatchObject({
+				code: "tls_untrusted_ca",
+				hint: "install the server CA",
+			});
+			expect(process.exitCode).toBe(1);
+		} finally {
+			stdoutSpy.mockRestore();
+			vi.useRealTimers();
+			process.exitCode = originalExitCode;
+			if (originalApiUrl === undefined) {
+				delete process.env.DEVICESDK_API_URL;
+			} else {
+				process.env.DEVICESDK_API_URL = originalApiUrl;
+			}
+		}
+	});
+
+	it("tail: preserves fatal classification on the last reconnect attempt", async () => {
+		const originalApiUrl = process.env.DEVICESDK_API_URL;
+		const originalExitCode = process.exitCode;
+		process.env.DEVICESDK_API_URL = "https://127.0.0.1:28443";
+		vi.useFakeTimers();
+		let resolveClassification!: (value: unknown) => void;
+		let calls = 0;
+		classifyMock.impl = () => {
+			calls++;
+			if (calls <= 4) return Promise.resolve(null);
+			return new Promise((resolve) => {
+				resolveClassification = resolve;
+			});
+		};
+		const writes: string[] = [];
+		const stdoutSpy = vi
+			.spyOn(process.stdout, "write")
+			.mockImplementation((chunk) => {
+				writes.push(String(chunk));
+				return true;
+			});
+		try {
+			const captured = state("sensor-1", "temperature", {
+				tail: true,
+				json: true,
+			}).catch((error: Error) => error);
+			await vi.advanceTimersByTimeAsync(0);
+			for (const delay of [1_000, 2_000, 4_000, 8_000]) {
+				const ws = wsInstances[wsInstances.length - 1];
+				ws.emit("error", new Error("read ECONNRESET"));
+				ws.emit("close");
+				await vi.advanceTimersByTimeAsync(delay);
+			}
+			expect(wsInstances).toHaveLength(5);
+			const last = wsInstances[4];
+			last.emit("error", new Error("socket hang up"));
+			last.emit("close");
+			resolveClassification(
+				new DeviceSDKNetworkError(
+					"Could not verify the server's TLS certificate",
+					"tls_untrusted_ca",
+					"install the server CA",
+				),
+			);
+			await captured;
+			expect(consoleErrorSpy.mock.calls.flat().join("\n")).not.toContain(
+				"Failed to reconnect",
+			);
+			const events = writes
+				.join("")
+				.trim()
+				.split("\n")
+				.map(
+					(line) =>
+						JSON.parse(line) as {
+							event?: string;
+							code?: string;
+							hint?: string;
+						},
+				);
+			expect(
+				events.find((event) => event.event === "state_session_error"),
+			).toMatchObject({
+				code: "tls_untrusted_ca",
+				hint: "install the server CA",
+			});
+		} finally {
+			stdoutSpy.mockRestore();
 			vi.useRealTimers();
 			process.exitCode = originalExitCode;
 			if (originalApiUrl === undefined) {

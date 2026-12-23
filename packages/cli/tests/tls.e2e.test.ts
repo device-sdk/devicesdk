@@ -1,6 +1,9 @@
 import { execFile } from "node:child_process";
-import { mkdtemp, readFile, rm, unlink } from "node:fs/promises";
+import { createCipheriv, randomBytes, scryptSync } from "node:crypto";
+import { mkdtemp, readFile, rm, unlink, writeFile } from "node:fs/promises";
+import { request as httpRequest } from "node:http";
 import { request as httpsRequest } from "node:https";
+import { createServer as createNetServer } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { createServer as createTlsServer } from "node:tls";
@@ -17,6 +20,7 @@ const repoRoot = resolve(cliDir, "../..");
 const bun = process.env.BUN_BINARY ?? "bun";
 const PORT = 28443;
 const API = `https://127.0.0.1:${PORT}`;
+const PLAIN_PORT = 28445;
 
 interface Child {
 	stop: () => Promise<void>;
@@ -113,6 +117,126 @@ async function startServer(dataDir: string): Promise<Child> {
 			child.kill("SIGTERM");
 			await new Promise((resolve) => child.once("exit", resolve));
 		},
+	};
+}
+
+async function waitForPlainHealth(port: number): Promise<void> {
+	const deadline = Date.now() + 30_000;
+	while (Date.now() < deadline) {
+		try {
+			const res = await fetch(`http://127.0.0.1:${port}/health`);
+			if (res.ok) return;
+		} catch {
+			// retry until the plaintext server is ready
+		}
+		await new Promise((resolve) => setTimeout(resolve, 150));
+	}
+	throw new Error("plaintext server did not become healthy");
+}
+
+function plainJson(
+	method: string,
+	port: number,
+	path: string,
+	body?: unknown,
+	token?: string,
+): Promise<{
+	data: unknown;
+	headers: import("node:http").IncomingHttpHeaders;
+}> {
+	return new Promise((resolve, reject) => {
+		const payload = body === undefined ? undefined : JSON.stringify(body);
+		const req = httpRequest(
+			{
+				host: "127.0.0.1",
+				port,
+				path,
+				method,
+				headers: {
+					"Content-Type": "application/json",
+					...(token ? { Authorization: `Bearer ${token}` } : {}),
+					...(payload
+						? { "Content-Length": String(Buffer.byteLength(payload)) }
+						: {}),
+				},
+			},
+			(res) => {
+				const chunks: Buffer[] = [];
+				res.on("data", (chunk) => chunks.push(chunk as Buffer));
+				res.on("end", () => {
+					const text = Buffer.concat(chunks).toString("utf-8");
+					if (!res.statusCode || res.statusCode >= 400) {
+						reject(new Error(`${res.statusCode}: ${text}`));
+						return;
+					}
+					resolve({
+						data: text ? JSON.parse(text) : null,
+						headers: res.headers,
+					});
+				});
+			},
+		);
+		req.on("error", reject);
+		if (payload) req.write(payload);
+		req.end();
+	});
+}
+
+async function startPlainServer(dataDir: string, port: number): Promise<Child> {
+	const { spawn } = await import("node:child_process");
+	const child = spawn(bun, ["run", "src/server.ts"], {
+		cwd: join(repoRoot, "apps/server"),
+		env: {
+			...process.env,
+			DATA_DIR: dataDir,
+			PORT: String(port),
+			ENV: "local",
+			TLS_ENABLED: "0",
+			DEVICESDK_ALLOW_PLAINTEXT: "1",
+			MDNS_ENABLED: "0",
+		},
+		stdio: ["ignore", "ignore", "pipe"],
+	});
+	let stderr = "";
+	child.stderr?.on("data", (chunk) => {
+		stderr += String(chunk);
+	});
+	try {
+		await waitForPlainHealth(port);
+	} catch (error) {
+		child.kill("SIGKILL");
+		throw new Error(`${String(error)}\n${stderr}`);
+	}
+	return {
+		stop: async () => {
+			if (child.exitCode !== null) return;
+			child.kill("SIGTERM");
+			await new Promise((resolve) => child.once("exit", resolve));
+		},
+	};
+}
+
+function makeEncryptedStandbyBlob(passphrase: string) {
+	const salt = randomBytes(16);
+	const iv = randomBytes(12);
+	const key = scryptSync(passphrase, salt, 32);
+	const cipher = createCipheriv("aes-256-gcm", key, iv);
+	const ciphertext = Buffer.concat([
+		cipher.update(
+			"-----BEGIN PRIVATE KEY-----\nstub\n-----END PRIVATE KEY-----\n",
+			"utf-8",
+		),
+		cipher.final(),
+	]);
+	return {
+		format: 1 as const,
+		type: "tls_standby_ca_key" as const,
+		key_id: "a".repeat(64),
+		kdf: "scrypt" as const,
+		salt: salt.toString("base64"),
+		iv: iv.toString("base64"),
+		tag: cipher.getAuthTag().toString("base64"),
+		ciphertext: ciphertext.toString("base64"),
 	};
 }
 
@@ -447,9 +571,146 @@ describe("CLI TLS error codes and hints against a real TLS server", () => {
 			DEVICESDK_API_URL: plainApi,
 		});
 		expect(human.code).not.toBe(0);
-		expect(human.stderr).toContain("TLS commands require an https:// URL");
+		expect(human.stderr).toContain("is speaking TLS");
 		expect(human.stderr).toContain(`https://127.0.0.1:${PORT}`);
 		expect(human.stderr).toContain("NODE_EXTRA_CA_CERTS");
+	}, 30_000);
+
+	test("tls export-standby, confirm-standby and status --insecure over http:// keep origin/main flows", async () => {
+		const plainApi = `http://127.0.0.1:${PORT}`;
+		const passPath = join(home, "tls-pass.txt");
+		const shortPassPath = join(home, "tls-short-pass.txt");
+		const outPath = join(home, "tls-standby-out.json");
+		const blobPath = join(home, "tls-standby-blob.json");
+		await writeFile(passPath, "correct horse battery\n");
+		await writeFile(shortPassPath, "short\n");
+		await writeFile(
+			blobPath,
+			JSON.stringify(makeEncryptedStandbyBlob("correct horse battery")),
+		);
+
+		const noAuthHome = await mkdtemp(
+			join(tmpdir(), "dsdk-cli-tls-noauth-home-"),
+		);
+		try {
+			const exportNoAuth = await runCliArgs(
+				noAuthHome,
+				[
+					"tls",
+					"export-standby",
+					"--passphrase-file",
+					passPath,
+					"--out",
+					outPath,
+					"--json",
+				],
+				{ DEVICESDK_API_URL: plainApi },
+			);
+			expect(exportNoAuth.code).toBe(3);
+			const exportNoAuthJson = JSON.parse(exportNoAuth.stdout.trim()) as {
+				error: { code: string };
+			};
+			expect(exportNoAuthJson.error.code).toBe("not_authenticated");
+
+			const confirmNoAuth = await runCliArgs(
+				noAuthHome,
+				[
+					"tls",
+					"confirm-standby",
+					"--file",
+					blobPath,
+					"--passphrase-file",
+					passPath,
+					"--json",
+				],
+				{ DEVICESDK_API_URL: plainApi },
+			);
+			expect(confirmNoAuth.code).toBe(3);
+			const confirmNoAuthJson = JSON.parse(confirmNoAuth.stdout.trim()) as {
+				error: { code: string };
+			};
+			expect(confirmNoAuthJson.error.code).toBe("not_authenticated");
+		} finally {
+			await rm(noAuthHome, { recursive: true, force: true });
+		}
+
+		const shortPass = await runCliArgs(
+			home,
+			[
+				"tls",
+				"export-standby",
+				"--passphrase-file",
+				shortPassPath,
+				"--out",
+				outPath,
+				"--json",
+			],
+			{ DEVICESDK_TOKEN: token, DEVICESDK_API_URL: plainApi },
+		);
+		expect(shortPass.code).toBe(2);
+		expect(shortPass.stderr).toContain(
+			"passphrase must be at least 12 characters",
+		);
+
+		const exported = await runCliArgs(
+			home,
+			[
+				"tls",
+				"export-standby",
+				"--passphrase-file",
+				passPath,
+				"--out",
+				outPath,
+				"--json",
+			],
+			{ DEVICESDK_TOKEN: token, DEVICESDK_API_URL: plainApi },
+		);
+		expect(exported.code).toBe(1);
+		const exportedJson = JSON.parse(exported.stdout.trim()) as {
+			error: { code: string; hint: string };
+		};
+		expect(exportedJson.error.code).toBe("tls_required");
+		expect(exportedJson.error.hint).toContain(`https://127.0.0.1:${PORT}`);
+		expect(exportedJson.error.hint).toContain("revoke/rotate the token");
+
+		const confirmed = await runCliArgs(
+			home,
+			[
+				"tls",
+				"confirm-standby",
+				"--file",
+				blobPath,
+				"--passphrase-file",
+				passPath,
+				"--json",
+			],
+			{ DEVICESDK_TOKEN: token, DEVICESDK_API_URL: plainApi },
+		);
+		expect(confirmed.code).toBe(1);
+		const confirmedJson = JSON.parse(confirmed.stdout.trim()) as {
+			error: { code: string; hint: string };
+		};
+		expect(confirmedJson.error.code).toBe("tls_required");
+		expect(confirmedJson.error.hint).toContain("revoke/rotate the token");
+
+		const insecure = await runCliArgs(
+			home,
+			["tls", "status", "--insecure", "--json"],
+			{ DEVICESDK_TOKEN: token, DEVICESDK_API_URL: plainApi },
+		);
+		expect(insecure.code).toBe(1);
+		expect(insecure.stderr).toContain("Warning: Cannot verify the TLS peer CA");
+		const insecureJson = JSON.parse(insecure.stdout.trim()) as {
+			ok: boolean;
+			command: string;
+			error: { code: string; hint: string };
+		};
+		expect(insecureJson).toMatchObject({
+			ok: false,
+			command: "tls status",
+			error: { code: "tls_required" },
+		});
+		expect(insecureJson.error.hint).toContain(`https://127.0.0.1:${PORT}`);
 	}, 30_000);
 
 	test("tls_required probe sends no application bytes or Authorization", async () => {
@@ -594,3 +855,210 @@ async function runCliAgainst(api: string, home: string, token: string) {
 		};
 	}
 }
+
+describe("CLI TLS subcommands over real plaintext HTTP and closed ports", () => {
+	let home = "";
+	let dataDir = "";
+	let plainServer: Child | null = null;
+	let token = "";
+	let passPath = "";
+	let blobPath = "";
+
+	beforeAll(async () => {
+		home = await mkdtemp(join(tmpdir(), "dsdk-cli-tls-plain-home-"));
+		dataDir = await mkdtemp(join(tmpdir(), "dsdk-cli-tls-plain-data-"));
+		plainServer = await startPlainServer(dataDir, PLAIN_PORT);
+		const email = `tls-plain-${Date.now()}@example.com`;
+		const registered = await plainJson(
+			"POST",
+			PLAIN_PORT,
+			"/v1/auth/register",
+			{
+				email,
+				password: "password123",
+				name: "TLS Plain",
+			},
+		);
+		const cookie = registered.headers["set-cookie"]?.find((value) =>
+			value.startsWith("devicesdk-session="),
+		);
+		expect(cookie).toBeDefined();
+		token = String(cookie).split(";")[0].slice("devicesdk-session=".length);
+		passPath = join(home, "tls-pass.txt");
+		blobPath = join(home, "tls-standby-blob.json");
+		await writeFile(passPath, "correct horse battery\n");
+		await writeFile(
+			blobPath,
+			JSON.stringify(makeEncryptedStandbyBlob("correct horse battery")),
+		);
+	}, 60_000);
+
+	afterAll(async () => {
+		await plainServer?.stop();
+		await rm(home, { recursive: true, force: true });
+		await rm(dataDir, { recursive: true, force: true });
+	});
+
+	test("tls status and tls fingerprint over plain http:// return tls_identity_unavailable", async () => {
+		const plainApi = `http://127.0.0.1:${PLAIN_PORT}`;
+		for (const [args, command] of [
+			[["tls", "status", "--json"], "tls status"],
+			[["tls", "fingerprint", "--json"], "tls fingerprint"],
+		] as const) {
+			const result = await runCliArgs(home, [...args], {
+				DEVICESDK_TOKEN: token,
+				DEVICESDK_API_URL: plainApi,
+			});
+			expect(result.code).toBe(6);
+			expect(result.stderr).toBe("");
+			const json = JSON.parse(result.stdout.trim()) as {
+				ok: boolean;
+				command: string;
+				error: { code: string; message: string; hint: string };
+			};
+			expect(json).toMatchObject({
+				ok: false,
+				command,
+				error: { code: "tls_identity_unavailable" },
+			});
+			expect(json.error.message).toContain("does not speak TLS");
+			expect(json.error.hint).toContain("https://");
+			expect(json.error.hint).toContain(
+				"plain HTTP endpoint has no TLS identity to inspect",
+			);
+			expect(json.error.hint).not.toContain(
+				`Use https://127.0.0.1:${PLAIN_PORT} for this server`,
+			);
+		}
+
+		const human = await runCliArgs(home, ["tls", "status"], {
+			DEVICESDK_TOKEN: token,
+			DEVICESDK_API_URL: plainApi,
+		});
+		expect(human.code).toBe(6);
+		expect(human.stderr).toContain("does not speak TLS");
+		expect(human.stderr).toContain(
+			"TLS identity commands require an https:// URL",
+		);
+		expect(human.stderr).not.toContain("is speaking TLS");
+	}, 30_000);
+
+	test("tls status --insecure over plain http:// works like origin/main", async () => {
+		const plainApi = `http://127.0.0.1:${PLAIN_PORT}`;
+		const result = await runCliArgs(
+			home,
+			["tls", "status", "--insecure", "--json"],
+			{ DEVICESDK_TOKEN: token, DEVICESDK_API_URL: plainApi },
+		);
+		expect(result.code).toBe(0);
+		expect(result.stderr).toContain("Warning: Cannot verify the TLS peer CA");
+		const json = JSON.parse(result.stdout.trim()) as {
+			ok: boolean;
+			command: string;
+			data: { fingerprint: string; tls: { allow_plaintext: boolean } };
+		};
+		expect(json).toMatchObject({
+			ok: true,
+			command: "tls status",
+			data: { fingerprint: "" },
+		});
+		expect(json.data.tls.allow_plaintext).toBe(true);
+
+		const human = await runCliArgs(home, ["tls", "status", "--insecure"], {
+			DEVICESDK_TOKEN: token,
+			DEVICESDK_API_URL: plainApi,
+		});
+		expect(human.code).toBe(0);
+		expect(human.stderr).toContain("Warning: Cannot verify the TLS peer CA");
+		expect(human.stdout).toContain("plaintext      : true");
+	}, 30_000);
+
+	test("tls confirm-standby and export-standby over plain http:// match origin/main", async () => {
+		const plainApi = `http://127.0.0.1:${PLAIN_PORT}`;
+		const confirmed = await runCliArgs(
+			home,
+			[
+				"tls",
+				"confirm-standby",
+				"--file",
+				blobPath,
+				"--passphrase-file",
+				passPath,
+				"--json",
+			],
+			{ DEVICESDK_TOKEN: token, DEVICESDK_API_URL: plainApi },
+		);
+		expect(confirmed.code).toBe(1);
+		const confirmedJson = JSON.parse(confirmed.stdout.trim()) as {
+			error: { code: string; message: string };
+		};
+		expect(confirmedJson.error.code).not.toBe("tls_required");
+		expect(confirmedJson.error.code).not.toBe("tls_identity_unavailable");
+		expect(confirmedJson.error.message).toContain(
+			"no pending standby CA export",
+		);
+
+		const outPath = join(home, "tls-standby-export.json");
+		const exported = await runCliArgs(
+			home,
+			[
+				"tls",
+				"export-standby",
+				"--passphrase-file",
+				passPath,
+				"--out",
+				outPath,
+			],
+			{ DEVICESDK_TOKEN: token, DEVICESDK_API_URL: plainApi },
+		);
+		expect(exported.code).toBe(0);
+		expect(exported.stdout).toContain("standby CA key");
+		const raw = JSON.parse(await readFile(outPath, "utf-8")) as {
+			type: string;
+		};
+		expect(raw.type).toBe("tls_standby_ca_key");
+	}, 30_000);
+
+	test("closed http port reports unreachable without claiming TLS", async () => {
+		const netServer = createNetServer();
+		const port = await new Promise<number>((resolve, reject) => {
+			netServer.once("error", reject);
+			netServer.listen(0, "127.0.0.1", () => {
+				const address = netServer.address();
+				netServer.close(() => {
+					resolve(typeof address === "object" && address ? address.port : 1);
+				});
+			});
+		});
+		const plainApi = `http://127.0.0.1:${port}`;
+		const result = await runCliArgs(home, ["tls", "status", "--json"], {
+			DEVICESDK_TOKEN: token,
+			DEVICESDK_API_URL: plainApi,
+		});
+		expect(result.code).toBe(6);
+		const json = JSON.parse(result.stdout.trim()) as {
+			ok: boolean;
+			command: string;
+			error: { code: string; message: string; hint: string };
+		};
+		expect(json).toMatchObject({
+			ok: false,
+			command: "tls status",
+			error: { code: "tls_identity_unavailable" },
+		});
+		expect(json.error.message).toContain("Could not reach");
+		expect(json.error.message).not.toContain("speaking TLS");
+		expect(json.error.message).not.toContain("plain HTTP");
+		expect(json.error.hint).toContain("https://");
+		expect(json.error.hint).not.toContain("is speaking TLS");
+		expect(json.error.hint).not.toContain("answered plain");
+
+		const human = await runCliArgs(home, ["tls", "fingerprint"], {
+			DEVICESDK_TOKEN: token,
+			DEVICESDK_API_URL: plainApi,
+		});
+		expect(human.code).toBe(6);
+		expect(human.stderr).toContain("Could not reach");
+		expect(human.stderr).not.toContain("speaking TLS");
+	}, 30_000);
+});

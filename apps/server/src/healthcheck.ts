@@ -15,6 +15,10 @@
  * used because it would disable verification process-wide for anything else
  * running in the same process.
  *
+ * Proxy environment variables are cleared before the first request: Bun's
+ * fetch honors HTTP_PROXY/HTTPS_PROXY even for loopback, which would make the
+ * probe fail whenever an external proxy is set and unavailable.
+ *
  * The total budget (Docker timeout is 3 s) is shared across attempts: each
  * attempt may use all remaining time. A slow TLS `/health` response is not cut
  * off early, and a timeout is reported as a timeout instead of being replaced
@@ -42,6 +46,30 @@ const LOOPBACK_HOST = "127.0.0.1";
 const HEALTH_PATH = "/health";
 export const DEFAULT_HEALTHCHECK_TIMEOUT_MS = 2000;
 const SCHEMES: readonly HealthcheckScheme[] = ["https", "http"];
+const PROXY_ENV_KEYS = [
+	"HTTP_PROXY",
+	"HTTPS_PROXY",
+	"ALL_PROXY",
+	"NO_PROXY",
+	"http_proxy",
+	"https_proxy",
+	"all_proxy",
+	"no_proxy",
+] as const;
+
+/**
+ * Remove proxy variables from this process. Bun snapshots proxy settings in
+ * its native environment, so deleting a JS property alone does not change
+ * fetch behavior; assigning an empty value clears the native setting, then
+ * deleting removes the key from process.env.
+ */
+export function clearProxyEnv(): void {
+	for (const key of PROXY_ENV_KEYS) {
+		if (process.env[key] === undefined) continue;
+		process.env[key] = "";
+		delete process.env[key];
+	}
+}
 
 function parsePort(raw: string | undefined): number | null {
 	const value = raw?.trim() || "8080";
@@ -135,6 +163,7 @@ export async function checkHealth(
 }
 
 if (import.meta.main) {
+	clearProxyEnv();
 	const result = await checkHealth();
 	if (!result.ok) {
 		console.error(`healthcheck failed: ${result.error ?? "unknown error"}`);

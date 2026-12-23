@@ -48,6 +48,58 @@ function okHealth(): Response {
 	});
 }
 
+async function closedProxyUrl(): Promise<string> {
+	const server = createServer();
+	await new Promise<void>((resolve, reject) => {
+		server.once("error", reject);
+		server.listen(0, "127.0.0.1", () => resolve());
+	});
+	const address = server.address();
+	if (!address || typeof address === "string") {
+		server.close();
+		throw new Error("expected a TCP address");
+	}
+	const port = address.port;
+	await new Promise<void>((resolve) => server.close(() => resolve()));
+	return `http://127.0.0.1:${port}`;
+}
+
+async function runHealthcheckProcess(
+	port: number,
+	proxyUrl: string,
+): Promise<{ exitCode: number; stderr: string }> {
+	const env: Record<string, string | undefined> = {
+		...process.env,
+		PORT: String(port),
+		HTTP_PROXY: proxyUrl,
+		HTTPS_PROXY: proxyUrl,
+		ALL_PROXY: proxyUrl,
+		http_proxy: proxyUrl,
+		https_proxy: proxyUrl,
+		all_proxy: proxyUrl,
+	};
+	delete env.NO_PROXY;
+	delete env.no_proxy;
+	const child = Bun.spawn(
+		[
+			process.execPath,
+			"run",
+			join(import.meta.dir, "../../src/healthcheck.ts"),
+		],
+		{
+			cwd: join(import.meta.dir, "../.."),
+			env,
+			stdout: "pipe",
+			stderr: "pipe",
+		},
+	);
+	const [exitCode, stderr] = await Promise.all([
+		child.exited,
+		new Response(child.stderr).text(),
+	]);
+	return { exitCode, stderr };
+}
+
 describe("Docker healthcheck probe", () => {
 	test("default deadline leaves margin inside Docker's 3 s timeout", () => {
 		expect(DEFAULT_HEALTHCHECK_TIMEOUT_MS).toBeLessThan(3000);
@@ -238,6 +290,35 @@ describe("Docker healthcheck probe", () => {
 		} finally {
 			for (const socket of sockets) socket.destroy();
 			server.close();
+		}
+	});
+
+	test("clears proxy env before probing HTTP and TLS in a child process", async () => {
+		const proxyUrl = await closedProxyUrl();
+		const httpServer = serve(okHealth);
+		try {
+			const result = await runHealthcheckProcess(
+				httpServer.port as number,
+				proxyUrl,
+			);
+			expect(result.exitCode).toBe(0);
+			expect(result.stderr).toBe("");
+		} finally {
+			httpServer.stop(true);
+		}
+		const tlsServer = serve(okHealth, {
+			cert: tlsMaterial.chainPem,
+			key: tlsMaterial.leafKeyPem,
+		});
+		try {
+			const result = await runHealthcheckProcess(
+				tlsServer.port as number,
+				proxyUrl,
+			);
+			expect(result.exitCode).toBe(0);
+			expect(result.stderr).toBe("");
+		} finally {
+			tlsServer.stop(true);
 		}
 	});
 });

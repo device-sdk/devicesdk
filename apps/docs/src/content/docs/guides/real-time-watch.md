@@ -23,7 +23,7 @@ GET /v1/projects/:projectId/devices/:deviceId/watch
 Upgrade: websocket
 ```
 
-The project id and device id are the ones in `devicesdk.ts`; list responses call them `project_slug` and `device_id`.
+Both ids are the ones in `devicesdk.ts`. In `GET /v1/projects/:projectId/devices`, use the `device_id` of a device, for example `device_id: "front-door"`, not its UUID `id`.
 
 Each frame arrives as a single JSON object:
 

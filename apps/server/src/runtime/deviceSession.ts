@@ -65,11 +65,12 @@ import {
 	SqliteEngineStorage,
 } from "./engineAdapters";
 import {
-	broadcastStateFromMessage,
+	broadcastToWatchers,
 	emitStatusEvent,
 	fetchRecentLogs,
 	type LogStreamState,
 	persistAndBroadcastLog,
+	stateFromMessage,
 } from "./logStore";
 import {
 	describeScriptError,
@@ -81,6 +82,7 @@ import {
 import {
 	createStateStreamState,
 	disposeStateStream,
+	type EntityStateRow,
 	fetchLatestStates,
 	persistAndBroadcastState,
 	type StateStreamState,
@@ -228,6 +230,11 @@ export class DeviceSession {
 	 * older persisted one.
 	 */
 	private liveDuringReplay = new WeakMap<RuntimeSocket, Set<string>>();
+	/**
+	 * Last pin and temperature readings since the device connected. Kept in
+	 * memory only, so that a new watcher starts from the current values.
+	 */
+	private hardwareStates = new Map<string, EntityStateRow>();
 
 	/** Shared engine for the current script version (null before first load). */
 	private engine: DeviceEngine | null = null;
@@ -360,6 +367,7 @@ export class DeviceSession {
 		this.meta = meta;
 		this.handshakeDone = false;
 		this.connectedSince = Date.now();
+		this.hardwareStates.clear();
 		this.lastUsageFlushAt = this.connectedSince;
 		this.startUsageTick();
 
@@ -633,7 +641,7 @@ export class DeviceSession {
 		try {
 			// Fan out structured state events to watchers for known hardware
 			// messages, alongside pending-command resolution and user dispatch.
-			broadcastStateFromMessage(this.watchers, message);
+			this.broadcastHardwareState(message);
 
 			// Endpoint commands work even when the script failed to load.
 			if (this.settleDirect(message)) return;
@@ -1519,7 +1527,7 @@ export class DeviceSession {
 		// backfill (and its `history_complete`) waits for the replay to finish.
 		let rows: ReturnType<typeof fetchLatestStates> = [];
 		try {
-			rows = fetchLatestStates(this.deps.db, this.deviceId);
+			rows = this.latestStates();
 		} catch (error) {
 			this.deps.logger.error(error, "Watcher state replay failed");
 		}
@@ -1529,6 +1537,32 @@ export class DeviceSession {
 			this.liveDuringReplay.delete(ws);
 			this.sendLogBackfill(ws, options);
 		});
+	}
+
+	/** Persisted states plus hardware readings; the newest wins per entity. */
+	private latestStates(): EntityStateRow[] {
+		const latest = new Map(this.hardwareStates);
+		for (const row of fetchLatestStates(this.deps.db, this.deviceId)) {
+			const reading = latest.get(row.entity_id);
+			if (!reading || (reading.updated_at ?? 0) <= (row.updated_at ?? 0)) {
+				latest.set(row.entity_id, row);
+			}
+		}
+		return [...latest.values()];
+	}
+
+	private broadcastHardwareState(message: DeviceResponse): void {
+		const state = stateFromMessage(message);
+		if (!state) return;
+		this.hardwareStates.set(state.entity_id, {
+			...state,
+			value: JSON.stringify(state.value),
+			updated_at: Date.now(),
+		});
+		for (const watcher of this.watchers) {
+			this.liveDuringReplay.get(watcher)?.add(state.entity_id);
+		}
+		broadcastToWatchers(this.watchers, "state", state);
 	}
 
 	/** Sends one batch of replay frames, then schedules the next (or `done`). */

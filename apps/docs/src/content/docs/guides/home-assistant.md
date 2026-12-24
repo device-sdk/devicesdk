@@ -6,19 +6,35 @@ sidebar:
 ---
 
 
-## Overview
+The DeviceSDK integration shows your devices in Home Assistant: a GPIO input as a `binary_sensor`, a reading as a `sensor`, a GPIO output as a `switch`, an LED strip as a `light`. You can then use them in dashboards, automations and voice assistants.
 
-The DeviceSDK Home Assistant integration exposes your devices as native Home Assistant entities. A GPIO input becomes a `binary_sensor`, an ADC reading becomes a `sensor`, a GPIO output becomes a `switch`, a WS2812 strip becomes a `light`. Home Assistant automations, dashboards, and voice assistants can then read and control them without any extra glue code.
+Home Assistant connects to your DeviceSDK server over your network. Changes arrive at once, without polling and without an MQTT broker.
 
-Under the hood the integration points at your self-hosted DeviceSDK server, subscribes to its real-time watch WebSocket for each device, and sends commands through the standard REST API. Both Home Assistant and DeviceSDK run on your own hardware, talking over your LAN.
+## Installation
 
-> **Not available yet.** This integration is still a roadmap item and there is no installable HACS package or official add-on at the moment. The server side is already in place - the server persists Home Assistant entity declarations per device and streams `state` frames over the watch WebSocket - but Home Assistant cannot yet consume them through a DeviceSDK integration. The instructions below describe the intended setup and will only work once the integration is released; they are kept here so the entity declarations can be prepared meanwhile.
+You need Home Assistant 2025.6 or later.
 
-## Installation (planned)
+1. Copy the integration to the `custom_components` folder of your Home Assistant configuration. In a terminal on Home Assistant, for example with the *Terminal & SSH* add-on:
 
-Once released, the integration will be distributed via [HACS](https://hacs.xyz) (Home Assistant Community Store). Installation will then be: open HACS in your Home Assistant instance, add the DeviceSDK custom repository, and install the integration. Then add it from **Settings → Devices & Services → Add Integration** and enter your DeviceSDK server URL (e.g. `https://<server>:8080`) plus an API token.
+   ```bash
+   cd /config && mkdir -p custom_components
+   curl -L https://github.com/device-sdk/devicesdk/archive/refs/heads/main.tar.gz \
+     | tar xz -C custom_components --strip-components=4 \
+       devicesdk-main/integrations/home-assistant/custom_components/devicesdk
+   ```
 
-Create an API token from the dashboard at `https://<server>:8080`: **Account → API Tokens → Create token**. Tokens are shown exactly once - copy it immediately.
+2. Restart Home Assistant.
+
+To update it, repeat both steps. It is not in HACS yet.
+
+## Connect to your server
+
+1. In the DeviceSDK dashboard, open **API Tokens** and create a token with the scopes `read`, `write` and `hardware`. With `read` alone, Home Assistant shows the values but can't control anything.
+2. In Home Assistant, go to **Settings → Devices & services → Add integration** and choose **DeviceSDK**.
+3. Enter the server URL, for example `https://devicesdk.local:8080`, and the token.
+4. If the server uses its own certificate authority, which is the default, Home Assistant shows its fingerprint. Compare it with the output of [`devicesdk tls fingerprint`](/cli/tls/#tls-fingerprint) and confirm. The token is not sent before that.
+
+Every device of the server appears with a connectivity sensor. To get more entities, declare them.
 
 ## Declaring entities
 
@@ -31,7 +47,7 @@ export default defineConfig({
   projectId: 'my-home',
   devices: {
     'front-door': {
-      entrypoint: 'DoorSensor',
+      className: 'DoorSensor',
       main: './src/devices/doorSensor.ts',
       deviceType: 'pico-w',
       wifi: { ssid: 'HomeNet', password: 'secret' },
@@ -58,7 +74,7 @@ export default defineConfig({
       },
     },
     'living-room-leds': {
-      entrypoint: 'LedStrip',
+      className: 'LedStrip',
       main: './src/devices/ledStrip.ts',
       deviceType: 'pico-w',
       wifi: { ssid: 'HomeNet', password: 'secret' },
@@ -70,6 +86,7 @@ export default defineConfig({
             name: 'Living Room LEDs',
             source: 'user',
             light_type: 'ws2812',
+            pin: 2,
             num_leds: 60,
           },
         ],
@@ -79,33 +96,58 @@ export default defineConfig({
 });
 ```
 
-After `devicesdk deploy`, Home Assistant discovers the entities on its next refresh. Reload the integration from **Settings → Devices & Services → DeviceSDK → Reload** to pick up changes immediately.
+Home Assistant picks up the entities within a minute of a deploy, and removes the ones you deleted.
 
 ## Supported entity types
 
 | Hardware capability | HA entity | `source` | Notes |
 |---|---|---|---|
-| Device connected | `binary_sensor` (connectivity) | automatic | Always created per device. |
-| GPIO digital input | `binary_sensor` | `gpio_state_changed` | Requires `pin`; optional `state_map`. |
-| ADC / analog read | `sensor` | `pin_state_update` | Requires `pin`; set `unit` for display. |
-| Onboard temperature | `sensor` (temperature) | `temperature_result` | Celsius. |
-| GPIO digital output | `switch` | - | Requires `pin`. |
-| PWM output | `light` | - | `light_type: "pwm"`, set `pin` + `pwm_frequency`. |
-| WS2812 LED strip | `light` (RGB) | - | `light_type: "ws2812"`, set `num_leds`. |
-| Custom telemetry | `sensor` | `user` | Fed by `this.env.DEVICE.emitState(entity_id, value)`. |
+| Device connected | `binary_sensor` (connectivity) | automatic | Always created, one per device. |
+| GPIO digital input | `binary_sensor` | `gpio_state_changed` | Needs `pin`; `state_map` is optional. The script must call `configureGpioInputMonitoring` for the pin. |
+| ADC / analog read | `sensor` | `pin_state_update` | Needs `pin`; set `unit`. Updates each time the script reads the pin. |
+| Onboard temperature | `sensor` | `temperature_result` | Celsius. Updates each time the script calls `getTemperature`. |
+| Custom telemetry | `sensor`, `binary_sensor` | `user` | Fed by `this.env.DEVICE.emitState(entity_id, value)`. |
+| GPIO digital output | `switch` | `user` | Needs `pin`. |
+| PWM output | `light` | `user` | `light_type: "pwm"`; needs `pin` and `pwm_frequency`. |
+| WS2812 LED strip | `light` (RGB) | `user` | `light_type: "ws2812"`; needs `pin` and `num_leds`. The whole strip has one color. |
 
-See the [Emit State](/concepts/emit-state/) concept for custom telemetry.
+The `number` type is not supported yet. Use [the `call_method` action](#run-your-own-code-from-home-assistant) to send a value to a script.
 
-## Automations, scripts, dashboards
+### State of switches and lights
 
-Once entities appear in Home Assistant they behave like any other entity. Use them in automations (`binary_sensor.front_door` triggers), scripts (`light.living_room_leds` color calls), dashboards (history graphs for temperature sensors), and voice integrations (Alexa, Google Assistant via Home Assistant Cloud).
+Home Assistant sets the pin directly, without going through your script. The device doesn't report outputs back, so Home Assistant shows what it last set, and *unknown* after the device restarts.
+
+If your script also changes the output, tell Home Assistant with `emitState` and the `entity_id` of the switch or light:
+
+```typescript
+await this.env.DEVICE.emitState('relay', true);
+await this.env.DEVICE.emitState('living_room_leds', { on: true, brightness: 128, rgb: [255, 120, 0] });
+```
+
+## Run your own code from Home Assistant
+
+The action `devicesdk.call_method` runs a public method of the device script. Use it in automations and scripts when setting a pin is not enough:
+
+```yaml
+action: devicesdk.call_method
+data:
+  device_id: 1a2b3c4d5e6f
+  method: setTarget
+  args:
+    - 21.5
+response_variable: result
+```
+
+The value that the method returns is in `result.value`. See [Actions](/guides/actions/) for which methods can be called. In the visual editor you choose the device from a list instead of typing its id.
 
 ## Troubleshooting
 
-**Entity missing after deploy** - Reload the DeviceSDK integration in **Settings → Devices & Services**. Home Assistant caches the entity list between refreshes.
+**An entity is missing.** Check that `devicesdk deploy` printed the number of entities it uploaded, then wait a minute. Entities of the type `number` are not created.
 
-**Device shows "unavailable"** - The device has disconnected. Check the dashboard logs page for the last connection status. The integration watches the connection state and marks entities unavailable when the device is offline, matching standard Home Assistant behavior.
+**A device is unavailable.** It is not connected to the DeviceSDK server; its connectivity sensor is off. If that sensor is unavailable too, Home Assistant can't reach the server. It reconnects by itself.
 
-**Command timeout on a switch or light** - Confirm the device is connected; commands fail fast when the firmware is offline so Home Assistant automations don't hang. Also check that Home Assistant can reach your DeviceSDK server URL on the LAN.
+**A switch or light gives an error.** The message comes from the server. *This request needs the `hardware` scope* means that the token doesn't have the `hardware` scope: create another and enter it with **Reconfigure** in the menu of the integration.
 
-**Custom sensor value not updating** - Verify your device script calls `this.env.DEVICE.emitState(entity_id, value)` with the exact `entity_id` from your `devicesdk.ts` declaration. Entity IDs are case-sensitive and must match.
+**A custom sensor doesn't update.** The `entity_id` in `emitState` must be the one in `devicesdk.ts`. A sensor with a `unit` or `device_class` shows *unknown* when it receives text.
+
+**"The server's certificate is not valid for this address".** Use a name or address that the certificate includes; `devicesdk tls status` lists them.

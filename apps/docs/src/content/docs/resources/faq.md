@@ -223,7 +223,7 @@ Yes. Call any notification service from your device scripts:
 
 ### Can I integrate with Home Assistant?
 
-Home Assistant integration is the flagship item on the [roadmap](https://github.com/device-sdk/devicesdk/blob/main/ROADMAP.md). The server already persists Home Assistant entity declarations per device and streams `state` frames over the watch WebSocket.
+Yes. The [Home Assistant integration](/guides/home-assistant/) shows your devices as sensors, switches and lights, and can run methods of your scripts.
 
 ### Is there a mobile app?
 
@@ -247,9 +247,9 @@ Not yet. The web dashboard is mobile-friendly.
 ### What's coming next?
 
 - **Agent-first revamp** in progress (MCP tools, CLI JSON, docs and firmware robustness).
-- **Home Assistant integration** (deferred without a date): a HACS custom integration and, later, an official add-on.
+- Home Assistant: installation through HACS and, later, an official add-on that runs the server.
 - DNS-SD service-type discovery (`_devicesdk._tcp`) beyond the current mDNS A record.
-- Remaining product features (web flasher, KV inspector, Prometheus `/metrics`).
+- Remaining product features (KV inspector, Prometheus `/metrics`).
 
 Already shipped: backup/restore (`devicesdk backup` + offline restore), built-in pinned-CA
 HTTPS/WSS, and signed OTA on 8 MB ESP32 boards (Pico and 4 MB boards stay USB-only).

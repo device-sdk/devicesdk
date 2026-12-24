@@ -61,6 +61,42 @@ function deviceUuid(): string {
 }
 
 describe("persisted entity state", () => {
+	test("a new watcher gets the last pin and temperature readings", async () => {
+		const s = await srv.scaffold({ projectSlug: "readings" });
+		await srv.put("/v1/projects/readings/devices/dev/script", {
+			token: s.auth.token,
+			body: { script: EMITTER_SCRIPT, entrypoint: "Emitter" },
+		});
+		const connect = () => srv.connectWatcher(s.auth.token, "readings", "dev");
+		const device = await srv.connectDevice(s.auth.token, "readings", "dev");
+		device.send({
+			type: "gpio_state_changed",
+			payload: { pin: 9, state: "high" },
+		});
+		device.send({
+			type: "gpio_state_changed",
+			payload: { pin: 9, state: "low" },
+		});
+		device.send({ type: "temperature_result", payload: { celsius: 26.5 } });
+		await Bun.sleep(100);
+		const watcher = await connect();
+		const value = async (entityId: string) =>
+			(
+				(
+					await watcher.waitFor(
+						(event) =>
+							event.event === "state" &&
+							event.replay === true &&
+							(event.data as { entity_id?: string }).entity_id === entityId,
+					)
+				).data as { value: unknown }
+			).value;
+		expect(await value("gpio_pin_9")).toBe("low");
+		expect(await value("temperature")).toBe(26.5);
+		watcher.close();
+		await device.close();
+	});
+
 	test("emissions persist, replay to a new watcher and answer REST", async () => {
 		const watcher = await srv.connectWatcher(token, projectSlug, "dev");
 		const device = await srv.connectDevice(token, projectSlug, "dev");

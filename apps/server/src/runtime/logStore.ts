@@ -47,56 +47,48 @@ export function emitStatusEvent(
 	broadcastToWatchers(watchers, "status", status);
 }
 
-/**
- * Emits a structured `state` event to watchers for well-known hardware
- * messages. Unknown message types are ignored here and still flow through the
- * normal user-script `onMessage` path.
- */
-export function broadcastStateFromMessage(
-	watchers: Set<RuntimeSocket>,
+export interface HardwareState {
+	entity_id: string;
+	value: unknown;
+	source: string;
+}
+
+/** The entity state a hardware message carries, if it is one that has any. */
+export function stateFromMessage(
 	message: DeviceResponse,
-): void {
-	try {
-		switch (message.type) {
-			case "gpio_state_changed": {
-				const { pin, state } = message.payload as {
-					pin: number;
-					state: "high" | "low";
-				};
-				if (typeof pin !== "number" || pin < 0 || pin > 255) break;
-				broadcastToWatchers(watchers, "state", {
-					entity_id: `gpio_pin_${pin}`,
-					value: state,
-					source: "gpio_state_changed",
-				});
-				break;
-			}
-			case "pin_state_update": {
-				const { pin, value } = message.payload as {
-					pin: number;
-					value: number | string;
-				};
-				if (typeof pin !== "number" || pin < 0 || pin > 255) break;
-				broadcastToWatchers(watchers, "state", {
-					entity_id: `gpio_pin_${pin}_analog`,
-					value,
-					source: "pin_state_update",
-				});
-				break;
-			}
-			case "temperature_result": {
-				const { celsius } = message.payload as { celsius: number };
-				broadcastToWatchers(watchers, "state", {
+): HardwareState | null {
+	const payload = message.payload as {
+		pin?: unknown;
+		state?: unknown;
+		value?: unknown;
+		celsius?: unknown;
+	};
+	if (message.type === "temperature_result") {
+		return payload?.celsius === undefined
+			? null
+			: {
 					entity_id: "temperature",
-					value: celsius,
-					source: "temperature_result",
-				});
-				break;
-			}
-		}
-	} catch (error) {
-		logger.error(error, "Failed to broadcast state from message");
+					value: payload.celsius,
+					source: message.type,
+				};
 	}
+	const { pin } = payload ?? {};
+	if (typeof pin !== "number" || pin < 0 || pin > 255) return null;
+	if (message.type === "gpio_state_changed") {
+		return {
+			entity_id: `gpio_pin_${pin}`,
+			value: payload.state,
+			source: message.type,
+		};
+	}
+	if (message.type === "pin_state_update") {
+		return {
+			entity_id: `gpio_pin_${pin}_analog`,
+			value: payload.value,
+			source: message.type,
+		};
+	}
+	return null;
 }
 
 /**

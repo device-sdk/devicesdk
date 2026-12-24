@@ -88,6 +88,10 @@ CLI).
 in **`apps/docs`** (Nimbus/Astro, served from `https://docs.devicesdk.com`).
 Website build consumes `apps/server/openapi.json` for the `/api/` reference.
 
+**`integrations/home-assistant`** - Home Assistant custom integration (Python
+3.14, outside pnpm/Turbo; its own workflow runs ruff, pytest and hassfest). It
+uses only the public REST API and the watch WebSocket.
+
 **`firmware/esp32`, `firmware/pico`** - C/C++ WS clients. Both select **plain
 `ws://` when the configured host contains an explicit port** (self-hosted LAN)
 and TLS-on-443 for bare hostnames. Binaries are published to versioned GitHub

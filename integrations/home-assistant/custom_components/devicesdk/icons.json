@@ -1,0 +1,5 @@
+{
+  "services": {
+    "call_method": { "service": "mdi:function" }
+  }
+}

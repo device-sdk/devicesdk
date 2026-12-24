@@ -1,0 +1,12 @@
+{
+  "domain": "devicesdk",
+  "name": "DeviceSDK",
+  "codeowners": [],
+  "config_flow": true,
+  "documentation": "https://docs.devicesdk.com/guides/home-assistant/",
+  "integration_type": "hub",
+  "iot_class": "local_push",
+  "issue_tracker": "https://github.com/device-sdk/devicesdk/issues",
+  "requirements": [],
+  "version": "0.1.0"
+}

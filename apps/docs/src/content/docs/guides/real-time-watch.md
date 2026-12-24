@@ -23,6 +23,8 @@ GET /v1/projects/:projectId/devices/:deviceId/watch
 Upgrade: websocket
 ```
 
+The project id and device id are the ones in `devicesdk.ts`; list responses call them `project_slug` and `device_id`.
+
 Each frame arrives as a single JSON object:
 
 ```json
@@ -66,7 +68,8 @@ State events are the structured alternative to parsing log text. The runtime aut
 
 User code can also emit custom state events from device scripts with `this.env.DEVICE.emitState(entity_id, value)` - see [Emit State](/concepts/emit-state/) for details.
 
-Values published through `emitState` are persisted. When a watcher connects,
+Values published through `emitState` are persisted. Pin and temperature readings
+are kept in memory while the device stays connected. When a watcher connects,
 the server replays each entity's last-known value as
 `{ "event": "state", "data": { "entity_id", "value", "source" }, "replay": true }`
 frames right after the initial `status` frame (before `history_complete` when a

@@ -10,19 +10,12 @@ nothing here is a commitment.
 
 ## Home Assistant integration
 
-Planned, deferred without a date (see `plans/016-agent-first-revamp.md`; the
-current focus is the agent-first revamp). The server already persists Home
-Assistant entity declarations per device (`HaEntityDeclaration` in
-`@devicesdk/core`, the `device_entity_configs` table, and `GET/PUT .../entities`)
-and streams `state` frames over the watch WebSocket - the groundwork is in
-place.
-
-- **HACS custom integration** that points at a DeviceSDK server URL + API
-  token, discovers projects/devices via the REST API, creates HA entities
-  from each device's entity declarations, and subscribes to the watch
-  WebSocket for live state (`state` frames → entity updates).
-- Service calls back into DeviceSDK (`POST .../command`) so HA automations
-  can drive GPIO/PWM/I2C directly.
+- Custom integration - _shipped:_ `integrations/home-assistant` turns the
+  entities declared in `devicesdk.ts` into sensors, binary sensors, switches and
+  lights, with live state from the watch WebSocket and a `call_method` action;
+  see the [guide](https://docs.devicesdk.com/guides/home-assistant/).
+- HACS: needs a mirror repository with `custom_components/` at its root.
+- The `number` entity type, which needs a way to send a value to a script.
 - Later: an official Home Assistant **add-on** that runs the DeviceSDK server
   itself inside HA OS, making the whole stack one click.
 

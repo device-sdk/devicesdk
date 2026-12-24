@@ -24,7 +24,7 @@ done.
 |------|-------|----------|--------|------------|--------|
 | 003  | Bundled stateless MCP server at /mcp (Streamable HTTP, OAuth 2.1, removes @devicesdk/mcp) | P1 | L | — | DONE |
 | 002  | Agent discoverability: Claude Code plugin, README/agent metadata (4 phases; Phase 1 MCP-registry publish REJECTED) | P1 | M | 003 | DONE (phases 2-5) |
-| 001  | Home Assistant HACS custom integration (full v1, phased) | P1 | L | — | TODO |
+| 001  | Home Assistant HACS custom integration (full v1, phased) | P1 | L | — | DONE (HACS mirror repository pending) |
 | 004  | I2C sensor driver library in @devicesdk/core (BME280, SHT3x, BH1750, ADS1115, INA219) | P1 | M | — | DONE (no sensor hardware tested) |
 | 005  | Modbus RTU master over existing UART commands | P2 | S-M | 004 (soft: bytes.ts helpers) | TODO |
 | 006  | OneWire (DS18B20) + DHT11/DHT22 protocol support (core + server + CLI + both firmwares) | P2 | L | — | DONE (hardware validation pending) |

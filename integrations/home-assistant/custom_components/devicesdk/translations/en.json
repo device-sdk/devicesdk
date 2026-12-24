@@ -1,0 +1,45 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "description": "Create the token in the DeviceSDK dashboard, under API Tokens, with the scopes read, write and hardware.",
+        "data": { "url": "Server URL", "token": "API token" }
+      },
+      "reconfigure": {
+        "data": { "url": "Server URL", "token": "API token" }
+      },
+      "confirm_ca": {
+        "title": "Trust this server?",
+        "description": "{url} uses its own certificate authority. Check that its SHA-256 fingerprint is the one of your server:\n\n`{fingerprint}`\n\nTo see it, run `devicesdk tls fingerprint` on a computer that already uses the server."
+      },
+      "reauth_confirm": {
+        "title": "New API token",
+        "description": "The server no longer accepts the API token. Create a new one in the DeviceSDK dashboard.",
+        "data": { "token": "API token" }
+      }
+    },
+    "error": {
+      "cannot_connect": "Could not connect to the server",
+      "invalid_auth": "The API token is not valid",
+      "invalid_certificate": "The server's certificate is not valid for this address",
+      "invalid_url": "This is not a server URL",
+      "unknown": "Unexpected error"
+    },
+    "abort": {
+      "already_configured": "This server is already set up",
+      "reauth_successful": "The API token was updated",
+      "reconfigure_successful": "The server was updated"
+    }
+  },
+  "services": {
+    "call_method": {
+      "name": "Call a script method",
+      "description": "Runs a public method of a device script and returns its value.",
+      "fields": {
+        "device_id": { "name": "Device", "description": "The device whose script has the method." },
+        "method": { "name": "Method", "description": "Name of the method." },
+        "args": { "name": "Arguments", "description": "List of arguments, in order." }
+      }
+    }
+  }
+}

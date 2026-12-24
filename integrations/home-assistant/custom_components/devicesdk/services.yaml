@@ -1,0 +1,16 @@
+call_method:
+  fields:
+    device_id:
+      required: true
+      selector:
+        device:
+          integration: devicesdk
+    method:
+      required: true
+      example: setTarget
+      selector:
+        text:
+    args:
+      example: "[21.5]"
+      selector:
+        object:

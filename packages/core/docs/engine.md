@@ -10,7 +10,7 @@ server, `devicesdk test`, MCP `devicesdk_simulate` and `devicesdk dev`.
   timeouts, state/log/error sink).
 - Ports in `ports.ts`: `EngineTransport`, `EngineStorage`, `EngineClock`,
   `EngineLogger`, `EngineSink`, `EngineBridge`.
-- `cron.ts`: pure UTC 5-field parser and `resolveDueCrons` (missed slots are
+- `cron.ts`: pure 5-field parser (UTC or `CRON_TZ=<zone>`) and `resolveDueCrons` (missed slots are
   skipped, invalid expressions are isolated).
 - `kv.ts`: reserved `__internal:` keys, 128-character keys, 64 KiB values and
   the parse/serialize helpers used by adapters.

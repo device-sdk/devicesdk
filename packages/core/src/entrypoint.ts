@@ -78,10 +78,12 @@ export class DeviceEntrypoint<Env = UserWorkerEnv> {
 	 * Named cron schedules for this device script.
 	 *
 	 * Keys are arbitrary schedule names; values are standard 5-field cron expressions
-	 * (minute hour dom month dow, all in UTC). When a cron fires, `onCron` is called
-	 * with the matching name.
+	 * (minute hour dom month dow). When a cron fires, `onCron` is called with the
+	 * matching name. Times are UTC; prefix the expression with
+	 * `CRON_TZ=<IANA zone>` to use local time, including daylight saving.
 	 *
-	 * Example: `"0 8 * * *"` runs daily at 08:00 UTC; `"0 * * * *"` runs every hour.
+	 * Example: `"0 8 * * *"` runs daily at 08:00 UTC; `"0 * * * *"` runs every hour;
+	 * `"CRON_TZ=Europe/Lisbon 0 8 * * *"` runs daily at 08:00 in Lisbon.
 	 */
 	crons?: Record<string, string>;
 

@@ -126,6 +126,6 @@ export class DailySummary extends DeviceEntrypoint {
 
 ## Notes
 
-- Crons fire in UTC. Pick a time that lines up with your timezone - `0 8 * * *` is 08:00 UTC, which is 09:00 BST or 03:00 CDT.
+- Crons fire in UTC unless you add a time zone: `CRON_TZ=Europe/London 0 8 * * *` runs at 08:00 in London all year. See [Time Zones](/concepts/cron-scheduling/#time-zones).
 - If the webhook is down at 08:00, the script logs the failure and **doesn't reset the window**. The next day's run will include yesterday's samples too - consider whether that matches your intent.
 - For multiple devices contributing to one summary, see the [two-device RPC recipe](../two-devices-rpc/).

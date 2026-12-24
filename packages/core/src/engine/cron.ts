@@ -1,9 +1,12 @@
 /**
  * Canonical cron parser and schedule resolver for the device engine.
  *
- * UTC, 5 fields (minute hour dom month dow), standard syntax:
+ * 5 fields (minute hour dom month dow), standard syntax:
  * `*`, `N`, `N-M`, `N-M/S`, `star/N`, comma lists, 7 = Sunday.
  * dom/dow use OR semantics when both are restricted.
+ *
+ * Times are UTC unless the expression starts with `CRON_TZ=<IANA zone>`, e.g.
+ * `CRON_TZ=Europe/Lisbon 0 8 * * *`.
  *
  * This module is pure: no I/O, no clock reads. Callers pass `now`.
  */
@@ -92,16 +95,142 @@ function parseCronField(field: string, min: number, max: number): number[] {
 	return result;
 }
 
+const TZ_PREFIX = "CRON_TZ=";
+const zoneFormatters = new Map<string, Intl.DateTimeFormat>();
+
+function zoneFormatter(timeZone: string): Intl.DateTimeFormat {
+	let formatter = zoneFormatters.get(timeZone);
+	if (!formatter) {
+		try {
+			formatter = new Intl.DateTimeFormat("en-US", {
+				timeZone,
+				hourCycle: "h23",
+				year: "numeric",
+				month: "numeric",
+				day: "numeric",
+				hour: "numeric",
+				minute: "numeric",
+				second: "numeric",
+			});
+		} catch {
+			throw new Error(`Unknown time zone in cron expression: "${timeZone}"`);
+		}
+		zoneFormatters.set(timeZone, formatter);
+	}
+	return formatter;
+}
+
+/** Local time minus UTC, in ms, in effect in `timeZone` at `instant`. */
+function zoneOffset(timeZone: string, instant: number): number {
+	const part: Record<string, number> = {};
+	for (const { type, value } of zoneFormatter(timeZone).formatToParts(
+		instant,
+	)) {
+		part[type] = Number(value);
+	}
+	const wall = Date.UTC(
+		part.year,
+		part.month - 1,
+		part.day,
+		part.hour,
+		part.minute,
+		part.second,
+	);
+	return wall - Math.floor(instant / 1000) * 1000;
+}
+
+const DAY_MS = 24 * 60 * 60 * 1_000;
+
 /**
- * Returns the next UTC timestamp (ms) at which the given cron expression fires,
+ * Next fire time for an expression in a time zone. The field search runs on
+ * wall-clock time (a timestamp whose UTC fields read as local time) and the
+ * result is mapped back to an instant. Around a DST change this follows the
+ * usual cron rules:
+ *  - a time skipped by the change fires once, shifted by the skipped amount;
+ *  - a time that happens twice fires the first time only, unless the hour field
+ *    starts with `*`: an interval like `star/5 * * * *` keeps its pace.
+ */
+function nextZonedTime(
+	fields: string[],
+	timeZone: string,
+	after: number,
+	cronExpr: string,
+): number {
+	const interval = fields[1].startsWith("*");
+	let wall = after + zoneOffset(timeZone, after);
+	for (;;) {
+		wall = nextWallTime(fields, wall, cronExpr);
+		// The offsets around the candidate; they differ only near a change.
+		const before = zoneOffset(timeZone, wall - DAY_MS);
+		const later = zoneOffset(timeZone, wall + DAY_MS);
+		// With the earlier offset a skipped time lands just after the gap and a
+		// repeated time on its first occurrence. A normal time after the change
+		// only round-trips with the later offset.
+		const early = wall - before;
+		const isEarly = zoneOffset(timeZone, early) === before;
+		const late = wall - later;
+		const isLate = zoneOffset(timeZone, late) === later;
+		const instant = isEarly || !isLate ? early : late;
+
+		if (interval) {
+			const repeated = nextInRepeatedHour(fields, timeZone, after, instant);
+			if (repeated !== null) return repeated;
+			if (instant <= after && isLate && late > after) return late;
+		}
+		if (instant > after) return instant;
+	}
+}
+
+/**
+ * When the clock goes back between `after` and `candidate`, the hour repeats
+ * and the wall-clock search jumped over the second pass. Returns the first
+ * match inside it, or null.
+ */
+function nextInRepeatedHour(
+	fields: string[],
+	timeZone: string,
+	after: number,
+	candidate: number,
+): number | null {
+	const offset = zoneOffset(timeZone, candidate);
+	if (candidate <= after || zoneOffset(timeZone, after) <= offset) return null;
+	// Binary search the first minute with the new offset.
+	let low = Math.floor(after / 60_000);
+	let high = Math.floor(candidate / 60_000);
+	while (high - low > 1) {
+		const middle = Math.floor((low + high) / 2);
+		if (zoneOffset(timeZone, middle * 60_000) === offset) high = middle;
+		else low = middle;
+	}
+	const change = high * 60_000;
+	const match =
+		nextWallTime(fields, change + offset - 1, fields.join(" ")) - offset;
+	return match < candidate ? match : null;
+}
+
+/**
+ * Returns the next timestamp (ms) at which the given cron expression fires,
  * strictly after `after`. Throws if no match is found within one year.
  */
 export function nextCronTime(cronExpr: string, after: number): number {
 	const parts = cronExpr.trim().split(/\s+/);
+	const timeZone = parts[0].startsWith(TZ_PREFIX)
+		? parts.shift()?.slice(TZ_PREFIX.length)
+		: undefined;
 	if (parts.length !== 5) {
 		throw new Error(`Cron expression must have 5 fields, got: "${cronExpr}"`);
 	}
+	return timeZone === undefined
+		? nextWallTime(parts, after, cronExpr)
+		: nextZonedTime(parts, timeZone, after, cronExpr);
+}
 
+/** The field search itself, on timestamps read through their UTC fields. */
+function nextWallTime(
+	parts: string[],
+	after: number,
+	cronExpr: string,
+): number {
 	const [minuteField, hourField, domField, monthField, dowField] = parts;
 
 	const validMinutes = parseCronField(minuteField, 0, 59);

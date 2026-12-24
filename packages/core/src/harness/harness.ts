@@ -278,7 +278,7 @@ export class DeviceHarness {
 		}
 		if (input instanceof Date) return input.getTime();
 		const expr = input.trim();
-		if (expr.split(/\s+/).length === 5) {
+		if (expr.replace(/^CRON_TZ=\S+\s+/, "").split(/\s+/).length === 5) {
 			return nextCronTime(expr, this.now);
 		}
 		throw new Error(

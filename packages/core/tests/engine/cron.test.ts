@@ -42,3 +42,90 @@ describe("engine cron parser", () => {
 		);
 	});
 });
+
+describe("CRON_TZ", () => {
+	const at = (iso: string) => Date.parse(iso);
+	const next = (expr: string, after: string) =>
+		new Date(nextCronTime(expr, at(after))).toISOString();
+	const LISBON = "CRON_TZ=Europe/Lisbon";
+
+	test("follows local time across summer and winter", () => {
+		const expr = `${LISBON} 0 8 * * *`;
+		expect(next(expr, "2027-01-10T00:00:00Z")).toBe("2027-01-10T08:00:00.000Z");
+		expect(next(expr, "2027-07-10T00:00:00Z")).toBe("2027-07-10T07:00:00.000Z");
+		// 28 March 2027 and 31 October 2027 are the change days.
+		expect(next(expr, "2027-03-27T12:00:00Z")).toBe("2027-03-28T07:00:00.000Z");
+		expect(next(expr, "2027-10-30T12:00:00Z")).toBe("2027-10-31T08:00:00.000Z");
+	});
+
+	test("day fields use the local date", () => {
+		// Monday 00:30 in Tokyo is still Sunday in UTC.
+		expect(next("CRON_TZ=Asia/Tokyo 30 0 * * 1", "2027-01-01T00:00:00Z")).toBe(
+			"2027-01-03T15:30:00.000Z",
+		);
+		expect(
+			next("CRON_TZ=Asia/Kathmandu 0 6 1 * *", "2027-01-15T00:00:00Z"),
+		).toBe("2027-02-01T00:15:00.000Z");
+	});
+
+	test("a skipped time fires once, shifted", () => {
+		const expr = `${LISBON} 30 1 * * *`;
+		expect(next(expr, "2027-03-27T12:00:00Z")).toBe("2027-03-28T01:30:00.000Z");
+		expect(next(expr, "2027-03-28T01:30:00Z")).toBe("2027-03-29T00:30:00.000Z");
+	});
+
+	test("a repeated time fires on its first occurrence only", () => {
+		const expr = `${LISBON} 30 1 * * *`;
+		expect(next(expr, "2027-10-30T12:00:00Z")).toBe("2027-10-31T00:30:00.000Z");
+		expect(next(expr, "2027-10-31T00:30:00Z")).toBe("2027-11-01T01:30:00.000Z");
+		// Armed between the two occurrences: the first one is gone.
+		expect(next(expr, "2027-10-31T00:45:00Z")).toBe("2027-11-01T01:30:00.000Z");
+	});
+
+	test("an interval keeps its pace through both changes", () => {
+		for (const zone of [
+			"Europe/Lisbon",
+			"America/New_York",
+			"Australia/Lord_Howe", // 30-minute change
+			"Asia/Kolkata",
+		]) {
+			for (const day of [
+				"2027-03-14",
+				"2027-03-28",
+				"2027-04-04",
+				"2027-10-03",
+				"2027-10-31",
+				"2027-11-07",
+			]) {
+				const start = at(`${day}T00:00:00Z`) - 86_400_000;
+				let cursor = start;
+				let fires = 0;
+				while (cursor < start + 3 * 86_400_000) {
+					const following = nextCronTime(
+						`CRON_TZ=${zone} */10 * * * *`,
+						cursor,
+					);
+					if (fires > 0) expect(following - cursor).toBe(600_000);
+					cursor = following;
+					fires++;
+				}
+			}
+		}
+	});
+
+	test("matches UTC without a zone and rejects unknown zones", () => {
+		const after = at("2027-05-05T05:05:05Z");
+		for (const expr of ["*/7 3 * * 2", "0 0 1 * *", "15 */6 * * 1-5"]) {
+			expect(nextCronTime(`CRON_TZ=UTC ${expr}`, after)).toBe(
+				nextCronTime(expr, after),
+			);
+		}
+		expect(() => nextCronTime("CRON_TZ=Mars/Base 0 0 * * *", after)).toThrow(
+			/time zone/,
+		);
+		expect(() => nextCronTime("CRON_TZ=UTC 0 0 * *", after)).toThrow(
+			/5 fields/,
+		);
+		expect(() => nextCronTime("CRON_TZ= 0 0 * * *", after)).toThrow();
+	});
+});

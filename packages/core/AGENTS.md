@@ -136,7 +136,8 @@ between events lives in `this.env.DEVICE.kv` or `this.env.VARS`. Counters,
 timers, or "last seen" values must be persisted.
 
 For periodic work, declare `crons = { name: "<5-field cron in UTC>" }` and
-implement `onCron(name)`.
+implement `onCron(name)`. Prefix the expression with `CRON_TZ=<IANA zone>` for
+local time: `"CRON_TZ=Europe/Lisbon 0 8 * * *"`.
 
 ## Where to find more
 

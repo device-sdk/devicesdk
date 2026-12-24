@@ -36,7 +36,7 @@ export class MyDevice extends DeviceEntrypoint {
   // Called when the device disconnects
   onDeviceDisconnect() {}
 
-  // Optional: define named cron schedules (UTC)
+  // Optional: define named cron schedules (UTC, or prefix with "CRON_TZ=Europe/Lisbon ")
   crons = { daily: "0 8 * * *" };
 
   // Called when a named cron fires

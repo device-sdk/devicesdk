@@ -53,6 +53,7 @@ import {
 	type OtaAttemptRow,
 	rolledBackOtaAttempt,
 } from "../foundation/otaAttempts";
+import { installScriptLoader } from "../foundation/scriptLoader";
 import { recordDeviceUsage } from "../foundation/usageMetrics";
 import type { FsBlobStore } from "../storage/fsBlobStore";
 import {
@@ -646,6 +647,13 @@ export class DeviceSession {
 			// Endpoint commands work even when the script failed to load.
 			if (this.settleDirect(message)) return;
 
+			// A response goes straight to the script: onDeviceConnect may be the
+			// one waiting for it, and engineReady waits for onDeviceConnect.
+			if (message.id && this.engine?.isAwaiting(message.id)) {
+				this.engine.receive(message);
+				return;
+			}
+
 			// Enqueue behind the handshake engine connect: a firmware can send
 			// its first event in the same tick as device_connected.
 			void this.engineReady
@@ -1015,6 +1023,7 @@ export class DeviceSession {
 		const scriptPath = this.deps.scripts.filePath(scriptKey);
 		let entrypoint: Awaited<ReturnType<typeof loadEntrypoint>>;
 		try {
+			installScriptLoader(this.deps.scripts.root);
 			entrypoint = await loadEntrypoint({
 				bundle: pathToFileURL(scriptPath).href,
 				className: meta.entrypointName,

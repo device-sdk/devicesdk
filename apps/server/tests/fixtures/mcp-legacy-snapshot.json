@@ -2475,7 +2475,7 @@
 			{
 				"name": "devicesdk_upload_script",
 				"title": "Upload a script version",
-				"description": "Upload a new script version for a device and deploy it immediately; this restarts the device, which reconnects and runs the new script. `script` must be already-bundled JavaScript (a single file, no bare imports) - build TypeScript device projects with `devicesdk build` or the CLI deploy flow first; this tool cannot bundle TypeScript itself. When the device is connected, call dry_run: true, show the user the plan, then call again with confirm: true and the plan_token from that plan; dry_run validates the script and returns the plan without storing anything. Writing a script needs only the `write` scope, and `write` can run code on your devices - grant it only to agents you trust with your scripts. Requires the `write` token scope.",
+				"description": "Upload a new script version for a device and deploy it immediately; this restarts the device, which reconnects and runs the new script. `script` is one JavaScript or TypeScript file that may import only `@devicesdk/core` (and its `/i2c`, `/nextion`, `/devices/*` modules) and Node.js modules; build projects with several files or other packages with `devicesdk build` first. Types are not checked. When the device is connected, call dry_run: true, show the user the plan, then call again with confirm: true and the plan_token from that plan; dry_run validates the script and returns the plan without storing anything. Writing a script needs only the `write` scope, and `write` can run code on your devices - grant it only to agents you trust with your scripts. Requires the `write` token scope.",
 				"inputSchema": {
 					"type": "object",
 					"$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -2493,7 +2493,7 @@
 						"script": {
 							"type": "string",
 							"minLength": 1,
-							"description": "Bundled JavaScript source."
+							"description": "JavaScript or TypeScript source."
 						},
 						"entrypoint": {
 							"type": "string",
@@ -2814,7 +2814,7 @@
 									"script": {
 										"type": "string",
 										"minLength": 1,
-										"description": "Bundled JavaScript source."
+										"description": "JavaScript or TypeScript source."
 									},
 									"entrypoint": {
 										"type": "string",
@@ -2968,7 +2968,7 @@
 			{
 				"name": "devicesdk_simulate",
 				"title": "Simulate a device script",
-				"description": "Run a device script against a headless harness inside a bubblewrap sandbox: no device, no network, no database. Pass `script` (bundled JavaScript) or omit it to simulate the deployed version, then ordered steps (connect/disconnect/message/tick/call). Returns logs, commands, emitted state, KV and per-step errors. The child is killed on timeout and its tmpfs is discarded. Requires the `write` token scope.",
+				"description": "Run a device script against a headless harness inside a bubblewrap sandbox: no device, no network, no database. Pass `script` or omit it to simulate the deployed version, then ordered steps (connect/disconnect/message/tick/call). Returns logs, commands, emitted state, KV and per-step errors. The child is killed on timeout and its tmpfs is discarded. Requires the `write` token scope.",
 				"inputSchema": {
 					"type": "object",
 					"$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -2984,7 +2984,7 @@
 							"description": "Device slug (the device_id field from devicesdk_list_devices - not the id UUID)."
 						},
 						"script": {
-							"description": "Bundled JavaScript (max 1048576 bytes), as accepted by devicesdk_upload_script. Omit to simulate the deployed script.",
+							"description": "JavaScript or TypeScript source in one file (max 1048576 bytes), as accepted by devicesdk_upload_script. Omit to simulate the deployed script.",
 							"type": "string",
 							"minLength": 1,
 							"maxLength": 1048576

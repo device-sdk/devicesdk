@@ -2,7 +2,7 @@ import { DEVICE_COMMAND_TYPES, MAX_SCRIPT_SIZE_BYTES } from "@devicesdk/core";
 import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { hasScope, scopeHint } from "../foundation/scopes";
-import { validateUserScript } from "../foundation/scriptValidator";
+import { scanScript, validateUserScript } from "../foundation/scriptValidator";
 import { scopedDescription } from "./catalog";
 import { TOOL_ANNOTATIONS, TOOL_OUTPUT_SCHEMAS } from "./contracts";
 import {
@@ -137,7 +137,7 @@ function pickEntrypoint(
 		ok: false,
 		message:
 			named.length === 0
-				? "The script exports no class; provide a bundled device-script module."
+				? "The script exports no class; export the device class."
 				: `The script exports several classes (${named.join(", ")}); pass \`entrypoint\` with the one from devicesdk.ts.`,
 	};
 }
@@ -148,7 +148,7 @@ function simulateDescription(deps: ToolDeps): string {
 		return "Simulation is disabled on this server (SIMULATE_SANDBOX=off).";
 	}
 	if (policy.sandbox) {
-		return "Run a device script against a headless harness inside a bubblewrap sandbox: no device, no network, no database. Pass `script` (bundled JavaScript) or omit it to simulate the deployed version, then ordered steps (connect/disconnect/message/tick/call). Returns logs, commands, emitted state, KV and per-step errors. The child is killed on timeout and its tmpfs is discarded.";
+		return "Run a device script against a headless harness inside a bubblewrap sandbox: no device, no network, no database. Pass `script` or omit it to simulate the deployed version, then ordered steps (connect/disconnect/message/tick/call). Returns logs, commands, emitted state, KV and per-step errors. The child is killed on timeout and its tmpfs is discarded.";
 	}
 	if (policy.inlineAllowed) {
 		return "Run a device script against a headless harness in a separate child process. WARNING: this server runs simulations WITHOUT an OS sandbox (SIMULATE_SANDBOX=unsafe), so the script runs as the server OS user with its filesystem access. Pass `script` or omit it for the deployed version; returns logs, commands, state, KV and errors.";
@@ -188,7 +188,7 @@ export function registerSimulateTool(
 					.max(MAX_SCRIPT_SIZE_BYTES)
 					.optional()
 					.describe(
-						`Bundled JavaScript (max ${MAX_SCRIPT_SIZE_BYTES} bytes), as accepted by devicesdk_upload_script. Omit to simulate the deployed script.`,
+						`JavaScript or TypeScript source in one file (max ${MAX_SCRIPT_SIZE_BYTES} bytes), as accepted by devicesdk_upload_script. Omit to simulate the deployed script.`,
 					),
 				entrypoint: z
 					.string()
@@ -292,7 +292,7 @@ export function registerSimulateTool(
 							errorEnvelope("invalid_request", {
 								message:
 									"No script is deployed for this device and no `script` was provided.",
-								hint: "Pass `script` with the bundled JavaScript, or deploy a version first with devicesdk_upload_script.",
+								hint: "Pass `script`, or deploy a version first with devicesdk_upload_script.",
 							}),
 						);
 					}
@@ -321,7 +321,7 @@ export function registerSimulateTool(
 				return errorResult(
 					errorEnvelope("invalid_request", {
 						message: "The script is empty.",
-						hint: "Pass the bundled JavaScript produced by `devicesdk build`.",
+						hint: "Pass the source of the device script.",
 					}),
 				);
 			}
@@ -336,17 +336,17 @@ export function registerSimulateTool(
 				);
 			}
 
-			let exports: string[];
-			try {
-				exports = new Bun.Transpiler({ loader: "js" }).scan(script).exports;
-			} catch (error) {
+			const scan = scanScript(script);
+			if (!scan.ok) {
 				return errorResult(
 					errorEnvelope("invalid_request", {
-						message: `The script failed to parse: ${error instanceof Error ? error.message : String(error)}`,
-						hint: "Build the TypeScript project with `devicesdk build` and pass the bundle output.",
+						message: scan.error.message,
+						hint: "Fix the syntax error at the position in `details` and retry.",
+						details: { line: scan.error.line, column: scan.error.column },
 					}),
 				);
 			}
+			const { exports } = scan;
 			const picked = pickEntrypoint(exports, args.entrypoint);
 			if (!picked.ok) {
 				return errorResult(
@@ -366,7 +366,7 @@ export function registerSimulateTool(
 					errorEnvelope("invalid_request", {
 						message:
 							validation.errors[0] ?? "The script did not pass validation.",
-						hint: "Fix the script and rebuild; devicesdk_upload_script runs the same validation.",
+						hint: "Fix the script; devicesdk_upload_script runs the same validation.",
 						details: {
 							errors: validation.errors,
 							warnings: validation.warnings,

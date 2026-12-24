@@ -9,7 +9,11 @@ import {
 import { triggerDeviceReboot } from "../../foundation/deviceReboot";
 import { logger } from "../../foundation/logger";
 import { pruneOldVersions } from "../../foundation/scriptPruning";
-import { validateUserScript } from "../../foundation/scriptValidator";
+import {
+	pickEntrypoint,
+	scanScript,
+	validateUserScript,
+} from "../../foundation/scriptValidator";
 import type {
 	AppContext,
 	tableDeviceScripts,
@@ -37,6 +41,10 @@ export class UploadScript extends BaseRoute {
 						.regex(
 							JS_IDENTIFIER_REGEX,
 							"Entrypoint must be a valid JavaScript identifier",
+						)
+						.optional()
+						.describe(
+							"Exported class to run. By default: the class of the deployed version if the script still exports it, then the default export, then the only export.",
 						),
 					message: z.string().max(500).optional(),
 				}),
@@ -76,9 +84,22 @@ export class UploadScript extends BaseRoute {
 		const { projectId, deviceId } = data.params;
 
 		const script = data.body.script;
-		const entrypoint = data.body.entrypoint;
-
 		const message = data.body.message || null;
+
+		const entrypoint =
+			data.body.entrypoint ??
+			(await defaultEntrypoint(c, user.id, projectId, deviceId, script));
+		if (!entrypoint) {
+			return c.json(
+				{
+					success: false,
+					error:
+						"The script must export one class, or a default class. Pass `entrypoint` to choose one of several.",
+					errors: [{ message: "Export one class, or a default class" }],
+				},
+				400,
+			);
+		}
 
 		// Validate the user script before saving
 		let validation: Awaited<ReturnType<typeof validateUserScript>>;
@@ -98,7 +119,7 @@ export class UploadScript extends BaseRoute {
 					// `error` is the canonical contract field the CLI surfaces to
 					// users; `errors`/`warnings` keep the structured detail.
 					error: `Script validation failed: ${validation.errors.join("; ")}`,
-					errors: validation.errors.map((e) => ({ message: e })),
+					errors: validation.diagnostics,
 					warnings: validation.warnings,
 				},
 				400,
@@ -231,4 +252,27 @@ export class UploadScript extends BaseRoute {
 			201,
 		);
 	}
+}
+
+/** Picks the class when the caller (the dashboard editor) names none. */
+async function defaultEntrypoint(
+	c: AppContext,
+	userId: string,
+	projectSlug: string,
+	deviceSlug: string,
+	script: string,
+): Promise<string | null> {
+	const scan = scanScript(script);
+	// Let the validation report the syntax errors.
+	if (!scan.ok) return "default";
+	const deployed = await c.env.DB.prepare(
+		`SELECT s.entrypoint AS entrypoint
+		 FROM device_scripts s
+		 JOIN devices d ON d.current_version_id = s.version_id AND d.id = s.device_id
+		 JOIN projects p ON p.id = d.project_id
+		 WHERE p.user_id = ?1 AND p.project_slug = ?2 AND d.device_slug = ?3`,
+	)
+		.bind(userId, projectSlug, deviceSlug)
+		.first<{ entrypoint: string }>();
+	return pickEntrypoint(scan.exports, deployed?.entrypoint);
 }

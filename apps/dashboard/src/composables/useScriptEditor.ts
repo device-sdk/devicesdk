@@ -202,19 +202,8 @@ export function useScriptEditor(opts: {
     }
   };
 
-  // Insert two spaces on Tab instead of moving focus out of the editor, so users
-  // can indent code in the textarea.
-  const onEditorTab = (e: KeyboardEvent) => {
-    e.preventDefault();
-    const target = e.target as HTMLTextAreaElement;
-    const start = target.selectionStart;
-    const end = target.selectionEnd;
-    const value = scriptContent.value;
-    scriptContent.value = `${value.slice(0, start)}  ${value.slice(end)}`;
-    requestAnimationFrame(() => {
-      target.selectionStart = target.selectionEnd = start + 2;
-    });
-  };
+  const checkScript = (script: string) =>
+    scriptService.check(projectId.value, deviceId.value, script);
 
   const copyViewingScript = async () => {
     if (!viewingVersion.value?.script) return;
@@ -271,7 +260,7 @@ export function useScriptEditor(opts: {
     viewVersion,
     promptRollback,
     confirmRollback,
-    onEditorTab,
+    checkScript,
     copyViewingScript,
     resetForDeviceSwitch,
   };

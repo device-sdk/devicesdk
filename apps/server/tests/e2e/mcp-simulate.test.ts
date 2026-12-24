@@ -251,6 +251,23 @@ describe("devicesdk_simulate", () => {
 		expect(result.errors).toEqual([]);
 	});
 
+	test("runs a TypeScript script that imports the core package", async () => {
+		const outcome = await simulate(owner.token, {
+			projectId: "sim",
+			deviceId: "dev",
+			script: `import { DeviceEntrypoint } from "@devicesdk/core";
+export class Typed extends DeviceEntrypoint {
+	async double(value: number): Promise<number> {
+		console.log("typed " + value * 2);
+		return value * 2;
+	}
+}`,
+			steps: [{ call: { method: "double", args: [21] } }],
+		});
+		expect(outcome.isError).toBe(false);
+		expect(JSON.stringify(outcome.structured)).toContain("typed 42");
+	});
+
 	test("commandResponses override defaults and capabilities gate commands", async () => {
 		const withResponse = await simulate(owner.token, {
 			projectId: "sim",

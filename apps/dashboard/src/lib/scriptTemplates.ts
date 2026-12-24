@@ -48,123 +48,69 @@ export default class BlinkDevice extends DeviceEntrypoint {
   }
 }`,
   temperature: `/**
- * Temperature Monitor - reads an analog temperature sensor on an interval
- * and logs the value in °C and °F.
+ * Temperature Monitor - reads the sensor inside the chip every minute.
  *
- * Wiring (MCP9700A or compatible):
- *   Sensor Vout → GP26 (ADC0)
- *   Sensor VDD  → 3.3V
- *   Sensor GND  → GND
+ * Works on any DeviceSDK-supported board, without wiring. The reading is a few
+ * degrees above the room, because the chip warms itself.
  */
-import { DeviceEntrypoint, type DeviceResponse } from '@devicesdk/core';
-
-const TEMP_PIN = 26;               // GP26 (ADC0)
-const REPORT_INTERVAL_MS = 10_000; // Read every 10 seconds
+import { DeviceEntrypoint } from '@devicesdk/core';
 
 export default class TemperatureMonitor extends DeviceEntrypoint {
+  crons = { sample: '* * * * *' }; // Every minute
+
   async onDeviceConnect() {
-    console.info('Temperature monitor connected');
-
-    // Configure GP26 as an analog input that reports on an interval
-    await this.env.DEVICE.sendCommand({
-      type: 'set_pin_config',
-      payload: {
-        pin: TEMP_PIN,
-        mode: 'analog',
-        report_policy: 'interval',
-        report_interval_ms: REPORT_INTERVAL_MS,
-      },
-    });
-
-    console.info(\`Reporting temperature every \${REPORT_INTERVAL_MS / 1000}s\`);
+    await this.sample();
   }
 
-  async onDeviceDisconnect() {
-    console.info('Temperature monitor disconnected');
+  async onCron() {
+    await this.sample();
   }
 
-  async onMessage(message: DeviceResponse) {
-    if (
-      message.type === 'pin_state_update' &&
-      message.payload.mode === 'analog' &&
-      message.payload.pin === TEMP_PIN
-    ) {
-      const raw = message.payload.value;
+  private async sample() {
+    const result = await this.env.DEVICE.getTemperature();
+    if (result.type !== 'temperature_result') return;
 
-      // Convert raw ADC (0–4095 on Pico, 12-bit) → voltage → °C
-      // Formula for MCP9700A: Vout = 500mV + 10mV/°C
-      const voltage = (raw / 4095) * 3.3;
-      const tempC = (voltage - 0.5) / 0.01;
-      const tempF = tempC * 1.8 + 32;
-
-      console.info(\`Temperature: \${tempC.toFixed(1)}°C / \${tempF.toFixed(1)}°F (raw=\${raw})\`);
-    }
+    const celsius = Math.round(result.payload.celsius * 10) / 10;
+    // Shows up in the State tab, with its history
+    await this.env.DEVICE.emitState('chip_temperature', celsius);
+    console.info(\`Temperature: \${celsius}°C\`);
   }
 }`,
   i2c: `/**
- * I2C Sensor Reader - reads temperature and pressure from a BMP280 sensor.
+ * I2C Sensor Reader - reads a BME280 (or BMP280) every minute.
  *
- * Wiring (BMP280 breakout board):
- *   SDA → GP0
- *   SCL → GP1
- *   VCC → 3.3V
- *   GND → GND
+ * Wiring:
+ *   SDA → SDA_PIN    VCC → 3.3V
+ *   SCL → SCL_PIN    GND → GND
  *
- * The BMP280 I2C address is 0x76 (SDO tied to GND) or 0x77 (SDO tied to VCC).
+ * '@devicesdk/core/i2c' also has SHT3x, BH1750, ADS1115 and INA219.
  */
-import { DeviceEntrypoint, type DeviceResponse } from '@devicesdk/core';
+import { DeviceEntrypoint } from '@devicesdk/core';
+import { BME280 } from '@devicesdk/core/i2c';
 
-const I2C_BUS = 0;
-const SDA_PIN = 0;
-const SCL_PIN = 1;
-const BMP280_ADDRESS = '0x76';
-const READ_INTERVAL_MS = 5_000;
+const SDA_PIN = 4;
+const SCL_PIN = 5;
 
 export default class I2CSensorReader extends DeviceEntrypoint {
-  private readTimer: ReturnType<typeof setInterval> | null = null;
+  crons = { sample: '* * * * *' }; // Every minute
+  private sensor = new BME280(this.env.DEVICE); // { address: '0x77' } on some boards
 
   async onDeviceConnect() {
-    console.info('I2C sensor reader connected');
-
-    // Configure the I2C bus
     await this.env.DEVICE.sendCommand({
       type: 'i2c_configure',
-      payload: { bus: I2C_BUS, sda_pin: SDA_PIN, scl_pin: SCL_PIN, frequency: 100_000 },
+      payload: { bus: 0, sda_pin: SDA_PIN, scl_pin: SCL_PIN, frequency: 100_000 },
     });
-
-    // BMP280: set normal mode + 1x oversampling for temp + pressure (0xB7 → ctrl_meas reg 0xF4)
-    await this.env.DEVICE.i2cWrite(I2C_BUS, BMP280_ADDRESS, ['0xF4', '0xB7']);
-    console.info('BMP280 initialised - reading every 5s');
-
-    this.readTimer = setInterval(() => {
-      this.readSensor().catch((err) => console.error('I2C read error:', err));
-    }, READ_INTERVAL_MS);
   }
 
-  async onDeviceDisconnect() {
-    if (this.readTimer !== null) {
-      clearInterval(this.readTimer);
-      this.readTimer = null;
+  async onCron() {
+    const { temperatureC, humidityPct, pressureHpa } = await this.sensor.read();
+    await this.env.DEVICE.emitState('temperature', temperatureC);
+    await this.env.DEVICE.emitState('pressure', pressureHpa);
+    // A BMP280 has no humidity sensor
+    if (humidityPct !== undefined) {
+      await this.env.DEVICE.emitState('humidity', humidityPct);
     }
-    console.info('I2C sensor reader disconnected');
   }
-
-  private async readSensor() {
-    // Read 6 bytes from the pressure+temperature data registers (0xF7–0xFC)
-    const result = await this.env.DEVICE.i2cRead(I2C_BUS, BMP280_ADDRESS, 6, '0xF7');
-
-    if (result.type !== 'i2c_read_result') return;
-
-    const data = result.payload.data.map((b: string) => parseInt(b, 16));
-    const adcP = (data[0] << 12) | (data[1] << 4) | (data[2] >> 4);
-    const adcT = (data[3] << 12) | (data[4] << 4) | (data[5] >> 4);
-
-    // Simplified (no calibration compensation) - raw values for demo purposes
-    console.info(\`BMP280 raw - pressure ADC: \${adcP}, temperature ADC: \${adcT}\`);
-    console.info('Note: add calibration compensation for accurate readings.');
-  }
-
-  async onMessage(_message: DeviceResponse) {}
 }`,
   pwm: `/**
  * PWM Motor Control - sweeps a servo or DC motor speed up and down.

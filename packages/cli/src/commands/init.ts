@@ -503,10 +503,9 @@ and \`devicesdk://docs/index\` for the docs map. Check a device's announced
 capabilities before sending commands it may not implement.
 
 The catalog can change with the server version: call \`tools/list\`,
-\`prompts/list\` and \`resources/list\` instead of memorising names. Building
-and bundling TypeScript stays in the CLI: deploy pre-bundled JavaScript with
-\`devicesdk build\` / \`devicesdk deploy\` (the MCP tools take already-built
-bundles). Full docs: \`https://docs.devicesdk.com/llms.txt\` and
+\`prompts/list\` and \`resources/list\` instead of memorising names. Deploy
+this project with \`devicesdk deploy\`: the MCP tools take a single file and
+do not read \`devicesdk.ts\`. Full docs: \`https://docs.devicesdk.com/llms.txt\` and
 \`llms-full.txt\`; every page also has a Markdown mirror at
 \`<page>/index.md\`.
 

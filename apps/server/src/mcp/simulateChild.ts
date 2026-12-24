@@ -7,6 +7,8 @@ import {
 	executeHarnessStep,
 	type ScenarioStep,
 } from "@devicesdk/core/harness";
+import { installScriptModules } from "../foundation/scriptModules";
+import { scanScript } from "../foundation/scriptValidator";
 import {
 	MAX_COMMANDS,
 	MAX_ERROR_CHARS,
@@ -119,7 +121,13 @@ async function run(input: SimulationChildRequest): Promise<SimulationResult> {
 		100,
 		Math.min(2000, Math.floor(input.timeoutMs / 2)),
 	);
-	const bundle = `data:text/javascript;base64,${Buffer.from(input.script).toString("base64")}`;
+	installScriptModules();
+	const scan = scanScript(input.script);
+	const script =
+		scan.ok && scan.language === "ts"
+			? new Bun.Transpiler({ loader: "ts" }).transformSync(input.script)
+			: input.script;
+	const bundle = `data:text/javascript;base64,${Buffer.from(script).toString("base64")}`;
 
 	let harness: DeviceHarness;
 	try {

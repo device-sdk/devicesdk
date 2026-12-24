@@ -67,9 +67,7 @@ test.describe("Device details page", () => {
 
       await expect(page.getByText("Script Editor")).toBeVisible();
       await expect(page.getByText("Load Template")).toBeVisible();
-      await expect(
-        page.getByPlaceholder("// Enter your device script here..."),
-      ).toBeVisible();
+      await expect(page.getByLabel("Device script")).toBeVisible();
     });
 
     test("can load a template", async ({ page }) => {
@@ -88,10 +86,7 @@ test.describe("Device details page", () => {
         .click();
       await page.locator(".q-menu").getByText("Basic Blink").click();
 
-      // Editor should now contain the template code (textarea value, not visible text)
-      await expect(
-        page.getByPlaceholder("// Enter your device script here..."),
-      ).toHaveValue(/LED_PIN/);
+      await expect(page.getByLabel("Device script")).toContainText("LED_PIN");
     });
 
     test("shows character count", async ({ page }) => {
@@ -121,7 +116,7 @@ test.describe("Device details page", () => {
       ).toBeDisabled();
     });
 
-    test("deploy button enables after loading template and triggers API call", async ({
+    test("deploys a template", async ({
       page,
     }) => {
       await page.goto(deviceUrl);
@@ -144,9 +139,7 @@ test.describe("Device details page", () => {
       await page.locator(".q-menu").getByText("Basic Blink").click();
 
       // Wait for template to load into editor
-      await expect(
-        page.getByPlaceholder("// Enter your device script here..."),
-      ).toHaveValue(/LED_PIN/);
+      await expect(page.getByLabel("Device script")).toContainText("LED_PIN");
 
       // Deploy button should now be enabled
       await expect(deployBtn).toBeEnabled();
@@ -156,7 +149,6 @@ test.describe("Device details page", () => {
         .getByLabel("Deployment message (optional)")
         .fill("E2E test deployment");
 
-      // Click deploy and verify it triggers an API call
       const responsePromise = page.waitForResponse(
         (resp) =>
           resp.url().includes("/script") &&
@@ -166,8 +158,20 @@ test.describe("Device details page", () => {
       await deployBtn.click();
       const response = await responsePromise;
 
-      // Verify the API was called (response received regardless of status)
-      expect(response.status()).toBeTruthy();
+      expect(response.status()).toBe(201);
+    });
+
+    test("marks the line of a syntax error", async ({ page }) => {
+      await page.goto(deviceUrl);
+      await page.getByRole("tab", { name: /script/i }).click();
+      const editor = page.getByLabel("Device script");
+      await editor.click();
+      await page.keyboard.press("Control+a");
+      await page.keyboard.insertText("export class A {\n  x( {\n}");
+      const marker = page.locator(".cm-lint-marker-error");
+      await expect(marker).toHaveCount(1);
+      await marker.hover();
+      await expect(page.locator(".cm-tooltip-lint")).toContainText("Expected");
     });
   });
 

@@ -1,6 +1,7 @@
 import { fromHono } from "chanfana";
 import { Hono } from "hono";
 import { BatchUploadScripts } from "./batchUpload";
+import { CheckScript } from "./checkScript";
 import { DeployVersion } from "./deployVersion";
 import { GetScript } from "./getScript";
 import { GetVersion } from "./getVersion";
@@ -11,6 +12,7 @@ export const scriptsRouter = fromHono(new Hono());
 
 scriptsRouter.get("/", GetScript);
 scriptsRouter.put("/", UploadScript);
+scriptsRouter.post("/check", CheckScript);
 scriptsRouter.get("/versions", ListVersions);
 scriptsRouter.get("/versions/:versionId", GetVersion);
 scriptsRouter.post("/versions/:versionId/deploy", DeployVersion);

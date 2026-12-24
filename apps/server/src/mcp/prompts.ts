@@ -102,8 +102,8 @@ Device slug: ${device}
    the web flasher when available. The image already carries this device's
    bound credential; never copy the credential anywhere else.
 3. Upload a first script with devicesdk_upload_script: dry_run first, show the
-   plan, then confirm: true with the returned plan_token. The script must be
-   bundled JavaScript (build TypeScript with the CLI first).
+   plan, then confirm: true with the returned plan_token. The script is
+   one JavaScript or TypeScript file that imports only @devicesdk/core.
 4. Wait for the handshake and verify with devicesdk_device_status: connected
    true, protocol set, capabilities non-empty and firmware_version present. If
    the firmware is too old the device closes with a reflash error - reflash it

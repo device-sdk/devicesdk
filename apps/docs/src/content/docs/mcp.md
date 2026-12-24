@@ -378,7 +378,7 @@ Page intros are indexed too, so definition-style questions ("what is I2C",
 "what are environment variables") can match the opening paragraph of a page
 (`anchor: ""`), while precise queries still land on the specific h2/h3 section.
 
-**Building and deploying TypeScript stays in the CLI.** The server cannot bundle a local TypeScript project - `devicesdk_upload_script` takes already-bundled JavaScript. Run `devicesdk build` / `devicesdk deploy` (or have the agent run them) for anything that starts from `devicesdk.ts` and `src/devices/*.ts`.
+**Projects with several files stay in the CLI.** `devicesdk_upload_script` takes one JavaScript or TypeScript file that imports only `@devicesdk/core`, its submodules such as `@devicesdk/core/i2c`, or Node.js modules. The server does not check types. Run `devicesdk build` / `devicesdk deploy` (or have the agent run them) for anything that starts from `devicesdk.ts` and `src/devices/*.ts`.
 
 ## Resources
 
@@ -832,7 +832,7 @@ bucket outright.
 - **`413 Payload Too Large`.** `POST /mcp` request bodies are capped at 16 MiB; a declared `Content-Length` over the cap is rejected before reading and a streamed body is cut at the cap.
 - **`-32022 Unsupported protocol version`.** The server runs with `MCP_LEGACY_CLIENTS=reject` and the client only speaks the 2025-era handshake: upgrade the client to a 2026-07-28-capable version, or set `MCP_LEGACY_CLIENTS=stateless` (the default) to serve both eras.
 - **Tools list shows up empty, or shows stale tools after a server upgrade.** Some hosts cache the tool catalog. Restart the agent / reload the workspace.
-- **`devicesdk_upload_script` fails with a validation error.** It expects already-bundled JavaScript, not raw TypeScript - build first (`devicesdk build`) and pass the bundle content.
+- **`devicesdk_upload_script` fails with a validation error.** The message has the line of the error. A script that imports your own files or npm packages must be built first with `devicesdk build`; pass the content of the bundle.
 
 ## What MCP is, in two sentences
 

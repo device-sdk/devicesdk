@@ -24,7 +24,8 @@ export interface BlobListResult {
  * under the root directory.
  */
 export class FsBlobStore {
-	private root: string;
+	/** Absolute directory of the store. */
+	readonly root: string;
 
 	constructor(root: string) {
 		this.root = resolve(root);

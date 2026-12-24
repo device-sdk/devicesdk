@@ -654,6 +654,13 @@ export const firmwareService = {
 // Script Endpoints
 // ============================================================================
 
+/** A problem that prevents a deploy. Positions are 1-based. */
+export interface ScriptProblem {
+  message: string;
+  line?: number;
+  column?: number;
+}
+
 export interface UploadScriptInput {
   script: string;
   message?: string | undefined;
@@ -702,6 +709,18 @@ export const scriptService = {
       throw new Error('Failed to upload script');
     }
     return data.result;
+  },
+
+  /** Checks a script without deploying it. */
+  async check(projectId: string, deviceId: string, script: string): Promise<ScriptProblem[]> {
+    const data = await api.call<ApiResponse<{ errors: ScriptProblem[] }>>(
+      `/v1/projects/${projectId}/devices/${deviceId}/script/check`,
+      { method: 'POST', body: JSON.stringify({ script }) },
+    );
+    if (!data || !data.success) {
+      throw new Error('Failed to check the script');
+    }
+    return data.result.errors;
   },
 
   async getVersions(projectId: string, deviceId: string): Promise<ScriptVersion[]> {

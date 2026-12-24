@@ -1,5 +1,12 @@
 # Troubleshooting Log
 
+### The first command awaited in `onDeviceConnect` took exactly 5 seconds
+**Date**: 2026-12-24
+**Question/Problem**: A script that awaited a response in `onDeviceConnect` (e.g. `getTemperature()`) got it after 5000 ms, with the log "device connect handler exceeded 5 s", and its crons stayed stopped.
+**Root Cause**: A deadlock cut by a timeout. `deviceSession.ts` queued every device frame behind `engineReady`, which waits for `onDeviceConnect`, which was waiting for that frame.
+**Solution**: A frame whose id the engine is awaiting (`DeviceEngine.isAwaiting`) is delivered at once; only events wait for `engineReady`.
+**Rule**: In server tests, `connectDevice` does not start the script: call `device.sendConnected()` too, or the lifecycle is not exercised.
+
 ### MCP tool tests parse a top-level `code` that no longer exists
 **Date**: 2026-12-11
 **Question/Problem**: After plans/016 F2.1, a test (or an old client) that read `JSON.parse(content[0].text).code` from a failed `tools/call` gets `undefined`, and `success` is absent from some error bodies.

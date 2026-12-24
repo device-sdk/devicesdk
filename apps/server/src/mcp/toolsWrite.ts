@@ -302,9 +302,10 @@ export function registerWriteTools(
 				"devicesdk_upload_script",
 				"Upload a new script version for a device and deploy it immediately; this " +
 					"restarts the device, which reconnects and runs the new script. `script` " +
-					"must be already-bundled JavaScript (a single file, no bare imports) - build " +
-					"TypeScript device projects with `devicesdk build` or the CLI deploy flow first; " +
-					"this tool cannot bundle TypeScript itself. When the device is connected, " +
+					"is one JavaScript or TypeScript file that may import only `@devicesdk/core` " +
+					"(and its `/i2c`, `/nextion`, `/devices/*` modules) and Node.js modules; build " +
+					"projects with several files or other packages with `devicesdk build` first. " +
+					"Types are not checked. When the device is connected, " +
 					"call dry_run: true, show the user the plan, then call again with confirm: true " +
 					"and the plan_token from that plan; dry_run validates the script and returns " +
 					"the plan without storing anything. Writing a " +
@@ -314,7 +315,7 @@ export function registerWriteTools(
 			inputSchema: z.object({
 				projectId: projectIdParam,
 				deviceId: deviceIdParam,
-				script: z.string().min(1).describe("Bundled JavaScript source."),
+				script: z.string().min(1).describe("JavaScript or TypeScript source."),
 				entrypoint: z
 					.string()
 					.min(1)
@@ -728,7 +729,10 @@ export function registerWriteTools(
 					.record(
 						z.string().regex(slugRegex),
 						z.object({
-							script: z.string().min(1).describe("Bundled JavaScript source."),
+							script: z
+								.string()
+								.min(1)
+								.describe("JavaScript or TypeScript source."),
 							entrypoint: z
 								.string()
 								.min(1)

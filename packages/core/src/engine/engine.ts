@@ -274,6 +274,11 @@ export class DeviceEngine implements SenderHost {
 		});
 	}
 
+	/** Whether a script is waiting for the response with this command id. */
+	isAwaiting(commandId: string): boolean {
+		return this.pending.has(commandId);
+	}
+
 	/**
 	 * Transport-side entry point for a frame from the device: resolves a pending
 	 * command by id or dispatches onMessage. Returns whether it was an ack.

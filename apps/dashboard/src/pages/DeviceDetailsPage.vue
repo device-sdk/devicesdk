@@ -195,15 +195,9 @@
             </div>
 
             <div class="code-editor-container q-mb-md">
-              <q-input
-                v-model="scriptContent"
-                type="textarea"
-                outlined
-                :rows="18"
-                class="code-editor font-mono"
-                placeholder="// Enter your device script here..."
-                @keydown.tab="onEditorTab"
-              />
+              <div class="script-editor">
+                <CodeEditor :key="deviceId" v-model="scriptContent" :check="checkScript" />
+              </div>
               <div :class="['text-caption q-mt-xs', isScriptTooLarge ? 'text-negative' : 'text-grey-6']">
                 {{ scriptContent.length.toLocaleString() }} / 1,048,576 characters
                 <span v-if="isScriptTooLarge" class="text-weight-bold"> - Script too large!</span>
@@ -454,7 +448,7 @@
         </q-card-section>
         <q-separator />
         <q-card-section class="q-pa-none version-view">
-          <pre class="q-pa-md font-mono version-code">{{ viewingVersion?.script }}</pre>
+          <CodeEditor :model-value="viewingVersion?.script ?? ''" readonly />
         </q-card-section>
       </q-card>
     </q-dialog>
@@ -489,7 +483,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted, onUnmounted, watch } from 'vue';
+import { ref, computed, defineAsyncComponent, onMounted, onUnmounted, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { useQuasar } from 'quasar';
 import DeviceLogs from '@/components/DeviceLogs.vue';
@@ -503,6 +497,9 @@ import { scriptTemplates } from '@/lib/scriptTemplates';
 import { formatDate } from '@/lib/time';
 import { formatFirmwareLabel } from '@/lib/firmwareLabel';
 import { deviceService, type Device } from '@/services/api.service';
+
+// CodeMirror is large, so only the Script tab and the version dialog load it.
+const CodeEditor = defineAsyncComponent(() => import('@/components/CodeEditor.vue'));
 
 const route = useRoute();
 const router = useRouter();
@@ -560,7 +557,7 @@ const {
   viewVersion,
   promptRollback,
   confirmRollback,
-  onEditorTab,
+  checkScript,
   copyViewingScript,
   resetForDeviceSwitch,
 } = useScriptEditor({
@@ -726,35 +723,13 @@ onUnmounted(() => {
   margin: 0.25rem 0 0;
 }
 
-.code-editor {
-  :deep(.q-field__control) {
-    border-radius: var(--radius);
-    overflow: hidden;
-  }
-
-  :deep(textarea) {
-    font-family: ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace;
-    font-size: 0.8125rem;
-    line-height: 1.6;
-    background: hsl(240, 10%, 10%);
-    color: hsl(0, 0%, 90%);
-    padding: 1rem;
-  }
+.script-editor {
+  height: 60vh;
+  min-height: 320px;
 }
 
 .version-view {
   height: calc(100vh - 100px);
   overflow: auto;
-}
-
-.version-code {
-  margin: 0;
-  min-height: 100%;
-  background: hsl(240, 10%, 10%);
-  color: hsl(0, 0%, 90%);
-  // Preserve formatting but wrap long lines so the dialog never scrolls
-  // horizontally off-screen.
-  white-space: pre-wrap;
-  word-break: break-word;
 }
 </style>

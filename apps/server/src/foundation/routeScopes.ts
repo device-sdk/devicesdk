@@ -248,6 +248,12 @@ export const ROUTE_SCOPES: readonly RouteScopeRule[] = [
 		path: "/v1/projects/:projectId/devices/:deviceId/script",
 		policy: "read",
 	},
+	// Only parses the text in the body.
+	{
+		method: "POST",
+		path: "/v1/projects/:projectId/devices/:deviceId/script/check",
+		policy: "read",
+	},
 	{
 		method: "PUT",
 		path: "/v1/projects/:projectId/devices/:deviceId/script",

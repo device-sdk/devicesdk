@@ -1,55 +1,147 @@
+import { isBuiltin } from "node:module";
 import { JS_IDENTIFIER_REGEX } from "./consts";
+import { SCRIPT_MODULE_NAMES } from "./scriptModules";
+
+export interface ScriptDiagnostic {
+	message: string;
+	/** 1-based position in the uploaded source, when the problem has one. */
+	line?: number;
+	column?: number;
+}
 
 export interface ValidationResult {
 	valid: boolean;
 	errors: string[];
 	warnings: string[];
+	/** The same errors with their position, for editors. */
+	diagnostics: ScriptDiagnostic[];
+}
+
+export type ScriptLanguage = "js" | "ts";
+
+export type ScriptScan =
+	| { ok: true; language: ScriptLanguage; exports: string[]; imports: string[] }
+	| { ok: false; error: ScriptDiagnostic };
+
+function scanAs(source: string, language: ScriptLanguage): ScriptScan {
+	const { exports, imports } = new Bun.Transpiler({ loader: language }).scan(
+		source,
+	);
+	return {
+		ok: true,
+		language,
+		exports,
+		imports: imports
+			.filter((item) => item.kind === "import-statement")
+			.map((item) => item.path),
+	};
 }
 
 /**
- * Statically validates an uploaded device-script bundle without executing it.
- * Bun.Transpiler.scan parses the module (surfacing syntax errors) and lists
- * its exports, so we can confirm the declared entrypoint class is exported.
- * Actual execution is deferred to first device connect (shared device engine).
+ * Parses a script without running it. JavaScript goes first: a few valid
+ * JavaScript expressions mean something else in TypeScript, and every bundle
+ * made by the CLI is JavaScript.
+ */
+export function scanScript(source: string): ScriptScan {
+	try {
+		return scanAs(source, "js");
+	} catch {
+		try {
+			return scanAs(source, "ts");
+		} catch (error) {
+			return { ok: false, error: parseError(error) };
+		}
+	}
+}
+
+/** The first syntax error; the ones after it are usually its consequence. */
+function parseError(error: unknown): ScriptDiagnostic {
+	const { message, position } = (
+		error instanceof AggregateError ? error.errors[0] : error
+	) as {
+		message?: string;
+		position?: { line: number; column: number } | null;
+	};
+	return {
+		message: `Script failed to parse: ${message ?? String(error)}`,
+		...(position ? { line: position.line, column: position.column } : {}),
+	};
+}
+
+/** The class to run when the caller does not name one. */
+export function pickEntrypoint(
+	exports: string[],
+	preferred?: string | null,
+): string | null {
+	if (preferred && exports.includes(preferred)) return preferred;
+	if (exports.includes("default")) return "default";
+	return exports.length === 1 ? (exports[0] ?? null) : null;
+}
+
+function invalid(diagnostics: ScriptDiagnostic[]): ValidationResult {
+	return {
+		valid: false,
+		errors: diagnostics.map(({ message, line }) =>
+			line === undefined ? message : `line ${line}: ${message}`,
+		),
+		warnings: [],
+		diagnostics,
+	};
+}
+
+/** Position of the import of `name`, so an editor can point at it. */
+function importPosition(
+	source: string,
+	name: string,
+): Partial<ScriptDiagnostic> {
+	for (const [index, text] of source.split("\n").entries()) {
+		for (const quoted of [`"${name}"`, `'${name}'`]) {
+			const column = text.indexOf(quoted);
+			if (column >= 0) return { line: index + 1, column: column + 1 };
+		}
+	}
+	return {};
+}
+
+/**
+ * Statically validates an uploaded device script without executing it: syntax,
+ * imports that will not resolve on the server, and the exported class. Actual
+ * execution is deferred to first device connect (shared device engine).
  */
 export async function validateUserScript(
 	script: string,
 	entrypointName: string,
 ): Promise<ValidationResult> {
 	if (!JS_IDENTIFIER_REGEX.test(entrypointName)) {
-		return {
-			valid: false,
-			errors: ["Entrypoint name is not a valid JavaScript identifier"],
-			warnings: [],
-		};
+		return invalid([
+			{ message: "Entrypoint name is not a valid JavaScript identifier" },
+		]);
 	}
-
-	const transpiler = new Bun.Transpiler({ loader: "js" });
-	let scanned: { exports: string[] };
-	try {
-		scanned = transpiler.scan(script);
-	} catch (error) {
-		return {
-			valid: false,
-			errors: [
-				`Script failed to parse: ${error instanceof Error ? error.message : String(error)}`,
-			],
-			warnings: [],
-		};
+	const scan = scanScript(script);
+	if (!scan.ok) return invalid([scan.error]);
+	const unresolved = scan.imports.filter(
+		(name) =>
+			!SCRIPT_MODULE_NAMES.includes(name) &&
+			!isBuiltin(name) &&
+			!name.startsWith("bun:"),
+	);
+	if (unresolved.length > 0) {
+		return invalid(
+			unresolved.map((name) => ({
+				message: `Cannot import "${name}": the server only has @devicesdk/core and Node.js modules. Use the CLI to bundle other packages.`,
+				...importPosition(script, name),
+			})),
+		);
 	}
-
 	if (
-		!scanned.exports.includes(entrypointName) &&
-		!scanned.exports.includes("default")
+		!scan.exports.includes(entrypointName) &&
+		!scan.exports.includes("default")
 	) {
-		return {
-			valid: false,
-			errors: [
-				`Script does not export "${entrypointName}" (exports found: ${scanned.exports.join(", ") || "none"})`,
-			],
-			warnings: [],
-		};
+		return invalid([
+			{
+				message: `Script does not export "${entrypointName}" (exports found: ${scan.exports.join(", ") || "none"})`,
+			},
+		]);
 	}
-
-	return { valid: true, errors: [], warnings: [] };
+	return { valid: true, errors: [], warnings: [], diagnostics: [] };
 }

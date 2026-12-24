@@ -36,6 +36,8 @@ export const ROUTE_SCOPES: readonly RouteScopeRule[] = [
 	{ method: "POST", path: "/v1/cli/auth/start", policy: "public" },
 	{ method: "POST", path: "/v1/cli/auth/poll", policy: "public" },
 	{ method: "POST", path: "/v1/cli/auth/refresh", policy: "public" },
+	// Authenticated by the webhook signature inside the handler.
+	{ method: "POST", path: "/v1/hooks/:webhookId", policy: "public" },
 
 	// --- Account ------------------------------------------------------------
 	{ method: "POST", path: "/v1/auth/logout", policy: "read" },
@@ -175,6 +177,30 @@ export const ROUTE_SCOPES: readonly RouteScopeRule[] = [
 		method: "POST",
 		path: "/v1/projects/:projectId/devices/:deviceId/command",
 		policy: "hardware",
+	},
+	// Runs a method of the deployed script. `write` like a deploy: that scope
+	// can already replace the script, so it does not grant anything new.
+	{
+		method: "POST",
+		path: "/v1/projects/:projectId/devices/:deviceId/call/:method",
+		policy: "write",
+	},
+	// A webhook is a standing credential to call one method: admin to mint or
+	// remove, like tokens. Listing never returns secrets.
+	{
+		method: "GET",
+		path: "/v1/projects/:projectId/devices/:deviceId/webhooks",
+		policy: "read",
+	},
+	{
+		method: "POST",
+		path: "/v1/projects/:projectId/devices/:deviceId/webhooks",
+		policy: "admin",
+	},
+	{
+		method: "DELETE",
+		path: "/v1/projects/:projectId/devices/:deviceId/webhooks/:webhookId",
+		policy: "admin",
 	},
 	// Sends a signed OTA offer (confirm:true); explicit build selection
 	// additionally requires admin inside the handler.

@@ -28,6 +28,7 @@ import { projectsRouter } from "./endpoints/projects/router";
 import { batchScriptsRouter, scriptsRouter } from "./endpoints/scripts/router";
 import { tokensRouter } from "./endpoints/tokens/router";
 import { userRouter } from "./endpoints/user/router";
+import { hooksRouter, webhooksRouter } from "./endpoints/webhooks/router";
 import {
 	authenticateUser,
 	authorizeRequestScope,
@@ -166,6 +167,9 @@ app.use("/v1/auth/change-password", rateLimitMiddleware(10, 60_000)); // 10 req/
 // to the DELETE method only.
 app.use("/v1/user/me", rateLimitMiddleware(10, 60_000, ["DELETE"])); // 10 req/min
 
+// Incoming webhooks authenticate with their own signature, not a token.
+app.route("/v1/hooks", hooksRouter);
+
 // CLI approval page (requires auth - redirects to dashboard login if not authenticated)
 app.get("/cli/auth", cliAuthUser, getApprovalPage);
 app.post("/cli/auth", cliAuthUser, handleApproval);
@@ -263,6 +267,7 @@ app.route("/v1/projects/:projectId/env", envVarsRouter);
 app.route("/v1/projects/:projectId/devices", devicesRouter);
 app.route("/v1/projects/:projectId/devices/:deviceId/script", scriptsRouter);
 app.route("/v1/projects/:projectId/devices/:deviceId/logs", logsRouter);
+app.route("/v1/projects/:projectId/devices/:deviceId/webhooks", webhooksRouter);
 app.route("/v1/projects/:projectId/scripts", batchScriptsRouter);
 
 // 4. Dashboard SPA - served same-origin for any non-API path.

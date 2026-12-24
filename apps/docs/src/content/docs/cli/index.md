@@ -43,6 +43,11 @@ run one of their subcommands.
 
 | Command | Description | `--json` | Reference |
 |---|---|---|---|
+| `devicesdk call <device> <method> [args...]` | Call a public method of the deployed script | Sim (`--json`) | [actions](/guides/actions/#from-the-cli) |
+| `devicesdk webhook` | Manage signed webhooks that call a device method | Subcomandos (`--json`) | [webhooks](/guides/actions/#webhooks) |
+| `devicesdk webhook create <device> <method>` | Create a webhook; prints its URL and secret once | Sim (`--json`) | [webhooks](/guides/actions/#webhooks) |
+| `devicesdk webhook list <device>` | List a device's webhooks (never secrets) | Sim (`--json`) | [webhooks](/guides/actions/#webhooks) |
+| `devicesdk webhook delete <device> <webhook-id>` | Delete a webhook | Sim (`--json`) | [webhooks](/guides/actions/#webhooks) |
 | `devicesdk env` | Manage project-scoped environment variables (values are never returned) | Subcomandos (`--json`) | [env](/cli/env/) |
 | `devicesdk env set <pairs...>` | Set one or more `KEY=VALUE` variables (`--secret` / `--no-secret`) | Sim (`--json`) | [env set](/cli/env/#env-set) |
 | `devicesdk env list` | List variable keys and secret flags for the project (never values) | Sim (`--json`) | [env list](/cli/env/#env-list) |

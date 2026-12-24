@@ -121,6 +121,11 @@ export function makeDevicesProxy(bridge: EngineBridge): unknown {
 	);
 }
 
+/** The caller named something that is not RPC surface; the script is fine. */
+function methodNotFound(message: string): Error {
+	return Object.assign(new Error(message), { code: "method_not_found" });
+}
+
 /** Wraps a user-script instance in the stable worker surface. */
 export function createWorker(
 	instance: Record<string, unknown> & {
@@ -145,15 +150,15 @@ export function createWorker(
 		onCron: (name: string) => invoke("onCron", name),
 		callMethod: async (name, args, callDepth) => {
 			if (blocked.has(name)) {
-				throw new Error(`Cannot call "${name}" remotely`);
+				throw methodNotFound(`Cannot call "${name}" remotely`);
 			}
 			// Only methods defined on the user's own class are RPC surface.
 			const userProto = Object.getPrototypeOf(target);
 			if (!userProto || !Object.hasOwn(userProto, name)) {
-				throw new Error(`Method "${name}" not found`);
+				throw methodNotFound(`Method "${name}" not found`);
 			}
 			if (typeof target[name] !== "function") {
-				throw new Error(`Method "${name}" not found`);
+				throw methodNotFound(`Method "${name}" not found`);
 			}
 			return await rpcDepthStorage.run(callDepth ?? 0, () =>
 				(target[name] as (...a: unknown[]) => Promise<unknown>)(...args),

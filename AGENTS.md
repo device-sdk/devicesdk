@@ -200,6 +200,11 @@ image never 404s on first boot.
   token. `foundation/auth.ts`'s `mcpAuth` wrapper adds a `WWW-Authenticate`
   header on 401s so MCP clients discover
   `/.well-known/oauth-protected-resource` automatically.
+- **Actions/webhooks**: `foundation/deviceActions.ts` runs a public script
+  method for an HTTP caller (`POST .../call/:method`, scope `write`) through
+  the same `handleRemoteCall` path as inter-device RPC. `endpoints/webhooks/`
+  adds per-device signed URLs (`POST /v1/hooks/:id`, no token); the signature
+  scheme lives in `foundation/webhookSignature.ts` and is shared with alerts.
 - **Alerts**: `src/alerts/` - opt-in webhook/ntfy notifications (`ALERT_*` env)
   for offline/online/script-error events. `AlertService` is the `AlertSink` the
   device sessions report to; an outage lives in `devices.offline_since` /

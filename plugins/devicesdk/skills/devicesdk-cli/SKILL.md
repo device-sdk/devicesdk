@@ -20,6 +20,8 @@ description: The devicesdk CLI (npm i -g @devicesdk/cli) builds, tests, deploys,
 - `devicesdk status [--json]` - project and device status summary.
 - `devicesdk state [device] [entity] [--since <time>] [--limit <n>] [--tail] [--json]` - last-known state values or entity history.
 - `devicesdk inspect <device> [--json --command "gpio read 15"]` - interactive hardware REPL.
+- `devicesdk call <device> <method> [args...] [--json]` - run a public method of the deployed script and print its return value. Each argument is parsed as JSON, else passed as a string. Lifecycle hooks cannot be called.
+- `devicesdk webhook create <device> <method>|list <device>|delete <device> <id>` - signed URLs that run one method without an API token. The secret is printed once; create/delete need an `admin` token.
 - `devicesdk env list|set|unset` - project-scoped environment variables. `env list` shows key, `SECRET` flag and update time and never prints values. `env set KEY=VALUE --secret` marks all pairs in the call secret (encrypted at rest), `--no-secret` clears the flag, and omitting both keeps existing state.
 - `devicesdk backup create|list|download|verify` - full server backups: `create` snapshots the SQLite database, deployed scripts and server secrets on the server (optionally encrypted with `--passphrase-file`); `list` shows stored archives; `download <id> [--out <path>]` streams and SHA-256-verifies an archive; `verify <file> [--passphrase-file <path>]` checks an archive locally. Restore is offline on the server host (`bun run restore -- <archive>`), not a CLI command.
 - `devicesdk logs`, `devicesdk dev`, `devicesdk flash`, and `devicesdk login` stream NDJSON `{event: ...}` lines instead of one final document.

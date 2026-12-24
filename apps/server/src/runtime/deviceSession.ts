@@ -1461,7 +1461,9 @@ export class DeviceSession {
 		callDepth: number;
 		scriptMeta: DeviceMeta;
 	}): Promise<unknown> {
-		const meta = this.meta ?? request.scriptMeta;
+		// An offline device runs the currently deployed version, not the one its
+		// last connection used.
+		const meta = (this.deviceWs ? this.meta : null) ?? request.scriptMeta;
 		try {
 			const engine = await this.getEngine(meta);
 			return await engine.invokeRemote(
@@ -1471,6 +1473,9 @@ export class DeviceSession {
 			);
 		} catch (error) {
 			const code = (error as { code?: string } | null)?.code;
+			// The caller asked for something that does not exist: its mistake,
+			// not a failure of this device's script.
+			if (code === "method_not_found") throw error;
 			this.recordUserError(
 				code === "script_load_failed" ? "load" : "rpc",
 				error,

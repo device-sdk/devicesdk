@@ -1,4 +1,4 @@
-import { createHmac } from "node:crypto";
+import { SIGNATURE_HEADER, signWebhook } from "../foundation/webhookSignature";
 import type { AlertsConfig } from "./config";
 
 export type AlertEvent =
@@ -47,20 +47,6 @@ const NTFY_STYLE: Record<
 	test: { title: "DeviceSDK test alert", priority: 3, tags: ["bell"] },
 };
 
-/**
- * `t=<unix seconds>,v1=<hex>`: HMAC-SHA-256 over `<t>.<raw body>`, so a
- * receiver can reject both tampered and replayed requests.
- */
-export function signWebhook(
-	secret: string,
-	body: string,
-	nowMs: number,
-): string {
-	const t = Math.floor(nowMs / 1000);
-	const mac = createHmac("sha256", secret).update(`${t}.${body}`).digest("hex");
-	return `t=${t},v1=${mac}`;
-}
-
 async function post(
 	target: DeliveryResult["target"],
 	url: string,
@@ -104,7 +90,7 @@ function sendWebhook(
 	const body = JSON.stringify(payload);
 	const headers: Record<string, string> = {};
 	if (config.webhookSecret) {
-		headers["X-DeviceSDK-Signature"] = signWebhook(
+		headers[SIGNATURE_HEADER] = signWebhook(
 			config.webhookSecret,
 			body,
 			Date.now(),

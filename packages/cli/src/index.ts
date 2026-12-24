@@ -14,6 +14,12 @@ import {
 	backupVerify,
 } from "./commands/backup.js";
 import build from "./commands/build.js";
+import {
+	callCommand,
+	webhookCreate,
+	webhookDelete,
+	webhookList,
+} from "./commands/call.js";
 import deploy from "./commands/deploy.js";
 import dev from "./commands/dev.js";
 import { envList, envSet, envUnset } from "./commands/env.js";
@@ -562,6 +568,62 @@ Examples:
   $ echo '{"command":"temperature"}' | devicesdk inspect sensor-1 --json`,
 	)
 	.action((deviceId, options) => inspect(deviceId, options));
+
+program
+	.command("call <device> <method> [args...]")
+	.description("Call a public method of a device's deployed script")
+	.option("-p, --project <id>", "Project ID (overrides devicesdk.ts)")
+	.option("-c, --config <path>", "Path to the devicesdk.ts config file")
+	.option("--json", "Emit a machine-readable JSON document and exit")
+	.addHelpText(
+		"after",
+		`
+Each argument is parsed as JSON; anything that is not valid JSON is passed as
+a string. The device can be offline if the method does not use the hardware.
+
+Examples:
+  $ devicesdk call lamp turnOn
+  $ devicesdk call thermostat setTarget 21.5
+  $ devicesdk call lamp setColor '{"r":255,"g":0,"b":0}' --json
+
+More: https://docs.devicesdk.com/guides/actions/`,
+	)
+	.action(callCommand);
+
+const webhookCmd = program
+	.command("webhook")
+	.description("Manage signed webhooks that call a device method");
+
+webhookCmd
+	.command("create <device> <method>")
+	.description("Create a webhook and print its URL and secret")
+	.option("-p, --project <id>", "Project ID (overrides devicesdk.ts)")
+	.option("-c, --config <path>", "Path to the devicesdk.ts config file")
+	.option("--json", "Emit a machine-readable JSON document and exit")
+	.addHelpText(
+		"after",
+		`
+Examples:
+  $ devicesdk webhook create doorbell ring
+  $ devicesdk webhook create doorbell ring --json`,
+	)
+	.action(webhookCreate);
+
+webhookCmd
+	.command("list <device>")
+	.description("List a device's webhooks (secrets are never shown)")
+	.option("-p, --project <id>", "Project ID (overrides devicesdk.ts)")
+	.option("-c, --config <path>", "Path to the devicesdk.ts config file")
+	.option("--json", "Emit a machine-readable JSON document and exit")
+	.action(webhookList);
+
+webhookCmd
+	.command("delete <device> <webhook-id>")
+	.description("Delete a webhook; its URL stops working immediately")
+	.option("-p, --project <id>", "Project ID (overrides devicesdk.ts)")
+	.option("-c, --config <path>", "Path to the devicesdk.ts config file")
+	.option("--json", "Emit a machine-readable JSON document and exit")
+	.action(webhookDelete);
 
 // Env var commands
 const envCmd = program

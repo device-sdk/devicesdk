@@ -3,6 +3,7 @@
 // the import path stays stable; this barrel lets new consumers pull from
 // "../api/index.js" or "../api/{resource}.js" if they want narrower deps.
 
+export * from "./actions.js";
 export * from "./auth.js";
 export * from "./backup.js";
 export * from "./commands.js";

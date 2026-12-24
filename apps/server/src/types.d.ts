@@ -4,6 +4,7 @@ import type { ServerConfig } from "./config";
 import type { BunSqliteQB } from "./db/bunSqliteQB";
 import type { D1CompatDatabase } from "./db/d1Compat";
 import type { RequestAuth } from "./foundation/scopes";
+import type { AlertService } from "./alerts/service";
 import type { CimdService } from "./oauth/cimd/service";
 import type { DeviceHub } from "./runtime/deviceHub";
 import type { FsBlobStore } from "./storage/fsBlobStore";
@@ -25,6 +26,7 @@ export interface Env {
 	config: ServerConfig;
 	/** OAuth CIMD resolver/cache/rate-limit service (always constructed). */
 	cimd: CimdService;
+	alerts: AlertService;
 	/**
 	 * The Bun server handle - hono's bun adapter resolves it from c.env.server
 	 * to perform WebSocket upgrades. Assigned right after Bun.serve() returns.
@@ -96,6 +98,12 @@ export type tableDevices = {
 	last_error_kind?: string | null;
 	/** Epoch ms of the last recorded user-code error. */
 	last_error_at?: number | null;
+	/** 1 when offline/error alerts are silenced for this device. */
+	alerts_muted?: number;
+	/** Epoch ms when the current outage started (null while online). */
+	offline_since?: number | null;
+	/** Epoch ms when the current outage raised its alert. */
+	offline_alerted_at?: number | null;
 	created_at: number;
 	updated_at: number;
 };

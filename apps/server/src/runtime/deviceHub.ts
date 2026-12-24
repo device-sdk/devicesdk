@@ -4,6 +4,7 @@ import type {
 	FirmwareLimits,
 	FirmwareTelemetry,
 } from "@devicesdk/core";
+import type { AlertSink } from "../alerts/service";
 import type { ServerLogger } from "../foundation/logger";
 import type { FsBlobStore } from "../storage/fsBlobStore";
 import { DeviceSession } from "./deviceSession";
@@ -44,6 +45,8 @@ export interface DeviceHubDeps {
 	logger: ServerLogger;
 	/** Key for decrypting secret project env vars (derived from apiTokenSecret). */
 	apiTokenSecret?: string;
+	/** Receives online/offline/script-error events for outbound alerts. */
+	alerts?: AlertSink;
 	/** connected_seconds accrual interval; overridable for tests. */
 	usageTickMs?: number;
 }
@@ -77,6 +80,7 @@ export class DeviceHub {
 				scripts: this.deps.scripts,
 				logger: this.deps.logger,
 				apiTokenSecret: this.deps.apiTokenSecret,
+				alerts: this.deps.alerts,
 				usageTickMs: this.deps.usageTickMs,
 				makeBridge: (meta) =>
 					makeBridge(

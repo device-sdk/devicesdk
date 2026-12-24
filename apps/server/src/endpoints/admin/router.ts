@@ -8,6 +8,7 @@ import { ListBackups } from "./listBackups";
 import { ListOtaKeys } from "./listOtaKeys";
 import { ListOtaReleases, ListOtaTrust } from "./listOtaReleases";
 import { SignOtaRelease } from "./signOtaRelease";
+import { TestAlert } from "./testAlert";
 import { ConfirmStandbyCa, ExportStandbyCa, TlsStatus } from "./tlsStatus";
 
 /**
@@ -19,6 +20,10 @@ export const adminRouter = fromHono(new Hono());
 adminRouter.post("/backup", CreateBackup);
 adminRouter.get("/backups", ListBackups);
 adminRouter.get("/backups/:id", DownloadBackup);
+
+// Outbound: a tight limit so it cannot be used to spam the target.
+adminRouter.use("/alerts/test", rateLimitMiddleware(6, 60_000));
+adminRouter.post("/alerts/test", TestAlert);
 
 // OTA signing surface (plans/017 P2). Sensitive mutations share a small
 // per-IP bucket; the private key is never returned (standby export is

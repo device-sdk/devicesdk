@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { networkInterfaces, hostname as osHostname } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { type AlertsConfig, parseAlertsConfig } from "./alerts/config";
 import { parseCimdAllowedHosts } from "./oauth/cimd/allowlist";
 import {
 	CIMD_CACHE_DEFAULT_TTL_SECONDS,
@@ -168,6 +169,8 @@ export interface ServerConfig {
 	 * Never logged.
 	 */
 	metricsToken: string | null;
+	/** Opt-in webhook/ntfy alerts (ALERT_* env vars). */
+	alerts: AlertsConfig;
 }
 
 function parseBool(value: string | undefined, fallback: boolean): boolean {
@@ -560,5 +563,6 @@ export function loadConfig(
 		},
 		apiTokenSecret: loadOrCreateApiTokenSecret(env, dataDir),
 		metricsToken: loadMetricsToken(env),
+		alerts: parseAlertsConfig(env),
 	};
 }

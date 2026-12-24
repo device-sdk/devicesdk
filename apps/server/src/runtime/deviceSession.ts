@@ -16,7 +16,6 @@ import {
 	DEFAULT_COMMAND_TIMEOUT_MS,
 	DEFAULT_MAX_PENDING_COMMANDS,
 	DeviceEngine,
-	type EngineSink,
 	type EngineStorage,
 	type EngineTransport,
 	INTERNAL_KEY_PREFIX,
@@ -26,6 +25,7 @@ import {
 	serializeKvValue,
 } from "@devicesdk/core/engine";
 import { z } from "zod";
+import type { AlertSink } from "../alerts/service";
 import {
 	type LogLevel,
 	STATE_REPLAY_BATCH_SIZE,
@@ -55,7 +55,10 @@ import {
 } from "../foundation/otaAttempts";
 import { recordDeviceUsage } from "../foundation/usageMetrics";
 import type { FsBlobStore } from "../storage/fsBlobStore";
-import { runOutsideScriptContext } from "./consoleCapture";
+import {
+	runOutsideScriptContext,
+	type ServerEngineSink,
+} from "./consoleCapture";
 import {
 	cronRearmTarget,
 	engineLogger,
@@ -69,6 +72,7 @@ import {
 	persistAndBroadcastLog,
 } from "./logStore";
 import {
+	describeScriptError,
 	emitSuppressionSummary,
 	persistScriptError,
 	type ScriptErrorSink,
@@ -114,6 +118,8 @@ export interface SessionDeps {
 	apiTokenSecret?: string;
 	/** Inter-device RPC dispatcher bound to this session's project scope. */
 	makeBridge: (meta: DeviceMeta) => EngineBridge;
+	/** Receives online/offline/script-error events for outbound alerts. */
+	alerts?: AlertSink;
 	/** connected_seconds accrual interval; overridable for tests. */
 	usageTickMs?: number;
 }
@@ -248,7 +254,7 @@ export class DeviceSession {
 	 * Stable sink identity for this session. crashIsolation keys its rate-limit
 	 * window by the engine sink, so this object must never be recreated.
 	 */
-	private readonly engineSink: EngineSink;
+	private readonly engineSink: ServerEngineSink;
 	private readonly engineTransport: EngineTransport;
 
 	constructor(projectId: string, deviceId: string, deps: SessionDeps) {
@@ -267,6 +273,16 @@ export class DeviceSession {
 				const error =
 					info.error instanceof Error ? info.error : new Error(info.message);
 				this.recordUserError(info.hook, error);
+			},
+			scriptCrashed: (error) => {
+				if (this.disposed) return;
+				this.deps.alerts?.scriptError(
+					this.deviceId,
+					"async",
+					describeScriptError(error, {
+						redactPrefixes: [this.deps.scripts.rootDir()],
+					}),
+				);
 			},
 		};
 		this.engineTransport = {
@@ -457,6 +473,7 @@ export class DeviceSession {
 		}
 
 		emitStatusEvent(this.watchers, this.buildStatusEvent());
+		this.deps.alerts?.deviceOnline(this.deviceId);
 		return true;
 	}
 
@@ -483,6 +500,7 @@ export class DeviceSession {
 				error: (err as Error).message,
 			});
 		}
+		this.deps.alerts?.deviceOffline(this.deviceId);
 		try {
 			ws.close(
 				WS_CLOSE_FIRMWARE_TOO_OLD,
@@ -768,6 +786,7 @@ export class DeviceSession {
 				error: (err as Error).message,
 			});
 		}
+		this.deps.alerts?.deviceOffline(this.deviceId);
 
 		const engine = this.engine;
 		if (engine?.isConnected) {
@@ -817,6 +836,7 @@ export class DeviceSession {
 				return;
 			}
 			if (!result.persisted) return;
+			this.deps.alerts?.scriptError(this.deviceId, kind, result.message);
 			if (result.lastErrorStored) {
 				const changed =
 					this.lastError === null ||

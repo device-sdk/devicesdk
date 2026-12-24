@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { DEVICE_COMMAND_TYPES, DEVICE_PROTOCOL_VERSION } from "@devicesdk/core";
+import { AlertService } from "../src/alerts/service";
 import { loadConfig } from "../src/config";
 import { BunSqliteQB } from "../src/db/bunSqliteQB";
 import { D1CompatDatabase } from "../src/db/d1Compat";
@@ -402,11 +403,19 @@ export class TestServer {
 		// Test-only knob: shrinks the connected_seconds accrual interval so
 		// usage tests observe ticks without waiting 60 s. Not part of loadConfig.
 		const usageTickMs = Number(envOverrides.USAGE_TICK_MS);
+		const alerts = new AlertService({
+			db,
+			config: config.alerts,
+			logger,
+			retryDelaysMs: [20, 20],
+		});
+		alerts.start();
 		const hub = new DeviceHub({
 			db,
 			scripts,
 			logger,
 			apiTokenSecret: config.apiTokenSecret,
+			alerts,
 			...(Number.isInteger(usageTickMs) && usageTickMs > 0
 				? { usageTickMs }
 				: {}),
@@ -427,6 +436,7 @@ export class TestServer {
 			ENV: config.env,
 			config,
 			cimd,
+			alerts,
 			server: undefined,
 			remoteIpResolver: (request) => {
 				if (remoteIpState.remoteIp) return remoteIpState.remoteIp;
@@ -645,6 +655,7 @@ export class TestServer {
 		} catch {
 			/* already stopped */
 		}
+		this.services.alerts.stop();
 		try {
 			this.db.close();
 		} catch {

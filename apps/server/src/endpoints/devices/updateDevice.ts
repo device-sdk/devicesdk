@@ -18,6 +18,7 @@ export class UpdateDevice extends BaseRoute {
 				z.object({
 					name: z.string().max(100).optional(),
 					description: z.string().max(500).optional(),
+					alerts_muted: z.boolean().optional(),
 				}),
 			),
 		},
@@ -32,6 +33,7 @@ export class UpdateDevice extends BaseRoute {
 							device_id: z.string(),
 							name: z.string().nullable(),
 							description: z.string().nullable(),
+							alerts_muted: z.boolean(),
 							updated_at: z.number(),
 						}),
 					}),
@@ -47,7 +49,11 @@ export class UpdateDevice extends BaseRoute {
 		const qb = c.get("qb");
 		const data = await this.getValidatedData<typeof this.schema>();
 		const params: { projectId: string; deviceId: string } = data.params;
-		const body: { name?: string; description?: string } = data.body;
+		const body: {
+			name?: string;
+			description?: string;
+			alerts_muted?: boolean;
+		} = data.body;
 		const { projectId, deviceId } = params;
 
 		const resolved = await resolveProjectAndDevice(c, projectId, deviceId);
@@ -67,6 +73,10 @@ export class UpdateDevice extends BaseRoute {
 		}
 		if (body.description !== undefined) {
 			updateData.description = body.description || null;
+		}
+
+		if (body.alerts_muted !== undefined) {
+			updateData.alerts_muted = body.alerts_muted ? 1 : 0;
 		}
 
 		await qb
@@ -90,6 +100,7 @@ export class UpdateDevice extends BaseRoute {
 					body.description !== undefined
 						? body.description || null
 						: device.description,
+				alerts_muted: body.alerts_muted ?? Boolean(device.alerts_muted),
 				updated_at: now,
 			},
 		});

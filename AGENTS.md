@@ -200,6 +200,11 @@ image never 404s on first boot.
   token. `foundation/auth.ts`'s `mcpAuth` wrapper adds a `WWW-Authenticate`
   header on 401s so MCP clients discover
   `/.well-known/oauth-protected-resource` automatically.
+- **Alerts**: `src/alerts/` - opt-in webhook/ntfy notifications (`ALERT_*` env)
+  for offline/online/script-error events. `AlertService` is the `AlertSink` the
+  device sessions report to; an outage lives in `devices.offline_since` /
+  `offline_alerted_at` so it alerts once even across restarts. A device that
+  loses power is only noticed by the WebSocket `idleTimeout` in `src/ws.ts`.
 - **Janitor**: `src/janitor.ts` hourly - expired sessions/CLI codes, OAuth
   codes, expired API tokens, old logs/usage.
 - **mDNS**: `src/foundation/mdns/` - a zero-dependency multicast-DNS responder

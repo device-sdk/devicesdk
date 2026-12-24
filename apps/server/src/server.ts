@@ -2,6 +2,7 @@ import { Database } from "bun:sqlite";
 import { chmodSync, existsSync, mkdirSync, rmSync } from "node:fs";
 import { hostname as osHostname } from "node:os";
 import pkg from "../package.json" with { type: "json" };
+import { AlertService } from "./alerts/service";
 import {
 	createIdentityExclusiveSync,
 	existingServerShouldBlockBoot,
@@ -221,11 +222,15 @@ void syncFirmware(
 ).catch((err) => logger.error(err, "Firmware sync failed"));
 
 // --- device runtime ---
+const alerts = new AlertService({ db, config: config.alerts, logger });
+// Before resetConnectionState: it needs to know which devices were online.
+alerts.start();
 const hub = new DeviceHub({
 	db,
 	scripts,
 	logger,
 	apiTokenSecret: config.apiTokenSecret,
+	alerts,
 });
 hub.resetConnectionState();
 
@@ -240,6 +245,7 @@ const services: Env = {
 	ENV: config.env,
 	config,
 	cimd,
+	alerts,
 	server: undefined,
 };
 
@@ -364,6 +370,7 @@ function shutdown(signal: string) {
 	// Never leave a pid file behind: the offline restore trusts its absence.
 	removeIdentityIfOwnedSync(config.serverPidPath, process.pid);
 	mdns?.stop();
+	alerts.stop();
 	server.stop();
 	process.exit(0);
 }

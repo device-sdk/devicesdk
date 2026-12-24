@@ -365,3 +365,39 @@ describe("loadConfig OAuth CIMD proxy environment incompatibility", () => {
 		}
 	});
 });
+
+describe("alerts config", () => {
+	const load = (env: Record<string, string>) =>
+		loadConfig({ DEVICESDK_ALLOW_PLAINTEXT: "1", ...env }).alerts;
+
+	test("is disabled by default", () => {
+		expect(load({})).toEqual({
+			webhookUrl: null,
+			webhookSecret: null,
+			ntfyUrl: null,
+			ntfyToken: null,
+			offlineDelayMs: 120_000,
+			errorCooldownMs: 3_600_000,
+		});
+	});
+
+	test("rejects unusable values without echoing the URL", () => {
+		for (const env of [
+			{ ALERT_WEBHOOK_URL: "secret-not-a-url" },
+			{ ALERT_WEBHOOK_URL: "ftp://secret.example/x" },
+			{ ALERT_WEBHOOK_URL: "https://user:secret@example.com/x" },
+			{ ALERT_NTFY_URL: "https://ntfy.sh/" },
+		]) {
+			let message = "";
+			try {
+				load(env as Record<string, string>);
+			} catch (error) {
+				message = (error as Error).message;
+			}
+			expect(message).toContain("Invalid ALERT_");
+			expect(message).not.toContain("secret");
+		}
+		expect(() => load({ ALERT_OFFLINE_DELAY_SECONDS: "-1" })).toThrow();
+		expect(() => load({ ALERT_ERROR_COOLDOWN_SECONDS: "1.5" })).toThrow();
+	});
+});

@@ -122,6 +122,7 @@ function persistScriptError(
 
 	try {
 		sink.persistLog("error", `${prefix} ${describeError(error)}`);
+		sink.scriptCrashed?.(error);
 		return "persisted";
 	} catch {
 		return "failed";

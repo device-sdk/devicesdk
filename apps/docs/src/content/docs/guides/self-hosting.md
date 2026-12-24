@@ -293,6 +293,9 @@ dedicated bearer token (`METRICS_TOKEN` or `METRICS_TOKEN_FILE`) on the same
 listener; see [Prometheus metrics](/guides/prometheus-metrics/) for
 configuration, scrape examples and the no-new-port/no-firewall-change note.
 
+The server can also notify you by webhook or [ntfy](https://ntfy.sh) when a device
+goes offline or its script fails; see [Alerts](/guides/alerts/).
+
 ## Backup and restore
 
 `devicesdk backup` exports and imports the **whole server**: the SQLite database (including

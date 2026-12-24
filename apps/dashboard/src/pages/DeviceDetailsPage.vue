@@ -322,6 +322,11 @@
                   rows="3"
                   class="q-mb-md"
                 />
+                <q-toggle
+                  v-model="editForm.alertsMuted"
+                  label="Mute offline and script-error alerts"
+                  class="q-mb-md block"
+                />
                 <q-btn
                   unelevated
                   color="primary"
@@ -488,6 +493,7 @@ const showDeleteDialog = ref(false);
 const editForm = ref({
   name: '',
   description: '',
+  alertsMuted: false,
 });
 
 // Authoritative live connection state from the device's Durable Object (same
@@ -549,6 +555,7 @@ const fetchDevice = async () => {
     editForm.value = {
       name: device.value.name || '',
       description: device.value.description || '',
+      alertsMuted: device.value.alerts_muted ?? false,
     };
     void refreshStatus(controller.signal);
   } catch (error) {
@@ -596,6 +603,7 @@ const updateDevice = async () => {
     await deviceService.update(projectId.value, deviceId.value, {
       name: editForm.value.name || undefined,
       description: editForm.value.description || undefined,
+      alerts_muted: editForm.value.alertsMuted,
     });
     $q.notify({ type: 'positive', message: 'Device updated', position: 'top' });
     showEditDialog.value = false;
@@ -647,7 +655,7 @@ watch(() => route.params, (newParams) => {
     // device. fetchDevice repopulates editForm on success.
     showEditDialog.value = false;
     showDeleteDialog.value = false;
-    editForm.value = { name: '', description: '' };
+    editForm.value = { name: '', description: '', alertsMuted: false };
     void fetchDevice();
     void fetchCurrentScript();
     void fetchVersions();

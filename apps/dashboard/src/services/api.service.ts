@@ -94,6 +94,8 @@ export interface Device {
   firmware_version?: string | null;
   device_type?: string | null;
   last_connected_at?: number | null;
+  /** Offline/error alerts silenced for this device. */
+  alerts_muted?: boolean;
   created_at: number;
   updated_at: number;
 }
@@ -397,6 +399,7 @@ export interface CreateDeviceInput {
 export interface UpdateDeviceInput {
   name?: string | undefined;
   description?: string | undefined;
+  alerts_muted?: boolean | undefined;
 }
 
 // ============================================================================

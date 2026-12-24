@@ -16,6 +16,13 @@ import {
  */
 export interface LogSink {
 	persistLog(level: string, message: string): void;
+	/** An async script failure contained by the crash isolation. */
+	scriptCrashed?(error: unknown): void;
+}
+
+/** Engine sink plus the server-only crash notification. */
+export interface ServerEngineSink extends EngineSink {
+	scriptCrashed?(error: unknown): void;
 }
 
 const engineSinks = new WeakMap<LogSink, EngineSink>();
@@ -32,11 +39,12 @@ function toEngineSink(sink: LogSink): EngineSink {
 	return adapted;
 }
 
-function toLogSink(sink: EngineSink): LogSink {
+function toLogSink(sink: ServerEngineSink): LogSink {
 	let adapted = logSinks.get(sink);
 	if (!adapted) {
 		adapted = {
 			persistLog: (level, message) => sink.log(level, message),
+			scriptCrashed: (error) => sink.scriptCrashed?.(error),
 		};
 		logSinks.set(sink, adapted);
 	}

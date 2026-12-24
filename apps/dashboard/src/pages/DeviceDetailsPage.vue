@@ -144,6 +144,14 @@
                   <q-btn
                     outline
                     color="grey-7"
+                    label="Change Wi-Fi"
+                    icon="wifi"
+                    class="full-width q-mb-sm"
+                    @click="showWifiDialog = true"
+                  />
+                  <q-btn
+                    outline
+                    color="grey-7"
                     label="Edit Device"
                     icon="edit"
                     class="full-width"
@@ -381,6 +389,13 @@
       :has-script="!!device.current_version_id"
     />
 
+    <WifiSetupDialog
+      v-if="device"
+      v-model="showWifiDialog"
+      :project-id="projectId"
+      :device-id="deviceId"
+    />
+
     <q-dialog v-model="showEditDialog">
       <q-card style="min-width: 400px">
         <q-card-section>
@@ -480,6 +495,7 @@ import { useQuasar } from 'quasar';
 import DeviceLogs from '@/components/DeviceLogs.vue';
 import DeviceStatePanel from '@/components/DeviceStatePanel.vue';
 import FlashDeviceDialog from '@/components/FlashDeviceDialog.vue';
+import WifiSetupDialog from '@/components/WifiSetupDialog.vue';
 import DeviceKvPanel from '@/components/DeviceKvPanel.vue';
 import DeviceMetricsPanel from '@/components/metrics/DeviceMetricsPanel.vue';
 import { useScriptEditor } from '@/composables/useScriptEditor';
@@ -505,6 +521,7 @@ const saving = ref(false);
 const deleting = ref(false);
 
 const showFlashDialog = ref(false);
+const showWifiDialog = ref(false);
 const showEditDialog = ref(false);
 const showDeleteDialog = ref(false);
 

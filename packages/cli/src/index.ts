@@ -50,6 +50,7 @@ import {
 	tlsStatusCommand,
 } from "./commands/tls.js";
 import whoami from "./commands/whoami.js";
+import { wifiCommand } from "./commands/wifi.js";
 import { EXIT } from "./exitCodes.js";
 import {
 	emitJsonError,
@@ -589,6 +590,15 @@ Examples:
 More: https://docs.devicesdk.com/guides/actions/`,
 	)
 	.action(callCommand);
+
+program
+	.command("wifi <device>")
+	.description("Show the network a device opens to change its Wi-Fi settings")
+	.option("-p, --project <id>", "Project ID (overrides devicesdk.ts)")
+	.option("-c, --config <path>", "Path to the devicesdk.ts config file")
+	.option("--json", "Emit a machine-readable JSON document and exit")
+	.addHelpText("after", "\nMore: https://docs.devicesdk.com/guides/wifi-setup/")
+	.action(wifiCommand);
 
 const webhookCmd = program
 	.command("webhook")

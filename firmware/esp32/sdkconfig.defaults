@@ -16,6 +16,10 @@ CONFIG_ESP_MAIN_TASK_STACK_SIZE=5120
 # (used by esp_websocket_client); IGMP is enabled by default in ESP-IDF lwIP.
 CONFIG_LWIP_DNS_SUPPORT_MDNS_QUERIES=y
 
+# Phone browsers send more than the default 512 bytes of request headers to the
+# Wi-Fi setup portal.
+CONFIG_HTTPD_MAX_REQ_HDR_LEN=1536
+
 # Build defaults: 4 MB factory layout (no OTA), so a bare `idf.py set-target`
 # works for the common board. The .8mb fragment overrides this.
 CONFIG_ESPTOOLPY_FLASHSIZE_4MB=y

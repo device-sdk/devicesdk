@@ -5,13 +5,14 @@ import FlashDeviceDialog from "@/components/FlashDeviceDialog.vue";
 const m = vi.hoisted(() => ({
   download: vi.fn(),
   getStatus: vi.fn(),
+  getWifiSetup: vi.fn(),
   flash: vi.fn(),
   requestPort: vi.fn(),
   supported: vi.fn(),
 }));
 vi.mock("@/services/api.service", () => ({
   firmwareService: { download: m.download },
-  deviceService: { getStatus: m.getStatus },
+  deviceService: { getStatus: m.getStatus, getWifiSetup: m.getWifiSetup },
 }));
 vi.mock("@/lib/webFlash", () => ({
   flashEsp32: m.flash,
@@ -55,8 +56,8 @@ const render = (hasScript = true) =>
 type Wrapper = ReturnType<typeof render>;
 const pick = (wrapper: Wrapper, label: string) =>
   wrapper.findAll("button").find((b) => b.text() === label)?.trigger("click");
-const submit = async (wrapper: Wrapper) => {
-  await wrapper.get('input[aria-label="Wi-Fi name"]').setValue("home");
+const submit = async (wrapper: Wrapper, ssid = "home") => {
+  await wrapper.get('input[aria-label="Wi-Fi name"]').setValue(ssid);
   await wrapper.get('input[aria-label="Wi-Fi password"]').setValue("secret");
   await wrapper.get('input[aria-label="Server address"]').setValue("devicesdk.local:8080");
   await wrapper.get("form").trigger("submit");
@@ -71,6 +72,7 @@ describe("FlashDeviceDialog", () => {
     m.supported.mockReturnValue(true);
     m.requestPort.mockResolvedValue({});
     m.getStatus.mockResolvedValue({ connected: true, connected_since: 1 });
+    m.getWifiSetup.mockResolvedValue({ network: "DeviceSDK-dev", password: "abc" });
     m.download.mockResolvedValue(new ArrayBuffer(4));
     m.flash.mockImplementation(async (_port, o) => {
       await o.getFirmware("esp32c61");
@@ -98,9 +100,18 @@ describe("FlashDeviceDialog", () => {
     await submit(wrapper);
     await vi.advanceTimersByTimeAsync(130_000);
     expect(wrapper.text()).toContain("hasn't connected yet");
+    expect(wrapper.text()).toContain("DeviceSDK-dev");
     m.getStatus.mockResolvedValue({ connected: true, connected_since: 2 });
     await vi.advanceTimersByTimeAsync(3000);
     expect(wrapper.text()).toContain("The device is online");
+  });
+
+  it("explains the phone setup when no Wi-Fi was given", async () => {
+    const wrapper = render();
+    await submit(wrapper, "");
+    expect(m.download).toHaveBeenCalledWith("demo", "dev", expect.objectContaining({ ssid: "" }));
+    expect(wrapper.text()).toContain("DeviceSDK-dev");
+    expect(wrapper.text()).not.toContain("Waiting for the device");
   });
 
   it("stays on the form without an error when no port is chosen", async () => {

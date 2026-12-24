@@ -44,6 +44,7 @@ run one of their subcommands.
 | Command | Description | `--json` | Reference |
 |---|---|---|---|
 | `devicesdk call <device> <method> [args...]` | Call a public method of the deployed script | Sim (`--json`) | [actions](/guides/actions/#from-the-cli) |
+| `devicesdk wifi <device>` | Show the network an ESP32 opens to change its Wi-Fi settings | Sim (`--json`) | [Wi-Fi setup](/guides/wifi-setup/) |
 | `devicesdk webhook` | Manage signed webhooks that call a device method | Subcomandos (`--json`) | [webhooks](/guides/actions/#webhooks) |
 | `devicesdk webhook create <device> <method>` | Create a webhook; prints its URL and secret once | Sim (`--json`) | [webhooks](/guides/actions/#webhooks) |
 | `devicesdk webhook list <device>` | List a device's webhooks (never secrets) | Sim (`--json`) | [webhooks](/guides/actions/#webhooks) |

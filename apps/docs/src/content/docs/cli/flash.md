@@ -17,7 +17,7 @@ sidebar:
 You can also flash a board without installing anything:
 
 1. Open the device in the dashboard and click **Flash Firmware**.
-2. Enter the Wi-Fi name and password.
+2. Enter the Wi-Fi name and password. For an ESP32 you can leave the name empty and [set it up later from a phone](/guides/wifi-setup/).
 3. Check the server address. The device must be able to reach it from its network, so `localhost` does not work.
 4. **ESP32:** plug the board into USB, click **Connect and flash** and choose its port. The dashboard detects the chip and writes the matching firmware. This needs Chrome or Edge on a computer, with the dashboard open over HTTPS or on `localhost`.
 5. **Pico:** click **Download firmware**, hold **BOOTSEL** while you plug the board in, and copy the file to the drive that appears.

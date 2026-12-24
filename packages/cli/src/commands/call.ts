@@ -11,7 +11,7 @@ import { EXIT } from "../exitCodes.js";
 import { emitJsonError, emitJsonSuccess, isJsonMode } from "../output.js";
 import { loadConfig } from "../utils.js";
 
-interface ActionOptions {
+export interface ActionOptions {
 	project?: string;
 	config?: string;
 	json?: boolean;
@@ -29,7 +29,7 @@ export function parseArgument(raw: string): unknown {
 }
 
 /** Resolves auth + project, runs `work` and maps API errors to an exit code. */
-async function run<T>(
+export async function runForProject<T>(
 	options: ActionOptions,
 	work: (token: string, projectId: string) => Promise<T>,
 	print: (result: T, projectId: string) => void,
@@ -68,7 +68,7 @@ export function callCommand(
 	args: string[],
 	options: ActionOptions,
 ): Promise<void> {
-	return run(
+	return runForProject(
 		options,
 		async (token, projectId) => ({
 			projectId,
@@ -95,7 +95,7 @@ export function webhookCreate(
 	method: string,
 	options: ActionOptions,
 ): Promise<void> {
-	return run(
+	return runForProject(
 		options,
 		async (token, projectId) => {
 			const { path, ...webhook } = await createWebhook(
@@ -119,7 +119,7 @@ export function webhookList(
 	deviceId: string,
 	options: ActionOptions,
 ): Promise<void> {
-	return run(
+	return runForProject(
 		options,
 		async (token, projectId) => ({
 			projectId,
@@ -146,7 +146,7 @@ export function webhookDelete(
 	webhookId: string,
 	options: ActionOptions,
 ): Promise<void> {
-	return run(
+	return runForProject(
 		options,
 		async (token, projectId) => {
 			await deleteWebhook(token, projectId, deviceId, webhookId);

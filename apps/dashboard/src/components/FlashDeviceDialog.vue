@@ -42,10 +42,10 @@
               v-model="ssid"
               outlined
               label="Wi-Fi name"
-              hint="2.4 GHz networks only"
+              :hint="isEsp32 ? '2.4 GHz only. Leave empty to set it up later from a phone' : '2.4 GHz networks only'"
               autocomplete="off"
               lazy-rules
-              :rules="[required('Enter the Wi-Fi name'), maxBytes(32)]"
+              :rules="[(value: string) => isEsp32 || !!value || 'Enter the Wi-Fi name', maxBytes(32)]"
             />
             <q-input
               v-model="pass"
@@ -111,6 +111,11 @@
         <div v-if="connection === 'online'" class="row items-center text-positive" role="status">
           <q-icon name="check_circle" size="24px" class="q-mr-sm" /> The device is online.
         </div>
+        <WifiSetupSteps
+          v-else-if="isEsp32 && !ssid && setup"
+          intro="The device opens its own network in a few seconds."
+          v-bind="setup"
+        />
         <div v-else-if="connection === 'waiting'" class="row items-center" role="status">
           <q-spinner color="primary" size="24px" class="q-mr-sm" /> Waiting for the device to connect...
         </div>
@@ -120,6 +125,10 @@
             <li>the Wi-Fi name and password are right, and the network is 2.4 GHz;</li>
             <li>the device can reach <span class="font-mono">{{ host }}</span> from that network.</li>
           </ul>
+          <template v-if="setup">
+            <p>To change the Wi-Fi without a cable:</p>
+            <WifiSetupSteps intro="The device opens its own network when it can't join the Wi-Fi." v-bind="setup" class="q-mb-md" />
+          </template>
           <q-btn outline color="primary" label="Try again" @click="phase = 'form'" />
         </div>
       </q-card-section>
@@ -138,6 +147,7 @@ import {
   firmwareService,
   type FlashDeviceType,
 } from '@/services/api.service';
+import WifiSetupSteps from '@/components/WifiSetupSteps.vue';
 import { flashEsp32, requestSerialPort, webSerialSupported, type FlashStage } from '@/lib/webFlash';
 
 const PICO_FILE = 'devicesdk-client.uf2';
@@ -173,6 +183,7 @@ const stage = ref<FlashStage>('connecting');
 const percent = ref(0);
 const error = ref<string | null>(null);
 const log = ref('');
+const setup = ref<{ network: string; password: string } | null>(null);
 const connection = ref<'waiting' | 'online' | 'timeout'>('waiting');
 
 const isEsp32 = computed(() => board.value === 'esp32');
@@ -245,6 +256,10 @@ async function submit() {
     } else {
       saveFile(await download(board.value));
     }
+    // Only a hint for the last step, so a failure here is not an error.
+    setup.value = isEsp32.value
+      ? await deviceService.getWifiSetup(props.projectId, props.deviceId).catch(() => null)
+      : null;
     phase.value = 'done';
     waitForDevice(before.connected_since);
   } catch (e) {

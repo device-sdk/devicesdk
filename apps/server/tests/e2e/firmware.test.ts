@@ -556,6 +556,46 @@ describe("firmware download endpoint", () => {
 		expect(res.status).toBe(400);
 	});
 
+	test("accepts the server URL as host and stores only host:port", async () => {
+		const s = await srv.scaffold({ projectSlug: "fw-url", deviceSlug: "du" });
+		await srv.services.FIRMWARES.put("esp32-client.bin", buildEsp32Blob());
+		const download = (host: string) =>
+			downloadRaw("fw-url", "du", s.auth.token, { device_type: "esp32", host });
+		for (const host of ["https://box.lan:8080/", "box.lan:8080"]) {
+			const res = await download(host);
+			expect(res.status).toBe(200);
+			const text = Buffer.from(await res.arrayBuffer()).toString("latin1");
+			expect(text).toContain("box.lan:8080\0");
+			expect(text).not.toContain("https://box");
+		}
+		expect((await download("box.lan/path")).status).toBe(400);
+	});
+
+	test("downloading gives the device a Wi-Fi setup network", async () => {
+		const s = await srv.scaffold({ projectSlug: "fw-wifi", deviceSlug: "dw" });
+		const path = "/v1/projects/fw-wifi/devices/dw";
+		const before = await srv.get(`${path}/wifi-setup`, {
+			token: s.auth.token,
+		});
+		expect(before.status).toBe(404);
+		expect((before.body as { code: string }).code).toBe("no_wifi_setup");
+		await srv.services.FIRMWARES.put("esp32-client.bin", buildEsp32Blob());
+		const download = await downloadRaw("fw-wifi", "dw", s.auth.token, {
+			device_type: "esp32",
+		});
+		expect(download.status).toBe(200);
+		const after = await srv.get(`${path}/wifi-setup`, { token: s.auth.token });
+		expect(after.status).toBe(200);
+		const { result } = after.body as {
+			result: { network: string; password: string };
+		};
+		expect(result.network).toBe("DeviceSDK-dw");
+		expect(result.password).toMatch(/^[a-km-z2-9]{10}$/);
+		// Not part of the ordinary device document.
+		const device = await srv.get(path, { token: s.auth.token });
+		expect(JSON.stringify(device.body)).not.toContain(result.password);
+	});
+
 	test("400 (padAsciiToLength) when the host override exceeds 32 bytes", async () => {
 		const s = await srv.scaffold({ projectSlug: "fw-host", deviceSlug: "dh" });
 		await srv.services.FIRMWARES.put("esp32-client.bin", buildEsp32Blob());

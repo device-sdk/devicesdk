@@ -519,6 +519,20 @@ export const deviceService = {
     });
   },
 
+  /** The network an ESP32 opens when it cannot join its Wi-Fi. */
+  async getWifiSetup(
+    projectId: string,
+    deviceId: string,
+  ): Promise<{ network: string; password: string }> {
+    const data = await api.call<ApiResponse<{ network: string; password: string }>>(
+      `/v1/projects/${projectId}/devices/${deviceId}/wifi-setup`,
+    );
+    if (!data || !data.success) {
+      throw new Error('Failed to fetch the Wi-Fi setup network');
+    }
+    return data.result;
+  },
+
   /**
    * Authoritative live connection state from the device's Durable Object - the
    * same signal the project list's online/offline column reflects. Use this for

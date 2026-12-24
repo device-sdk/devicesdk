@@ -202,6 +202,12 @@ export const ROUTE_SCOPES: readonly RouteScopeRule[] = [
 		path: "/v1/projects/:projectId/devices/:deviceId/webhooks/:webhookId",
 		policy: "admin",
 	},
+	// Lets whoever has it change the device's Wi-Fi, so `read` is not enough.
+	{
+		method: "GET",
+		path: "/v1/projects/:projectId/devices/:deviceId/wifi-setup",
+		policy: "hardware",
+	},
 	// Firmware state of every device, and signed OTA offers to all of them.
 	{ method: "GET", path: "/v1/projects/:projectId/ota", policy: "read" },
 	{ method: "POST", path: "/v1/projects/:projectId/ota", policy: "hardware" },

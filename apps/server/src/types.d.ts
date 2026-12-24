@@ -104,6 +104,8 @@ export type tableDevices = {
 	offline_since?: number | null;
 	/** Epoch ms when the current outage raised its alert. */
 	offline_alerted_at?: number | null;
+	/** Password of the Wi-Fi setup network (null = flashed before it existed). */
+	wifi_setup_password?: string | null;
 	created_at: number;
 	updated_at: number;
 };

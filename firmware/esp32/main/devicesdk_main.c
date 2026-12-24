@@ -47,6 +47,7 @@
 #include "shared_buffers.h"
 #include "worker_task.h"
 #include "backoff.h"
+#include "wifi_portal.h"
 
 // Device type reported in the device_connected handshake. Derived from the IDF
 // target macros (sdkconfig.h is included above).
@@ -115,6 +116,7 @@ static EventGroupHandle_t wifi_event_group;
 static const int WIFI_CONNECTED_BIT = BIT0;
 static const int WIFI_FAIL_BIT = BIT1;
 
+static bool s_ota_pending_verify = false;
 static void ota_handle_begin(cJSON *payload);
 static void ota_handle_commit(cJSON *payload);
 static bool heap_guard(devicesdk_heap_stage_t stage);
@@ -129,6 +131,16 @@ static volatile uint32_t last_ping_time = 0;
 static volatile bool ws_connected = false;
 static esp_timer_handle_t wifi_reconnect_timer = NULL;
 static uint32_t wifi_retry_count = 0;
+static volatile int wifi_last_failure = 0;
+// Set when this image has real credentials (patched, or loaded from NVS).
+static bool s_config_valid = false;
+// How long the known network has to answer after boot before the setup portal
+// opens. A router that restarts together with the device needs longer; the
+// station keeps trying while the portal is open.
+#define WIFI_PORTAL_AFTER_MS 60000
+// Slower retries while the portal is open: every attempt scans all channels
+// and interrupts the device's own network.
+#define WIFI_PORTAL_RETRY_MS 20000
 static uint32_t rate_limit_retry_after_ms = 0;
 static uint32_t rate_limit_reconnect_at_ms = 0;
 
@@ -595,6 +607,10 @@ static void process_gpio_notifications(void) {
 // DISCONNECTED handler schedules this instead of calling esp_wifi_connect()
 // directly so the WiFi event-loop task is never blocked by a retry delay.
 static void wifi_reconnect_timer_cb(void *arg) {
+    if (wifi_portal_has_client()) {
+        esp_timer_start_once(wifi_reconnect_timer, (uint64_t)WIFI_PORTAL_RETRY_MS * 1000);
+        return;
+    }
     ESP_LOGI(TAG, "retrying wifi connection (attempt %lu)",
              (unsigned long)wifi_retry_count);
     esp_wifi_connect();
@@ -641,13 +657,19 @@ static void handle_ws_link_down(const char *why, ws_link_event_t event) {
 static void event_handler(void* arg, esp_event_base_t event_base,
                           int32_t event_id, void* event_data) {
     if (event_base == WIFI_EVENT && event_id == WIFI_EVENT_STA_START) {
-        esp_wifi_connect();
+        if (wifi_ssid[0]) esp_wifi_connect();
     } else if (event_base == WIFI_EVENT && event_id == WIFI_EVENT_STA_DISCONNECTED) {
         xEventGroupClearBits(wifi_event_group, WIFI_CONNECTED_BIT);
         xEventGroupSetBits(wifi_event_group, WIFI_FAIL_BIT);
         wifi_event_sta_disconnected_t *disconn = (wifi_event_sta_disconnected_t *)event_data;
         int reason = disconn ? (int)disconn->reason : -1;
+        // Leaving on purpose (portal scan) says nothing about the network.
+        if (reason != WIFI_REASON_ASSOC_LEAVE) wifi_last_failure = reason;
+        if (wifi_ssid[0] == '\0') return;
         uint32_t delay_ms = wifi_backoff_delay_ms(wifi_retry_count, esp_random());
+        if (wifi_portal_active() && delay_ms < WIFI_PORTAL_RETRY_MS) {
+            delay_ms = WIFI_PORTAL_RETRY_MS;
+        }
         ESP_LOGI(TAG, "wifi disconnected, reason=%d, retry in %lums (attempt %lu)",
                  reason, (unsigned long)delay_ms, (unsigned long)(wifi_retry_count + 1));
         if (wifi_reconnect_timer) {
@@ -693,6 +715,48 @@ static void build_dhcp_hostname(char *out, size_t out_size) {
     }
 }
 
+static bool wifi_is_connected(void) {
+    return (xEventGroupGetBits(wifi_event_group) & WIFI_CONNECTED_BIT) != 0;
+}
+
+static int wifi_get_last_failure(void) { return wifi_last_failure; }
+
+/** Portal settings go to NVS only; the USB image hash stays, so they win until
+ *  a new image is flashed over USB. */
+static bool wifi_save_settings(const char *ssid, const char *password, const char *host) {
+    nvs_handle_t h;
+    if (nvs_open("devcfg", NVS_READWRITE, &h) != ESP_OK) return false;
+    const bool ok = nvs_set_str(h, "wifi_ssid", ssid) == ESP_OK &&
+                    nvs_set_str(h, "wifi_pass", password) == ESP_OK &&
+                    nvs_set_str(h, "api_host", host) == ESP_OK && nvs_commit(h) == ESP_OK;
+    nvs_close(h);
+    return ok;
+}
+
+/** Opens the setup portal when the network does not answer after boot. */
+static void wifi_wait_or_setup(void) {
+    if (wifi_is_connected() || !s_config_valid) return;
+    // A freshly installed OTA image must confirm itself or roll back; the
+    // WebSocket task enforces that deadline, so do not hold it up here.
+    if (s_ota_pending_verify) return;
+    if (wifi_ssid[0]) {
+        xEventGroupWaitBits(wifi_event_group, WIFI_CONNECTED_BIT, pdFALSE, pdFALSE,
+                            pdMS_TO_TICKS(WIFI_PORTAL_AFTER_MS));
+        if (wifi_is_connected()) return;
+    }
+    display_boot_text("Setup");
+    const wifi_portal_config_t portal = {
+        .device_id = device_id,
+        .token = api_token,
+        .ssid = wifi_ssid,
+        .host = api_host,
+        .connected = wifi_is_connected,
+        .last_failure = wifi_get_last_failure,
+        .save = wifi_save_settings,
+    };
+    wifi_portal_run(&portal);
+}
+
 static void wifi_init_sta(void) {
     wifi_event_group = xEventGroupCreate();
 
@@ -732,7 +796,7 @@ static void wifi_init_sta(void) {
 
     wifi_config_t wifi_config = {
         .sta = {
-            .threshold.authmode = WIFI_AUTH_WPA2_PSK,
+            .threshold.authmode = wifi_password[0] ? WIFI_AUTH_WPA2_PSK : WIFI_AUTH_OPEN,
         },
     };
     // Copy sanitized credentials into wifi_config (can't use initializer for variable-length strings)
@@ -745,6 +809,7 @@ static void wifi_init_sta(void) {
 
     ESP_LOGI(TAG, "wifi_init_sta finished.");
 
+    if (wifi_ssid[0] == '\0') return;
     EventBits_t bits = xEventGroupWaitBits(wifi_event_group,
             WIFI_CONNECTED_BIT | WIFI_FAIL_BIT,
             pdFALSE,
@@ -1224,7 +1289,6 @@ static uint32_t s_ota_build = 0;
 static uint32_t s_ota_size = 0;
 static volatile bool s_ota_begin_pending = false;
 static volatile bool s_ota_commit_pending = false;
-static bool s_ota_pending_verify = false;
 static uint32_t s_ota_pending_since = 0;
 static char s_ota_pending_nonce[OTA_MAX_NONCE];
 
@@ -1832,6 +1896,7 @@ static void config_load_or_seed(void) {
 
     const config_seed_action_t action = devicesdk_config_seed_decide(
         nvs_complete, looks_unpatched, has_hash, hash_matches);
+    s_config_valid = true;
     if (action == CONFIG_USE_NVS) {
         snprintf(wifi_ssid, sizeof(wifi_ssid), "%s", nvs_ssid);
         snprintf(wifi_password, sizeof(wifi_password), "%s", nvs_pass);
@@ -1842,6 +1907,7 @@ static void config_load_or_seed(void) {
         ESP_LOGI(TAG, "config loaded from NVS");
     } else if (action == CONFIG_USE_COMPILED_UNPATCHED) {
         ESP_LOGE(TAG, "config missing: unpatched image; refusing to seed placeholders");
+        s_config_valid = false;
     } else {
         if (action == CONFIG_REFRESH_FROM_COMPILED) {
             ESP_LOGI(TAG, "config refreshed from a new patched USB image");
@@ -1966,6 +2032,7 @@ void app_main(void) {
     websocket_handler_init(cmd_queue);
 
     wifi_init_sta();
+    wifi_wait_or_setup();
 
     // Start worker task - 16 KB needed: handle_display_update puts a
     // 1 KB MAX_DISPLAY_BUFFER_SIZE fb_data[] + 192 B segments[] on stack

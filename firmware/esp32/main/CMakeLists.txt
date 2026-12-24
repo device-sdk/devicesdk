@@ -3,10 +3,11 @@ idf_component_register(SRCS "backoff.c" "devicesdk_main.c" "hal.c" "websocket_ha
                             "onewire_dht.c" "sensor_utils.c" "device_capabilities.c"
                             "ws_rx_state.c" "ws_reconnect.c" "boot_reason.c"
                             "build_seq.c" "trust_store.c" "sha256.c" "ota_canonical.c" "config_seed.c" "config_store.c" "heap_guard_policy.c" "heap_guard_state.c"
+                            "wifi_portal.c" "portal_form.c"
                        PRIV_REQUIRES esp_websocket_client json esp_driver_gpio esp_wifi nvs_flash esp_netif
                                      app_update spi_flash
                                      esp_driver_ledc esp_adc esp_driver_i2c esp_timer
-                                     driver esp_driver_spi esp_driver_uart espressif__onewire_bus mbedtls esp_http_client
+                                     driver esp_driver_spi esp_driver_uart espressif__onewire_bus mbedtls esp_http_client esp_http_server lwip
                        INCLUDE_DIRS "")
 
 # Bake the release version (set as PROJECT_VER in the top-level CMakeLists,

@@ -1,6 +1,7 @@
 import type { Database } from "bun:sqlite";
 import type { AppContext } from "../types";
 import { hashToken } from "./tokenHash";
+import { wifiSetupPassword } from "./wifiSetup";
 
 /**
  * Device credentials (plans/016 F1.2). A device token is bound to one
@@ -113,6 +114,11 @@ export function commitDeviceTokenRotation(
 			material.createdAt,
 			material.description,
 			projectId,
+			deviceId,
+		);
+		// The token itself is only stored as a hash, so derive this now.
+		db.query("UPDATE devices SET wifi_setup_password = ?1 WHERE id = ?2").run(
+			wifiSetupPassword(material.rawToken),
 			deviceId,
 		);
 	});

@@ -104,7 +104,21 @@ export class DownloadFirmware extends BaseRoute {
 		// Default to the host that served this request - the device should call
 		// back to this self-hosted server. An explicit override still wins
 		// (e.g. flashing for a different LAN address than the one the CLI used).
-		const host = data.body.host ?? new URL(c.req.url).host;
+		// The firmware wants `host:port`; people paste the server's URL.
+		const host = (data.body.host ?? new URL(c.req.url).host)
+			.trim()
+			.replace(/^(https?|wss?):\/\//i, "")
+			.replace(/\/+$/, "");
+		if (/[/\s]/.test(host)) {
+			return c.json(
+				{
+					success: false,
+					error: `Invalid host "${host}": expected e.g. devicesdk.local:8080, without a path.`,
+					code: "invalid_host",
+				},
+				400,
+			);
+		}
 
 		// Validate project exists and belongs to user
 		const project = await qb

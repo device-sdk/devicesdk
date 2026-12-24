@@ -1,0 +1,306 @@
+<template>
+  <q-dialog
+    :model-value="modelValue"
+    :persistent="busy"
+    @update:model-value="$emit('update:modelValue', $event)"
+    @show="reset"
+  >
+    <q-card class="flash-card">
+      <q-card-section class="row items-center">
+        <div class="text-h6">Flash firmware</div>
+        <q-space />
+        <q-btn v-close-popup icon="close" flat round dense aria-label="Close" :disable="busy" />
+      </q-card-section>
+      <q-separator />
+
+      <q-card-section v-if="!hasScript">
+        This device has no script yet, so it couldn't connect. Upload a script first, then come back to flash it.
+      </q-card-section>
+
+      <q-card-section v-else-if="phase === 'form'">
+        <q-banner v-if="error" dense rounded class="bg-red-1 text-negative q-mb-md">{{ error }}</q-banner>
+        <q-form class="q-gutter-y-md" @submit="submit">
+          <q-btn-toggle
+            v-model="board"
+            :options="boards"
+            spread
+            no-caps
+            unelevated
+            toggle-color="primary"
+            color="grey-3"
+            text-color="grey-9"
+          />
+
+          <div v-if="isEsp32 && !canUseSerial">
+            <p>
+              This browser can't write to the board. Open this page in Chrome or Edge on a computer, over HTTPS, or run:
+            </p>
+            <code class="command">npx @devicesdk/cli flash {{ deviceId }}</code>
+          </div>
+          <template v-else>
+            <q-input
+              v-model="ssid"
+              outlined
+              label="Wi-Fi name"
+              hint="2.4 GHz networks only"
+              autocomplete="off"
+              lazy-rules
+              :rules="[required('Enter the Wi-Fi name'), maxBytes(32)]"
+            />
+            <q-input
+              v-model="pass"
+              outlined
+              label="Wi-Fi password"
+              :type="showPass ? 'text' : 'password'"
+              autocomplete="off"
+              lazy-rules
+              :rules="[maxBytes(63)]"
+            >
+              <template #append>
+                <q-btn
+                  flat
+                  round
+                  dense
+                  :icon="showPass ? 'visibility_off' : 'visibility'"
+                  :aria-label="showPass ? 'Hide password' : 'Show password'"
+                  @click="showPass = !showPass"
+                />
+              </template>
+            </q-input>
+            <q-input
+              v-model="host"
+              outlined
+              label="Server address"
+              hint="How the device reaches this server, for example devicesdk.local:8080"
+              autocomplete="off"
+              lazy-rules
+              :rules="[required('Enter the server address'), maxBytes(32), reachable]"
+            />
+            <p class="text-caption text-grey-7">
+              The device gets a new access token. A board already running as this device stops connecting.
+            </p>
+            <q-btn
+              unelevated
+              color="primary"
+              type="submit"
+              :loading="busy"
+              :icon="isEsp32 ? 'usb' : 'download'"
+              :label="isEsp32 ? 'Connect and flash' : 'Download firmware'"
+            />
+          </template>
+        </q-form>
+      </q-card-section>
+
+      <q-card-section v-else-if="phase === 'flashing'">
+        <div class="q-mb-sm" role="status">{{ stageText }}</div>
+        <q-linear-progress
+          rounded
+          size="8px"
+          :indeterminate="stage !== 'writing'"
+          :value="percent / 100"
+        />
+        <p class="text-caption text-grey-7 q-mt-md">Keep the board plugged in and this page open.</p>
+      </q-card-section>
+
+      <q-card-section v-else>
+        <ol v-if="!isEsp32" class="steps">
+          <li>Hold the <strong>BOOTSEL</strong> button while you plug the board into USB.</li>
+          <li>A drive named <strong>{{ board === 'pico-w' ? 'RPI-RP2' : 'RP2350' }}</strong> appears.</li>
+          <li>Copy <strong>{{ PICO_FILE }}</strong> to it. The board restarts by itself.</li>
+        </ol>
+        <div v-if="connection === 'online'" class="row items-center text-positive" role="status">
+          <q-icon name="check_circle" size="24px" class="q-mr-sm" /> The device is online.
+        </div>
+        <div v-else-if="connection === 'waiting'" class="row items-center" role="status">
+          <q-spinner color="primary" size="24px" class="q-mr-sm" /> Waiting for the device to connect...
+        </div>
+        <div v-else>
+          <p>The device hasn't connected yet. Check that:</p>
+          <ul class="steps">
+            <li>the Wi-Fi name and password are right, and the network is 2.4 GHz;</li>
+            <li>the device can reach <span class="font-mono">{{ host }}</span> from that network.</li>
+          </ul>
+          <q-btn outline color="primary" label="Try again" @click="phase = 'form'" />
+        </div>
+      </q-card-section>
+
+      <q-expansion-item v-if="log" dense label="Details" header-class="text-grey-7">
+        <pre class="log font-mono">{{ log }}</pre>
+      </q-expansion-item>
+    </q-card>
+  </q-dialog>
+</template>
+
+<script setup lang="ts">
+import { computed, onUnmounted, ref } from 'vue';
+import {
+  deviceService,
+  firmwareService,
+  type FlashDeviceType,
+} from '@/services/api.service';
+import { flashEsp32, requestSerialPort, webSerialSupported, type FlashStage } from '@/lib/webFlash';
+
+const PICO_FILE = 'devicesdk-client.uf2';
+const POLL_MS = 3000;
+const CONNECT_TIMEOUT_MS = 120_000;
+
+const props = defineProps<{
+  modelValue: boolean;
+  projectId: string;
+  deviceId: string;
+  hasScript: boolean;
+}>();
+defineEmits<{ 'update:modelValue': [value: boolean] }>();
+
+type Board = 'esp32' | 'pico-w' | 'pico2-w';
+const boards: { label: string; value: Board }[] = [
+  { label: 'ESP32', value: 'esp32' },
+  { label: 'Pico W', value: 'pico-w' },
+  { label: 'Pico 2 W', value: 'pico2-w' },
+];
+const LOCAL_ONLY = /^(localhost|127\.|\[::1\])/;
+
+const canUseSerial = webSerialSupported();
+const board = ref<Board>('esp32');
+const ssid = ref('');
+const pass = ref('');
+const showPass = ref(false);
+const host = ref(LOCAL_ONLY.test(window.location.host) ? '' : window.location.host);
+
+const phase = ref<'form' | 'flashing' | 'done'>('form');
+const busy = ref(false);
+const stage = ref<FlashStage>('connecting');
+const percent = ref(0);
+const error = ref<string | null>(null);
+const log = ref('');
+const connection = ref<'waiting' | 'online' | 'timeout'>('waiting');
+
+const isEsp32 = computed(() => board.value === 'esp32');
+const stageText = computed(
+  () =>
+    ({
+      connecting: 'Connecting to the board...',
+      downloading: 'Preparing the firmware...',
+      writing: `Writing the firmware: ${percent.value}%`,
+      restarting: 'Restarting the board...',
+    })[stage.value],
+);
+
+const required = (message: string) => (value: string) => !!value || message;
+const maxBytes = (max: number) => (value: string) =>
+  new TextEncoder().encode(value).length <= max || `Must be at most ${max} characters`;
+const reachable = (value: string) =>
+  !LOCAL_ONLY.test(value) || 'The device can\'t reach this address. Use the server\'s network address.';
+
+let timer: ReturnType<typeof setTimeout> | undefined;
+
+function reset() {
+  clearTimeout(timer);
+  phase.value = 'form';
+  error.value = null;
+  log.value = '';
+}
+
+function download(type: FlashDeviceType) {
+  return firmwareService.download(props.projectId, props.deviceId, {
+    device_type: type,
+    ssid: ssid.value,
+    pass: pass.value,
+    host: host.value,
+  });
+}
+
+function saveFile(data: ArrayBuffer) {
+  const url = URL.createObjectURL(new Blob([data], { type: 'application/octet-stream' }));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = PICO_FILE;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 10_000);
+}
+
+async function submit() {
+  error.value = null;
+  log.value = '';
+  busy.value = true;
+  try {
+    // The browser only shows the port list right after the click, so this
+    // comes before anything else that waits.
+    const port = isEsp32.value ? await requestSerialPort() : null;
+    if (isEsp32.value && !port) return;
+    const before = await deviceService.getStatus(props.projectId, props.deviceId);
+    if (port) {
+      stage.value = 'connecting';
+      phase.value = 'flashing';
+      await flashEsp32(port, {
+        getFirmware: download,
+        onStage: (next, value) => {
+          stage.value = next;
+          percent.value = value;
+        },
+        onLog: (text) => {
+          log.value += text;
+        },
+      });
+    } else {
+      saveFile(await download(board.value));
+    }
+    phase.value = 'done';
+    waitForDevice(before.connected_since);
+  } catch (e) {
+    phase.value = 'form';
+    error.value = e instanceof Error ? e.message : String(e);
+  } finally {
+    busy.value = false;
+  }
+}
+
+/** The new firmware is up once the device has a different connection. */
+function waitForDevice(previousConnection: number | null) {
+  connection.value = 'waiting';
+  const deadline = Date.now() + CONNECT_TIMEOUT_MS;
+  const check = async () => {
+    const status = await deviceService
+      .getStatus(props.projectId, props.deviceId)
+      .catch(() => null);
+    if (phase.value !== 'done' || !props.modelValue) return;
+    if (status?.connected && status.connected_since !== previousConnection) {
+      connection.value = 'online';
+    } else {
+      // Copying the file to a Pico takes as long as the user needs.
+      if (isEsp32.value && Date.now() > deadline) connection.value = 'timeout';
+      timer = setTimeout(() => void check(), POLL_MS);
+    }
+  };
+  clearTimeout(timer);
+  timer = setTimeout(() => void check(), POLL_MS);
+}
+
+onUnmounted(() => clearTimeout(timer));
+</script>
+
+<style scoped>
+.flash-card {
+  width: 520px;
+  max-width: 92vw;
+}
+.command {
+  display: block;
+  padding: 12px;
+  border-radius: 8px;
+  background: var(--background-secondary);
+  overflow-x: auto;
+}
+.steps {
+  padding-left: 20px;
+  line-height: 1.8;
+}
+.log {
+  max-height: 200px;
+  overflow: auto;
+  margin: 0;
+  padding: 12px 16px;
+  font-size: 12px;
+  white-space: pre-wrap;
+}
+</style>

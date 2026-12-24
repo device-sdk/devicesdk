@@ -135,6 +135,14 @@
                   />
                   <q-btn
                     outline
+                    color="primary"
+                    label="Flash Firmware"
+                    icon="usb"
+                    class="full-width q-mb-sm"
+                    @click="showFlashDialog = true"
+                  />
+                  <q-btn
+                    outline
                     color="grey-7"
                     label="Edit Device"
                     icon="edit"
@@ -365,6 +373,14 @@
       </q-card>
     </template>
 
+    <FlashDeviceDialog
+      v-if="device"
+      v-model="showFlashDialog"
+      :project-id="projectId"
+      :device-id="deviceId"
+      :has-script="!!device.current_version_id"
+    />
+
     <q-dialog v-model="showEditDialog">
       <q-card style="min-width: 400px">
         <q-card-section>
@@ -463,6 +479,7 @@ import { useRoute, useRouter } from 'vue-router';
 import { useQuasar } from 'quasar';
 import DeviceLogs from '@/components/DeviceLogs.vue';
 import DeviceStatePanel from '@/components/DeviceStatePanel.vue';
+import FlashDeviceDialog from '@/components/FlashDeviceDialog.vue';
 import DeviceKvPanel from '@/components/DeviceKvPanel.vue';
 import DeviceMetricsPanel from '@/components/metrics/DeviceMetricsPanel.vue';
 import { useScriptEditor } from '@/composables/useScriptEditor';
@@ -487,6 +504,7 @@ const activeTab = ref('overview');
 const saving = ref(false);
 const deleting = ref(false);
 
+const showFlashDialog = ref(false);
 const showEditDialog = ref(false);
 const showDeleteDialog = ref(false);
 

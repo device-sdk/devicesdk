@@ -12,6 +12,18 @@ sidebar:
 > the air with [`devicesdk ota`](/cli/ota/). Pico and 4 MB ESP32 boards update
 > firmware over USB only.
 
+## Flash from the dashboard
+
+You can also flash a board without installing anything:
+
+1. Open the device in the dashboard and click **Flash Firmware**.
+2. Enter the Wi-Fi name and password.
+3. Check the server address. The device must be able to reach it from its network, so `localhost` does not work.
+4. **ESP32:** plug the board into USB, click **Connect and flash** and choose its port. The dashboard detects the chip and writes the matching firmware. This needs Chrome or Edge on a computer, with the dashboard open over HTTPS or on `localhost`.
+5. **Pico:** click **Download firmware**, hold **BOOTSEL** while you plug the board in, and copy the file to the drive that appears.
+
+The dialog tells you when the device is online. If the ESP32 port is not in the list, see [serial port permissions](#serial-port-permissions-linux); if the board does not answer, see [boot mode](#boot-mode-manual-reset).
+
 ## Usage
 
 ```bash

@@ -575,7 +575,34 @@ export interface FirmwareUpdateResult {
   devices: { device_id: string; sent: boolean; build?: number; error?: string }[];
 }
 
+export type FlashDeviceType = 'pico-w' | 'pico2-w' | 'esp32' | 'esp32c3' | 'esp32c61';
+
+export interface FirmwareDownloadInput {
+  device_type: FlashDeviceType;
+  ssid: string;
+  pass: string;
+  /** Server address the device connects to, e.g. `devicesdk.local:8080`. */
+  host: string;
+}
+
 export const firmwareService = {
+  /**
+   * Downloads an image with the Wi-Fi and server settings already in it.
+   * Every call gives the device a new access token and revokes the old one.
+   */
+  async download(
+    projectId: string,
+    deviceId: string,
+    input: FirmwareDownloadInput,
+  ): Promise<ArrayBuffer> {
+    return api.call<ArrayBuffer>(`/v1/projects/${projectId}/devices/${deviceId}/firmware`, {
+      method: 'POST',
+      body: JSON.stringify(input),
+      responseType: 'arrayBuffer',
+      timeoutMs: 120_000,
+    });
+  },
+
   async getProject(projectId: string, signal?: AbortSignal): Promise<ProjectFirmware> {
     const data = await api.call<ApiResponse<ProjectFirmware>>(
       `/v1/projects/${projectId}/ota`,

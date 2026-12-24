@@ -36,7 +36,7 @@ done.
 | 012  | Device KV inspector: REST list/delete endpoints + dashboard Storage tab | P2 | S | — | TODO |
 | 013  | Design spike: multi-user project sharing (household roles, report-only) | P3 | M | — (coordinate with 003 tokens) | TODO |
 | 014  | Persist entity state: last-known + history + watch backfill + dashboard charts + CLI `state` command | P1 | M | — (best before 001 executes) | TODO |
-| 015  | Flash devices from the dashboard: WebSerial ESP32 + patched UF2 download | P2 | M | — (retest after 008) | TODO |
+| 015  | Flash devices from the dashboard: WebSerial ESP32 + patched UF2 download | P2 | M | — (retest after 008) | DONE (ESP32-C61 flashed over USB; no Pico tested) |
 | 016  | Agent-first revamp: modern MCP, robust firmware and capabilities | P1 | L | 003, 014 | F0 DONE, F1.1 DONE, F1.3 DONE, F1.2/F1.4 IN PROGRESS, F2 DONE (26 tools, docs search, simulate, CLI --json, WS2812), F3 DONE |
 | 017  | OTA assinado e TLS com CA fixada: desenho de F6.2/F6.3 | P1 | L | 016 F6.1 | DESENHO (so documento, implementacao por aprovar) |
 

@@ -44,6 +44,8 @@ type ApiCallOptions = RequestInit & {
   suppressAuthRedirect?: boolean;
   /** Abort the request if the server hasn't responded within this many ms. */
   timeoutMs?: number;
+  /** How to read a successful response. Defaults to JSON. */
+  responseType?: 'json' | 'arrayBuffer';
 };
 
 const DEFAULT_TIMEOUT_MS = 60_000;
@@ -53,6 +55,7 @@ async function call<T>(path: string, options?: ApiCallOptions): Promise<T> {
   const {
     suppressAuthRedirect,
     timeoutMs = DEFAULT_TIMEOUT_MS,
+    responseType = 'json',
     signal: callerSignal,
     ...fetchOptions
   } = options ?? {};
@@ -165,7 +168,8 @@ async function call<T>(path: string, options?: ApiCallOptions): Promise<T> {
         return null as T;
       }
 
-      const data = await response.json();
+      const data: unknown =
+        responseType === 'arrayBuffer' ? await response.arrayBuffer() : await response.json();
       return data as T;
     } catch (error) {
       // An abort/timeout while reading the body is a cancellation or a stalled

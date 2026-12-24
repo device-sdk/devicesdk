@@ -47,6 +47,7 @@
           <q-tab name="overview" label="Overview" icon="info" />
           <q-tab name="analytics" label="Analytics" icon="bar_chart" />
           <q-tab name="devices" label="Devices" icon="memory" />
+          <q-tab name="firmware" label="Firmware" icon="system_update_alt" />
           <q-tab name="settings" label="Settings" icon="settings" />
         </q-tabs>
 
@@ -197,6 +198,10 @@
             </q-table>
           </q-tab-panel>
 
+          <q-tab-panel name="firmware" class="q-pa-lg">
+            <ProjectFirmwarePanel :project-id="projectId" />
+          </q-tab-panel>
+
           <q-tab-panel name="settings" class="q-pa-lg">
             <div class="settings-section q-mb-xl">
               <div class="text-subtitle1 text-weight-bold q-mb-md">Project Details</div>
@@ -298,6 +303,7 @@ import { formatDate } from '@/lib/time';
 import CreateDeviceDialog from '@/components/CreateDeviceDialog.vue';
 import ProjectMetricsPanel from '@/components/metrics/ProjectMetricsPanel.vue';
 import EnvVarsPanel from '@/components/EnvVarsPanel.vue';
+import ProjectFirmwarePanel from '@/components/ProjectFirmwarePanel.vue';
 
 const route = useRoute();
 const router = useRouter();

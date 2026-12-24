@@ -51,18 +51,19 @@ TypeScript tests and the host mbedTLS gtest.
 ```bash
 devicesdk ota keys
 devicesdk ota export-standby --passphrase-file ~/.ota-pass --out ./standby.json
-devicesdk ota sign esp32c61-8mb --build 42 --min-build 40 --file esp32c61-8mb-app.bin
+devicesdk ota sign esp32c61-8mb
 devicesdk ota releases
 devicesdk ota trust
 ```
 
 Signing verifies the cached artifact's size and SHA-256, that `build` did not
 jump more than +1000 over the highest signed build, and the GitHub build
-attestation (`gh attestation verify` ≥ 2.49, pinned to
-`.github/workflows/firmware-esp32.yml` on `refs/heads/main` (the release tag
-`firmware-esp32@v*` is created by a later job in the same run), with a 60 s
-timeout). It fails closed when the verifier is unavailable. The test command
-override is ignored outside `NODE_ENV=test`.
+attestation: it must have been issued to `.github/workflows/firmware-esp32.yml`
+on `refs/heads/main` (the release tag `firmware-esp32@v*` is created by a later
+job in the same run). The server fetches the attestation from GitHub and checks
+it against the Sigstore trust root itself, so it needs internet access to sign
+but no `gh` and no GitHub account. It fails closed when GitHub or Sigstore
+cannot be reached.
 
 Attestations are produced by `actions/attest-build-provenance` (pinned by
 commit in the firmware workflow) in the build job. The release job publishes the
@@ -71,6 +72,8 @@ commit in the firmware workflow) in the build job. The release job publishes the
 no attestation and cannot be signed**; rebuild/publish the firmware first.
 
 ## Installing (OTA)
+
+For the everyday steps, see [Updating firmware](/guides/updating-firmware/).
 
 OTA is available only on **ESP32 boards with the 8 MB A/B layout** (`ota_0`/`ota_1`).
 4 MB ESP32 boards and Pico are USB-only (`devicesdk flash`) and never advertise the
@@ -82,10 +85,10 @@ artifacts and never overwrite NVS config.
    attestation (the firmware workflow on `refs/heads/main`). Releases without
    attestation cannot be signed.
 2. Sign the cached app image:
-   `devicesdk ota sign esp32c61-8mb --build N --file esp32c61-8mb-app.bin`
+   `devicesdk ota sign esp32c61-8mb`
    (admin; checks size, SHA-256, build limits and attestation; signs the canonical
    manifest with the active ECDSA P-256 key).
-3. `devicesdk ota update <project> <device>` is a dry run. Add `--yes` (hardware
+3. `devicesdk ota update <project> [device]` is a dry run. Add `--yes` (hardware
    scope + `confirm:true`; an explicit `--build` requires admin) to send a signed
    `ota_begin` offer. The server validates the `ota` capability and 8 MB flash,
    selects a signed manifest newer than `build_seq` and `>= min_build`, and records

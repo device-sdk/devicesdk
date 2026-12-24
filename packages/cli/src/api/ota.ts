@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { chmod, readFile, stat, writeFile } from "node:fs/promises";
+import { chmod, readFile, writeFile } from "node:fs/promises";
 import { request } from "./shared.js";
 
 export interface OtaKeyInfo {
@@ -42,25 +42,28 @@ export async function otaSign(
 	token: string,
 	input: {
 		target: string;
-		build: number;
+		build?: number;
 		minBuild?: number;
-		file: string;
+		/** Local copy of the image, to pin the exact bytes being signed. */
+		file?: string;
 		version?: string;
 	},
 ): Promise<SignedOtaManifest> {
-	const bytes = await readFile(input.file);
-	const info = await stat(input.file);
-	const sha256 = createHash("sha256").update(bytes).digest("hex");
+	const bytes = input.file ? await readFile(input.file) : undefined;
 	const result = await request<{ manifest: SignedOtaManifest }>(
 		"/v1/admin/ota/sign",
 		{
 			method: "POST",
 			body: JSON.stringify({
 				target: input.target,
-				build: input.build,
+				...(input.build !== undefined ? { build: input.build } : {}),
 				...(input.minBuild !== undefined ? { min_build: input.minBuild } : {}),
-				sha256,
-				size: info.size,
+				...(bytes
+					? {
+							sha256: createHash("sha256").update(bytes).digest("hex"),
+							size: bytes.length,
+						}
+					: {}),
 				...(input.version ? { version: input.version } : {}),
 			}),
 		},
@@ -158,6 +161,53 @@ export async function otaStatus(
 	return request<{ attempt: unknown }>(
 		`/v1/projects/${projectId}/devices/${deviceId}/ota`,
 		{},
+		token,
+	);
+}
+
+export interface OtaDeviceOverview {
+	device_id: string;
+	state:
+		| "update_available"
+		| "up_to_date"
+		| "updating"
+		| "offline"
+		| "unsupported";
+	firmware_version: string | null;
+	update: { build: number; version: string | null; approved: boolean } | null;
+	last_attempt: {
+		build: number;
+		status: string;
+		result_code: string | null;
+	} | null;
+}
+
+export async function otaProjectStatus(
+	token: string,
+	projectId: string,
+): Promise<{ devices: OtaDeviceOverview[] }> {
+	return request<{ devices: OtaDeviceOverview[] }>(
+		`/v1/projects/${projectId}/ota`,
+		{},
+		token,
+	);
+}
+
+export async function otaUpdateProject(
+	token: string,
+	projectId: string,
+): Promise<{
+	sent: number;
+	devices: {
+		device_id: string;
+		sent: boolean;
+		build?: number;
+		error?: string;
+	}[];
+}> {
+	return request(
+		`/v1/projects/${projectId}/ota`,
+		{ method: "POST", body: JSON.stringify({ confirm: true }) },
 		token,
 	);
 }

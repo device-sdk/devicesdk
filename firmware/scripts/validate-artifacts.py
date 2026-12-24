@@ -1536,7 +1536,7 @@ const { canonicalOtaManifest, canonicalTrustUpdate } = await import(repoModule("
 const { keyIdFromSpki, derEcdsaToRaw } = await import(repoModule("apps/server/src/foundation/otaCrypto.ts"));
 const {
   AttestationError,
-  attestationConfig,
+  attestationPolicy,
   verifyFirmwareAttestation,
 } = await import(repoModule("apps/server/src/foundation/otaAttestation.ts"));
 
@@ -1545,7 +1545,7 @@ assert(work, "VALIDATE_WORKDIR missing");
 const mode = process.env.VALIDATE_HELPER_MODE || "signing";
 const artifact = join(work, "dummy-app.bin");
 await writeFile(artifact, "not an attested release", { mode: 0o600 });
-const targetInput = { file: artifact, repo: "device-sdk/devicesdk", sha256: "a".repeat(64) };
+const targetInput = { repo: "device-sdk/devicesdk", sha256: "a".repeat(64), cacheDir: join(work, "sigstore") };
 
 if (mode === "signing") {
   const dataDir = join(work, "signing-data");
@@ -1672,32 +1672,43 @@ if (mode === "signing") {
   process.env.NODE_ENV = "production";
   process.env.DEVICESDK_OTA_ATTESTATION_CMD = "/bin/true";
   delete process.env.DEVICESDK_OTA_ATTESTATION_TIMEOUT_MS;
-  const prodConfig = attestationConfig("device-sdk/devicesdk");
-  assert(prodConfig.command === "gh", `production command must be gh, got ${prodConfig.command}`);
-  assert(prodConfig.args.includes("refs/heads/main"), "production source ref must be main");
+  const policy = attestationPolicy("device-sdk/devicesdk");
   assert(
-    prodConfig.args.includes("device-sdk/devicesdk/.github/workflows/firmware-esp32.yml"),
+    policy.signer ===
+      "https://github.com/device-sdk/devicesdk/.github/workflows/firmware-esp32.yml@refs/heads/main",
     "signer workflow mismatch",
   );
-  assert(prodConfig.timeoutMs === 60000, "production timeout must be 60s");
+  assert(policy.sourceRef === "refs/heads/main", "production source ref must be main");
+  assert(policy.issuer === "https://token.actions.githubusercontent.com", "issuer mismatch");
+  let asked = null;
   let error = null;
   try {
-    await verifyFirmwareAttestation(targetInput);
+    await verifyFirmwareAttestation(targetInput, {
+      fetch: async (url) => {
+        asked = url;
+        return new Response("", { status: 404 });
+      },
+    });
   } catch (caught) {
     error = caught;
   }
   assert(error instanceof AttestationError, "expected AttestationError");
   assert(error.code === "attestation_failed", `expected attestation_failed, got ${error.code}`);
-  const log = process.env.FAKE_GH_LOG;
-  assert(log, "FAKE_GH_LOG missing");
-  assert(await Bun.file(log).exists(), "production did not invoke gh (test override leaked?)");
-  console.log(JSON.stringify({ ok: true, mode, command: prodConfig.command, code: error.code }));
+  assert(
+    asked === `https://api.github.com/repos/device-sdk/devicesdk/attestations/sha256:${targetInput.sha256}`,
+    "production did not ask GitHub (test override leaked?)",
+  );
+  console.log(JSON.stringify({ ok: true, mode, signer: policy.signer, code: error.code }));
 } else if (mode === "production-missing") {
   process.env.NODE_ENV = "production";
   process.env.DEVICESDK_OTA_ATTESTATION_CMD = "/bin/true";
   let error = null;
   try {
-    await verifyFirmwareAttestation(targetInput);
+    await verifyFirmwareAttestation(targetInput, {
+      fetch: async () => {
+        throw new Error("offline");
+      },
+    });
   } catch (caught) {
     error = caught;
   }
@@ -1710,7 +1721,6 @@ if (mode === "signing") {
 } else if (mode === "test-mode") {
   process.env.NODE_ENV = "test";
   process.env.DEVICESDK_OTA_ATTESTATION_CMD = "/bin/true";
-  assert(attestationConfig("device-sdk/devicesdk").command === "/bin/true", "test override not honoured");
   await verifyFirmwareAttestation(targetInput);
   process.env.DEVICESDK_OTA_ATTESTATION_CMD = "/bin/false";
   let error = null;
@@ -1873,40 +1883,22 @@ def validate_signing(
 		)
 
 	# 2) Production attestation: command override ignored, failure and absence
-	# fail closed. Each process gets a controlled PATH at startup because
-	# Bun.spawn resolves the executable from the startup environment.
-	fake_bin = signing_work / "fakebin"
-	fake_bin.mkdir(mode=0o700, parents=True, exist_ok=True)
-	os.chmod(fake_bin, 0o700)
-	fake_gh = fake_bin / "gh"
-	fake_gh.write_text(
-		'#!/bin/sh\nprintf called > "$FAKE_GH_LOG"\nexit 1\n', encoding="utf-8"
-	)
-	os.chmod(fake_gh, 0o700)
-	fake_log = signing_work / "fake-gh.log"
-	prod_fail_env = base_env.copy()
-	prod_fail_env["PATH"] = f"{fake_bin}:/usr/bin:/bin"
-	prod_fail_env["FAKE_GH_LOG"] = str(fake_log)
+	# fail closed.
 	prod_fail = run_helper(
-		"production-fail", prod_fail_env, "attestation production fail-closed"
+		"production-fail", base_env, "attestation production fail-closed"
 	)
 	reporter.check(
 		"signing",
-		"production ignores DEVICESDK_OTA_ATTESTATION_CMD, invokes gh and fails closed",
+		"production ignores DEVICESDK_OTA_ATTESTATION_CMD, asks GitHub and fails closed",
 		True,
-		f"command={prod_fail.get('command')} code={prod_fail.get('code')}",
+		f"signer={prod_fail.get('signer')} code={prod_fail.get('code')}",
 	)
-	empty_bin = signing_work / "emptybin"
-	empty_bin.mkdir(mode=0o700, parents=True, exist_ok=True)
-	os.chmod(empty_bin, 0o700)
-	prod_missing_env = base_env.copy()
-	prod_missing_env["PATH"] = str(empty_bin)
 	prod_missing = run_helper(
-		"production-missing", prod_missing_env, "attestation production missing gh"
+		"production-missing", base_env, "attestation production offline"
 	)
 	reporter.check(
 		"signing",
-		"production fails closed when the attestation verifier is unavailable",
+		"production fails closed when GitHub cannot be reached",
 		True,
 		f"code={prod_missing.get('code')}",
 	)

@@ -8,7 +8,7 @@ import {
 } from "bun:test";
 import { createDecipheriv, createHash, scryptSync } from "node:crypto";
 import { chmod, stat, writeFile } from "node:fs/promises";
-import { attestationConfig } from "../../src/foundation/otaAttestation";
+import { verifyFirmwareAttestation } from "../../src/foundation/otaAttestation";
 import {
 	canonicalOtaManifest,
 	canonicalTrustUpdate,
@@ -406,14 +406,19 @@ describe("OTA signing", () => {
 		expect((downgrade.body as { code?: string }).code).toBe("build_downgrade");
 	});
 
-	test("attestation hook is ignored outside test mode and can time out", () => {
+	test("attestation hook is ignored outside test mode", async () => {
 		const previous = process.env.NODE_ENV;
 		process.env.NODE_ENV = "production";
-		process.env.DEVICESDK_OTA_ATTESTATION_CMD = "/bin/true";
-		expect(attestationConfig("device-sdk/devicesdk").command).toBe("gh");
-		process.env.NODE_ENV = previous;
-		process.env.DEVICESDK_OTA_ATTESTATION_CMD = "/bin/true";
-		expect(attestationConfig("device-sdk/devicesdk").command).toBe("/bin/true");
+		try {
+			await expect(
+				verifyFirmwareAttestation(
+					{ repo: "o/r", sha256: "a".repeat(64), cacheDir: "/nonexistent" },
+					{ fetch: async () => new Response("", { status: 404 }) },
+				),
+			).rejects.toThrow("no attestation was published");
+		} finally {
+			process.env.NODE_ENV = previous;
+		}
 	});
 	test("future rotation with a different signer does not disable OTA; missing active key does", async () => {
 		const local = await TestServer.start();
@@ -1323,5 +1328,160 @@ describe("OTA integrity and result ordering", () => {
 			.get(row.id) as { status: string };
 		expect(state.status).toBe("committed");
 		await device.close();
+	});
+});
+
+describe("project firmware overview and fleet update", () => {
+	/** Bytes that start like a real ESP32 app image. */
+	function appImage(version: string): Uint8Array {
+		const bytes = new Uint8Array(400);
+		new DataView(bytes.buffer).setUint32(32, 0xabcd5432, true);
+		bytes.set(new TextEncoder().encode(version), 48);
+		return bytes;
+	}
+
+	type Overview = {
+		releases: { target: string; version: string; build: number }[];
+		devices: {
+			device_id: string;
+			state: string;
+			firmware_version: string | null;
+			update: { build: number; version: string; approved: boolean } | null;
+			last_attempt: { status: string; build: number } | null;
+		}[];
+	};
+
+	test("shows, approves and updates every device that can take the build", async () => {
+		const { auth, slug } = await setup("ota-fleet");
+		const token = auth.token;
+		await srv.services.FIRMWARES.put(
+			"esp32c61-8mb-app.bin",
+			appImage("1.2.0+0000000300"),
+		);
+		const sockets = [];
+		for (const [id, buildSeq, capabilities] of [
+			["c61", 299, ["ota"]],
+			["current", 300, ["ota"]],
+			["usb-only", 299, ["set_gpio_state"]],
+		] as const) {
+			if (id !== "c61") {
+				await srv.post(`/v1/projects/${slug}/devices`, {
+					token,
+					body: { device_id: id },
+				});
+			}
+			await srv.put(`/v1/projects/${slug}/devices/${id}/script`, {
+				token,
+				body: { script: "export class E {}", entrypoint: "E" },
+			});
+			const socket = await srv.connectDevice(token, slug, id);
+			socket.sendConnected({
+				capabilities: [...capabilities],
+				flashSize: 8_388_608,
+				buildSeq,
+				firmwareVersion: `1.1.0+0000000${buildSeq}`,
+				deviceType: "esp32c61",
+			});
+			sockets.push(socket);
+		}
+		await srv.post(`/v1/projects/${slug}/devices`, {
+			token,
+			body: { device_id: "never-seen" },
+		});
+		await Bun.sleep(100);
+
+		const overview = async () =>
+			(
+				(await srv.get(`/v1/projects/${slug}/ota`, { token })).body as {
+					result: Overview;
+				}
+			).result;
+		const before = await overview();
+		expect(before.releases).toEqual([
+			{ target: "esp32c61-8mb", version: "1.2.0+0000000300", build: 300 },
+		]);
+		expect(before.devices.map((d) => [d.device_id, d.state])).toEqual([
+			["c61", "update_available"],
+			["current", "up_to_date"],
+			["never-seen", "offline"],
+			["usb-only", "unsupported"],
+		]);
+		expect(before.devices[0]?.update).toEqual({
+			build: 300,
+			version: "1.2.0+0000000300",
+			approved: false,
+		});
+
+		// Nothing is signed yet, so nothing is sent.
+		const update = (body: unknown) =>
+			srv.post(`/v1/projects/${slug}/ota`, { token, body });
+		const early = await update({ confirm: true, device_ids: ["c61"] });
+		expect(early.body).toMatchObject({
+			result: { sent: 0, devices: [{ code: "no_release" }] },
+		});
+
+		const signed = await srv.post("/v1/admin/ota/sign", {
+			token,
+			body: { target: "esp32c61-8mb" },
+		});
+		expect(signed.status).toBe(201);
+		expect(signed.body).toMatchObject({
+			result: { manifest: { build: 300, size: 400 } },
+		});
+		expect((await overview()).devices[0]?.update?.approved).toBe(true);
+
+		expect((await update({})).status).toBe(400);
+		expect(
+			(await update({ confirm: true, device_ids: ["c61", "nope"] })).status,
+		).toBe(404);
+
+		const sent = await update({ confirm: true });
+		expect(sent.body).toMatchObject({
+			result: {
+				sent: 1,
+				devices: [
+					{ device_id: "c61", sent: true, build: 300 },
+					{ device_id: "current", sent: false, code: "no_release" },
+					{ device_id: "never-seen", sent: false, code: "device_offline" },
+					{ device_id: "usb-only", sent: false, code: "ota_not_supported" },
+				],
+			},
+		});
+		expect((await sockets[0]?.nextCommand())?.type).toBe("ota_begin");
+		const during = (await overview()).devices[0];
+		expect(during?.state).toBe("updating");
+		expect(during?.last_attempt).toMatchObject({
+			build: 300,
+			status: "offered",
+		});
+		for (const socket of sockets) await socket.close();
+	});
+
+	test("signing refuses a build that is not the one inside the image", async () => {
+		const { auth } = await setup("ota-mismatch");
+		await srv.services.FIRMWARES.put(
+			"esp32c61-8mb-app.bin",
+			appImage("1.3.0+0000000310"),
+		);
+		const res = await srv.post("/v1/admin/ota/sign", {
+			token: auth.token,
+			body: { target: "esp32c61-8mb", build: 311 },
+		});
+		expect(res.status).toBe(400);
+		expect((res.body as { code?: string }).code).toBe("version_build_mismatch");
+		const missing = await srv.post("/v1/admin/ota/sign", {
+			token: auth.token,
+			body: { target: "esp32c3-8mb" },
+		});
+		expect((missing.body as { code?: string }).code).toBe("artifact_missing");
+	});
+
+	test("projects of other users are not visible", async () => {
+		const { slug } = await setup("ota-private");
+		const other = await srv.register();
+		const res = await srv.get(`/v1/projects/${slug}/ota`, {
+			token: other.token,
+		});
+		expect(res.status).toBe(404);
 	});
 });

@@ -1,15 +1,19 @@
-import { stat } from "node:fs/promises";
+import { type BundleWithDsseEnvelope, bundleFromJSON } from "@sigstore/bundle";
+import { X509Certificate } from "@sigstore/core";
+import { getTrustedRoot } from "@sigstore/tuf";
+import { toSignedEntity, toTrustMaterial, Verifier } from "@sigstore/verify";
 
 /**
  * GitHub attestation gate for OTA signing (plans/017 P2).
  *
- * Fail closed: the verifier must succeed within 60 s. The signer workflow and
- * source ref are fixed to the release workflow; a generic attestation from
- * another workflow in the repo is not enough. `gh attestation verify` is the
- * default and needs no secret beyond the host's gh auth/network.
+ * Fail closed: the image digest must carry a build provenance attestation
+ * issued to the release workflow on `refs/heads/main`; a generic attestation
+ * from another workflow or ref in the repo is not enough. This is what
+ * `gh attestation verify` checks, done in-process because the Docker image has
+ * no `gh` and self-hosters should not need a GitHub login.
  *
- * The command override and timeout override are honoured only when
- * NODE_ENV=test. They are a test seam, NOT a production bypass.
+ * DEVICESDK_OTA_ATTESTATION_CMD replaces the check with a command, and only
+ * when NODE_ENV=test. It is a test seam, NOT a production bypass.
  */
 
 export class AttestationError extends Error {
@@ -26,100 +30,175 @@ export class AttestationError extends Error {
 }
 
 export interface AttestationInput {
-	file: string;
 	repo: string;
 	sha256: string;
+	/** Where the Sigstore trust root is cached. Must not be world-writable. */
+	cacheDir: string;
 }
 
-const DEFAULT_TIMEOUT_MS = 60_000;
+type TrustedRoot = Parameters<typeof toTrustMaterial>[0];
 
-export function attestationConfig(repo: string): {
-	command: string;
-	args: string[];
-	timeoutMs: number;
-} {
-	const testMode = process.env.NODE_ENV === "test";
-	const command =
-		(testMode && process.env.DEVICESDK_OTA_ATTESTATION_CMD) || "gh";
-	const timeoutMs =
-		testMode && process.env.DEVICESDK_OTA_ATTESTATION_TIMEOUT_MS
-			? Number(process.env.DEVICESDK_OTA_ATTESTATION_TIMEOUT_MS)
-			: DEFAULT_TIMEOUT_MS;
-	// The attestation is produced by the build job on the default branch; the
-	// release tag is created later in the same run, so the real trusted ref is
-	// refs/heads/main. Overrides are test-only, like the command.
-	const signerWorkflow = testMode
-		? (process.env.DEVICESDK_OTA_ATTESTATION_SIGNER_WORKFLOW ??
-			`${repo}/.github/workflows/firmware-esp32.yml`)
-		: `${repo}/.github/workflows/firmware-esp32.yml`;
-	const sourceRef = testMode
-		? (process.env.DEVICESDK_OTA_ATTESTATION_SOURCE_REF ?? "refs/heads/main")
-		: "refs/heads/main";
+const DEFAULT_TIMEOUT_MS = 60_000;
+const ACTIONS_ISSUER = "https://token.actions.githubusercontent.com";
+const PROVENANCE = "https://slsa.dev/provenance/v1";
+/** Fulcio certificate extensions with the repository and ref that ran the build. */
+const OID_SOURCE_REPO = "1.3.6.1.4.1.57264.1.12";
+const OID_SOURCE_REF = "1.3.6.1.4.1.57264.1.14";
+const SOURCE_REF = "refs/heads/main";
+
+/** Exported for the artifact validator, which pins these in production mode. */
+export function attestationPolicy(repo: string) {
 	return {
-		command,
-		args: [
-			"attestation",
-			"verify",
-			// file is appended by verifyFirmwareAttestation
-			"--repo",
-			repo,
-			"--signer-workflow",
-			signerWorkflow,
-			"--source-ref",
-			sourceRef,
-		],
-		timeoutMs:
-			Number.isFinite(timeoutMs) && timeoutMs > 0
-				? timeoutMs
-				: DEFAULT_TIMEOUT_MS,
+		signer: `https://github.com/${repo}/.github/workflows/firmware-esp32.yml@${SOURCE_REF}`,
+		issuer: ACTIONS_ISSUER,
+		sourceRepo: `https://github.com/${repo}`,
+		sourceRef: SOURCE_REF,
 	};
 }
 
-export async function verifyFirmwareAttestation(
-	input: AttestationInput,
-): Promise<void> {
-	try {
-		await stat(input.file);
-	} catch {
-		throw new AttestationError(
-			"attestation_unavailable",
-			"Cached firmware snapshot is missing; cannot verify an attestation.",
-		);
+function escapeRegExp(value: string): string {
+	return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function certificateExtension(
+	certificate: X509Certificate,
+	oid: string,
+): string | undefined {
+	// extnValue is an OCTET STRING wrapping one DER UTF8String.
+	return certificate.extension(oid)?.valueObj.subs[0]?.value.toString("utf-8");
+}
+
+/** Throws unless `json` proves that the release workflow built `sha256`. */
+export function verifyProvenanceBundle(
+	json: unknown,
+	trustedRoot: TrustedRoot,
+	input: { repo: string; sha256: string },
+): void {
+	const policy = attestationPolicy(input.repo);
+	const bundle = bundleFromJSON(json);
+	if (
+		bundle.content.$case !== "dsseEnvelope" ||
+		bundle.verificationMaterial.content.$case !== "certificate"
+	) {
+		throw new Error("not a certificate-signed attestation");
 	}
-	const config = attestationConfig(input.repo);
-	const [first, second, ...rest] = config.args;
-	let proc: ReturnType<typeof Bun.spawn>;
-	try {
-		proc = Bun.spawn([config.command, first, second, input.file, ...rest], {
-			stdout: "pipe",
-			stderr: "pipe",
-		});
-	} catch {
-		throw new AttestationError(
-			"attestation_unavailable",
-			"Cannot run the attestation verifier. Install gh or set DEVICESDK_OTA_ATTESTATION_CMD in test mode.",
-		);
+	new Verifier(toTrustMaterial(trustedRoot)).verify(
+		toSignedEntity(bundle as BundleWithDsseEnvelope),
+		{
+			// The library matches this as a pattern, so anchor and escape it.
+			subjectAlternativeName: `^${escapeRegExp(policy.signer)}$`,
+			extensions: { issuer: policy.issuer },
+		},
+	);
+	const certificate = X509Certificate.parse(
+		Buffer.from(bundle.verificationMaterial.content.certificate.rawBytes),
+	);
+	if (
+		certificateExtension(certificate, OID_SOURCE_REPO) !== policy.sourceRepo ||
+		certificateExtension(certificate, OID_SOURCE_REF) !== policy.sourceRef
+	) {
+		throw new Error("built from another repository or ref");
 	}
-	const timer = setTimeout(() => {
-		try {
-			proc.kill("SIGKILL");
-		} catch {
-			/* already exited */
-		}
-	}, config.timeoutMs);
+	const statement = JSON.parse(
+		bundle.content.dsseEnvelope.payload.toString("utf-8"),
+	) as {
+		predicateType?: string;
+		subject?: { digest?: { sha256?: string } }[];
+	};
+	if (statement.predicateType !== PROVENANCE) {
+		throw new Error(`unexpected predicate ${statement.predicateType}`);
+	}
+	if (!statement.subject?.some((s) => s.digest?.sha256 === input.sha256)) {
+		throw new Error("the attestation covers a different file");
+	}
+}
+
+async function runTestVerifier(command: string): Promise<boolean> {
+	const timeoutMs =
+		Number(process.env.DEVICESDK_OTA_ATTESTATION_TIMEOUT_MS) ||
+		DEFAULT_TIMEOUT_MS;
+	const proc = Bun.spawn([command], { stdout: "ignore", stderr: "ignore" });
+	const timer = setTimeout(() => proc.kill("SIGKILL"), timeoutMs);
 	const exit = await proc.exited;
 	clearTimeout(timer);
-	if (exit !== 0) {
-		const stderr =
-			typeof proc.stderr === "number"
-				? ""
-				: (await new Response(proc.stderr as ReadableStream).text()).slice(
-						0,
-						500,
-					);
-		throw new AttestationError(
+	return exit === 0;
+}
+
+async function withTimeout<T>(work: Promise<T>): Promise<T> {
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	const timeout = new Promise<never>((_, reject) => {
+		timer = setTimeout(
+			() => reject(new Error("timed out")),
+			DEFAULT_TIMEOUT_MS,
+		);
+	});
+	try {
+		return await Promise.race([work, timeout]);
+	} finally {
+		clearTimeout(timer);
+	}
+}
+
+/** `deps` is injectable for tests; the defaults talk to GitHub and Sigstore. */
+export async function verifyFirmwareAttestation(
+	input: AttestationInput,
+	deps: {
+		fetch?: (url: string, init: RequestInit) => Promise<Response>;
+		trustedRoot?: () => Promise<TrustedRoot>;
+	} = {},
+): Promise<void> {
+	const failed = (detail: string) =>
+		new AttestationError(
 			"attestation_failed",
-			`GitHub attestation verification failed for sha256 ${input.sha256}${stderr ? `: ${stderr}` : ""}`,
+			`GitHub attestation verification failed for sha256 ${input.sha256}: ${detail}`,
+		);
+	const testCommand =
+		process.env.NODE_ENV === "test" &&
+		process.env.DEVICESDK_OTA_ATTESTATION_CMD;
+	if (testCommand) {
+		if (await runTestVerifier(testCommand)) return;
+		throw failed("test verifier");
+	}
+
+	let bundles: unknown[];
+	let trustedRoot: TrustedRoot;
+	try {
+		const response = await (deps.fetch ?? fetch)(
+			`https://api.github.com/repos/${input.repo}/attestations/sha256:${input.sha256}`,
+			{
+				headers: {
+					Accept: "application/vnd.github+json",
+					"User-Agent": "devicesdk-server",
+				},
+				signal: AbortSignal.timeout(DEFAULT_TIMEOUT_MS),
+			},
+		);
+		if (response.status === 404) throw failed("no attestation was published");
+		if (!response.ok) throw new Error(`GitHub answered ${response.status}`);
+		const body = (await response.json()) as {
+			attestations?: { bundle?: unknown }[];
+		};
+		bundles = (body.attestations ?? []).map((item) => item.bundle);
+		trustedRoot = await withTimeout(
+			deps.trustedRoot?.() ?? getTrustedRoot({ cachePath: input.cacheDir }),
+		);
+	} catch (error) {
+		if (error instanceof AttestationError) throw error;
+		throw new AttestationError(
+			"attestation_unavailable",
+			`Cannot check the GitHub attestation: ${(error as Error).message}. The server needs internet access to approve a release.`,
 		);
 	}
+
+	// Releases also carry attestations of other kinds; one valid match is enough.
+	const reasons: string[] = [];
+	for (const bundle of bundles) {
+		try {
+			verifyProvenanceBundle(bundle, trustedRoot, input);
+			return;
+		} catch (error) {
+			reasons.push((error as Error).message);
+		}
+	}
+	throw failed(reasons.join("; ") || "no attestation was published");
 }

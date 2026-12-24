@@ -1,8 +1,10 @@
+import { join } from "node:path";
 import { contentJson } from "chanfana";
 import { z } from "zod";
 import { BaseRoute } from "../../foundation/baseRoute";
 import { recordOtaAudit } from "../../foundation/otaAudit";
 import { otaUnavailableResponse } from "../../foundation/otaAvailability";
+import { readCachedAppImage } from "../../foundation/otaImage";
 import { getOtaKeys } from "../../foundation/otaKeys";
 import {
 	OtaSigningError,
@@ -17,17 +19,21 @@ export class SignOtaRelease extends BaseRoute {
 		description:
 			"Verifies the cached `<target>-app.bin` size/sha256 and its GitHub build " +
 			"attestation before signing the canonical manifest with the active ECDSA " +
-			"P-256 key. Attestation is mandatory; if the verifier is unavailable the " +
-			"request fails closed.",
+			"P-256 key. With only `target`, build and digest are read from the cached " +
+			"image; send them to pin the exact bytes you reviewed. Attestation is " +
+			"mandatory; if it cannot be checked the request fails closed.",
 		operationId: "admin-ota-sign",
 		request: {
 			body: contentJson(
 				z.object({
 					target: z.string().min(3).max(64),
-					build: z.number().int().positive(),
+					build: z.number().int().positive().optional(),
 					min_build: z.number().int().nonnegative().optional(),
-					sha256: z.string().regex(/^[a-f0-9]{64}$/),
-					size: z.number().int().positive(),
+					sha256: z
+						.string()
+						.regex(/^[a-f0-9]{64}$/)
+						.optional(),
+					size: z.number().int().positive().optional(),
 					version: z.string().max(32).optional(),
 				}),
 			),
@@ -43,6 +49,20 @@ export class SignOtaRelease extends BaseRoute {
 		const blocked = await otaUnavailableResponse(c);
 		if (blocked) return blocked;
 		const data = await this.getValidatedData<typeof this.schema>();
+		const build =
+			data.body.build ??
+			(await readCachedAppImage(c.env.config.firmwaresDir, data.body.target))
+				?.build;
+		if (build === undefined) {
+			return c.json(
+				{
+					success: false,
+					error: `No readable ${data.body.target}-app.bin in the firmware cache.`,
+					code: "artifact_missing",
+				},
+				400,
+			);
+		}
 		const keys = await getOtaKeys(c.env.config.dataDir);
 		try {
 			const row = await signReleaseManifest({
@@ -50,8 +70,9 @@ export class SignOtaRelease extends BaseRoute {
 				keys,
 				firmwaresDir: c.env.config.firmwaresDir,
 				firmwareRepo: c.env.config.firmwareRepo,
+				attestationCacheDir: join(c.env.config.dataDir, ".sigstore"),
 				target: data.body.target,
-				build: data.body.build,
+				build,
 				minBuild: data.body.min_build,
 				sha256: data.body.sha256,
 				size: data.body.size,

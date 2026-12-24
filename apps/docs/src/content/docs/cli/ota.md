@@ -28,7 +28,13 @@ List signed OTA manifests (target, build, min build, sha256, size, key id and si
 
 ## `ota sign`
 
-Sign a cached `<target>-app.bin` already present under the server's firmware cache (for example `esp32c61-8mb-app.bin`):
+Sign the firmware release in the server's cache, so devices accept it:
+
+```bash
+devicesdk ota sign esp32c61-8mb
+```
+
+The build number and digest come from the cached image. To sign only the exact bytes you reviewed, pass your own copy, and optionally a minimum build:
 
 ```bash
 devicesdk ota sign esp32c61-8mb --build 42 --min-build 40 --file esp32c61-8mb-app.bin
@@ -56,6 +62,13 @@ devicesdk ota update my-project sensor-1 --yes
 devicesdk ota update my-project sensor-1 --build 43 --yes --json
 ```
 
+Leave the device out to update the whole project. Devices that are offline, up to date or USB-only are skipped and listed with the reason:
+
+```bash
+devicesdk ota update my-project
+devicesdk ota update my-project --yes
+```
+
 The device closes its WebSocket, downloads the signed image over HTTPS with its pinned CA and device token, verifies the manifest/signature, SHA-256, build and anti-downgrade checks, writes the inactive slot and reboots. On reconnect the server sends `ota_commit`; without a commit within about 10 minutes of boot the firmware rolls back to the previous slot. OTA only moves forward: an explicit `--build` at or below the running build is refused.
 
 ## `ota status`
@@ -64,6 +77,12 @@ Show the latest OTA attempt for one device (target, build, status, bytes served,
 
 ```bash
 devicesdk ota status my-project sensor-1
+```
+
+Without a device, it lists the running firmware and the available update of every device in the project:
+
+```bash
+devicesdk ota status my-project
 ```
 
 ## `ota plan`
@@ -82,6 +101,7 @@ devicesdk ota plan my-project sensor-1 --confirm
 
 ## Related
 
+- [Updating firmware](/guides/updating-firmware/)
 - [OTA signing and trust keys](/guides/ota-signing/)
 - [Self-hosting: OTA updates](/guides/self-hosting/#over-the-air-updates)
 - [CLI command index](/cli/)

@@ -71,10 +71,10 @@ run one of their subcommands.
 | `devicesdk ota keys` | List the active and standby signing public keys and `trust_seq` | Sim (`--json`) | [ota keys](/cli/ota/#ota-keys) |
 | `devicesdk ota trust` | List signed `trust_update` history | Sim (`--json`) | [ota trust](/cli/ota/#ota-trust) |
 | `devicesdk ota releases` | List signed OTA manifests | Sim (`--json`) | [ota releases](/cli/ota/#ota-releases) |
-| `devicesdk ota sign <target>` | Sign a cached app image (`--build <n> --file <path>`; admin, attestation required) | Sim (`--json`) | [ota sign](/cli/ota/#ota-sign) |
+| `devicesdk ota sign <target>` | Sign the cached firmware release (admin, attestation required) | Sim (`--json`) | [ota sign](/cli/ota/#ota-sign) |
 | `devicesdk ota export-standby` | Export the standby signing key once, encrypted (`--passphrase-file`, `--out`) | Sim (`--json`) | [ota export-standby](/cli/ota/#ota-export-standby) |
-| `devicesdk ota update <project> <device>` | Send a signed OTA offer to one connected device (dry run unless `--yes`; explicit `--build` is admin) | Sim (`--json`) | [ota update](/cli/ota/#ota-update) |
-| `devicesdk ota status <project> <device>` | Show the latest OTA attempt for a device | Sim (`--json`) | [ota status](/cli/ota/#ota-status) |
+| `devicesdk ota update <project> [device]` | Update one device, or the whole project, to the newest signed release (dry run unless `--yes`; explicit `--build` is admin) | Sim (`--json`) | [ota update](/cli/ota/#ota-update) |
+| `devicesdk ota status <project> [device]` | Show the firmware state of a project, or the latest OTA attempt for a device | Sim (`--json`) | [ota status](/cli/ota/#ota-status) |
 | `devicesdk ota plan <project> <device>` | Validate and prepare an OTA install (`--confirm` sends the offer; explicit `--build` is admin) | Sim (`--json`) | [ota plan](/cli/ota/#ota-plan) |
 
 ### TLS identity and CA

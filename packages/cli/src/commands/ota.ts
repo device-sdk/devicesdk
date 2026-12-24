@@ -1,13 +1,16 @@
 import { readFileSync, statSync } from "node:fs";
 import { getDeviceStatus } from "../api/devices.js";
 import {
+	type OtaDeviceOverview,
 	otaExportStandby,
 	otaKeys,
 	otaPlan,
+	otaProjectStatus,
 	otaReleases,
 	otaSign,
 	otaStatus,
 	otaTrust,
+	otaUpdateProject,
 } from "../api/ota.js";
 import { requireAuth } from "../credentials.js";
 import { EXIT } from "../exitCodes.js";
@@ -77,13 +80,9 @@ export async function otaSignCommand(
 	},
 ): Promise<void> {
 	const token = await requireAuth();
-	if (!options.build || !options.file) {
-		console.error("✗ --build and --file are required");
-		process.exit(EXIT.CONFIG_INVALID);
-	}
 	const manifest = await otaSign(token, {
 		target,
-		build: Number(options.build),
+		build: options.build ? Number(options.build) : undefined,
 		minBuild: options.minBuild ? Number(options.minBuild) : undefined,
 		file: options.file,
 		version: options.version,
@@ -148,12 +147,69 @@ export async function otaPlanCommand(
 	print(result);
 }
 
+/** One line per device, e.g. `sensor-1  1.0.0+0000000001  update to 1.1.0+0000000002`. */
+export function formatOtaOverview(devices: OtaDeviceOverview[]): string[] {
+	const idWidth = Math.max(...devices.map((d) => d.device_id.length), 0);
+	return devices.map((device) => {
+		const { update, last_attempt: attempt } = device;
+		let state = device.state.replaceAll("_", " ");
+		if (device.state === "update_available" && update) {
+			state = `update to ${update.version ?? `build ${update.build}`}`;
+			if (!update.approved) state += " (not signed yet: devicesdk ota sign)";
+		} else if (device.state === "updating" && attempt) {
+			state = `updating to build ${attempt.build}: ${attempt.status}`;
+		}
+		if (
+			attempt &&
+			(attempt.status === "failed" || attempt.status === "rolled_back")
+		) {
+			state += ` (last attempt ${attempt.status.replace("_", " ")}${attempt.result_code ? `: ${attempt.result_code}` : ""})`;
+		}
+		return `${device.device_id.padEnd(idWidth)}  ${(device.firmware_version ?? "-").padEnd(18)}  ${state}`;
+	});
+}
+
+async function updateProject(
+	token: string,
+	projectId: string,
+	options: OtaOptions & { build?: string; dryRun?: boolean; yes?: boolean },
+): Promise<void> {
+	if (options.build) {
+		console.error("✗ --build needs a device");
+		process.exit(EXIT.CONFIG_INVALID);
+	}
+	if (options.yes !== true || options.dryRun === true) {
+		const status = await otaProjectStatus(token, projectId);
+		if (isJsonMode(options)) {
+			emitJsonSuccess({ dry_run: true, ...status });
+			return;
+		}
+		for (const line of formatOtaOverview(status.devices)) console.log(line);
+		console.log("Dry run. Re-run with --yes to update every device listed.");
+		return;
+	}
+	const result = await otaUpdateProject(token, projectId);
+	if (isJsonMode(options)) {
+		emitJsonSuccess(result);
+		return;
+	}
+	for (const device of result.devices) {
+		console.log(
+			device.sent
+				? `✓ ${device.device_id}: updating to build ${device.build}`
+				: `- ${device.device_id}: ${device.error}`,
+		);
+	}
+	console.log(`Follow the progress with: devicesdk ota status ${projectId}`);
+}
+
 export async function otaUpdateCommand(
 	projectId: string,
-	deviceId: string,
+	deviceId: string | undefined,
 	options: OtaOptions & { build?: string; dryRun?: boolean; yes?: boolean },
 ): Promise<void> {
 	const token = await requireAuth();
+	if (!deviceId) return updateProject(token, projectId, options);
 	if (options.build) {
 		const target = Number(options.build);
 		const status = await getDeviceStatus(token, projectId, deviceId);
@@ -190,10 +246,18 @@ export async function otaUpdateCommand(
 
 export async function otaStatusCommand(
 	projectId: string,
-	deviceId: string,
+	deviceId: string | undefined,
 	options: OtaOptions = {},
 ): Promise<void> {
 	const token = await requireAuth();
+	if (!deviceId) {
+		const overview = await otaProjectStatus(token, projectId);
+		if (isJsonMode(options)) emitJsonSuccess(overview);
+		else {
+			for (const line of formatOtaOverview(overview.devices)) console.log(line);
+		}
+		return;
+	}
 	const status = await otaStatus(token, projectId, deviceId);
 	if (isJsonMode(options)) {
 		emitJsonSuccess(status);

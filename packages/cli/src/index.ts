@@ -815,8 +815,8 @@ otaCmd
 otaCmd
 	.command("sign <target>")
 	.description("Sign a cached app image (admin)")
-	.requiredOption("--build <n>", "build_seq to sign")
-	.requiredOption("--file <path>", "Cached <target>-app.bin")
+	.option("--build <n>", "build_seq to sign (default: the cached image's)")
+	.option("--file <path>", "Local copy of the image, to pin its exact bytes")
 	.option("--min-build <n>", "Minimum build accepted by the device")
 	.option("--version <version>", "MAJOR.MINOR.PATCH+SSSSSSSSSS")
 	.option("--json", "Emit a machine-readable JSON document and exit")
@@ -831,9 +831,9 @@ otaCmd
 	.action((options) => otaExportCommand(options));
 
 otaCmd
-	.command("update <project> <device>")
+	.command("update <project> [device]")
 	.description(
-		"Send a signed OTA offer for the newest release (dry run unless --yes)",
+		"Update a device, or every device of the project, to the newest signed release (dry run unless --yes)",
 	)
 	.option("--build <n>", "Explicit build (admin)")
 	.option("--dry-run", "Only show the plan")
@@ -844,8 +844,10 @@ otaCmd
 	);
 
 otaCmd
-	.command("status <project> <device>")
-	.description("Show the latest OTA attempt")
+	.command("status <project> [device]")
+	.description(
+		"Show the firmware state of a project, or the latest OTA attempt of a device",
+	)
 	.option("--json", "Emit a machine-readable JSON document and exit")
 	.action((project, device, options) =>
 		otaStatusCommand(project, device, options),

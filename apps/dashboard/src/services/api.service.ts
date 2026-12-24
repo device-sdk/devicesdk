@@ -541,6 +541,75 @@ export const deviceService = {
 };
 
 // ============================================================================
+// Firmware (OTA) Endpoints
+// ============================================================================
+
+export interface FirmwareRelease {
+  target: string;
+  version: string;
+  build: number;
+}
+
+export interface DeviceFirmware {
+  device_id: string;
+  name: string | null;
+  state: 'update_available' | 'up_to_date' | 'updating' | 'offline' | 'unsupported';
+  device_type: string | null;
+  firmware_version: string | null;
+  update: { build: number; version: string | null; approved: boolean } | null;
+  last_attempt: {
+    build: number;
+    status: string;
+    result_code: string | null;
+    updated_at: number;
+  } | null;
+}
+
+export interface ProjectFirmware {
+  releases: FirmwareRelease[];
+  devices: DeviceFirmware[];
+}
+
+export interface FirmwareUpdateResult {
+  sent: number;
+  devices: { device_id: string; sent: boolean; build?: number; error?: string }[];
+}
+
+export const firmwareService = {
+  async getProject(projectId: string, signal?: AbortSignal): Promise<ProjectFirmware> {
+    const data = await api.call<ApiResponse<ProjectFirmware>>(
+      `/v1/projects/${projectId}/ota`,
+      signal ? { signal } : undefined,
+    );
+    if (!data || !data.success) {
+      throw new Error('Failed to fetch firmware state');
+    }
+    return data.result;
+  },
+
+  /** Signs the cached release of a target so devices accept it. */
+  async approve(target: string): Promise<void> {
+    await api.call('/v1/admin/ota/sign', {
+      method: 'POST',
+      body: JSON.stringify({ target }),
+      // The server checks the build attestation with GitHub first.
+      timeoutMs: 90_000,
+    });
+  },
+
+  async update(projectId: string, deviceIds: string[]): Promise<FirmwareUpdateResult> {
+    const data = await api.call<ApiResponse<FirmwareUpdateResult>>(
+      `/v1/projects/${projectId}/ota`,
+      { method: 'POST', body: JSON.stringify({ confirm: true, device_ids: deviceIds }) },
+    );
+    if (!data || !data.success) {
+      throw new Error('Failed to start the update');
+    }
+    return data.result;
+  },
+};
+
+// ============================================================================
 // Script Endpoints
 // ============================================================================
 

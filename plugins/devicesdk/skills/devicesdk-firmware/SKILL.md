@@ -40,6 +40,7 @@ guarded `scripts/flash.sh` (`flash-merged` erases NVS; `flash-app` preserves it)
 
 Signed OTA uses ECDSA P-256 manifests: `devicesdk ota sign` (admin) signs a
 cached `<target>-8mb-app.bin` after GitHub attestation and SHA-256 checks;
+without a device, `ota status` and `ota update` cover the whole project;
 `devicesdk ota update` is a dry run unless `--yes` (hardware + confirm; explicit
 `--build` needs admin) and `devicesdk ota status` shows the latest attempt. The
 MCP tool `devicesdk_device_ota` follows the `dry_run` → `plan_token` →

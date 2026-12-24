@@ -14,6 +14,7 @@ import { parseFirmwareBuildSeq } from "@devicesdk/core";
 import { verifyFirmwareAttestation } from "./otaAttestation";
 import { canonicalOtaManifest } from "./otaCanonical";
 import { sha256Hex } from "./otaCrypto";
+import { parseAppVersion } from "./otaImage";
 import { type OtaKeys, signWithActive } from "./otaKeys";
 
 export interface SignedManifestRow {
@@ -93,11 +94,13 @@ export async function signReleaseManifest(opts: {
 	keys: OtaKeys;
 	firmwaresDir: string;
 	firmwareRepo: string;
+	attestationCacheDir: string;
 	target: string;
 	build: number;
 	minBuild?: number;
-	sha256: string;
-	size: number;
+	/** Digest and size the caller reviewed; checked against the cached image. */
+	sha256?: string;
+	size?: number;
 	version?: string;
 }): Promise<SignedManifestRow> {
 	if (!TARGET.test(opts.target)) {
@@ -106,7 +109,7 @@ export async function signReleaseManifest(opts: {
 			`target must be <chip>-4mb or <chip>-8mb, got '${opts.target}'`,
 		);
 	}
-	if (!/^[a-f0-9]{64}$/.test(opts.sha256)) {
+	if (opts.sha256 !== undefined && !/^[a-f0-9]{64}$/.test(opts.sha256)) {
 		throw new OtaSigningError(
 			"invalid_sha256",
 			"sha256 must be 64 lowercase hex chars",
@@ -150,8 +153,8 @@ export async function signReleaseManifest(opts: {
 			.get(opts.target, opts.build) as SignedManifestRow | null;
 		if (existing) {
 			if (
-				existing.sha256 === opts.sha256 &&
-				existing.size === opts.size &&
+				(opts.sha256 === undefined || existing.sha256 === opts.sha256) &&
+				(opts.size === undefined || existing.size === opts.size) &&
 				existing.min_build === minBuild
 			) {
 				return existing;
@@ -194,7 +197,7 @@ export async function signReleaseManifest(opts: {
 			}
 			await chmod(snapshot, 0o600);
 			const info = await stat(snapshot);
-			if (info.size !== opts.size) {
+			if (opts.size !== undefined && info.size !== opts.size) {
 				throw new OtaSigningError(
 					"size_mismatch",
 					`artifact is ${info.size} bytes, manifest says ${opts.size}`,
@@ -202,16 +205,23 @@ export async function signReleaseManifest(opts: {
 			}
 			const bytes = new Uint8Array(await readFile(snapshot));
 			const snapshotSha = sha256Hex(bytes);
-			if (snapshotSha !== opts.sha256) {
+			if (opts.sha256 !== undefined && snapshotSha !== opts.sha256) {
 				throw new OtaSigningError(
 					"sha256_mismatch",
 					"artifact sha256 does not match",
 				);
 			}
+			const embedded = parseAppVersion(bytes);
+			if (embedded && embedded.build !== opts.build) {
+				throw new OtaSigningError(
+					"version_build_mismatch",
+					`the image is build ${embedded.build}, not ${opts.build}`,
+				);
+			}
 			await verifyFirmwareAttestation({
-				file: snapshot,
 				repo: opts.firmwareRepo,
 				sha256: snapshotSha,
+				cacheDir: opts.attestationCacheDir,
 			});
 
 			const manifest = canonicalOtaManifest({
@@ -220,7 +230,7 @@ export async function signReleaseManifest(opts: {
 				build: opts.build,
 				minBuild,
 				sha256: snapshotSha,
-				size: opts.size,
+				size: info.size,
 			});
 			const signature = Buffer.from(
 				await signWithActive(opts.keys, new TextEncoder().encode(manifest)),
@@ -239,7 +249,7 @@ export async function signReleaseManifest(opts: {
 						manifest,
 						signature,
 						snapshotSha,
-						opts.size,
+						info.size,
 						now,
 					) as { id: number };
 				return {
@@ -251,7 +261,7 @@ export async function signReleaseManifest(opts: {
 					manifest,
 					signature,
 					sha256: snapshotSha,
-					size: opts.size,
+					size: info.size,
 					created_at: now,
 				};
 			} catch (error) {

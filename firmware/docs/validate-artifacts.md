@@ -181,10 +181,10 @@ does not read it. It contains no publish, release, tag or deploy path.
   OTA e2e suite (skip with `--skip-server-tests`). These cover the test-only
   attestation/error hooks.
 - Explicitly checks that `NODE_ENV=production` ignores
-  `DEVICESDK_OTA_ATTESTATION_CMD` (still invokes `gh` with the pinned workflow
-  and `refs/heads/main`), fails closed with `attestation_failed` when the
-  verifier fails, and fails closed with `attestation_unavailable` when it is
-  missing. In `NODE_ENV=test`, the override works, failures propagate and the
+  `DEVICESDK_OTA_ATTESTATION_CMD` (still asks GitHub, with the pinned workflow
+  and `refs/heads/main`), fails closed with `attestation_failed` when no
+  attestation matches, and with `attestation_unavailable` when GitHub is
+  unreachable. In `NODE_ENV=test`, the override works, failures propagate and the
   timeout kills a hung verifier. The corrupt-download hook is covered by the
   server e2e test (only active in `NODE_ENV=test`).
 

@@ -588,9 +588,12 @@ credential-patched: Wi-Fi/token/host/IDs are read from NVS seeded by the
 previous USB image, and the pinned CA stays in the trust store. ESP32 images
 without the config marker are refused with `firmware_predates_config_marker`.
 
-1. Sign the cached app with `devicesdk ota sign <target> --build N --file ...`
-   (attestation required).
-2. `devicesdk ota update <project> <device>` is a dry run; repeat with
+The dashboard does all of this from the project's **Firmware** tab; see
+[Updating firmware](/guides/updating-firmware/). With the CLI:
+
+1. Sign the cached app with `devicesdk ota sign <target>` (attestation required;
+   the server needs internet access).
+2. `devicesdk ota update <project> [device]` is a dry run; repeat with
    `--yes` (hardware + confirm) to send the offer. The device closes WS,
    downloads over HTTPS with its pinned CA, device token and nonce, and reboots
    only after signature, SHA-256, image build and anti-downgrade checks pass. A

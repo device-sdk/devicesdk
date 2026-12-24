@@ -30,7 +30,7 @@ import {
 
 // Subpath imports
 import { Pico, type PicoGpioPin } from "@devicesdk/core/devices/pico";
-import { SSD1306 } from "@devicesdk/core/i2c";
+import { BME280, SSD1306 } from "@devicesdk/core/i2c"; // also SHT3x, BH1750, ADS1115, INA219
 import { NextionDisplay } from "@devicesdk/core/nextion";
 ```
 

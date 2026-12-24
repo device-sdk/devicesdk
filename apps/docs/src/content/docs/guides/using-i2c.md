@@ -63,6 +63,35 @@ if (result.type === "i2c_read_result") {
 }
 ```
 
+## Sensor drivers
+
+For common sensors, use a driver from `@devicesdk/core/i2c` instead of reading registers yourself:
+
+| Driver | Measures | Default address | Read with |
+|---|---|---|---|
+| `BME280` | Temperature, pressure, humidity (none on a BMP280) | `0x76` | `read()` → `{ temperatureC, pressureHpa, humidityPct? }` |
+| `SHT3x` | Temperature, humidity | `0x44` | `read()` → `{ temperatureC, humidityPct }` |
+| `BH1750` | Ambient light | `0x23` | `read()` → `{ lux }` |
+| `ADS1115` | 4 analog inputs, 16-bit | `0x48` | `readChannel(0)` → `{ raw, volts }` |
+| `INA219` | Voltage, current, power | `0x40` | `read()` → `{ busVoltageV, shuntVoltageMv, currentA, powerW }` |
+
+```typescript
+import { ADS1115, BME280 } from "@devicesdk/core/i2c";
+
+const climate = new BME280(this.env.DEVICE, { address: "0x77" });
+const adc = new ADS1115(this.env.DEVICE, { bus: 1, range: 2.048 });
+
+const { temperatureC } = await climate.read();
+const { volts } = await adc.readChannel(2);
+```
+
+Configure the bus before the first read. A failed read throws an error that names the sensor and its address.
+
+- `ADS1115` takes the full-scale `range` in volts: `6.144`, `4.096` (default), `2.048`, `1.024`, `0.512` or `0.256`.
+- `INA219` takes the shunt resistor as `shuntOhms` (default `0.1`, which measures up to 3.2 A).
+
+To write your own driver, extend `I2cSensor` and use its `readBytes(length, register?)` and `writeBytes(...bytes)`.
+
 ## Batch writes
 
 Configuration sequences (e.g. SSD1306 init, BME280 calibration setup) are usually 10–30 small writes. Use `i2cBatchWrite` to send them in one round-trip:

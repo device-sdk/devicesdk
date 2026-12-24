@@ -51,8 +51,10 @@ export class MyDevice extends DeviceEntrypoint {
 Import I2C device abstractions for sensors and displays:
 
 ```typescript
-import { BME280 } from "@devicesdk/core/i2c";
+import { BME280, SSD1306 } from "@devicesdk/core/i2c";
 ```
+
+Drivers: BME280/BMP280, SHT3x, BH1750, ADS1115, INA219 and the SSD1306 display.
 
 ### Pico device types
 

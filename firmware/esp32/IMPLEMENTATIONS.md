@@ -12,7 +12,13 @@ hardware. For build/flash instructions and the status-LED codes, see [`README.md
 
 | File | Responsibility |
 |------|----------------|
-| `main/devicesdk_main.c` | App entry: Wi-Fi bring-up, WebSocket task, event loop, response building, boot/OLED status. |
+| `main/devicesdk_main.c` | App entry: boot order, queues, tasks, diagnostic heartbeat. |
+| `main/device_config.c/.h` | Wi-Fi, server and identity: patched image values, or those stored in NVS. |
+| `main/wifi_link.c/.h` | Wi-Fi station, reconnects, and when to open the setup portal (`wifi_portal.c`). |
+| `main/ws_link.c/.h` | WebSocket client and task: handshake, message reassembly, reconnects, keepalive, OLED status. |
+| `main/device_replies.c/.h` | Builds the JSON of command results and GPIO events. |
+| `main/ota_client.c/.h` | Signed OTA: offer checks, download, commit and rollback. |
+| `main/heap_guard.c/.h` | Free-heap check before TLS and OTA (policy in `heap_guard_policy.c`). |
 | `main/websocket_handler.c/.h` | Parses incoming `{type, payload}` JSON (cJSON) into typed commands and enqueues them. |
 | `main/worker_task.c/.h` | FreeRTOS worker: dequeues commands, calls the HAL, enqueues responses. |
 | `main/hal.c/.h` | Hardware abstraction layer (`devicesdk_hal_*`) - GPIO/PWM/ADC/I2C/SPI/UART/temperature/watchdog/LED/reboot. |
@@ -30,10 +36,9 @@ hardware. For build/flash instructions and the status-LED codes, see [`README.md
    `display_boot_text("WiFi")`, `devicesdk_hal_blink_led(2)`.
 3. **WebSocket** - build the endpoint and connect via `esp_websocket_client`:
    - Path: `/v1/projects/<projectId>/devices/<deviceId>/connect/websocket` (UUIDs from `config.h`).
-   - **Transport heuristic**: if the configured host contains an explicit `:port` (a LAN
-     install), use plain `ws://` over TCP; otherwise use `wss://` over TLS with the ESP-IDF
-     cert bundle. (Documented assumption: an IPv6 literal with a port would also match the
-     `:` check - IPv6 isn't a supported transport here.)
+   - **TLS is mandatory** (`wss://`, with the CA pinned in the trust store). Only a
+     development build with `CONFIG_DEVICESDK_ALLOW_PLAINTEXT` uses `ws://`, and only when
+     the configured host has an explicit `:port`.
    - Auth: an `Authorization: Bearer <token>` header.
    - `display_boot_text("Server")` while connecting; on `WEBSOCKET_EVENT_CONNECTED`,
      `display_boot_text("Connected")` + `devicesdk_hal_blink_led(3)`, and the device sends a
@@ -47,7 +52,7 @@ hardware. For build/flash instructions and the status-LED codes, see [`README.md
 
 Two FreeRTOS tasks decouple the network from the hardware:
 
-- The **WebSocket task** (`devicesdk_main.c` event handler → `websocket_handler.c`) parses each
+- The **WebSocket task** (`ws_link.c` event handler → `websocket_handler.c`) parses each
   inbound frame and pushes a typed command onto the command queue. It never blocks on
   hardware.
 - The **worker task** (`worker_task.c`) pops commands, executes them through the HAL, and
@@ -67,7 +72,7 @@ Frames are JSON objects of the shape `{ "type": <string>, "payload": <object> }`
 `CONFIG_DEVICESDK_LED_IS_ADDRESSABLE` builds) `pio_ws2812_configure` /
 `pio_ws2812_update`.
 
-**Device → server responses/events** (built in `devicesdk_main.c`):
+**Device → server responses/events** (built in `device_replies.c`):
 `command_ack` (with the acked command), `command_error`, `pin_state_update` (monitored
 input changes), and typed results `i2c_scan_result`, `i2c_read_result`,
 `temperature_result`, `spi_transfer_result`, `spi_read_result`, `uart_read_result`. The

@@ -79,13 +79,11 @@ void websocket_handler_init(void *cmd_queue_handle) {
 // after 5 s. Under UNIT_TEST the host tests assert that nothing was queued, so
 // this is a no-op there.
 #ifndef UNIT_TEST
-void devicesdk_ws_send_error(const char *message_id, const char *error);
+#include "device_replies.h"
+#include "ws_link.h"
 static void send_command_error(const char *msg_id, const char *error) {
     devicesdk_ws_send_error(msg_id, error);
 }
-// Implemented in devicesdk_main.c: marks that user code has taken over the
-// hardware so decorative LED/OLED updates stop.
-void devicesdk_on_user_command(void);
 #else
 static void send_command_error(const char *msg_id, const char *error) {
     (void)msg_id;
@@ -676,18 +674,15 @@ bool handle_websocket_message_json(cJSON *json) {
                 goto done;
             }
 
-            // Use the command queue for each individual write
-            worker_command_t write_cmd;
-            memset(&write_cmd, 0, sizeof(write_cmd));
-            strncpy(write_cmd.message_id, msg_id, MAX_MESSAGE_ID_LEN - 1);
-            write_cmd.message_id[MAX_MESSAGE_ID_LEN - 1] = '\0';
-            write_cmd.type = CMD_I2C_WRITE;
-            write_cmd.payload.i2c_write.bus = bus;
-            write_cmd.payload.i2c_write.address = address;
-            memcpy(write_cmd.payload.i2c_write.data, data, data_len);
-            write_cmd.payload.i2c_write.data_len = data_len;
+            // Use the command queue for each individual write. `cmd` is reused:
+            // a second one would not fit in the stack of the client task.
+            cmd.type = CMD_I2C_WRITE;
+            cmd.payload.i2c_write.bus = bus;
+            cmd.payload.i2c_write.address = address;
+            memcpy(cmd.payload.i2c_write.data, data, data_len);
+            cmd.payload.i2c_write.data_len = data_len;
 
-            if (!queue_command(&write_cmd)) {
+            if (!queue_command(&cmd)) {
                 // queue_command already answered with a command_error
                 // ("Command queue full" / "not initialized"); abort the batch.
                 goto done;

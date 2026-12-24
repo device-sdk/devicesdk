@@ -17,7 +17,7 @@
  * last). Control frames (PING/PONG/CLOSE) are also propagated to the app and
  * must never touch the assembly buffer.
  *
- * Keeping this out of devicesdk_main.c makes every edge case host-testable:
+ * Keeping this out of ws_link.c makes every edge case host-testable:
  * continuation/FIN handling, control opcodes, out-of-order chunks, the exact
  * frame-size limit and the tail used to recover the command id from a dropped
  * frame.

@@ -1,5 +1,19 @@
 # Troubleshooting Log
 
+### ESP32 WebSocket client task almost out of stack (708 bytes left)
+**Date**: 2026-12-24
+**Question/Problem**: `.task_stack` was set twice in `esp_websocket_client_config_t`. C keeps the last value, so the 16 KB of the "websocket_task" entry below had silently become 6 KB. On an ESP32-C61 a 12-segment `display_update` left 708 bytes.
+**Root Cause**: The 1.5 KB handshake buffer was a local of `websocket_event_handler`, so it was part of the frame of every message, and `i2c_batch_write` had a second `worker_command_t`.
+**Solution**: The handshake moved to its own `noinline` function and the batch reuses `cmd`: 2176 bytes left with the same commands. The stack stays at 6 KB because TLS leaves only about 15 KB of heap. Measured on the ESP32-C61 only.
+**Rule**: No large locals in `websocket_event_handler` or `handle_websocket_message_json`. Measure with `uxTaskGetStackHighWaterMark(NULL)` inside the handler, and look for `-Woverride-init` warnings in the build log.
+
+### A command with a long array answers "Invalid JSON or not enough memory"
+**Date**: 2026-12-24
+**Question/Problem**: `spi_transfer` with 256 bytes is refused on an ESP32-C61 although the frame is under the announced limit.
+**Root Cause**: cJSON needs about 60 bytes of heap for each array element, and a TLS connection leaves about 15 KB free. `cJSON_Parse` returns NULL in both cases.
+**Solution**: Send the data in smaller pieces (up to about 128 bytes).
+**Rule**: The frame limit is not the only limit; arrays of hex strings cost 8 to 10 times their size in heap.
+
 ### The first command awaited in `onDeviceConnect` took exactly 5 seconds
 **Date**: 2026-12-24
 **Question/Problem**: A script that awaited a response in `onDeviceConnect` (e.g. `getTemperature()`) got it after 5000 ms, with the log "device connect handler exceeded 5 s", and its crons stayed stopped.

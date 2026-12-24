@@ -26,8 +26,11 @@ nothing here is a commitment.
   firmware resolve `.local` over mDNS, so devices connect without a static IP.
   _Next:_ full DNS-SD service-type advertisement (`_devicesdk._tcp`) so the CLI
   and the HA integration can browse for servers, not just resolve a known name.
-- Firmware provisioning improvements: Wi-Fi + server configuration over
-  BLE or a captive portal instead of compile-time placeholders.
+- Wi-Fi setup from a phone - _shipped (ESP32):_ a device that cannot join its
+  network opens its own, with a page to choose another one. _Next:_ the same on
+  the Pico, and opening it when the network disappears while running.
+- Flashing from the browser - _shipped:_ the dashboard flashes ESP32 boards over
+  Web Serial and prepares the UF2 file for the Pico.
 
 ## CLI dev-engine convergence
 
@@ -39,7 +42,9 @@ shared `@devicesdk/core/engine`, and the simulator binary dependency is gone.
 - OTA updates - _shipped (8 MB ESP32 only):_ signed ECDSA P-256 manifests,
   A/B slots, HTTPS download with pinned CA, `PENDING_VERIFY` commit/rollback and
   anti-downgrade. Pico and 4 MB ESP32 boards remain USB-only.
-- Fragmented WebSocket frame reassembly on ESP32 (>2 KB frames are dropped).
+- WebSocket reassembly on ESP32 - _shipped:_ messages up to 4608 bytes, in one
+  or more frames. On TLS connections the free heap is the tighter limit: a
+  command with an array of hundreds of bytes can still be refused.
 - More boards (ESP32-S3, Pico 2 non-W via ethernet hats are candidates).
 
 ## Server
@@ -51,7 +56,10 @@ shared `@devicesdk/core/engine`, and the simulator binary dependency is gone.
 - Built-in HTTPS/WSS with a pinned self-signed CA - _shipped;_ an operator CA
   file and reverse-proxy TLS mode are supported, and ACME/public certificates
   terminate at a reverse proxy.
-- Prometheus-compatible /metrics endpoint.
+- Prometheus-compatible `/metrics` endpoint - _shipped,_ with its own token.
+- Alerts (webhook, ntfy), device actions over HTTP and signed webhooks -
+  _shipped._
+- Script editor in the dashboard - _shipped,_ for single-file TypeScript.
 
 ## Docs & community
 

@@ -11,8 +11,7 @@ import {
 	isEncryptedEnvValue,
 } from "../../src/foundation/envSecrets";
 import type { ServerLogger } from "../../src/foundation/logger";
-import { DeviceSession } from "../../src/runtime/deviceSession";
-import { FsBlobStore } from "../../src/storage/fsBlobStore";
+import { readEnvVars } from "../../src/runtime/engineHost";
 
 const MIGRATIONS_DIR = fileURLToPath(
 	new URL("../../migrations", import.meta.url),
@@ -98,20 +97,7 @@ describe("env secret encryption", () => {
 				warn: (message: string, context?: Record<string, unknown>) =>
 					warnings.push({ message, context }),
 			} as unknown as ServerLogger;
-			const session = new DeviceSession("proj-1", "dev-1", {
-				db,
-				scripts: new FsBlobStore(join(dir, "scripts")),
-				logger,
-				apiTokenSecret: secret,
-				makeBridge: () => async () => {
-					throw new Error("bridge not used");
-				},
-			});
-			const vars = (
-				session as unknown as {
-					readEnvVars(projectId: string): Record<string, string>;
-				}
-			).readEnvVars("proj-1");
+			const vars = readEnvVars({ db, logger }, "proj-1", secret);
 
 			expect(vars).toEqual({ PUBLIC: "public-value", GOOD: "good-value" });
 			expect(warnings).toHaveLength(1);

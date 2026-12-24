@@ -7,10 +7,10 @@ real time.
 
 **Supported targets:** ESP32, ESP32-C3, ESP32-C61.
 
-On a LAN the connection is plain `ws://<server>:<port>`; for a bare hostname it uses TLS on
-443 (`wss://`). The firmware picks plain WS whenever the configured host contains an
-explicit `:port` - see [`main/devicesdk_main.c`](main/devicesdk_main.c) and the root `AGENTS.md`
-for the heuristic.
+The connection always uses TLS (`wss://`), with the CA of your server pinned in the image.
+Only a development build with `CONFIG_DEVICESDK_ALLOW_PLAINTEXT` connects over plain `ws://`,
+and only when the configured host contains an explicit `:port` - see
+[`main/ws_link.c`](main/ws_link.c).
 
 ## You normally don't build this
 

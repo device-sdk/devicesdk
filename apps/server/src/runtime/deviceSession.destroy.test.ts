@@ -56,12 +56,11 @@ describe("DeviceSession destroy", () => {
 		};
 
 		session.handleDeviceOpen(ws, meta);
-		expect(
-			(session as unknown as { usageTick: unknown }).usageTick,
-		).not.toBeNull();
+		const usage = (session as unknown as { usage: { tick: unknown } }).usage;
+		expect(usage.tick).not.toBeNull();
 
 		session.destroy();
-		expect((session as unknown as { usageTick: unknown }).usageTick).toBeNull();
+		expect(usage.tick).toBeNull();
 		expect((session as unknown as { disposed: boolean }).disposed).toBe(true);
 	});
 });

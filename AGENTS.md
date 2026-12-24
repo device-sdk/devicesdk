@@ -92,9 +92,11 @@ Website build consumes `apps/server/openapi.json` for the `/api/` reference.
 3.14, outside pnpm/Turbo; its own workflow runs ruff, pytest and hassfest). It
 uses only the public REST API and the watch WebSocket.
 
-**`firmware/esp32`, `firmware/pico`** - C/C++ WS clients. Both select **plain
-`ws://` when the configured host contains an explicit port** (self-hosted LAN)
-and TLS-on-443 for bare hostnames. Binaries are published to versioned GitHub
+**`firmware/esp32`, `firmware/pico`** - C/C++ WS clients. Both always use TLS
+with the server's CA pinned in the image; plain `ws://` exists only in
+development builds (`CONFIG_DEVICESDK_ALLOW_PLAINTEXT` / `PICO_ALLOW_PLAINTEXT`)
+and only for hosts with an explicit port. `firmware/esp32/IMPLEMENTATIONS.md`
+maps the ESP32 source files. Binaries are published to versioned GitHub
 Releases (`firmware-esp32@vX.Y.Z`, `firmware-pico@vX.Y.Z` tags) only when the
 changeset "Version packages" PR bumps a firmware version: the workflow gates
 publishing on whether that version's release tag already exists (a failed
@@ -134,9 +136,13 @@ image never 404s on first boot.
   - `deviceHub.ts` - session registry keyed `${projectId}:${deviceId}` (UUIDs);
     sessions live for the process lifetime and serve watchers/RPC even while the
     device is offline.
-  - `deviceSession.ts` - WS lifecycle and handshake, single live socket,
-    watchers/backfill, SQLite persistence (device_kv/logs/state/errors/usage),
-    destroy/dispose and the engine adapters (transport/storage/logger/sink).
+  - `deviceSession.ts` - WS lifecycle and handshake, single live socket and
+    destroy; it wires the parts below, which share `deviceContext.ts`.
+  - `deviceFeed.ts` (logs, entity states, watchers/backfill), `deviceErrors.ts`,
+    `deviceFirmware.ts` (capabilities and command gate), `deviceCommands.ts`
+    (REST/MCP commands; `directCommands.ts` when no script runs),
+    `cronTimer.ts`, `deviceOta.ts`, `usageMeter.ts`.
+  - `engineHost.ts` - loads the script and runs its connect/disconnect.
     Engine-ready waits are bounded at 5 s: a script that never finishes
     `onDeviceConnect` cannot hang commands or later handshakes; its lifecycle
     hooks stay queued in the engine FIFO and its crons stay unarmed until a

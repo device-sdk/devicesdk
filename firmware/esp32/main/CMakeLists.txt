@@ -4,6 +4,7 @@ idf_component_register(SRCS "backoff.c" "devicesdk_main.c" "hal.c" "websocket_ha
                             "ws_rx_state.c" "ws_reconnect.c" "boot_reason.c"
                             "build_seq.c" "trust_store.c" "sha256.c" "ota_canonical.c" "config_seed.c" "config_store.c" "heap_guard_policy.c" "heap_guard_state.c"
                             "wifi_portal.c" "portal_form.c"
+                            "device_config.c" "device_replies.c" "heap_guard.c" "ota_client.c" "wifi_link.c" "ws_link.c"
                        PRIV_REQUIRES esp_websocket_client json esp_driver_gpio esp_wifi nvs_flash esp_netif
                                      app_update spi_flash
                                      esp_driver_ledc esp_adc esp_driver_i2c esp_timer

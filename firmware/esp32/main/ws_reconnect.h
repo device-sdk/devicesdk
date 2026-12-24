@@ -12,7 +12,7 @@
  * connection attempt that never completed reports DISCONNECTED only. The
  * counter must advance for every failed attempt but only once per drop, or the
  * backoff stops growing during a long outage and the device retries every
- * second. Keeping the decision out of devicesdk_main.c makes the sequence
+ * second. Keeping the decision out of ws_link.c makes the sequence
  * CONNECTED / DISCONNECTED / CLOSED / FINISH / failed attempts / 401 testable.
  */
 

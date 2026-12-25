@@ -1,5 +1,6 @@
 import type { Server } from "bun";
 import type { Context } from "hono";
+import type { DailyBackups } from "./backup/daily";
 import type { ServerConfig } from "./config";
 import type { BunSqliteQB } from "./db/bunSqliteQB";
 import type { D1CompatDatabase } from "./db/d1Compat";
@@ -27,6 +28,7 @@ export interface Env {
 	/** OAuth CIMD resolver/cache/rate-limit service (always constructed). */
 	cimd: CimdService;
 	alerts: AlertService;
+	dailyBackups: DailyBackups;
 	/**
 	 * The Bun server handle - hono's bun adapter resolves it from c.env.server
 	 * to perform WebSocket upgrades. Assigned right after Bun.serve() returns.

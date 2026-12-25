@@ -11,6 +11,7 @@ import {
 	backupCreate,
 	backupDownload,
 	backupList,
+	backupRun,
 	backupVerify,
 } from "./backup.js";
 
@@ -22,6 +23,7 @@ const api = {
 	createBackup: vi.fn(),
 	listBackups: vi.fn(),
 	downloadBackup: vi.fn(),
+	runDailyBackup: vi.fn(),
 };
 
 vi.mock("../api.js", async (importOriginal) => {
@@ -34,6 +36,8 @@ vi.mock("../api.js", async (importOriginal) => {
 			api.listBackups(...args),
 		downloadBackup: (...args: Parameters<typeof original.downloadBackup>) =>
 			api.downloadBackup(...args),
+		runDailyBackup: (...args: Parameters<typeof original.runDailyBackup>) =>
+			api.runDailyBackup(...args),
 	};
 });
 
@@ -136,6 +140,28 @@ describe("devicesdk backup", () => {
 				code: "passphrase_required",
 				hint: expect.stringContaining("--passphrase-file"),
 			},
+		});
+	});
+
+	it("run fails when a copy failed", async () => {
+		const copy = { target: "s3", backup_id: null, at: null, error: null };
+		const daily = { error: null, copies: [copy] };
+		api.runDailyBackup.mockResolvedValue(daily);
+		await backupRun({ json: true });
+		expect(envelope()).toMatchObject({ ok: true, data: { daily } });
+
+		stdout = [];
+		vi.spyOn(process, "exit").mockImplementation(((code: number) => {
+			throw new Error(`exit ${code}`);
+		}) as never);
+		api.runDailyBackup.mockResolvedValue({
+			...daily,
+			copies: [{ ...copy, error: "AccessDenied" }],
+		});
+		await expect(backupRun({ json: true })).rejects.toThrow("exit 1");
+		expect(envelope()).toMatchObject({
+			ok: false,
+			error: { code: "backup_failed" },
 		});
 	});
 

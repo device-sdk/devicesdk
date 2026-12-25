@@ -290,6 +290,7 @@ describe("retention", () => {
 			backupsDir: join(dir, "backups"),
 			keep,
 			keepPreRestore,
+			keepDaily: 0,
 		};
 	}
 
@@ -368,6 +369,7 @@ describe("retention budgets", () => {
 			backupsDir: join(dir, "backups"),
 			keep,
 			keepPreRestore,
+			keepDaily: 0,
 		};
 	}
 

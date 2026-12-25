@@ -7,6 +7,7 @@ import { ConfirmStandbyExport, ExportStandbyKey } from "./exportStandbyKey";
 import { ListBackups } from "./listBackups";
 import { ListOtaKeys } from "./listOtaKeys";
 import { ListOtaReleases, ListOtaTrust } from "./listOtaReleases";
+import { RunDailyBackup } from "./runDailyBackup";
 import { SignOtaRelease } from "./signOtaRelease";
 import { TestAlert } from "./testAlert";
 import { ConfirmStandbyCa, ExportStandbyCa, TlsStatus } from "./tlsStatus";
@@ -18,6 +19,7 @@ import { ConfirmStandbyCa, ExportStandbyCa, TlsStatus } from "./tlsStatus";
 export const adminRouter = fromHono(new Hono());
 
 adminRouter.post("/backup", CreateBackup);
+adminRouter.post("/backup/daily", RunDailyBackup);
 adminRouter.get("/backups", ListBackups);
 adminRouter.get("/backups/:id", DownloadBackup);
 

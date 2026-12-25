@@ -362,6 +362,8 @@ describe("restoreBackup", () => {
 			const db = new Database(join(target, "devicesdk.sqlite"));
 			db.query("DELETE FROM devices WHERE device_slug = 'gate'").run();
 			db.close();
+			// Every real server has signing keys, and the snapshot has no passphrase.
+			await writeFile(join(target, ".ota-signing-key"), "private");
 
 			const result = await restoreBackup({
 				dataDir: target,

@@ -456,7 +456,8 @@ Tokens page, or restart the OAuth flow and grant it on the consent screen
 | \`devicesdk_deploy_batch\` | write | Upload several scripts in one call |
 | \`devicesdk_device_token_rotate\` | admin | Rotate a device credential (reflash required) |
 | \`devicesdk_backup_create\` | admin | Create a server backup archive (stays on the server; restore is offline-only) |
-| \`devicesdk_backup_list\` | admin | List server backup archives |
+| \`devicesdk_backup_list\` | admin | List server backup archives and the state of the daily backup |
+| \`devicesdk_backup_run\` | admin | Run the daily backup and its copies now |
 | \`devicesdk_ota_keys\` | admin | List active/standby OTA signing public keys and trust_seq (private keys never returned) |
 | \`devicesdk_ota_releases\` | admin | List signed OTA manifests |
 | \`devicesdk_ota_trust\` | admin | List signed trust_update history |

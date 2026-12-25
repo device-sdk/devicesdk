@@ -275,7 +275,8 @@ reverse proxy. There is no environment variable to force OAuth over insecure HTT
 | `devicesdk_send_command` | Send a hardware command (GPIO, PWM, I2C, SPI, UART, display, watchdog, reboot, OneWire/DHT sensor reads) to a connected device and wait for its response. Disruptive commands need `confirm: true` plus the `plan_token` from the plan. |
 | `devicesdk_device_token_rotate` | Rotate a device's firmware credential (admin + `confirm` + `plan_token`); the new token is shown once (text + structured content) and the old one stops connecting. |
 | `devicesdk_backup_create` | Create a full server backup archive (admin + `confirm` + `plan_token`): consistent database snapshot, scripts and server secrets, written under `DATA_DIR/backups` and **never** returned to the agent. Restore is offline-only. |
-| `devicesdk_backup_list` | List the backup archives on the server (admin) with size, SHA-256, age, schema version and row counts. |
+| `devicesdk_backup_list` | List the backup archives on the server (admin) with size, SHA-256, age, schema version and row counts, and the state of the daily backup. |
+| `devicesdk_backup_run` | Run the daily backup and its configured copies now (admin). Useful before a risky change and to test the copies. |
 | `devicesdk_ota_keys` | List the active and standby OTA signing public keys and current `trust_seq` (admin; private keys are never returned). |
 | `devicesdk_ota_releases` | List signed OTA manifests (target, build, min build, sha256, size, key id and signature). |
 | `devicesdk_ota_trust` | List the signed `trust_update` history (exact response document and signature). |

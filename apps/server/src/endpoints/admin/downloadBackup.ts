@@ -1,5 +1,6 @@
 import { z } from "zod";
 import {
+	backupServiceFor,
 	readBackupMetadata,
 	resolveBackupDownload,
 } from "../../backup/service";
@@ -40,15 +41,7 @@ export class DownloadBackup extends BaseRoute {
 		const data = await this.getValidatedData<typeof this.schema>();
 		const { id } = data.params;
 
-		const service = {
-			dataDir: config.dataDir,
-			dbPath: config.dbPath,
-			db: c.env.qb.db,
-			scriptsDir: config.scriptsDir,
-			backupsDir: config.backupsDir,
-			keep: config.backupKeep,
-			keepPreRestore: config.backupKeepPreRestore,
-		};
+		const service = backupServiceFor(config, c.env.qb.db);
 		const download = await resolveBackupDownload(service, id);
 		if (!download) {
 			return c.json(

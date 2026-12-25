@@ -28,6 +28,7 @@ import {
 	writeBackupArchive,
 } from "@devicesdk/core/backup";
 import pkg from "../../package.json" with { type: "json" };
+import type { ServerConfig } from "../config";
 import { recordBackupFailure } from "../foundation/backupMetrics";
 
 /**
@@ -60,9 +61,12 @@ import { recordBackupFailure } from "../foundation/backupMetrics";
  */
 
 export const BACKUP_ID_PATTERN =
-	/^(?:backup|pre-restore)-\d{8}T\d{6}Z-[a-f0-9]{12}$/;
+	/^(?:backup|daily|pre-restore)-\d{8}T\d{6}Z-[a-f0-9]{12}$/;
 /** Archives the restore command writes before replacing state; never pruned. */
 export const PRE_RESTORE_ID_PREFIX = "pre-restore";
+/** Archives that the server creates by itself (see daily.ts). */
+export const DAILY_ID_PREFIX = "daily";
+type BackupIdPrefix = "backup" | "daily" | "pre-restore";
 const BACKUP_FILE_SUFFIX = ".tar.gz";
 const BACKUP_META_SUFFIX = ".json";
 const TEMP_PREFIX = ".tmp-";
@@ -98,6 +102,24 @@ export interface BackupService {
 	keep: number;
 	/** Pre-restore snapshots kept; 0 disables pruning (they are rollback points). */
 	keepPreRestore: number;
+	/** Days of daily backups kept; 0 disables pruning. */
+	keepDaily: number;
+}
+
+export function backupServiceFor(
+	config: ServerConfig,
+	db: Database,
+): BackupService {
+	return {
+		dataDir: config.dataDir,
+		dbPath: config.dbPath,
+		db,
+		scriptsDir: config.scriptsDir,
+		backupsDir: config.backupsDir,
+		keep: config.backupKeep,
+		keepPreRestore: config.backupKeepPreRestore,
+		keepDaily: config.dailyBackup.keep,
+	};
 }
 
 export interface CreateBackupOptions {
@@ -105,7 +127,7 @@ export interface CreateBackupOptions {
 	note?: string | null;
 	now?: number;
 	/** `pre-restore` archives are never pruned by BACKUP_KEEP. */
-	idPrefix?: "backup" | "pre-restore";
+	idPrefix?: BackupIdPrefix;
 }
 
 /** Thrown when a backup is already running: the REST layer maps it to 409. */
@@ -130,7 +152,7 @@ export function resetBackupState(): void {
 
 export function backupId(
 	now: number,
-	prefix: "backup" | "pre-restore" = "backup",
+	prefix: BackupIdPrefix = "backup",
 ): string {
 	const stamp = new Date(now)
 		.toISOString()
@@ -353,7 +375,8 @@ async function createBackupExclusive(
 	options: CreateBackupOptions,
 ): Promise<BackupMetadata> {
 	const now = options.now ?? Date.now();
-	if (!options.passphrase) {
+	// A pre-restore snapshot stays next to the keys that it copies.
+	if (!options.passphrase && options.idPrefix !== PRE_RESTORE_ID_PREFIX) {
 		let hasSigningKey = true;
 		try {
 			await stat(join(service.dataDir, ".ota-signing-key"));
@@ -619,16 +642,39 @@ export async function resolveBackupDownload(
 }
 
 /**
- * Deletes the oldest archives beyond their limits. Normal and pre-restore
+ * The daily backups to delete: every one older than the last `keep` days that
+ * have one, and all but the newest of each day, so that running it by hand
+ * many times cannot push the older days out.
+ */
+export function expiredDailyBackups(
+	ids: readonly string[],
+	keep: number,
+): string[] {
+	if (keep <= 0) return [];
+	const days = new Set<string>();
+	return ids
+		.filter((id) => id.startsWith(`${DAILY_ID_PREFIX}-`))
+		.filter((id) => BACKUP_ID_PATTERN.test(id))
+		.sort()
+		.reverse()
+		.filter((id) => {
+			const day = id.split("-")[1].slice(0, 8);
+			if (days.has(day) || days.size >= keep) return true;
+			days.add(day);
+			return false;
+		});
+}
+
+/**
+ * Deletes the oldest archives beyond their limits. Normal, daily and pre-restore
  * snapshots have separate budgets, so a pre-restore snapshot never occupies a
  * `BACKUP_KEEP` slot (and vice versa); 0 disables pruning for that kind.
  */
 export async function pruneBackups(service: BackupService): Promise<string[]> {
-	if (service.keep <= 0 && service.keepPreRestore <= 0) return [];
 	const items = await listBackups(service);
 	const isPreRestore = (id: string) =>
 		id.startsWith(`${PRE_RESTORE_ID_PREFIX}-`);
-	const normal = items.filter((item) => !isPreRestore(item.id));
+	const normal = items.filter((item) => item.id.startsWith("backup-"));
 	const preRestore = items.filter((item) => isPreRestore(item.id));
 	const removed: string[] = [];
 	const drop = async (id: string): Promise<void> => {
@@ -644,6 +690,8 @@ export async function pruneBackups(service: BackupService): Promise<string[]> {
 			await drop(item.id);
 		}
 	}
+	const ids = items.map((item) => item.id);
+	for (const id of expiredDailyBackups(ids, service.keepDaily)) await drop(id);
 	return removed;
 }
 

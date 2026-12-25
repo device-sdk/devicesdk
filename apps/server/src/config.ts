@@ -4,6 +4,10 @@ import { networkInterfaces, hostname as osHostname } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { type AlertsConfig, parseAlertsConfig } from "./alerts/config";
+import {
+	type DailyBackupConfig,
+	parseDailyBackupConfig,
+} from "./backup/dailyConfig";
 import { DEFAULT_SCRIPT_BLOCK_TIMEOUT_MS } from "./foundation/consts";
 import { parseCimdAllowedHosts } from "./oauth/cimd/allowlist";
 import {
@@ -110,6 +114,8 @@ export interface ServerConfig {
 	backupKeep: number;
 	/** Keep at most this many pre-restore snapshots (0 keeps everything). */
 	backupKeepPreRestore: number;
+	/** The backup that the server creates every day (BACKUP_* env vars). */
+	dailyBackup: DailyBackupConfig;
 	/** PID file written by the running server; the restore command checks it. */
 	serverPidPath: string;
 	/** Present while an offline restore owns DATA_DIR; the server refuses to boot. */
@@ -520,6 +526,7 @@ export function loadConfig(
 			3,
 			"BACKUP_KEEP_PRE_RESTORE",
 		),
+		dailyBackup: parseDailyBackupConfig(env),
 		serverPidPath: join(dataDir, "server.pid"),
 		restoreLockPath: join(dataDir, ".restore.lock"),
 		// Overridable because the Docker image runs a bundled server.js whose

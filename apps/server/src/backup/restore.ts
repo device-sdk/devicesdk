@@ -520,6 +520,7 @@ export async function restoreBackup(
 						backupsDir: join(options.dataDir, "backups"),
 						keep: 0,
 						keepPreRestore: 0,
+						keepDaily: 0,
 					};
 					const metadata = await createBackup(service, {
 						note: "automatic pre-restore snapshot",

@@ -60,6 +60,7 @@ run one of their subcommands.
 |---|---|---|---|
 | `devicesdk backup` | Full server backup commands; restore is offline on the server host (`bun run restore`) | Subcomandos (`--json`) | [backup](/cli/backup/) |
 | `devicesdk backup create` | Create a server archive (optionally encrypted with `--passphrase-file`) | Sim (`--json`) | [backup create](/cli/backup/#backup-create) |
+| `devicesdk backup run` | Run the daily backup and its copies now | Sim (`--json`) | [backup run](/cli/backup/#backup-run) |
 | `devicesdk backup list` | List stored archives and their metadata | Sim (`--json`) | [backup list](/cli/backup/#backup-list) |
 | `devicesdk backup download <id>` | Stream and SHA-256-verify one archive (`--out <path>`) | Sim (`--json`) | [backup download](/cli/backup/#backup-download) |
 | `devicesdk backup verify <file>` | Verify an archive locally (manifest, checksums, passphrase) | Sim (`--json`) | [backup verify](/cli/backup/#backup-verify) |

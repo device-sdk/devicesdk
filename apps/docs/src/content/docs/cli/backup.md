@@ -1,6 +1,6 @@
 ---
 title: backup
-description: Create, list, download and verify full server backups from the CLI
+description: Create, run, list, download and verify full server backups from the CLI
 sidebar:
   order: 11
 ---
@@ -12,7 +12,7 @@ is **not** a CLI command - it runs offline on the server host (`bun run restore`
 replaces the running state. The full procedure, including scheduling and off-site copies,
 is in the [self-hosting guide](/guides/self-hosting/#backup-and-restore).
 
-All four subcommands accept `--json` and follow the standard envelope.
+All subcommands accept `--json` and follow the standard envelope.
 
 ## `backup create`
 
@@ -39,6 +39,17 @@ backup can decrypt those values even though the database stores only ciphertext.
 
 Pruning is controlled by the server's `BACKUP_KEEP` (default 10; `0` keeps everything).
 
+## `backup run`
+
+```bash
+devicesdk backup run
+```
+
+Runs the [daily backup](/guides/self-hosting/#daily-backup) now, with its copies to a folder or
+S3. It replaces the daily backup of the same day. The command fails when the backup or one of
+the copies fails, so it is the way to test the configuration. A copy that takes more than 8
+seconds continues on the server: `backup list` shows the result.
+
 ## `backup list`
 
 ```bash
@@ -46,7 +57,7 @@ devicesdk backup list
 devicesdk backup list --json
 ```
 
-Lists archives newest first from the server's metadata sidecars, so encrypted archives are
+Shows the state of the daily backup and lists archives newest first from the server's metadata sidecars, so encrypted archives are
 included (only sizes, hashes and counts are shown).
 
 ## `backup download`

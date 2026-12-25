@@ -161,6 +161,28 @@ export function registerAdminTools(
 	);
 
 	server.registerTool(
+		"devicesdk_backup_run",
+		{
+			title: TOOL_ANNOTATIONS.devicesdk_backup_run.title,
+			description: scopedDescription(
+				"devicesdk_backup_run",
+				"Run the server's daily backup now: one encrypted archive in DATA_DIR/backups, plus the " +
+					"copies to a folder or S3 that the operator configured (BACKUP_COPY_DIR, BACKUP_S3_*). " +
+					"Use it before a risky change, or to test the copies. It replaces the daily backup of the " +
+					"same day and never touches older days. `daily.error` and `daily.copies[].error` say what " +
+					"failed; `daily.running: true` means that it still runs, so read " +
+					"devicesdk_backup_list later. Needs `admin`.",
+			),
+			inputSchema: z.object({}),
+			outputSchema: TOOL_OUTPUT_SCHEMAS.devicesdk_backup_run,
+			annotations: TOOL_ANNOTATIONS.devicesdk_backup_run,
+		},
+		guarded("devicesdk_backup_run", async () =>
+			call("devicesdk_backup_run", "POST", ["v1", "admin", "backup", "daily"]),
+		),
+	);
+
+	server.registerTool(
 		"devicesdk_device_token_rotate",
 		{
 			title: TOOL_ANNOTATIONS.devicesdk_device_token_rotate.title,

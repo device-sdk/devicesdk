@@ -1,12 +1,12 @@
 ---
 title: Alerts
-description: Get a webhook or ntfy notification when a device goes offline or its script fails
+description: Get a webhook or ntfy notification when a device goes offline, its script fails or a backup fails
 sidebar:
   order: 998
 ---
 
 The server can notify you when a device stays offline, when it comes back, and
-when its script throws. Alerts are **off by default**: nothing leaves your
+when its script throws, or when the daily backup fails. Alerts are **off by default**: nothing leaves your
 server until you configure a target.
 
 ## Configuration
@@ -43,6 +43,8 @@ curl -X POST https://devicesdk.local:8080/v1/admin/alerts/test \
 - **Script error**: a failing handler, cron, load or timer callback. Further
   errors of that device are dropped until the cooldown ends; all of them are
   still in the device logs.
+- **Backup failed**: the [daily backup](/guides/self-hosting/#daily-backup) or one of its copies
+  failed. At most once a day while it keeps failing.
 
 Failed deliveries are retried after 5 seconds, 30 seconds and 2 minutes for
 network errors, `408`, `429` and `5xx`. Redirects are not followed.
@@ -77,6 +79,7 @@ curl -X PUT https://devicesdk.local:8080/v1/projects/home/devices/shed \
 | `device.offline` | `offline_since` |
 | `device.online` | `offline_since`, `offline_seconds` |
 | `device.script_error` | `kind` (`onMessage`, `onCron`, `load`, `async`, ...), `error` |
+| `server.backup_failed` | `error`; `project` and `device` are `null` |
 | `test` | empty; `project` and `device` are `null` |
 
 With `ALERT_WEBHOOK_SECRET` set, each request carries

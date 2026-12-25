@@ -11,6 +11,7 @@ import {
 	backupCreate,
 	backupDownload,
 	backupList,
+	backupRun,
 	backupVerify,
 } from "./commands/backup.js";
 import build from "./commands/build.js";
@@ -722,7 +723,7 @@ Examples:
 // an offline command on the server host (`bun run restore`).
 const backupCmd = program
 	.command("backup")
-	.description("Create, list, download and verify server backups");
+	.description("Create, run, list, download and verify server backups");
 
 backupCmd
 	.command("create")
@@ -750,6 +751,12 @@ Examples:
 More: https://docs.devicesdk.com/guides/self-hosting/#backup-and-restore`,
 	)
 	.action((options) => backupCreate(options));
+
+backupCmd
+	.command("run")
+	.description("Run the server's daily backup now, with its copies")
+	.option("--json", "Emit a machine-readable JSON document and exit")
+	.action((options) => backupRun(options));
 
 backupCmd
 	.command("list")

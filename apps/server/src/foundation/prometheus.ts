@@ -1,6 +1,6 @@
 import type { Database } from "bun:sqlite";
 import { createHash, timingSafeEqual } from "node:crypto";
-import { listBackups } from "../backup/service";
+import { backupServiceFor, listBackups } from "../backup/service";
 import type { ServerConfig } from "../config";
 import { backupFailureCount } from "./backupMetrics";
 
@@ -123,17 +123,9 @@ export async function renderPrometheusMetrics(
 
 	let lastBackupMs = 0;
 	try {
-		const backups = await listBackups({
-			dataDir: config.dataDir,
-			dbPath: config.dbPath,
-			db,
-			scriptsDir: config.scriptsDir,
-			backupsDir: config.backupsDir,
-			keep: config.backupKeep,
-			keepPreRestore: config.backupKeepPreRestore,
-		});
+		const backups = await listBackups(backupServiceFor(config, db));
 		for (const backup of backups) {
-			if (!backup.id.startsWith("backup-")) continue;
+			if (backup.id.startsWith("pre-restore-")) continue;
 			if (backup.created_at_ms > lastBackupMs) {
 				lastBackupMs = backup.created_at_ms;
 			}
@@ -243,13 +235,13 @@ export async function renderPrometheusMetrics(
 		{
 			name: "devicesdk_backups_last_success_timestamp_seconds",
 			type: "gauge",
-			help: "Unix timestamp (seconds) of the newest normal backup, 0 if none.",
+			help: "Unix timestamp (seconds) of the newest backup (daily or by hand), 0 if none.",
 			value: lastBackupMs > 0 ? Math.floor(lastBackupMs / 1000) : 0,
 		},
 		{
 			name: "devicesdk_backup_failures_total",
 			type: "counter",
-			help: "Backup creation failures since this server process started.",
+			help: "Failures to create or copy a backup since this server process started.",
 			value: backupFailureCount(),
 		},
 	];

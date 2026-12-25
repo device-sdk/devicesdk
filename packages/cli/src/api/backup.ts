@@ -36,6 +36,37 @@ export interface BackupList {
 	count: number;
 	keep: number;
 	keep_pre_restore?: number;
+	/** Absent on servers older than the daily backup. */
+	daily?: DailyBackupStatus;
+}
+
+export interface DailyBackupStatus {
+	enabled: boolean;
+	hour: number;
+	keep: number;
+	running: boolean;
+	own_passphrase: boolean;
+	last_backup_id: string | null;
+	last_success_at: string | null;
+	next_at: string | null;
+	error: string | null;
+	copies: {
+		target: "folder" | "s3";
+		backup_id: string | null;
+		at: string | null;
+		error: string | null;
+	}[];
+}
+
+export async function runDailyBackup(
+	token: string,
+): Promise<DailyBackupStatus> {
+	const result = await request<{ daily: DailyBackupStatus }>(
+		"/v1/admin/backup/daily",
+		{ method: "POST" },
+		token,
+	);
+	return result.daily;
 }
 
 export async function createBackup(

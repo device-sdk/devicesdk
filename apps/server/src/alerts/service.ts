@@ -165,6 +165,18 @@ export class AlertService implements AlertSink {
 		});
 	}
 
+	backupFailed(error: string): void {
+		if (!this.enabled || this.stopped) return;
+		this.send({
+			event: "server.backup_failed",
+			message: `Daily backup: ${error}`,
+			at: new Date().toISOString(),
+			project: null,
+			device: null,
+			details: { error },
+		});
+	}
+
 	/** Sends a test alert to every target and reports each outcome. */
 	sendTest(): Promise<DeliveryResult[]> {
 		return deliverOnce(this.config, {

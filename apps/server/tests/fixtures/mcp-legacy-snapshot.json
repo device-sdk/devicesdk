@@ -3568,8 +3568,58 @@
 								},
 								"keep_pre_restore": {
 									"type": "number"
+								},
+								"daily": {
+									"type": "object",
+									"propertyNames": {
+										"type": "string"
+									},
+									"additionalProperties": {}
 								}
 							},
+							"additionalProperties": {}
+						}
+					},
+					"required": ["success", "result"],
+					"additionalProperties": false
+				}
+			},
+			{
+				"name": "devicesdk_backup_run",
+				"title": "Run the daily backup now",
+				"description": "Run the server's daily backup now: one encrypted archive in DATA_DIR/backups, plus the copies to a folder or S3 that the operator configured (BACKUP_COPY_DIR, BACKUP_S3_*). Use it before a risky change, or to test the copies. It replaces the daily backup of the same day and never touches older days. `daily.error` and `daily.copies[].error` say what failed; `daily.running: true` means that it still runs, so read devicesdk_backup_list later. Needs `admin`. Requires the `admin` token scope.",
+				"inputSchema": {
+					"type": "object",
+					"$schema": "https://json-schema.org/draft/2020-12/schema",
+					"properties": {}
+				},
+				"annotations": {
+					"title": "Run the daily backup now",
+					"readOnlyHint": false,
+					"destructiveHint": false,
+					"idempotentHint": false,
+					"openWorldHint": false
+				},
+				"outputSchema": {
+					"$schema": "https://json-schema.org/draft/2020-12/schema",
+					"type": "object",
+					"properties": {
+						"success": {
+							"type": "boolean",
+							"const": true
+						},
+						"result": {
+							"type": "object",
+							"properties": {
+								"daily": {
+									"type": "object",
+									"propertyNames": {
+										"type": "string"
+									},
+									"additionalProperties": {}
+								}
+							},
+							"required": ["daily"],
 							"additionalProperties": {}
 						}
 					},

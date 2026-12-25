@@ -5,6 +5,8 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { DEVICE_COMMAND_TYPES, DEVICE_PROTOCOL_VERSION } from "@devicesdk/core";
 import { AlertService } from "../src/alerts/service";
+import { DailyBackups } from "../src/backup/daily";
+import { backupServiceFor } from "../src/backup/service";
 import { loadConfig } from "../src/config";
 import { BunSqliteQB } from "../src/db/bunSqliteQB";
 import { D1CompatDatabase } from "../src/db/d1Compat";
@@ -432,6 +434,12 @@ export class TestServer {
 			config,
 			cimd,
 			alerts,
+			dailyBackups: new DailyBackups({
+				service: backupServiceFor(config, db),
+				config: config.dailyBackup,
+				alerts,
+				logger,
+			}),
 			server: undefined,
 			remoteIpResolver: (request) => {
 				if (remoteIpState.remoteIp) return remoteIpState.remoteIp;

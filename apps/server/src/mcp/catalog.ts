@@ -56,6 +56,7 @@ export const TOOL_SCOPES = {
 	// hashes and counts, but the sidecars sit on the server's state too.
 	devicesdk_backup_create: "admin",
 	devicesdk_backup_list: "admin",
+	devicesdk_backup_run: "admin",
 	devicesdk_ota_keys: "admin",
 	devicesdk_ota_releases: "admin",
 	devicesdk_ota_trust: "admin",
@@ -211,6 +212,7 @@ export const TOOL_ROUTES = {
 	},
 	devicesdk_backup_create: { method: "POST", path: "/v1/admin/backup" },
 	devicesdk_backup_list: { method: "GET", path: "/v1/admin/backups" },
+	devicesdk_backup_run: { method: "POST", path: "/v1/admin/backup/daily" },
 	devicesdk_ota_keys: { method: "GET", path: "/v1/admin/ota/keys" },
 	devicesdk_ota_releases: { method: "GET", path: "/v1/admin/ota/releases" },
 	devicesdk_ota_trust: { method: "GET", path: "/v1/admin/ota/trust" },

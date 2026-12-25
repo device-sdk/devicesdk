@@ -5,6 +5,7 @@ export type AlertEvent =
 	| "device.offline"
 	| "device.online"
 	| "device.script_error"
+	| "server.backup_failed"
 	| "test";
 
 export interface AlertPayload {
@@ -43,6 +44,11 @@ const NTFY_STYLE: Record<
 		title: "Device script error",
 		priority: 4,
 		tags: ["rotating_light"],
+	},
+	"server.backup_failed": {
+		title: "Backup failed",
+		priority: 4,
+		tags: ["floppy_disk"],
 	},
 	test: { title: "DeviceSDK test alert", priority: 3, tags: ["bell"] },
 };

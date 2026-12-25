@@ -1,8 +1,28 @@
 import { contentJson } from "chanfana";
 import { z } from "zod";
-import { listBackups } from "../../backup/service";
+import { backupServiceFor, listBackups } from "../../backup/service";
 import { BaseRoute } from "../../foundation/baseRoute";
 import type { AppContext } from "../../types";
+
+export const dailyStatusSchema = z.object({
+	enabled: z.boolean(),
+	hour: z.number(),
+	keep: z.number(),
+	running: z.boolean(),
+	own_passphrase: z.boolean(),
+	last_backup_id: z.string().nullable(),
+	last_success_at: z.string().nullable(),
+	next_at: z.string().nullable(),
+	error: z.string().nullable(),
+	copies: z.array(
+		z.object({
+			target: z.enum(["folder", "s3"]),
+			backup_id: z.string().nullable(),
+			at: z.string().nullable(),
+			error: z.string().nullable(),
+		}),
+	),
+});
 
 export class ListBackups extends BaseRoute {
 	public schema = {
@@ -12,7 +32,8 @@ export class ListBackups extends BaseRoute {
 			"Lists the archives under DATA_DIR/backups, newest first, from the sidecar " +
 			"metadata written with each one (an encrypted archive cannot be opened without " +
 			"its passphrase). `file` is relative to DATA_DIR. Retention is controlled by " +
-			"`BACKUP_KEEP` (0 keeps everything).",
+			"`BACKUP_KEEP` (0 keeps everything). `daily` is the state of the automatic " +
+			"daily backup and of its copies outside the server.",
 		operationId: "admin-backups-list",
 		responses: {
 			"200": {
@@ -47,6 +68,7 @@ export class ListBackups extends BaseRoute {
 							count: z.number(),
 							keep: z.number(),
 							keep_pre_restore: z.number(),
+							daily: dailyStatusSchema,
 						}),
 					}),
 				),
@@ -56,15 +78,7 @@ export class ListBackups extends BaseRoute {
 
 	public async handle(c: AppContext) {
 		const config = c.env.config;
-		const items = await listBackups({
-			dataDir: config.dataDir,
-			dbPath: config.dbPath,
-			db: c.env.qb.db,
-			scriptsDir: config.scriptsDir,
-			backupsDir: config.backupsDir,
-			keep: config.backupKeep,
-			keepPreRestore: config.backupKeepPreRestore,
-		});
+		const items = await listBackups(backupServiceFor(config, c.env.qb.db));
 		return c.json(
 			{
 				success: true,
@@ -73,6 +87,7 @@ export class ListBackups extends BaseRoute {
 					count: items.length,
 					keep: config.backupKeep,
 					keep_pre_restore: config.backupKeepPreRestore,
+					daily: await c.env.dailyBackups.status(),
 				},
 			},
 			200,

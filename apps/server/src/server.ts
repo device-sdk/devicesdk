@@ -3,6 +3,7 @@ import { chmodSync, existsSync, mkdirSync, rmSync } from "node:fs";
 import { hostname as osHostname } from "node:os";
 import pkg from "../package.json" with { type: "json" };
 import { AlertService } from "./alerts/service";
+import { DailyBackups } from "./backup/daily";
 import {
 	createIdentityExclusiveSync,
 	existingServerShouldBlockBoot,
@@ -13,6 +14,7 @@ import {
 	removeIdentityIfOwnedSync,
 	restoreLockShouldBlockBoot,
 } from "./backup/lock";
+import { backupServiceFor } from "./backup/service";
 import { loadConfig } from "./config";
 import { BunSqliteQB } from "./db/bunSqliteQB";
 import { D1CompatDatabase } from "./db/d1Compat";
@@ -234,6 +236,14 @@ const hub = new DeviceHub({
 });
 hub.resetConnectionState();
 
+const dailyBackups = new DailyBackups({
+	service: backupServiceFor(config, db),
+	config: config.dailyBackup,
+	alerts,
+	logger,
+});
+dailyBackups.start();
+
 const cimd = new CimdService(config.oauthCimd);
 
 const services: Env = {
@@ -246,6 +256,7 @@ const services: Env = {
 	config,
 	cimd,
 	alerts,
+	dailyBackups,
 	server: undefined,
 };
 
@@ -367,6 +378,7 @@ function shutdown(signal: string) {
 	removeIdentityIfOwnedSync(config.serverPidPath, process.pid);
 	mdns?.stop();
 	alerts.stop();
+	dailyBackups.stop();
 	server.stop();
 	process.exit(0);
 }

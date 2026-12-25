@@ -76,6 +76,7 @@ mkdir -p data && sudo chown -R 1000:1000 data
 | `SCRIPT_BLOCK_TIMEOUT_MS` | `10000` | A device script that blocks its thread for this long is stopped and started again (minimum `1000`) |
 | `BACKUP_KEEP` | `10` | How many normal backup archives to keep under `DATA_DIR/backups` (`0` keeps all). Oldest are pruned after a successful backup |
 | `BACKUP_KEEP_PRE_RESTORE` | `3` | How many automatic `pre-restore-…` snapshots to keep (`0` keeps all). They have their own budget and never occupy a `BACKUP_KEEP` slot |
+| `BACKUP_DAILY`, `BACKUP_COPY_DIR`, `BACKUP_S3_…` | | See [Daily backup](#daily-backup) |
 | `SIMULATE_SANDBOX` | `auto` | `devicesdk_simulate` policy: `auto` (inline scripts only when bubblewrap passes its startup self-test), `off` (tool disabled) or `unsafe` (inline scripts run **without** an OS sandbox - explicit opt-in) |
 | `SIMULATE_INLINE` | `true` | Set to `false` to allow only the deployed script, even when a sandbox is available |
 | `PUBLIC_URL` | empty | Externally visible base URL (for example `https://devicesdk.example.com`); its hostname is added to the `/mcp` Host/Origin allowlist. When it is an `https` URL it is also the canonical OAuth issuer: metadata uses it and authorization redirects include `iss` (RFC 9207). Required to be `https` when `OAUTH_CIMD_ENABLED=true` |
@@ -317,6 +318,49 @@ archive holds both the ciphertexts and the key that decrypts them: anyone with t
 can recover those secrets. Encryption of the archive is strongly recommended whenever it
 leaves the host.
 
+### Daily backup
+
+The server creates one encrypted backup every day at 03:00 in its own time zone, under
+`DATA_DIR/backups/daily-…`, and keeps the last 7 days. Nothing to configure. If the server is off
+at that hour, the backup runs after the next start.
+
+The server creates a passphrase in `DATA_DIR/.backup-passphrase`. That protects you from a bad
+change, but not from a dead disk: the passphrase and the backups are on it. Set your own
+passphrase, keep it somewhere else, and choose a place for a copy:
+
+```yaml
+environment:
+  BACKUP_PASSPHRASE: "a long passphrase that you also keep elsewhere"
+  # A folder on another disk or a network share, mounted into the container:
+  BACKUP_COPY_DIR: /backups
+  # And/or a bucket on AWS S3, Cloudflare R2, Backblaze B2, MinIO...
+  BACKUP_S3_BUCKET: my-backups
+  BACKUP_S3_ENDPOINT: https://ACCOUNT_ID.r2.cloudflarestorage.com
+  BACKUP_S3_ACCESS_KEY_ID: "..."
+  BACKUP_S3_SECRET_ACCESS_KEY: "..."
+```
+
+Then run `devicesdk backup run` once to test it.
+
+| Variable | Default | Description |
+|---|---|---|
+| `BACKUP_DAILY` | `true` | `false` turns the daily backup off |
+| `BACKUP_HOUR` | `3` | Hour of the day, 0 to 23. A container uses UTC unless you set `TZ` |
+| `BACKUP_KEEP_DAILY` | `7` | Days to keep, on the server and in each copy. `0` keeps everything |
+| `BACKUP_PASSPHRASE` | created by the server | At least 12 characters. `BACKUP_PASSPHRASE_FILE` reads it from a file |
+| `BACKUP_COPY_DIR` | - | Folder that receives a copy. It must exist: the server does not create it, because a missing folder usually is a disk that is not mounted |
+| `BACKUP_S3_BUCKET` | - | Bucket that receives a copy, with `BACKUP_S3_ACCESS_KEY_ID` and `BACKUP_S3_SECRET_ACCESS_KEY` |
+| `BACKUP_S3_ENDPOINT` | AWS | URL of an S3-compatible service |
+| `BACKUP_S3_REGION` | - | Region of the bucket |
+| `BACKUP_S3_PREFIX` | - | Folder inside the bucket |
+
+- Give each server its own folder or prefix: the server deletes the old daily backups that it
+  finds there. It does not touch other files.
+- A backup or a copy that fails is tried again every hour, and you get an
+  [alert](/guides/alerts/) at most once a day. `devicesdk backup list` shows the last error.
+- The database is locked for writes for a moment while the backup starts.
+- A copy to S3 is one upload, so the archive can have up to 5 GB there.
+
 ### Create, list, download, verify
 
 ```bash
@@ -335,7 +379,7 @@ devicesdk backup verify /mnt/usb/devicesdk-backup.tar.gz   --passphrase-file ~/.
 
 Everything is available over REST too (`POST /v1/admin/backup`,
 `GET /v1/admin/backups`, `GET /v1/admin/backups/<id>`); every route needs an `admin`
-token. The MCP tools `devicesdk_backup_create` and `devicesdk_backup_list` wrap the same
+token. The MCP tools `devicesdk_backup_create`, `devicesdk_backup_run` and `devicesdk_backup_list` wrap the same
 routes, but the agent only creates and lists: the archive stays on the server, and no tool
 accepts or returns a passphrase. One backup runs at a time.
 
@@ -443,37 +487,6 @@ second server and checks:
   and env vars;
 - negative cases fail without partial state: missing/wrong passphrase, truncated archive,
   tampered archive, and `--dry-run` writing nothing to the target.
-
-### Scheduling and off-site copies
-
-A user systemd timer on the host is enough:
-
-```ini
-# ~/.config/systemd/user/devicesdk-backup.service
-[Service]
-Type=oneshot
-WorkingDirectory=%h/devicesdk
-ExecStart=/usr/bin/env devicesdk backup create --json
-# Then copy the newest archive off the machine (rsync/rclone/restic), e.g.:
-# ExecStartPost=/usr/bin/rsync -a %h/devicesdk/data/backups/ backup-host:/srv/backups/
-```
-
-```ini
-# ~/.config/systemd/user/devicesdk-backup.timer
-[Timer]
-OnCalendar=*-*-* 03:00:00
-Persistent=true
-[Install]
-WantedBy=timers.target
-```
-
-```bash
-systemctl --user enable --now devicesdk-backup.timer
-```
-
-Cron works the same way (`0 3 * * * devicesdk backup create --json`); `--json` prints one
-envelope so a failed run is easy to alert on. `BACKUP_KEEP` (default 10) bounds local disk
-usage - keep enough copies locally for a quick rollback and push the rest off-site.
 
 Restoring also needs the archive, so store it somewhere the server host is not the only
 copy. A passphrase-protected archive is safe to hand to object storage; an unencrypted one

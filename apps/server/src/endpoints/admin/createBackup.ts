@@ -1,9 +1,11 @@
 import { isBackupError } from "@devicesdk/core/backup";
 import { contentJson } from "chanfana";
 import { z } from "zod";
+import { MIN_PASSPHRASE_LENGTH } from "../../backup/dailyConfig";
 import {
 	BackupBusyError,
 	type BackupMetadata,
+	backupServiceFor,
 	createBackup,
 	isBackupRunning,
 } from "../../backup/service";
@@ -29,13 +31,6 @@ const metadataSchema = z.object({
 	totals: z.object({ files: z.number(), bytes: z.number() }),
 	missing_files: z.array(z.string()).optional(),
 });
-
-/**
- * Minimum passphrase length. scrypt already makes a short passphrase
- * expensive to brute-force, but a backup that leaves the host should not be
- * protected by "1234".
- */
-const MIN_PASSPHRASE_LENGTH = 12;
 
 export class CreateBackup extends BaseRoute {
 	public schema = {
@@ -104,15 +99,7 @@ export class CreateBackup extends BaseRoute {
 
 		try {
 			const backup: BackupMetadata = await createBackup(
-				{
-					dataDir: config.dataDir,
-					dbPath: config.dbPath,
-					db: c.env.qb.db,
-					scriptsDir: config.scriptsDir,
-					backupsDir: config.backupsDir,
-					keep: config.backupKeep,
-					keepPreRestore: config.backupKeepPreRestore,
-				},
+				backupServiceFor(config, c.env.qb.db),
 				{ passphrase, note },
 			);
 			logger.info("Backup created", {

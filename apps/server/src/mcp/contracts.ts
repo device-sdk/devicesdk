@@ -672,8 +672,12 @@ export const TOOL_OUTPUT_SCHEMAS = {
 				count: num,
 				keep: num,
 				keep_pre_restore: num,
+				daily: z.record(z.string(), z.unknown()).optional(),
 			})
 			.passthrough(),
+	),
+	devicesdk_backup_run: ok(
+		z.object({ daily: z.record(z.string(), z.unknown()) }).passthrough(),
 	),
 	// The script decides what it returns.
 	devicesdk_call_method: ok(
@@ -916,6 +920,7 @@ export const TOOL_ANNOTATIONS = {
 	// (never idempotent) and produces a secret-bearing artefact.
 	devicesdk_backup_create: writeTool("Create a server backup", false, false),
 	devicesdk_backup_list: readTool("List server backups"),
+	devicesdk_backup_run: writeTool("Run the daily backup now", false, false),
 	devicesdk_ota_keys: readTool("List OTA signing public keys"),
 	devicesdk_ota_releases: readTool("List signed OTA releases"),
 	devicesdk_ota_trust: readTool("List signed trust history"),

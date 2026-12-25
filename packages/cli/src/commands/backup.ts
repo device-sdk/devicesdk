@@ -3,9 +3,11 @@ import { isBackupError, verifyBackupArchive } from "@devicesdk/core/backup";
 import {
 	type BackupMetadata,
 	createBackup,
+	type DailyBackupStatus,
 	DeviceSDKApiError,
 	downloadBackup,
 	listBackups,
+	runDailyBackup,
 } from "../api.js";
 import { requireAuth } from "../credentials.js";
 import { EXIT } from "../exitCodes.js";
@@ -28,7 +30,8 @@ const DOCS =
  * interpolated into the default output filename: ".." or a slash must never
  * reach the filesystem.
  */
-const BACKUP_ID_PATTERN = /^(?:backup|pre-restore)-\d{8}T\d{6}Z-[a-f0-9]{12}$/;
+const BACKUP_ID_PATTERN =
+	/^(?:backup|daily|pre-restore)-\d{8}T\d{6}Z-[a-f0-9]{12}$/;
 
 interface BackupOptions {
 	json?: boolean;
@@ -149,6 +152,43 @@ export async function backupCreate(options: BackupOptions = {}): Promise<void> {
 	}
 }
 
+function printDaily(daily: DailyBackupStatus): void {
+	if (!daily.enabled && !daily.last_success_at) {
+		console.log("Daily backup: off (BACKUP_DAILY=false on the server)");
+		return;
+	}
+	console.log(
+		`Daily backup: ${daily.running ? "running now" : `last ${daily.last_success_at ?? "never"}`}${daily.next_at ? `, next ${daily.next_at}` : ""}`,
+	);
+	if (daily.error) console.log(`  ✗ failed: ${daily.error}`);
+	for (const copy of daily.copies) {
+		console.log(
+			copy.error
+				? `  ✗ copy to ${copy.target} failed: ${copy.error}`
+				: `  ✓ copy to ${copy.target}: ${copy.at ?? "not yet"}`,
+		);
+	}
+	if (!daily.own_passphrase) {
+		console.log(
+			"  The passphrase is in DATA_DIR/.backup-passphrase on the server. Keep a copy elsewhere.",
+		);
+	}
+}
+
+export async function backupRun(options: BackupOptions = {}): Promise<void> {
+	const token = await requireAuth();
+	const daily = await runDailyBackup(token);
+	const failed = daily.error ?? daily.copies.find((c) => c.error)?.error;
+	if (failed) {
+		if (!isJsonMode(options)) printDaily(daily);
+		fail(`The daily backup failed: ${failed}`, options, {
+			code: "backup_failed",
+		});
+	}
+	if (isJsonMode(options)) emitJsonSuccess({ daily });
+	else printDaily(daily);
+}
+
 export async function backupList(options: BackupOptions = {}): Promise<void> {
 	const token = await requireAuth();
 	const result = await listBackups(token);
@@ -156,6 +196,7 @@ export async function backupList(options: BackupOptions = {}): Promise<void> {
 		emitJsonSuccess(result);
 		return;
 	}
+	if (result.daily) printDaily(result.daily);
 	if (result.items.length === 0) {
 		console.log("No backups on this server yet. Run: devicesdk backup create");
 		return;

@@ -27,6 +27,7 @@ const MCP_HEADERS = {
 const EXPECTED_TOOLS = [
 	"devicesdk_backup_create",
 	"devicesdk_backup_list",
+	"devicesdk_backup_run",
 	"devicesdk_call_method",
 	"devicesdk_check_script",
 	"devicesdk_create_device",

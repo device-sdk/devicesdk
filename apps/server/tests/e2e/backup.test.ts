@@ -50,6 +50,7 @@ function service() {
 		backupsDir: config().backupsDir,
 		keep: config().backupKeep,
 		keepPreRestore: config().backupKeepPreRestore,
+		keepDaily: 0,
 	};
 }
 

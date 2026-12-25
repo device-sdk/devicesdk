@@ -16,7 +16,7 @@ billing: it's one process on hardware you control.
 ```
 ┌──────────┐         ┌──────────────┐         ┌─────────────────┐
 │  Device  │ ◄─────► │  WebSocket   │ ◄─────► │ Device Script   │
-│ (Pico W) │   ws    │  Connection  │         │ (in-process)    │
+│ (Pico W) │   ws    │  Connection  │         │ (own thread)    │
 └──────────┘         └──────────────┘         └─────────────────┘
                             │
                             ▼
@@ -66,7 +66,7 @@ A persistent connection between the device and your server:
 
 ### Device Script
 
-Your TypeScript code, running **in-process** inside the server:
+Your TypeScript code, running in its own thread of the server:
 - Handles device messages
 - Sends commands to devices
 - Connects to your chosen external services
@@ -119,13 +119,21 @@ discriminated union you can narrow in `onMessage`.
 
 ## Script Execution Model
 
-Your device scripts run as **in-process** code on the server:
+Your device scripts run on the server, each device in its own thread:
 - **Per-device session** - one long-lived session per device, keyed by project + device
 - **Event-driven** - handlers fire on connect, message, disconnect, and cron
 - **User-owned** - your code runs on your own server; this is the trust model, not a sandbox
 - **Serialized dispatch** - per-session handlers run in FIFO order, one at a time
 
-Because scripts are plain TypeScript modules loaded directly into the Bun process, there's no cold start and no deployment pipeline - changes take effect on the next device reconnect.
+### When a script blocks or crashes
+
+- An error in a handler, a timer or a promise goes to the device log, and the script keeps running.
+- A script that blocks its thread for 10 seconds, for example in a loop that never ends, is stopped. So is one that calls `process.exit()`. The server logs the error, waits a moment and starts the script again with `onDeviceConnect`; the wait doubles each time, up to 5 minutes.
+- Meanwhile the other devices are not affected, and commands from the dashboard, the API and MCP still reach this device.
+
+Change the 10 seconds with [`SCRIPT_BLOCK_TIMEOUT_MS`](/guides/self-hosting/). Variables in memory are lost when a script starts again: keep what matters in [KV storage](/concepts/device-api/).
+
+Because scripts are plain TypeScript modules, there's no cold start and no deployment pipeline - changes take effect on the next device reconnect.
 
 ## Persistent Storage
 
@@ -137,7 +145,7 @@ For state management:
 ## Device-to-Device Communication
 
 Devices within the same project can call methods on each other. The call is mediated by the
-server, which holds both device sessions in-process:
+server, which copies the arguments and the result between the two scripts:
 
 ```
 ┌──────────────┐         ┌────────────────────┐         ┌──────────────┐
@@ -171,7 +179,7 @@ Key properties:
   publicly trusted certificates
 - **Signed OTA firmware** - 8 MB ESP32 boards verify ECDSA P-256 manifests, download over
   pinned-CA HTTPS, keep A/B slots and roll back automatically without a server commit
-- **User-owned scripts** - Scripts run in-process because they're your own code on your own
+- **User-owned scripts** - Scripts run without a sandbox because they're your own code on your own
   server; the trust boundary is the machine, not a per-script sandbox
 
 ## Deployment Model

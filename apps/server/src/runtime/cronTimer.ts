@@ -1,13 +1,9 @@
-import {
-	CRON_STORAGE_KEY,
-	type DeviceEngine,
-	MAX_TIMER_DELAY_MS,
-} from "@devicesdk/core/engine";
-import { runOutsideScriptContext } from "./consoleCapture";
+import { CRON_STORAGE_KEY, MAX_TIMER_DELAY_MS } from "@devicesdk/core/engine";
 import type { DeviceContext } from "./deviceContext";
 import { cronRearmTarget } from "./engineAdapters";
+import type { ScriptRunner } from "./scriptRunner";
 
-/** Wakes the engine when the next cron of a connected device is due. */
+/** Wakes the script when the next cron of a connected device is due. */
 export class CronTimer {
 	private timer: ReturnType<typeof setTimeout> | null = null;
 
@@ -18,7 +14,7 @@ export class CronTimer {
 			isOpen(): boolean;
 			/** That socket completed the firmware handshake. */
 			isReady(): boolean;
-			engine(): DeviceEngine | null;
+			engine(): ScriptRunner | null;
 		},
 	) {}
 
@@ -62,17 +58,15 @@ export class CronTimer {
 			Math.max(target - Date.now(), 0),
 			MAX_TIMER_DELAY_MS,
 		);
-		this.timer = runOutsideScriptContext(() =>
-			setTimeout(() => {
-				this.timer = null;
-				if (Date.now() < target) {
-					// Long-delay hop (target beyond the 32-bit timer ceiling).
-					this.arm(target);
-					return;
-				}
-				void this.fire();
-			}, delay),
-		);
+		this.timer = setTimeout(() => {
+			this.timer = null;
+			if (Date.now() < target) {
+				// Long-delay hop (target beyond the 32-bit timer ceiling).
+				this.arm(target);
+				return;
+			}
+			void this.fire();
+		}, delay);
 	}
 
 	clear(): void {
@@ -107,6 +101,8 @@ export class CronTimer {
 				this.arm(next);
 			}
 		} catch (error) {
+			// The script was stopped or replaced; the next connect arms again.
+			if (this.connection.engine() !== engine) return;
 			this.context.logger.error(error, "Error in user worker onCron", {
 				deviceId: this.context.deviceId,
 			});

@@ -73,36 +73,19 @@ export class DeviceCommands {
 				}),
 			};
 		}
+		// Commands go straight to the device, not through the script: they keep
+		// working when the script failed to load, blocked or crashed. They only
+		// wait for onDeviceConnect, which may have to set up a bus first.
 		await this.connection.host.waitUntilReady();
-		const engine = this.connection.host.engine;
-		if (engine?.isConnected) {
-			try {
-				const response = await engine.sendCommandAndWaitRaw(command);
-				return { status: 200, body: JSON.stringify(response) };
-			} catch (error) {
-				const errorMessage =
-					error instanceof Error ? error.message : "An unknown error occurred";
-				const isTimeout = errorMessage.toLowerCase().includes("timeout");
-				return { status: isTimeout ? 504 : 500, body: errorMessage };
-			}
+		try {
+			const response = await this.connection.direct.send(command);
+			return { status: 200, body: JSON.stringify(response) };
+		} catch (error) {
+			const message =
+				error instanceof Error ? error.message : "An unknown error occurred";
+			const isTimeout = message.toLowerCase().includes("timeout");
+			return { status: isTimeout ? 504 : 500, body: message };
 		}
-		// The script failed to load (or never connected): commands still go to
-		// the live socket so an operator can reflash/reboot and fix it.
-		return this.runDirect(command);
-	}
-
-	private runDirect(
-		command: Omit<DeviceCommand, "id">,
-	): Promise<{ status: number; body: string }> {
-		return this.connection.direct.send(command).then(
-			(response) => ({ status: 200, body: JSON.stringify(response) }),
-			(error: unknown) => {
-				const message =
-					error instanceof Error ? error.message : "An unknown error occurred";
-				const isTimeout = message.toLowerCase().includes("timeout");
-				return { status: isTimeout ? 504 : 500, body: message };
-			},
-		);
 	}
 
 	/** Restarts the device so that it runs the new script version. */
@@ -120,19 +103,13 @@ export class DeviceCommands {
 		}
 		try {
 			await this.connection.host.waitUntilReady();
-			const engine = this.connection.host.engine;
-			if (engine?.isConnected) {
-				// Don't close the WebSocket - the device reboots and the
-				// connection drops naturally. A close frame in the same TCP
-				// segment as the reboot command hard-faults the Pico
-				// (tcp_close inside lwIP recv).
-				await engine.device.sendCommand({ type: "reboot", payload: {} });
-			} else {
-				if (!this.connection.isOpen()) {
-					return { rebooted: false, reason: "Device not connected" };
-				}
-				this.connection.direct.post({ type: "reboot", payload: {} });
+			if (!this.connection.isOpen()) {
+				return { rebooted: false, reason: "Device not connected" };
 			}
+			// Don't close the WebSocket - the device reboots and the connection
+			// drops naturally. A close frame in the same TCP segment as the
+			// reboot command hard-faults the Pico (tcp_close inside lwIP recv).
+			this.connection.direct.post({ type: "reboot", payload: {} });
 			return { rebooted: true, reason: "Reboot command sent" };
 		} catch (error) {
 			return {

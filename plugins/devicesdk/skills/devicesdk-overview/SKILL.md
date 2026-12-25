@@ -5,7 +5,7 @@ description: DeviceSDK is a free, open-source (AGPL-3.0), self-hosted IoT platfo
 
 ## What it is
 
-- **Server side** - a single self-hosted Bun process (one port, default 8080) that executes a TypeScript entrypoint class **in-process** per device connection. You run it yourself on a Raspberry Pi, NUC, NAS, or any Docker host (`ghcr.io/device-sdk/devicesdk`). There is no cloud or SaaS component. The same process serves the REST API (`/v1/*`), device and watcher WebSockets, the dashboard SPA, OpenAPI docs (`/api-docs`), and MCP (`/mcp`).
+- **Server side** - a single self-hosted Bun process (one port, default 8080) that executes a TypeScript entrypoint class per device, each in its own thread. You run it yourself on a Raspberry Pi, NUC, NAS, or any Docker host (`ghcr.io/device-sdk/devicesdk`). There is no cloud or SaaS component. The same process serves the REST API (`/v1/*`), device and watcher WebSockets, the dashboard SPA, OpenAPI docs (`/api-docs`), and MCP (`/mcp`).
 - **Device side** - firmware for Pico and ESP32 with a HAL for GPIO, PWM, ADC, I2C, SPI, UART, and addressable LEDs (WS2812), connecting over pinned-CA `wss://` (plaintext requires an explicit development build). Signed OTA is available on 8 MB ESP32 boards; Pico and 4 MB boards update over USB.
 - **Scripts** - TypeScript classes with lifecycle hooks (`onDeviceConnect`, `onMessage`, `onDeviceDisconnect`, `onCron`). Scripts run on the server, not on the chip; hardware goes through `this.env.DEVICE`.
 - **Real-time watch WebSocket** - streams `status`, `log`, and `state` events from each device.

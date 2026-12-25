@@ -73,6 +73,7 @@ mkdir -p data && sudo chown -R 1000:1000 data
 | `MDNS_ENABLED` | `true` | Advertise server over mDNS for device auto-discovery |
 | `MDNS_HOSTNAME` | `devicesdk` | mDNS short hostname (devices reach `devicesdk.local`) |
 | `LOG_FILE` | `DATA_DIR/server.log` | Server log path |
+| `SCRIPT_BLOCK_TIMEOUT_MS` | `10000` | A device script that blocks its thread for this long is stopped and started again (minimum `1000`) |
 | `BACKUP_KEEP` | `10` | How many normal backup archives to keep under `DATA_DIR/backups` (`0` keeps all). Oldest are pruned after a successful backup |
 | `BACKUP_KEEP_PRE_RESTORE` | `3` | How many automatic `pre-restore-…` snapshots to keep (`0` keeps all). They have their own budget and never occupy a `BACKUP_KEEP` slot |
 | `SIMULATE_SANDBOX` | `auto` | `devicesdk_simulate` policy: `auto` (inline scripts only when bubblewrap passes its startup self-test), `off` (tool disabled) or `unsafe` (inline scripts run **without** an OS sandbox - explicit opt-in) |
@@ -100,7 +101,7 @@ server, no `DATA_DIR`, home or `/srv` mounts are visible, network is
 unavailable, `/tmp` is a size-capped tmpfs and the environment is cleared. If
 bubblewrap is missing or cannot create user namespaces (the common case in a
 default Docker container), inline execution is disabled and the tool simulates
-only the device's own deployed script, which already runs in-process.
+only the device's own deployed script, which already runs on the server.
 
 The auto self-test runs the child under the real namespace/mount set and checks
 pid count, absence of `/etc/passwd`, `/srv` and `/home`, a cleared environment,

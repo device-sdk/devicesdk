@@ -3,12 +3,8 @@ import {
 	DEFAULT_COMMAND_TIMEOUT_MS,
 	DEFAULT_MAX_PENDING_COMMANDS,
 } from "@devicesdk/core/engine";
-import { runOutsideScriptContext } from "./consoleCapture";
 
-/**
- * Commands of the REST API while no script engine is connected, e.g. because
- * the script failed to load: the device can still be rebooted or reflashed.
- */
+/** Commands that do not come from the script: REST API, MCP and reboots. */
 export class DirectCommands {
 	private readonly pending = new Map<
 		string,
@@ -31,20 +27,18 @@ export class DirectCommands {
 	send(command: Omit<DeviceCommand, "id">): Promise<DeviceResponse> {
 		return new Promise<DeviceResponse>((resolve, reject) => {
 			if (this.pending.size >= DEFAULT_MAX_PENDING_COMMANDS) {
-				reject(new Error("command queue full"));
+				reject(new Error("Too many pending commands"));
 				return;
 			}
 			const full = { ...command, id: crypto.randomUUID() } as DeviceCommand;
-			const timer = runOutsideScriptContext(() =>
-				setTimeout(() => {
-					this.pending.delete(full.id);
-					reject(
-						new Error(
-							`Timeout: No response from device for command '${command.type}' with id '${full.id}' within ${DEFAULT_COMMAND_TIMEOUT_MS / 1000} seconds.`,
-						),
-					);
-				}, DEFAULT_COMMAND_TIMEOUT_MS),
-			);
+			const timer = setTimeout(() => {
+				this.pending.delete(full.id);
+				reject(
+					new Error(
+						`Timeout: No response from device for command '${command.type}' with id '${full.id}' within ${DEFAULT_COMMAND_TIMEOUT_MS / 1000} seconds.`,
+					),
+				);
+			}, DEFAULT_COMMAND_TIMEOUT_MS);
 			this.pending.set(full.id, { resolve, reject, timer });
 			try {
 				this.write(JSON.stringify(full));

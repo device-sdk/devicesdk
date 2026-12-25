@@ -1,12 +1,10 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { installCrashIsolation } from "../../src/runtime/crashIsolation";
+import { installErrorHandlers } from "../../src/runtime/crashIsolation";
 import { TestServer } from "../harness";
 
 // A user script that schedules an asynchronous throw from a device handler.
-// Before crash isolation this killed the whole server process (uncaught
-// exception in a timer callback). The timer runs inside the script's async
-// context, so the error must be persisted to device_logs and the server must
-// keep answering requests.
+// The error must be persisted to device_logs, and neither the thread of the
+// script nor the server may stop.
 const CRASHY_SCRIPT = `
 export class Crashy {
 	constructor(ctx, env) { this.env = env; }
@@ -24,7 +22,7 @@ export class Crashy {
 
 let srv: TestServer;
 let exitCodes: number[];
-let isolation: ReturnType<typeof installCrashIsolation>;
+let isolation: ReturnType<typeof installErrorHandlers>;
 
 beforeAll(async () => {
 	srv = await TestServer.start();
@@ -32,7 +30,7 @@ beforeAll(async () => {
 	// with an exit spy so a regression fails the assertion instead of killing
 	// the test runner.
 	exitCodes = [];
-	isolation = installCrashIsolation({
+	isolation = installErrorHandlers({
 		logger: { error() {} },
 		exit: (code) => {
 			exitCodes.push(code);

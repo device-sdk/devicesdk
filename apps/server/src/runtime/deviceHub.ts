@@ -49,6 +49,8 @@ export interface DeviceHubDeps {
 	alerts?: AlertSink;
 	/** connected_seconds accrual interval; overridable for tests. */
 	usageTickMs?: number;
+	/** How long a script may block its thread before it is stopped. */
+	scriptBlockTimeoutMs?: number;
 }
 
 /**
@@ -82,6 +84,7 @@ export class DeviceHub {
 				apiTokenSecret: this.deps.apiTokenSecret,
 				alerts: this.deps.alerts,
 				usageTickMs: this.deps.usageTickMs,
+				scriptBlockTimeoutMs: this.deps.scriptBlockTimeoutMs,
 				makeBridge: (meta) =>
 					makeBridge(
 						{

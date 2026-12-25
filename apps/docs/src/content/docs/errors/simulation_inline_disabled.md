@@ -11,7 +11,7 @@ sidebar:
 mode and bubblewrap (or its startup self-test) is unavailable, so it cannot
 run foreign code with an OS sandbox. Inline execution is refused rather than
 run unsandboxed. Simulating the device's **deployed** script is still allowed:
-that code already runs in-process in production.
+that code already runs on the server in production.
 
 This is the normal result in a default Docker container, where user namespaces
 are usually blocked and bubblewrap cannot create its namespaces.

@@ -4,6 +4,7 @@ import { networkInterfaces, hostname as osHostname } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { type AlertsConfig, parseAlertsConfig } from "./alerts/config";
+import { DEFAULT_SCRIPT_BLOCK_TIMEOUT_MS } from "./foundation/consts";
 import { parseCimdAllowedHosts } from "./oauth/cimd/allowlist";
 import {
 	CIMD_CACHE_DEFAULT_TTL_SECONDS,
@@ -103,6 +104,8 @@ export interface ServerConfig {
 	firmwaresDir: string;
 	/** Root for `POST /v1/admin/backup` archives (never inside scripts/). */
 	backupsDir: string;
+	/** A script that blocks its thread for this long is stopped and restarted. */
+	scriptBlockTimeoutMs: number;
 	/** Keep at most this many normal archives (0 keeps everything). */
 	backupKeep: number;
 	/** Keep at most this many pre-restore snapshots (0 keeps everything). */
@@ -503,6 +506,14 @@ export function loadConfig(
 		scriptsDir: join(dataDir, "scripts"),
 		firmwaresDir: join(dataDir, "firmwares"),
 		backupsDir: join(dataDir, "backups"),
+		scriptBlockTimeoutMs: Math.max(
+			1_000,
+			parseCount(
+				env.SCRIPT_BLOCK_TIMEOUT_MS,
+				DEFAULT_SCRIPT_BLOCK_TIMEOUT_MS,
+				"SCRIPT_BLOCK_TIMEOUT_MS",
+			),
+		),
 		backupKeep: parseCount(env.BACKUP_KEEP, 10, "BACKUP_KEEP"),
 		backupKeepPreRestore: parseCount(
 			env.BACKUP_KEEP_PRE_RESTORE,

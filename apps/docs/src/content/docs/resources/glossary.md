@@ -47,7 +47,7 @@ The process of uploading and activating device scripts on your server. Creates a
 ## E
 
 ### Runtime
-The in-process JavaScript runtime where device scripts execute - they run inside the Bun server process on your own hardware, not in a sandboxed or serverless environment.
+The JavaScript runtime where device scripts execute - each one in its own thread of the Bun server process, on your own hardware, not in a sandboxed or serverless environment.
 
 ### Environment Bindings
 Objects accessible in device entrypoints like `this.env.DEVICE`, providing access to platform features. Standard `console` methods are also available for logging.
@@ -129,7 +129,7 @@ The microcontroller chip used in Raspberry Pi Pico, featuring dual ARM Cortex-M0
 ## S
 
 ### Script
-Compiled JavaScript code running in the server's in-process runtime that handles device communication. Built from TypeScript entrypoints.
+Compiled JavaScript code running in the server's runtime that handles device communication. Built from TypeScript entrypoints.
 
 ### Simulator
 Local development environment (`devicesdk dev`) that emulates device connections without physical hardware.

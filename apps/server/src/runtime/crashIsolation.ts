@@ -6,15 +6,14 @@ import {
 import { getActiveLogSink, type LogSink } from "./consoleCapture";
 
 /**
- * Crash isolation for in-process user scripts.
+ * Crash isolation for user scripts.
  *
- * User scripts share the server process. A `throw` inside a callback they
- * scheduled (for example `setTimeout(() => { throw … })`) must not take down
- * the whole server: when the failure is attributable to a script - the async
- * context carries that script's log sink - it is persisted to `device_logs`
- * as an `error` and the process keeps running. A failure with no attributable
- * script keeps the previous fail-fast policy (`process.exit(1)`) so a
- * corrupted server state is never silently masked.
+ * Each script runs in its own worker thread (scriptWorker.ts). A `throw` inside
+ * a callback it scheduled (for example `setTimeout(() => { throw … })`) must
+ * not stop that thread: the failure is written to `device_logs` as an `error`
+ * and the script keeps running. The main thread runs no scripts and keeps a
+ * fail-fast policy (`process.exit(1)`), so a corrupted server state is never
+ * silently masked.
  *
  * Why both timer wrapping and an `uncaughtException` hook:
  *  - Bun 1.3.14 preserves the AsyncLocalStorage context into a *synchronous*
@@ -42,6 +41,8 @@ export interface CrashIsolationDeps {
 	};
 	/** Injected so tests can observe the fail-fast path without exiting. */
 	exit?: (code: number) => void;
+	/** Where failures without a script context go, instead of exiting. */
+	fallbackSink?: LogSink;
 }
 
 export interface CrashIsolationHandle {
@@ -139,7 +140,7 @@ export function handleUncaughtException(
 	error: unknown,
 	deps: CrashIsolationDeps,
 ): boolean {
-	const sink = getActiveLogSink();
+	const sink = getActiveLogSink() ?? deps.fallbackSink;
 	if (sink) {
 		const result = persistScriptError(
 			sink,
@@ -174,6 +175,16 @@ export function handleUnhandledRejection(
 	reason: unknown,
 	deps: CrashIsolationDeps,
 ): void {
+	if (
+		deps.fallbackSink &&
+		persistScriptError(
+			deps.fallbackSink,
+			reason,
+			"Unhandled promise rejection in device script:",
+		) !== "failed"
+	) {
+		return;
+	}
 	deps.logger.error(toError(reason), "Unhandled promise rejection", {
 		reason: reason instanceof Error ? reason.message : describeError(reason),
 	});
@@ -251,6 +262,26 @@ function copyOwnProperties(source: object, target: object): void {
 	}
 }
 
+/** Handles what nothing else caught in this thread. */
+export function installErrorHandlers(
+	deps: CrashIsolationDeps,
+): CrashIsolationHandle {
+	const onUncaught = (error: unknown) => {
+		handleUncaughtException(error, deps);
+	};
+	const onUnhandled = (reason: unknown) => {
+		handleUnhandledRejection(reason, deps);
+	};
+	process.on("uncaughtException", onUncaught);
+	process.on("unhandledRejection", onUnhandled);
+	return {
+		uninstall() {
+			process.off("uncaughtException", onUncaught);
+			process.off("unhandledRejection", onUnhandled);
+		},
+	};
+}
+
 const TIMER_GLOBALS = ["setTimeout", "setInterval", "setImmediate"] as const;
 
 /**
@@ -301,19 +332,11 @@ export function installCrashIsolation(
 		g.queueMicrotask = wrapper;
 	}
 
-	const onUncaught = (error: unknown) => {
-		handleUncaughtException(error, deps);
-	};
-	const onUnhandled = (reason: unknown) => {
-		handleUnhandledRejection(reason, deps);
-	};
-	process.on("uncaughtException", onUncaught);
-	process.on("unhandledRejection", onUnhandled);
+	const handlers = installErrorHandlers(deps);
 
 	return {
 		uninstall() {
-			process.off("uncaughtException", onUncaught);
-			process.off("unhandledRejection", onUnhandled);
+			handlers.uninstall();
 			for (const [name, original] of Object.entries(saved)) {
 				g[name] = original;
 			}

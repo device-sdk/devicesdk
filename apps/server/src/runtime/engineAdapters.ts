@@ -1,6 +1,5 @@
 import type { Database } from "bun:sqlite";
-import type { EngineLogger, EngineStorage } from "@devicesdk/core/engine";
-import type { ServerLogger } from "../foundation/logger";
+import type { EngineStorage } from "@devicesdk/core/engine";
 
 /** Engine KV storage backed by the existing `device_kv` table. */
 export class SqliteEngineStorage implements EngineStorage {
@@ -59,14 +58,4 @@ export class SqliteEngineStorage implements EngineStorage {
  */
 export function cronRearmTarget(next: number | null, now: number): number {
 	return next !== null && next > now ? next : now + 1_000;
-}
-
-/** Maps the server logger to the engine's logger port. */
-export function engineLogger(logger: ServerLogger): EngineLogger {
-	return {
-		debug: (message, context) => logger.debug(message, context),
-		info: (message, context) => logger.info(message, context),
-		warn: (message, context) => logger.warn(message, context),
-		error: (error, message, context) => logger.error(error, message, context),
-	};
 }

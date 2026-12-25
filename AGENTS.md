@@ -140,16 +140,23 @@ image never 404s on first boot.
     destroy; it wires the parts below, which share `deviceContext.ts`.
   - `deviceFeed.ts` (logs, entity states, watchers/backfill), `deviceErrors.ts`,
     `deviceFirmware.ts` (capabilities and command gate), `deviceCommands.ts`
-    (REST/MCP commands; `directCommands.ts` when no script runs),
+    (REST/MCP commands, sent by `directCommands.ts`),
     `cronTimer.ts`, `deviceOta.ts`, `usageMeter.ts`.
-  - `engineHost.ts` - loads the script and runs its connect/disconnect.
+  - `scriptWorker.ts` - entry of the worker thread that runs the `DeviceEngine`
+    of one device; `scriptRunner.ts` is its server side, with the watchdog that
+    stops a blocked script; `workerProtocol.ts` has the messages. The main thread
+    never runs user code. In Docker the worker is its own bundle
+    (`SCRIPT_WORKER_BUNDLE`).
+  - `engineHost.ts` - starts the script, runs its connect/disconnect and restarts
+    it with backoff after a crash. REST/MCP commands go through
+    `directCommands.ts`, never through the script.
     Engine-ready waits are bounded at 5 s: a script that never finishes
     `onDeviceConnect` cannot hang commands or later handshakes; its lifecycle
     hooks stay queued in the engine FIFO and its crons stay unarmed until a
     new deploy/reconnect completes connect. A connect already in flight
     collapses queued handshakes instead of stacking them.
-  - `engineAdapters.ts` - SQLite `EngineStorage` over `device_kv` and the logger
-    port.
+  - `engineAdapters.ts` - SQLite `EngineStorage` over `device_kv`, used by the
+    worker through messages.
   - `consoleCapture.ts` - adapter for the engine's single AsyncLocalStorage
     console patch; `logger.ts` binds the raw console at module load so server
     logs are never captured.
@@ -241,8 +248,9 @@ A script is a class with optional
 `onDeviceConnect/onDeviceDisconnect/onMessage/onCron` and a `crons` map; env
 exposes `DEVICE` (command sender + `kv`), `DEVICES` (same-project RPC), `VARS`
 (env vars). Public methods on the class are callable cross-device; lifecycle
-methods are blocked from RPC. User scripts run **in-process** (user-owned code
-on the user's own server - that's the trust model).
+methods are blocked from RPC. Each script runs in its own Bun worker thread
+with full privileges (user-owned code on the user's own server - that's the trust
+model): the thread protects the server from bugs, not from malicious code.
 
 ## Source-of-Truth Locations
 

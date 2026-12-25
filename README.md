@@ -192,9 +192,9 @@ codes are stable. See the [CLI reference](https://docs.devicesdk.com/cli/#machin
 ## Architecture
 
 Devices running DeviceSDK firmware connect over WebSocket to the server you run. Each device
-connection is handled by an in-process **device session** that loads and runs your TypeScript
-device script. Because the server is yours and the scripts are your own code, scripts run
-**in-process**: there is no sandboxed cloud runtime.
+connection is handled by a **device session** that loads and runs your TypeScript
+device script. Because the server is yours and the scripts are your own code, each
+script runs in its own thread, without a sandbox: one that blocks or crashes does not stop the others.
 
 Devices within the same project can call methods on each other via type-safe RPC
 (`this.env.DEVICES["other-device"].method()`). The CLI auto-generates `devicesdk-env.d.ts`

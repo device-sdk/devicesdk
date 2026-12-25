@@ -1,7 +1,6 @@
 import type { Database } from "bun:sqlite";
 import {
 	type DeviceCommand,
-	type DeviceCommandType,
 	type DeviceResponse,
 	type FirmwareLimits,
 	type FirmwareTelemetry,
@@ -9,6 +8,7 @@ import {
 } from "@devicesdk/core";
 import {
 	assertUserKey,
+	DEFAULT_MAX_PENDING_COMMANDS,
 	type EngineBridge,
 	type EngineStorage,
 	INTERNAL_KEY_PREFIX,
@@ -38,7 +38,9 @@ import { applyOtaResult, reconcileOtaAttempt } from "./deviceOta";
 import { DirectCommands } from "./directCommands";
 import { SqliteEngineStorage } from "./engineAdapters";
 import { EngineHost } from "./engineHost";
+import { RecentIds } from "./recentIds";
 import { describeScriptError } from "./scriptErrors";
+import { ScriptCrashedError } from "./scriptRunner";
 import type { DeviceMeta, RuntimeSocket } from "./types";
 import { UsageMeter } from "./usageMeter";
 
@@ -69,6 +71,8 @@ export interface SessionDeps {
 	alerts?: AlertSink;
 	/** connected_seconds accrual interval; overridable for tests. */
 	usageTickMs?: number;
+	/** How long a script may block its thread before it is stopped. */
+	scriptBlockTimeoutMs?: number;
 }
 
 /**
@@ -107,6 +111,9 @@ export class DeviceSession {
 	 */
 	private handshakeDone = false;
 	private static readonly FIRMWARE_REJECTION_LOG_INTERVAL_MS = 60_000;
+
+	/** Commands of the script that wait for a response. */
+	private readonly awaited = new RecentIds(DEFAULT_MAX_PENDING_COMMANDS * 2);
 
 	private readonly engineStorage: EngineStorage;
 	private readonly context: DeviceContext;
@@ -151,17 +158,14 @@ export class DeviceSession {
 			makeBridge: deps.makeBridge,
 			storage: this.engineStorage,
 			sink: this.createSink(),
-			transport: {
-				send: (command) => {
-					const frame = JSON.stringify(command);
-					this.writeFrame(frame);
-					this.usage.record({ bytesOut: frame.length });
-				},
+			blockTimeoutMs: deps.scriptBlockTimeoutMs,
+			send: (command, expectsResponse) => {
+				const frame = JSON.stringify(command);
+				this.writeFrame(frame);
+				this.usage.record({ bytesOut: frame.length });
+				if (expectsResponse) this.awaited.add(command.id);
 			},
-			capabilities: () =>
-				(this.firmware.capabilities?.capabilities as DeviceCommandType[]) ??
-				null,
-			gateCommand: (type) => this.firmware.assertSupports(type),
+			firmware: () => this.firmware.capabilities,
 			isConnectionAlive: () =>
 				!this.disposed && this.deviceWs !== null && this.handshakeDone,
 			recordUsage: (delta) => this.usage.record(delta),
@@ -169,6 +173,10 @@ export class DeviceSession {
 				this.meta = meta;
 			},
 			onConnected: (nextCronAt) => this.cron.arm(nextCronAt),
+			onCrashed: (error) => {
+				this.awaited.clear();
+				this.errors.record("crash", error);
+			},
 		});
 		this.commands = new DeviceCommands({
 			isOpen: () => this.deviceWs !== null,
@@ -333,9 +341,8 @@ export class DeviceSession {
 		this.handshakeDone = true;
 		this.firmware.announce(matrix);
 		reconcileOtaAttempt(this.context, ws, matrix.buildSeq);
-		this.host.engine?.setCapabilities(
-			new Set(matrix.capabilities as DeviceCommandType[]),
-		);
+		this.host.engine?.setFirmware(matrix);
+		this.host.engine?.setAlive(true);
 
 		this.firmware.save(matrix);
 		this.feed.publishStatus();
@@ -467,8 +474,8 @@ export class DeviceSession {
 
 			// A response goes straight to the script: onDeviceConnect may be the
 			// one waiting for it, and whenReady waits for onDeviceConnect.
-			if (message.id && this.host.engine?.isAwaiting(message.id)) {
-				this.host.engine.receive(message);
+			if (message.id && this.awaited.delete(message.id)) {
+				this.host.engine?.receive(message);
 				return;
 			}
 
@@ -515,6 +522,8 @@ export class DeviceSession {
 				);
 				return;
 			}
+			// The crash itself was already recorded.
+			if (error instanceof ScriptCrashedError) return;
 			this.errors.record("load", error);
 			this.context.logger.error(error, "Failed to start device engine", {
 				deviceId: this.deviceId,
@@ -548,6 +557,8 @@ export class DeviceSession {
 	}
 
 	private finalizeOutgoingSocket(reason: string): void {
+		this.awaited.clear();
+		this.host.engine?.setAlive(false);
 		this.host.engine?.rejectPendingCommands(reason);
 		this.direct.rejectAll(reason);
 		this.usage.stop();
@@ -676,6 +687,7 @@ export class DeviceSession {
 			// The caller asked for something that does not exist: its mistake,
 			// not a failure of this device's script.
 			if (code === "method_not_found") throw error;
+			if (error instanceof ScriptCrashedError) throw error;
 			this.errors.record(code === "script_load_failed" ? "load" : "rpc", error);
 			throw error;
 		}

@@ -16,17 +16,10 @@ import {
 } from "../src/foundation/logger";
 import { app } from "../src/index";
 import { CimdService, type CimdServiceHooks } from "../src/oauth/cimd/service";
-import { installConsoleCapture } from "../src/runtime/consoleCapture";
 import { DeviceHub } from "../src/runtime/deviceHub";
 import { FsBlobStore } from "../src/storage/fsBlobStore";
 import type { Env } from "../src/types";
 import { websocket } from "../src/ws";
-
-// console capture is a one-time global patch; installing it here makes the
-// device-log path (console.* inside user handlers) exercise its real code in
-// the e2e suite. The patch is a no-op outside runWithLogCapture scopes, so it
-// never swallows test or server output.
-installConsoleCapture();
 
 const MIGRATIONS_DIR = fileURLToPath(new URL("../migrations", import.meta.url));
 
@@ -416,6 +409,7 @@ export class TestServer {
 			logger,
 			apiTokenSecret: config.apiTokenSecret,
 			alerts,
+			scriptBlockTimeoutMs: config.scriptBlockTimeoutMs,
 			...(Number.isInteger(usageTickMs) && usageTickMs > 0
 				? { usageTickMs }
 				: {}),

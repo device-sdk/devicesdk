@@ -107,3 +107,6 @@ export const WS_CLOSE_REPLACED = 4001;
  * the server also records an actionable error in the device log.
  */
 export const WS_CLOSE_FIRMWARE_TOO_OLD = 4400;
+
+/** How long a script may block its thread before it is stopped. */
+export const DEFAULT_SCRIPT_BLOCK_TIMEOUT_MS = 10_000;

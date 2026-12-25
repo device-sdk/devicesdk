@@ -24,6 +24,7 @@ RUN pnpm build --filter @devicesdk/core \
 FROM oven/bun:1.3.14 AS serverbuild
 WORKDIR /repo
 COPY --from=build /repo /repo
+# Each device script runs in a worker thread, whose entry is its own bundle.
 # The simulate tool runs user scripts in a separate Bun child. Bundle that
 # entry too so the runtime image does not need the TypeScript sources.
 # bubblewrap is deliberately NOT installed: a default Docker container blocks
@@ -32,6 +33,7 @@ COPY --from=build /repo /repo
 # deployed-script-only simulation; see docs/mcp.md.
 RUN cd apps/server \
 	&& bun build src/mcp/simulateChild.ts --target=bun --format=esm --outfile /out/simulateChild.js \
+	&& bun build src/runtime/scriptWorker.ts --target=bun --format=esm --outfile /out/scriptWorker.js \
 	&& bun build src/healthcheck.ts --target=bun --format=esm --outfile /out/healthcheck.js \
 	&& bun build src/server.ts --target=bun --outfile /out/server.js
 # Build-time SQLite FTS5 index of apps/docs/src/content/docs (all .md/.mdx)
@@ -47,6 +49,7 @@ FROM oven/bun:1.3.14-slim
 WORKDIR /app
 COPY --from=serverbuild /out/server.js /app/server.js
 COPY --from=serverbuild /out/simulateChild.js /app/simulateChild.js
+COPY --from=serverbuild /out/scriptWorker.js /app/scriptWorker.js
 COPY --from=serverbuild /out/healthcheck.js /app/healthcheck.js
 COPY --from=serverbuild /out/docs-index.sqlite /app/docs-index.sqlite
 COPY --from=build /repo/apps/server/migrations /app/migrations
@@ -57,6 +60,7 @@ ENV PORT=8080 \
 	PUBLIC_DIR=/app/public \
 	MIGRATIONS_DIR=/app/migrations \
 	DOCS_INDEX_PATH=/app/docs-index.sqlite \
+	SCRIPT_WORKER_BUNDLE=/app/scriptWorker.js \
 	SIMULATE_CHILD_BUNDLE=/app/simulateChild.js
 
 # Run as an unprivileged user. The bun image ships a `bun` group/user (uid 1000),

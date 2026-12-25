@@ -1,6 +1,6 @@
 ---
 title: Security guide
-description: Account model, first-user bootstrap, API token scoping, in-process script trust model, and ALLOW_REGISTRATION
+description: Account model, first-user bootstrap, API token scoping, script trust model, and ALLOW_REGISTRATION
 sidebar:
   order: 6
 ---
@@ -51,15 +51,16 @@ API tokens (created in the dashboard's **Tokens** page) are long-lived credentia
 
 `devicesdk login` issues access/refresh credentials stored in `~/.devicesdk/credentials.json`; CLI tokens carry the `admin` scope because they act for the local machine's user. Every firmware download also mints a per-device credential with the `device` scope, bound to that one project/device WebSocket; rotating or revoking it (`POST/DELETE .../devices/:deviceId/token`) cuts the live device connection and requires reflashing the device with a new firmware download.
 
-## In-process script execution trust model
+## Script trust model
 
-> **Important:** Deployed device scripts run **in-process with full server privileges**.
+> **Important:** Deployed device scripts run **with full server privileges**.
 
-When you deploy a script to a device, the server loads the compiled JavaScript bundle using a dynamic `import()` within the server process. The script runs in the same Node.js/Bun runtime as the server itself - it shares the same memory space, file system access, and network access.
+Each device script runs in its own thread of the server process. That protects the server from mistakes, not from malicious code: a script that loops forever or calls `process.exit()` only stops its own thread, but it has the same file system and network access as the server.
 
 **What this means in practice:**
 - A script can read files from `DATA_DIR`, make outbound network requests, or interact with the host system.
 - There is **no sandbox** or container isolation between user scripts and the server.
+- Memory is shared by the whole process: a script that keeps allocating can still make the server run out of it.
 - This is intentional for a self-hosted, user-owned stack: you control both the server and the scripts you deploy.
 
 **Trust model:**

@@ -39,8 +39,7 @@ import {
 import { app } from "./index";
 import { startJanitor } from "./janitor";
 import { CimdService } from "./oauth/cimd/service";
-import { installConsoleCapture } from "./runtime/consoleCapture";
-import { installCrashIsolation } from "./runtime/crashIsolation";
+import { installErrorHandlers } from "./runtime/crashIsolation";
 import { DeviceHub } from "./runtime/deviceHub";
 import { FsBlobStore } from "./storage/fsBlobStore";
 import type { Env } from "./types";
@@ -231,6 +230,7 @@ const hub = new DeviceHub({
 	logger,
 	apiTokenSecret: config.apiTokenSecret,
 	alerts,
+	scriptBlockTimeoutMs: config.scriptBlockTimeoutMs,
 });
 hub.resetConnectionState();
 
@@ -249,16 +249,12 @@ const services: Env = {
 	server: undefined,
 };
 
-installConsoleCapture();
 startJanitor(qb);
 
-// Crash isolation: user scripts run in-process, so an asynchronous throw from
-// a script (e.g. inside a setTimeout callback) must not kill the server. When
-// the error is attributable to a script's async context it is logged to
-// device_logs and the process stays up; unattributable errors still exit to
-// avoid running on a corrupted state. See runtime/crashIsolation.ts for the
-// Bun spike result and why timers are wrapped as well.
-installCrashIsolation({ logger });
+// Scripts run in their own threads (runtime/scriptRunner.ts), so an error that
+// nothing caught here is a server bug: exit instead of running on a corrupted
+// state.
+installErrorHandlers({ logger });
 
 if (config.tlsEnabled) {
 	logger.info("TLS enabled", {

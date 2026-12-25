@@ -1,18 +1,13 @@
 import { pathToFileURL } from "node:url";
-import type { DeviceCommand, DeviceCommandType } from "@devicesdk/core";
-import {
-	DeviceEngine,
-	type EngineBridge,
-	type EngineStorage,
-	type EngineTransport,
-	loadEntrypoint,
-} from "@devicesdk/core/engine";
+import type { DeviceCommand } from "@devicesdk/core";
+import type { EngineBridge, EngineStorage } from "@devicesdk/core/engine";
+import { DEFAULT_SCRIPT_BLOCK_TIMEOUT_MS } from "../foundation/consts";
 import { decryptEnvValue } from "../foundation/envSecrets";
-import { installScriptLoader } from "../foundation/scriptLoader";
+import type { FirmwareCapabilityMatrix } from "../foundation/firmwareCapabilities";
 import type { FsBlobStore } from "../storage/fsBlobStore";
 import type { ServerEngineSink } from "./consoleCapture";
 import type { DeviceContext } from "./deviceContext";
-import { engineLogger } from "./engineAdapters";
+import { type ScriptCrashedError, ScriptRunner } from "./scriptRunner";
 import type { DeviceMeta } from "./types";
 
 class EngineConnectTimeoutError extends Error {
@@ -26,26 +21,27 @@ class EngineConnectTimeoutError extends Error {
 export interface EngineHostOptions {
 	scripts: FsBlobStore;
 	apiTokenSecret?: string;
+	blockTimeoutMs?: number;
 	makeBridge: (meta: DeviceMeta) => EngineBridge;
-	transport: EngineTransport;
+	/** Sends a frame, or throws when the device is not connected. */
+	send: (command: DeviceCommand, expectsResponse: boolean) => void;
 	storage: EngineStorage;
-	/**
-	 * Must stay the same object: the crash isolation counts the errors of a
-	 * device by its sink.
-	 */
 	sink: ServerEngineSink;
-	/** Commands the firmware announced, null before its first handshake. */
-	capabilities: () => DeviceCommandType[] | null;
-	/** Throws when the firmware does not support a command. */
-	gateCommand: (type: DeviceCommand["type"]) => void;
+	/** What the firmware announced, null before its first handshake. */
+	firmware: () => FirmwareCapabilityMatrix | null;
 	isConnectionAlive: () => boolean;
 	recordUsage: (delta: { messagesOut?: number; cronFires?: number }) => void;
 	onLoaded: (meta: DeviceMeta) => void;
 	/** After onDeviceConnect, with the time of the next cron. */
 	onConnected: (nextCronAt: number | null) => void;
+	/** The script blocked or ended its thread; it restarts by itself. */
+	onCrashed: (error: ScriptCrashedError) => void;
 }
 
-/** Loads the script of a device and runs its connect and disconnect. */
+/**
+ * Runs the script of a device: loads it, connects it after a handshake and
+ * starts it again when it crashes.
+ */
 export class EngineHost {
 	/**
 	 * Upper bound for waiting on a handshake's engine connect. A user
@@ -54,12 +50,25 @@ export class EngineHost {
 	 */
 	private static readonly READY_TIMEOUT_MS = 5_000;
 
-	/** Shared engine for the current script version (null before first load). */
-	private current: DeviceEngine | null = null;
+	/** First wait before a crashed script starts again; it doubles each time. */
+	private static readonly RESTART_DELAY_MS = 1_000;
+	private static readonly MAX_RESTART_DELAY_MS = 5 * 60_000;
+	/** A script that ran for this long starts again without a longer wait. */
+	private static readonly STABLE_AFTER_MS = 10 * 60_000;
+
+	/** The current script version (null before first load). */
+	private current: ScriptRunner | null = null;
 	private versionId: string | null = null;
-	private loading: Promise<DeviceEngine> | null = null;
-	/** A connect transition is in flight (collapses queued handshakes). */
-	private connectInFlight = false;
+	private loading: {
+		versionId: string;
+		runner: Promise<ScriptRunner>;
+	} | null = null;
+	/** The connect in progress (collapses queued handshakes). */
+	private connecting: { versionId: string } | null = null;
+	private startedAt = 0;
+	private crashes = 0;
+	private restartTimer: ReturnType<typeof setTimeout> | null = null;
+	private onConnectError: (error: unknown) => void = () => {};
 	/** Resolves after the handshake's engine connect; orders early messages. */
 	private ready: Promise<void> = Promise.resolve();
 
@@ -68,7 +77,7 @@ export class EngineHost {
 		private readonly options: EngineHostOptions,
 	) {}
 
-	get engine(): DeviceEngine | null {
+	get engine(): ScriptRunner | null {
 		return this.current;
 	}
 
@@ -78,6 +87,8 @@ export class EngineHost {
 	 * connected" and be logged as a false load error).
 	 */
 	connect(meta: DeviceMeta, onError: (error: unknown) => void): void {
+		this.onConnectError = onError;
+		this.cancelRestart();
 		this.ready = this.ready
 			.then(() => this.boundedConnect(meta))
 			.catch(onError);
@@ -89,6 +100,7 @@ export class EngineHost {
 	}
 
 	dispose(reason: string): void {
+		this.cancelRestart();
 		this.current?.dispose(reason);
 		this.current = null;
 	}
@@ -142,9 +154,10 @@ export class EngineHost {
 	}
 
 	private async connectEngine(meta: DeviceMeta): Promise<void> {
-		// A hung onDeviceConnect keeps `connectInFlight` true; later handshakes
-		// collapse instead of queueing disconnect/connect behind it forever.
-		if (this.connectInFlight) {
+		// An onDeviceConnect that hangs keeps `connecting` set; later handshakes
+		// collapse instead of queueing disconnect/connect behind it forever. A
+		// new version replaces the script, and with it the handler that hangs.
+		if (this.connecting?.versionId === meta.versionId) {
 			this.context.logger.warn(
 				"Device connect already in progress; collapsing",
 				{
@@ -153,78 +166,109 @@ export class EngineHost {
 			);
 			return;
 		}
-		this.connectInFlight = true;
+		const connecting = { versionId: meta.versionId };
+		this.connecting = connecting;
 		try {
-			const engine = await this.get(meta);
-			if (engine.isConnected) await engine.disconnect();
-			await engine.connect();
-			this.options.onConnected(await engine.nextCronFireAt());
+			const runner = await this.get(meta);
+			if (runner.isConnected) await runner.disconnect();
+			await runner.connect();
+			this.options.onConnected(await runner.nextCronFireAt());
 		} finally {
-			this.connectInFlight = false;
+			if (this.connecting === connecting) this.connecting = null;
 		}
 	}
 
-	/** The engine of a script version, loaded on first use. */
-	async get(meta: DeviceMeta): Promise<DeviceEngine> {
+	/** The script of a version, loaded on first use. */
+	async get(meta: DeviceMeta): Promise<ScriptRunner> {
 		if (this.context.isDisposed()) throw new Error("Device deleted");
 		if (this.current && this.versionId === meta.versionId) {
 			return this.current;
 		}
-		if (this.loading) return this.loading;
-
-		this.loading = this.load(meta).finally(() => {
+		if (this.loading) {
+			if (this.loading.versionId === meta.versionId) return this.loading.runner;
+			await this.loading.runner.catch(() => {});
+			return this.get(meta);
+		}
+		const runner = this.load(meta).finally(() => {
 			this.loading = null;
 		});
-		return this.loading;
+		this.loading = { versionId: meta.versionId, runner };
+		return runner;
 	}
 
-	private async load(meta: DeviceMeta): Promise<DeviceEngine> {
+	private async load(meta: DeviceMeta): Promise<ScriptRunner> {
 		const scriptKey = `${meta.userId}/${meta.projectSlug}/${meta.deviceSlug}/${meta.versionId}.js`;
-		const scriptPath = this.options.scripts.filePath(scriptKey);
-		let entrypoint: Awaited<ReturnType<typeof loadEntrypoint>>;
-		try {
-			installScriptLoader(this.options.scripts.root);
-			entrypoint = await loadEntrypoint({
-				bundle: pathToFileURL(scriptPath).href,
-				className: meta.entrypointName,
-			});
-		} catch (error) {
-			const wrapped = error instanceof Error ? error : new Error(String(error));
-			(wrapped as Error & { code?: string }).code = "script_load_failed";
-			throw wrapped;
-		}
-
-		if (this.context.isDisposed()) throw new Error("Device deleted");
-		const previous = this.current;
-		const engine = new DeviceEngine({
+		this.startedAt = Date.now();
+		let loaded: ScriptRunner | null = null;
+		const runner = await ScriptRunner.start({
+			scriptsRoot: this.options.scripts.root,
+			url: pathToFileURL(this.options.scripts.filePath(scriptKey)).href,
+			className: meta.entrypointName,
 			name: meta.deviceSlug,
-			entrypoint,
-			transport: this.options.transport,
+			firmware: this.options.firmware(),
+			alive: this.options.isConnectionAlive(),
+			blockTimeoutMs:
+				this.options.blockTimeoutMs ?? DEFAULT_SCRIPT_BLOCK_TIMEOUT_MS,
 			storage: this.options.storage,
-			logger: engineLogger(this.context.logger),
-			sink: this.options.sink,
-			hooks: {
-				onUsage: (delta) =>
-					this.options.recordUsage({
-						messagesOut: delta.messagesOut,
-						cronFires: delta.cronFires,
-					}),
-			},
-			bridge: this.options.makeBridge(meta),
-			getVars: () =>
+			vars: () =>
 				readEnvVars(this.context, meta.projectId, this.options.apiTokenSecret),
-			gateCommand: this.options.gateCommand,
-			isConnectionAlive: this.options.isConnectionAlive,
-			echoConsole: true,
+			bridge: this.options.makeBridge(meta),
+			sink: this.options.sink,
+			logger: this.context.logger,
+			send: this.options.send,
+			recordUsage: this.options.recordUsage,
+			onCrashed: (error) => this.handleCrash(loaded, meta, error),
 		});
-		const capabilities = this.options.capabilities();
-		if (capabilities) engine.setCapabilities(new Set(capabilities));
+		loaded = runner;
+		if (this.context.isDisposed()) {
+			runner.dispose("Device deleted");
+			throw new Error("Device deleted");
+		}
+		// They may have changed while the script was loading.
+		runner.setFirmware(this.options.firmware());
+		runner.setAlive(this.options.isConnectionAlive());
 
-		previous?.dispose("Script version changed");
-		this.current = engine;
+		this.current?.dispose("Script version changed");
+		this.current = runner;
+		if (this.versionId !== meta.versionId) this.crashes = 0;
 		this.versionId = meta.versionId;
 		this.options.onLoaded(meta);
-		return engine;
+		return runner;
+	}
+
+	/** `runner` is null when the script crashed while it was loading. */
+	private handleCrash(
+		runner: ScriptRunner | null,
+		meta: DeviceMeta,
+		error: ScriptCrashedError,
+	): void {
+		if (runner) {
+			if (this.current !== runner) return;
+			this.current = null;
+		}
+		if (Date.now() - this.startedAt >= EngineHost.STABLE_AFTER_MS) {
+			this.crashes = 0;
+		}
+		const delay = Math.min(
+			EngineHost.RESTART_DELAY_MS * 2 ** this.crashes,
+			EngineHost.MAX_RESTART_DELAY_MS,
+		);
+		this.crashes++;
+		this.options.onCrashed(error);
+		// Without a device, the next connection or call loads the script again.
+		this.restartTimer = setTimeout(() => {
+			this.restartTimer = null;
+			if (this.current?.isConnected && this.versionId === meta.versionId)
+				return;
+			if (!this.options.isConnectionAlive()) return;
+			this.connect(meta, this.onConnectError);
+		}, delay);
+		this.restartTimer.unref?.();
+	}
+
+	private cancelRestart(): void {
+		if (this.restartTimer) clearTimeout(this.restartTimer);
+		this.restartTimer = null;
 	}
 }
 

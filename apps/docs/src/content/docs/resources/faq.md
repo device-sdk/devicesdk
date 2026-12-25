@@ -130,7 +130,7 @@ Yes, but TypeScript is recommended for better type safety and developer experien
 
 ### What libraries can I use?
 
-Device scripts run **in-process** on your server (Bun). Most JavaScript/TypeScript libraries work. Keep scripts lightweight - they handle device events, not heavy batch computation.
+Device scripts run on your server, in Bun, each in its own thread. Most JavaScript/TypeScript libraries work. Keep scripts lightweight - they handle device events, not heavy batch computation.
 
 ### Can I use external APIs?
 

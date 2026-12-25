@@ -260,6 +260,27 @@ export type DhtReadCommand = Command<
 	}
 >;
 
+// --- Counter Commands ---
+export type CounterConfigureCommand = Command<
+	"counter_configure",
+	{
+		pin: number;
+		/** Second pin of a quadrature encoder. */
+		pin_b?: number;
+		edge: "rising" | "falling" | "both";
+		pull: "up" | "down" | "none";
+		debounce_us: number;
+	}
+>;
+export type CounterReadCommand = Command<
+	"counter_read",
+	{
+		pin: number;
+		/** Start again from zero after reading. */
+		reset: boolean;
+	}
+>;
+
 // --- Fail-safe Command ---
 export type ConfigureFailsafeCommand = Command<
 	"configure_failsafe",
@@ -309,6 +330,8 @@ export const DEVICE_COMMAND_TYPES = [
 	"onewire_search",
 	"onewire_read_temp",
 	"dht_read",
+	"counter_configure",
+	"counter_read",
 ] as const satisfies readonly DeviceCommand["type"][];
 
 export type DeviceCommandType = (typeof DEVICE_COMMAND_TYPES)[number];
@@ -349,4 +372,6 @@ export type DeviceCommand =
 	| PioWs2812UpdateCommand
 	| OnewireSearchCommand
 	| OnewireReadTempCommand
-	| DhtReadCommand;
+	| DhtReadCommand
+	| CounterConfigureCommand
+	| CounterReadCommand;

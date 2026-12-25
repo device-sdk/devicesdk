@@ -32,6 +32,8 @@ const char *const DEVICESDK_COMMAND_CAPABILITIES[] = {
     "onewire_search",
     "onewire_read_temp",
     "dht_read",
+    "counter_configure",
+    "counter_read",
     "watchdog_configure",
     "watchdog_feed",
     "configure_failsafe",

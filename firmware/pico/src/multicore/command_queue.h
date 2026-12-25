@@ -5,6 +5,7 @@
 #include <stddef.h>
 
 #include "failsafe.h"
+#include "pulse_counter.h"
 
 // Maximum sizes for variable-length data in commands
 #define MAX_MESSAGE_ID_LEN 64
@@ -65,6 +66,10 @@ typedef enum {
 
     // DHT11 / DHT22 commands
     CMD_DHT_READ,
+
+    // Pulse and encoder counters
+    CMD_COUNTER_CONFIGURE,
+    CMD_COUNTER_READ,
 
     // PIO / WS2812 commands
     CMD_PIO_WS2812_CONFIGURE,
@@ -213,6 +218,12 @@ typedef struct {
     uint8_t model;  // dht_model_t
 } dht_read_payload_t;
 
+// Counter read payload
+typedef struct {
+    uint8_t pin;
+    bool reset;
+} counter_read_payload_t;
+
 // PIO WS2812 configure payload
 typedef struct {
     uint8_t pin;
@@ -250,6 +261,8 @@ typedef union {
     onewire_search_payload_t onewire_search;
     onewire_read_temp_payload_t onewire_read_temp;
     dht_read_payload_t dht_read;
+    pulse_counter_config_t counter_configure;
+    counter_read_payload_t counter_read;
     pio_ws2812_configure_payload_t pio_ws2812_configure;
     display_update_payload_t display;
 } command_payload_t;

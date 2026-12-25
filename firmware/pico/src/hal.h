@@ -1,6 +1,7 @@
 #ifndef HAL_H
 #define HAL_H
 
+#include "pulse_counter.h"
 #include <stdint.h>
 #include <stdbool.h>
 #include <stddef.h>
@@ -100,6 +101,12 @@ typedef enum {
 // 2 s window, successful or not - the sensors return corrupt frames when
 // polled faster), and DHT_READ_FAILED on timeout or a checksum mismatch.
 dht_read_status_t hal_dht_read(uint8_t pin, uint8_t model, float *celsius, float *humidity_pct);
+
+// Counts pulses, or the steps of an encoder, from now on. The configuration a
+// pin already has keeps its count. False, with the reason in `error`.
+bool hal_counter_configure(const pulse_counter_config_t *config, const char **error);
+// The count and the time since it was zero. False when the pin has no counter.
+bool hal_counter_read(uint8_t pin, bool reset, int32_t *count, uint32_t *elapsed_ms);
 
 // PIO / WS2812
 bool hal_pio_ws2812_configure(uint8_t pin, uint16_t num_leds);

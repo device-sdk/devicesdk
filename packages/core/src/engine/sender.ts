@@ -1,6 +1,13 @@
 import type { DeviceCommand, DeviceCommandType } from "../commands.js";
 import type { DeviceResponse } from "../responses.js";
-import type { DeviceSenderInterface, KVInterface } from "../runtime.js";
+import type {
+	CounterOptions,
+	CounterReading,
+	DeviceSenderInterface,
+	KVInterface,
+	ServoOptions,
+} from "../runtime.js";
+import { validateServo } from "../validation.js";
 
 /**
  * Host callbacks the DEVICE sender needs. The engine implements them; the
@@ -61,6 +68,16 @@ export class EngineDeviceSender implements DeviceSenderInterface {
 			type: "set_pwm_state",
 			payload: { pin, frequency, duty_cycle: dutyCycle },
 		});
+	}
+
+	async setServo(
+		pin: number,
+		angle: number,
+		{ minUs = 544, maxUs = 2400 }: ServoOptions = {},
+	): Promise<void> {
+		validateServo(angle, minUs, maxUs);
+		const pulseUs = minUs + ((maxUs - minUs) * angle) / 180;
+		await this.setPwmState(pin, 50, pulseUs / 20_000);
 	}
 
 	getPinState(
@@ -253,6 +270,43 @@ export class EngineDeviceSender implements DeviceSenderInterface {
 			type: "onewire_read_temp",
 			payload: rom === undefined ? { pin } : { pin, rom },
 		});
+	}
+
+	async configureCounter(
+		pin: number,
+		{
+			edge = "falling",
+			pull = "up",
+			debounceUs = 0,
+			pinB,
+		}: CounterOptions = {},
+	): Promise<void> {
+		// The board can refuse a pin: this must not fail silently.
+		await this.sendCommandAndWait({
+			type: "counter_configure",
+			payload: {
+				pin,
+				...(pinB === undefined ? {} : { pin_b: pinB }),
+				edge,
+				pull,
+				debounce_us: debounceUs,
+			},
+		});
+	}
+
+	async readCounter(
+		pin: number,
+		{ reset = false }: { reset?: boolean } = {},
+	): Promise<CounterReading> {
+		const response = await this.sendCommandAndWait({
+			type: "counter_read",
+			payload: { pin, reset },
+		});
+		if (response.type !== "counter_read_result") {
+			throw new Error(`Unexpected response to counter_read: ${response.type}`);
+		}
+		const { count, elapsed_ms } = response.payload;
+		return { count, elapsedMs: elapsed_ms };
 	}
 
 	dhtRead(pin: number, model: "dht11" | "dht22"): Promise<DeviceResponse> {

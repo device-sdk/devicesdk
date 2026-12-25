@@ -154,7 +154,7 @@ export function registerWriteTools(
 				"devicesdk_send_command",
 				"Send a hardware command to a connected device and wait for its response " +
 					"(GPIO, PWM, I2C, SPI, UART, display, watchdog, reboot, and OneWire/DHT sensor " +
-					"reads: onewire_search, onewire_read_temp, dht_read). Fails with " +
+					"reads: onewire_search, onewire_read_temp, dht_read, counter_read). Fails with " +
 					"`device_offline` (503) if the device isn't connected, `device_timeout` (504) " +
 					"if it doesn't answer in time, and `command_not_supported` (400) when the " +
 					"firmware did not announce that command. Disruptive commands (reboot, " +

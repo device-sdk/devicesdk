@@ -47,6 +47,9 @@ function badgeInfo(
 			return { label: "1-Wire", classes: "bg-lime-100 text-lime-800" };
 		case "dht_read":
 			return { label: "DHT", classes: "bg-sky-100 text-sky-800" };
+		case "counter_configure":
+		case "counter_read":
+			return { label: "Counter", classes: "bg-teal-100 text-teal-800" };
 		case "watchdog_configure":
 		case "watchdog_feed":
 			return { label: "WDT", classes: "bg-amber-100 text-amber-800" };

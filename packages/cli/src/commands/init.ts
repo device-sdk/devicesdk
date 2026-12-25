@@ -586,7 +586,9 @@ export class Thermostat extends DeviceEntrypoint {
   \`getPinState(pin, "digital"|"analog")\`, \`i2cRead/Write\`, \`spiTransfer\`,
   \`uartWrite/Read\`, \`getTemperature()\`, \`pioWs2812Configure/Update\`,
   \`onewireSearch(pin)\`, \`onewireReadTemperature(pin, rom?)\` (DS18B20),
-  \`dhtRead(pin, "dht11"|"dht22")\`, \`emitState(entityId, value)\`,
+  \`dhtRead(pin, "dht11"|"dht22")\`, \`configureCounter(pin, options?)\` and
+  \`readCounter(pin, { reset })\` (pulses, encoders), \`setServo(pin, angle)\`,
+  \`emitState(entityId, value)\`,
   \`reboot()\`, and \`kv.{get,put,delete}\`.
 - \`this.env.VARS\` - project-scoped env vars (\`get(key)\`, \`getAll()\`).
 - \`this.env.DEVICES\` - typed RPC to other devices in the project, e.g.

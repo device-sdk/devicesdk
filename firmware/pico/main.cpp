@@ -315,6 +315,19 @@ static void process_worker_responses() {
                     payload["celsius"] = picojson::value((double)resp.data.onewire_temp.celsius);
                     break;
                 }
+                case CMD_COUNTER_CONFIGURE: {
+                    response["type"] = picojson::value("command_ack");
+                    payload["command"] = picojson::value("counter_configure");
+                    payload["status"] = picojson::value("success");
+                    break;
+                }
+                case CMD_COUNTER_READ: {
+                    response["type"] = picojson::value("counter_read_result");
+                    payload["pin"] = picojson::value((double)resp.data.counter.pin);
+                    payload["count"] = picojson::value((double)resp.data.counter.count);
+                    payload["elapsed_ms"] = picojson::value((double)resp.data.counter.elapsed_ms);
+                    break;
+                }
                 case CMD_DHT_READ: {
                     response["type"] = picojson::value("dht_read_result");
                     payload["pin"] = picojson::value((double)resp.data.dht.pin);

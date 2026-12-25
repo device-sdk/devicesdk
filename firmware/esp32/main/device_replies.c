@@ -256,6 +256,19 @@ void device_replies_send_responses(void) {
                     break;
                 }
 
+                case CMD_COUNTER_CONFIGURE:
+                    cJSON_AddStringToObject(response, "type", "command_ack");
+                    cJSON_AddStringToObject(payload_obj, "command", "counter_configure");
+                    cJSON_AddStringToObject(payload_obj, "status", "success");
+                    break;
+
+                case CMD_COUNTER_READ:
+                    cJSON_AddStringToObject(response, "type", "counter_read_result");
+                    cJSON_AddNumberToObject(payload_obj, "pin", resp.data.counter.pin);
+                    cJSON_AddNumberToObject(payload_obj, "count", resp.data.counter.count);
+                    cJSON_AddNumberToObject(payload_obj, "elapsed_ms", resp.data.counter.elapsed_ms);
+                    break;
+
                 case CMD_DHT_READ:
                     cJSON_AddStringToObject(response, "type", "dht_read_result");
                     cJSON_AddNumberToObject(payload_obj, "pin", resp.data.dht.pin);

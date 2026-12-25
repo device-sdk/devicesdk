@@ -942,16 +942,20 @@ void handle_websocket_message(const picojson::value& v) {
             send_error("Missing port or bytes_to_read parameter");
         }
     }
-    // === ONEWIRE / DHT SENSORS ===
+    // === ONEWIRE / DHT SENSORS AND COUNTERS ===
     // Parsing lives in commands/sensor_commands.cpp so the host unit tests can
     // reach it without the Pico SDK.
     else if (type == "onewire_search" || type == "onewire_read_temp" ||
-             type == "dht_read") {
+             type == "dht_read" || type == "counter_configure" || type == "counter_read") {
         std::string parse_error;
         bool parsed = (type == "onewire_search")
             ? parse_onewire_search(payload, &cmd, &parse_error)
             : (type == "onewire_read_temp")
                 ? parse_onewire_read_temp(payload, &cmd, &parse_error)
+            : (type == "counter_configure")
+                ? parse_counter_configure(payload, &cmd, &parse_error)
+            : (type == "counter_read")
+                ? parse_counter_read(payload, &cmd, &parse_error)
                 : parse_dht_read(payload, &cmd, &parse_error);
 
         if (!parsed) {

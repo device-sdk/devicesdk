@@ -130,8 +130,8 @@ int sensor_ow_search(const sensor_ow_bus_t* bus, void* ctx,
 
 // Shared pin extraction: every sensor command carries exactly one `pin`.
 static bool parse_pin(const picojson::object& payload, uint8_t* pin,
-                      std::string* error) {
-    auto pin_it = payload.find("pin");
+                      std::string* error, const char* name = "pin") {
+    auto pin_it = payload.find(name);
     if (pin_it == payload.end() || !pin_it->second.is<double>()) {
         *error = "Missing pin parameter";
         return false;
@@ -212,6 +212,63 @@ bool parse_dht_read(const picojson::object& payload, worker_command_t* cmd,
     return true;
 }
 
+static std::string string_field(const picojson::object& payload,
+                                const char* name) {
+    auto it = payload.find(name);
+    return it != payload.end() && it->second.is<std::string>()
+               ? it->second.get<std::string>()
+               : "";
+}
+
+bool parse_counter_configure(const picojson::object& payload,
+                             worker_command_t* cmd, std::string* error) {
+    pulse_counter_config_t config = {};
+    if (!parse_pin(payload, &config.pin, error)) return false;
+    config.encoder = payload.count("pin_b") > 0;
+    if (config.encoder) {
+        if (!parse_pin(payload, &config.pin_b, error, "pin_b")) return false;
+        if (config.pin_b == config.pin) {
+            *error = "Invalid pin number";
+            return false;
+        }
+    }
+    std::string edge = string_field(payload, "edge");
+    std::string pull = string_field(payload, "pull");
+    auto debounce_it = payload.find("debounce_us");
+    double debounce = debounce_it != payload.end() && debounce_it->second.is<double>()
+                          ? debounce_it->second.get<double>()
+                          : -1;
+    if (edge.empty() || pull.empty() || !(debounce >= 0) ||
+        debounce > MAX_PULSE_DEBOUNCE_US ||
+        debounce != (double)(uint32_t)debounce) {
+        *error = "Invalid edge, pull or debounce_us";
+        return false;
+    }
+    config.edge = edge == "rising"    ? PULSE_EDGE_RISING
+                  : edge == "falling" ? PULSE_EDGE_FALLING
+                                      : PULSE_EDGE_BOTH;
+    config.pull = pull == "up"     ? WORKER_PULL_UP
+                  : pull == "down" ? WORKER_PULL_DOWN
+                                   : WORKER_PULL_NONE;
+    config.debounce_us = (uint32_t)debounce;
+    cmd->payload.counter_configure = config;
+    cmd->type = CMD_COUNTER_CONFIGURE;
+    return true;
+}
+
+bool parse_counter_read(const picojson::object& payload, worker_command_t* cmd,
+                        std::string* error) {
+    uint8_t pin = 0;
+    if (!parse_pin(payload, &pin, error)) return false;
+    auto reset_it = payload.find("reset");
+    cmd->payload.counter_read.pin = pin;
+    cmd->payload.counter_read.reset = reset_it != payload.end() &&
+                                      reset_it->second.is<bool>() &&
+                                      reset_it->second.get<bool>();
+    cmd->type = CMD_COUNTER_READ;
+    return true;
+}
+
 // === Worker handlers ===
 
 static void set_sensor_error(worker_response_t* resp, const char* msg) {
@@ -285,4 +342,25 @@ void handle_dht_read(const worker_command_t* cmd, worker_response_t* resp) {
     resp->data.dht.pin = pin;
     resp->data.dht.celsius = celsius;
     resp->data.dht.humidity_pct = humidity_pct;
+}
+
+void handle_counter_configure(const worker_command_t* cmd,
+                              worker_response_t* resp) {
+    const char* error = "";
+    if (!hal_counter_configure(&cmd->payload.counter_configure, &error)) {
+        set_sensor_error(resp, error);
+        return;
+    }
+    resp->status = RESPONSE_SUCCESS;
+}
+
+void handle_counter_read(const worker_command_t* cmd, worker_response_t* resp) {
+    counter_response_data_t* data = &resp->data.counter;
+    data->pin = cmd->payload.counter_read.pin;
+    if (!hal_counter_read(data->pin, cmd->payload.counter_read.reset,
+                          &data->count, &data->elapsed_ms)) {
+        set_sensor_error(resp, "No counter on this pin: configure it first");
+        return;
+    }
+    resp->status = RESPONSE_SUCCESS;
 }

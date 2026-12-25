@@ -70,6 +70,14 @@ struct HalMockState {
     float dht_celsius = 21.5f;
     float dht_humidity_pct = 45.0f;
 
+    // Counters
+    pulse_counter_config_t counter_config = {};
+    const char* counter_error = nullptr;
+    bool counter_reset = false;
+    bool counter_read_return = true;
+    int32_t counter_count = 0;
+    uint32_t counter_elapsed_ms = 0;
+
     // I2C config state
     struct {
         uint8_t sda_pin = 4;
@@ -101,6 +109,13 @@ struct HalMockState {
         dht_read_return = DHT_READ_OK;
         dht_celsius = 21.5f;
         dht_humidity_pct = 45.0f;
+
+        counter_config = {};
+        counter_error = nullptr;
+        counter_reset = false;
+        counter_read_return = true;
+        counter_count = 0;
+        counter_elapsed_ms = 0;
 
         i2c_configs[0] = {4, 5, 100000, false};
         i2c_configs[1] = {6, 7, 100000, false};

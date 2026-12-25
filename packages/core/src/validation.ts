@@ -26,6 +26,7 @@ export const I2C_BYTE_RE = /^0x[0-9A-Fa-f]{1,2}$/;
 export const FAILSAFE_MIN_MS = 1_000;
 export const FAILSAFE_MAX_MS = 86_400_000;
 export const FAILSAFE_MAX_OUTPUTS = 16;
+export const COUNTER_MAX_DEBOUNCE_US = 100_000;
 export const ONEWIRE_ROM_RE = /^[0-9A-F]{16}$/;
 
 function fail(
@@ -123,6 +124,31 @@ export function validatePixel(
 		if (!isIntegerIn(channel, 0, 255)) {
 			fail(`pixels[${index}] channel`, channel, "an integer in 0..255", docs);
 		}
+	}
+}
+
+export function validateServo(
+	angle: number,
+	minUs: number,
+	maxUs: number,
+): void {
+	if (!Number.isFinite(angle) || angle < 0 || angle > 180) {
+		fail("angle", angle, "a number in 0..180", DEVICE_DOCS);
+	}
+	if (!(minUs >= 100 && maxUs <= 5000 && minUs < maxUs)) {
+		fail(
+			"minUs and maxUs",
+			[minUs, maxUs],
+			"pulses in 100..5000 microseconds, minUs below maxUs",
+			DEVICE_DOCS,
+		);
+	}
+}
+
+/** Any input of the chip; the board refuses those that it does not have. */
+function validateCounterPin(field: string, pin: unknown): void {
+	if (!isIntegerIn(pin, 0, PIN_MAX - 1)) {
+		fail(field, pin, "a GPIO number", DEVICE_DOCS);
 	}
 }
 
@@ -441,6 +467,37 @@ export function validateDeviceCommandPayload(
 			if (payload.model !== "dht11" && payload.model !== "dht22") {
 				fail("model", payload.model, '"dht11" or "dht22"', SENSOR_DOCS);
 			}
+			return;
+		case "counter_configure":
+			validateCounterPin("pin", payload.pin);
+			if (payload.pin_b !== undefined) {
+				validateCounterPin("pinB", payload.pin_b);
+				if (payload.pin_b === payload.pin) {
+					fail("pinB", payload.pin_b, "another pin than pin", DEVICE_DOCS);
+				}
+			}
+			if (!["rising", "falling", "both"].includes(payload.edge as string)) {
+				fail(
+					"edge",
+					payload.edge,
+					'"rising", "falling" or "both"',
+					DEVICE_DOCS,
+				);
+			}
+			if (!["up", "down", "none"].includes(payload.pull as string)) {
+				fail("pull", payload.pull, '"up", "down" or "none"', DEVICE_DOCS);
+			}
+			if (!isIntegerIn(payload.debounce_us, 0, COUNTER_MAX_DEBOUNCE_US)) {
+				fail(
+					"debounceUs",
+					payload.debounce_us,
+					`an integer in 0..${COUNTER_MAX_DEBOUNCE_US}`,
+					DEVICE_DOCS,
+				);
+			}
+			return;
+		case "counter_read":
+			validateCounterPin("pin", payload.pin);
 			return;
 		case "configure_failsafe": {
 			if (!isIntegerIn(payload.timeout_ms, FAILSAFE_MIN_MS, FAILSAFE_MAX_MS)) {

@@ -86,6 +86,8 @@ static void handle_uart_read(const worker_command_t *cmd, worker_response_t *res
 static void handle_onewire_search(const worker_command_t *cmd, worker_response_t *resp);
 static void handle_onewire_read_temp(const worker_command_t *cmd, worker_response_t *resp);
 static void handle_dht_read(const worker_command_t *cmd, worker_response_t *resp);
+static void handle_counter_configure(const worker_command_t *cmd, worker_response_t *resp);
+static void handle_counter_read(const worker_command_t *cmd, worker_response_t *resp);
 static void handle_display_update(const worker_command_t *cmd, worker_response_t *resp);
 static void handle_led_strip_configure(const worker_command_t *cmd, worker_response_t *resp);
 static void handle_led_strip_update(const worker_command_t *cmd, worker_response_t *resp);
@@ -147,6 +149,12 @@ worker_response_t worker_execute_command(const worker_command_t *cmd) {
             break;
         case CMD_DHT_READ:
             handle_dht_read(cmd, &resp);
+            break;
+        case CMD_COUNTER_CONFIGURE:
+            handle_counter_configure(cmd, &resp);
+            break;
+        case CMD_COUNTER_READ:
+            handle_counter_read(cmd, &resp);
             break;
         case CMD_GET_TEMPERATURE:
             handle_get_temperature(cmd, &resp);
@@ -378,7 +386,7 @@ static void handle_pwm_set(const worker_command_t *cmd, worker_response_t *resp)
     uint32_t freq = cmd->payload.pwm.frequency;
     float duty = cmd->payload.pwm.duty_cycle;
     if (!devicesdk_hal_set_pwm(pin, freq, duty)) {
-        set_error(resp, "Failed to set PWM (invalid pin or frequency)");
+        set_error(resp, "PWM failed: bad pin or frequency, or no free channel or timer");
         return;
     }
     resp->status = RESPONSE_SUCCESS;
@@ -555,6 +563,32 @@ static void handle_dht_read(const worker_command_t *cmd, worker_response_t *resp
     resp->data.dht.pin = pin;
     resp->data.dht.celsius = celsius;
     resp->data.dht.humidity_pct = humidity_pct;
+}
+
+static void handle_counter_configure(const worker_command_t *cmd, worker_response_t *resp) {
+    const pulse_counter_config_t *config = &cmd->payload.counter_configure;
+    if (devicesdk_hal_gpio_is_reserved(config->pin) ||
+        (config->encoder && devicesdk_hal_gpio_is_reserved(config->pin_b))) {
+        set_error(resp, "GPIO pin is reserved (flash/console)");
+        return;
+    }
+    const char *error = "";
+    if (!devicesdk_hal_counter_configure(config, &error)) {
+        set_error(resp, error);
+        return;
+    }
+    resp->status = RESPONSE_SUCCESS;
+}
+
+static void handle_counter_read(const worker_command_t *cmd, worker_response_t *resp) {
+    counter_response_data_t *data = &resp->data.counter;
+    data->pin = cmd->payload.counter_read.pin;
+    if (!devicesdk_hal_counter_read(data->pin, cmd->payload.counter_read.reset, &data->count,
+                                    &data->elapsed_ms)) {
+        set_error(resp, "No counter on this pin: configure it first");
+        return;
+    }
+    resp->status = RESPONSE_SUCCESS;
 }
 
 static void handle_watchdog_configure(const worker_command_t *cmd, worker_response_t *resp) {

@@ -73,6 +73,38 @@ export type UserWorkerEnv<ProjectDevices = Record<string, never>> = {
 	VARS: EnvVarsInterface;
 };
 
+/** How a counter counts. See {@link DeviceSenderInterface.configureCounter}. */
+export interface CounterOptions {
+	/** Which change of the pin counts. Default `"falling"`. */
+	edge?: "rising" | "falling" | "both";
+	/** Resistor inside the chip. Default `"up"`. */
+	pull?: "up" | "down" | "none";
+	/**
+	 * A contact bounces when it closes and opens. Changes count only after the
+	 * pin was quiet for this long: 0 (default, for electronic sensors) to 100000.
+	 */
+	debounceUs?: number;
+	/**
+	 * Second pin of a quadrature encoder. The count then goes up in one direction
+	 * and down in the other, four steps per cycle; `edge` and `debounceUs` do not
+	 * apply.
+	 */
+	pinB?: number;
+}
+
+export interface CounterReading {
+	count: number;
+	/** Time since the count was zero, measured by the board. */
+	elapsedMs: number;
+}
+
+export interface ServoOptions {
+	/** Pulse at 0 degrees, in microseconds. Default 544. */
+	minUs?: number;
+	/** Pulse at 180 degrees, in microseconds. Default 2400. */
+	maxUs?: number;
+}
+
 /**
  * The hardware-control surface for the current device, exposed as `this.env.DEVICE`.
  *
@@ -135,6 +167,8 @@ export interface DeviceSenderInterface {
 	 *
 	 * @param pin GPIO number capable of PWM. On Pico, every GPIO is PWM-capable.
 	 * @param frequency PWM frequency in Hz. Typical: 1000–25000 for LEDs, 50 for servos.
+	 *   Pins can have different frequencies: up to four at a time on the ESP32; on
+	 *   the Pico, the two pins of a pair (0 and 1, 2 and 3, ...) share one.
 	 * @param dutyCycle Duty cycle in the range **0..1** (0 = always off, 1 = always on).
 	 *   Pass `0.5` for half brightness, *not* `50`.
 	 * @example
@@ -142,6 +176,15 @@ export interface DeviceSenderInterface {
 	 * await this.env.DEVICE.setPwmState(16, 1000, 0.5);
 	 */
 	setPwmState(pin: number, frequency: number, dutyCycle: number): Promise<void>;
+
+	/**
+	 * Move a hobby servo to an angle from 0 to 180. It holds the position until
+	 * the next call; `setPwmState(pin, 50, 0)` releases it.
+	 *
+	 * @example
+	 * await this.env.DEVICE.setServo(5, 90);
+	 */
+	setServo(pin: number, angle: number, options?: ServoOptions): Promise<void>;
 
 	/**
 	 * Read a single GPIO/ADC value once. Resolves with a `pin_state_update` event
@@ -366,6 +409,33 @@ export interface DeviceSenderInterface {
 	 * }
 	 */
 	dhtRead(pin: number, model: "dht11" | "dht22"): Promise<DeviceResponse>;
+
+	/**
+	 * Count the pulses of a pin on the board itself: a flow meter, an energy
+	 * meter, a rain gauge. No pulse is lost while the script does something else
+	 * or the server is away. With `pinB`, count the steps of a quadrature encoder.
+	 *
+	 * Call it from `onDeviceConnect`. After a reconnect the count goes on; after a
+	 * restart of the board it starts at zero.
+	 *
+	 * @example
+	 * // A reed switch between the pin and GND.
+	 * await this.env.DEVICE.configureCounter(4, { debounceUs: 5000 });
+	 */
+	configureCounter(pin: number, options?: CounterOptions): Promise<void>;
+
+	/**
+	 * Read a counter. `reset` starts it again from zero without losing a pulse
+	 * in between.
+	 *
+	 * @example
+	 * const { count, elapsedMs } = await this.env.DEVICE.readCounter(4, { reset: true });
+	 * const litresPerMinute = (count / 450) * (60_000 / elapsedMs);
+	 */
+	readCounter(
+		pin: number,
+		options?: { reset?: boolean },
+	): Promise<CounterReading>;
 
 	/** Per-device key/value storage. See {@link KVInterface}. */
 	kv: KVInterface;

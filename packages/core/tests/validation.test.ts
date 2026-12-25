@@ -66,6 +66,7 @@ describe("validateDeviceCommandPayload", () => {
 				payload: { pin: 4, rom: "28FF641E8D3C4A41" },
 			},
 			{ type: "dht_read", payload: { pin: 15, model: "dht22" } },
+			{ type: "counter_read", payload: { pin: 39, reset: false } },
 		] as const;
 		for (const command of valid) {
 			expect(() =>
@@ -169,6 +170,20 @@ describe("validateDeviceCommandPayload", () => {
 			],
 			[{ type: "dht_read", payload: { pin: 29, model: "dht22" } }, "pin"],
 			[{ type: "dht_read", payload: { pin: 4, model: "dht20" } }, "model"],
+			[{ type: "counter_read", payload: { pin: 99 } }, "pin"],
+			[{ type: "counter_configure", payload: { pin: 4, edge: "low" } }, "edge"],
+			[
+				{
+					type: "counter_configure",
+					payload: {
+						pin: 4,
+						edge: "both",
+						pull: "up",
+						debounce_us: 100_001,
+					},
+				},
+				"debounceUs",
+			],
 		] as const;
 		for (const [command, field] of invalid) {
 			expect(() => validateDeviceCommandPayload(command as never)).toThrow(

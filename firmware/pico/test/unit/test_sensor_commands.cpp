@@ -166,6 +166,53 @@ TEST_F(SensorCommandsTest, RejectsDhtReadWithoutModel) {
     EXPECT_NE(error.find("model"), std::string::npos);
 }
 
+TEST_F(SensorCommandsTest, ParsesCounters) {
+    picojson::object payload;
+    payload["pin"] = picojson::value(4.0);
+    payload["pin_b"] = picojson::value(5.0);
+    payload["edge"] = picojson::value(std::string("rising"));
+    payload["pull"] = picojson::value(std::string("down"));
+    payload["debounce_us"] = picojson::value(5000.0);
+    ASSERT_TRUE(parse_counter_configure(payload, &cmd, &error)) << error;
+    EXPECT_EQ(cmd.type, CMD_COUNTER_CONFIGURE);
+    const pulse_counter_config_t config = cmd.payload.counter_configure;
+    EXPECT_EQ(config.pin_b, 5);
+    EXPECT_TRUE(config.encoder);
+    EXPECT_EQ(config.edge, PULSE_EDGE_RISING);
+    EXPECT_EQ(config.pull, WORKER_PULL_DOWN);
+    EXPECT_EQ(config.debounce_us, 5000u);
+
+    payload["pin_b"] = picojson::value(4.0);
+    EXPECT_FALSE(parse_counter_configure(payload, &cmd, &error));
+    payload["pin_b"] = picojson::value(24.0);  // Wi-Fi
+    EXPECT_FALSE(parse_counter_configure(payload, &cmd, &error));
+    payload.erase("pin_b");
+    payload["debounce_us"] = picojson::value(-1.0);
+    EXPECT_FALSE(parse_counter_configure(payload, &cmd, &error));
+
+    payload["reset"] = picojson::value(true);
+    ASSERT_TRUE(parse_counter_read(payload, &cmd, &error));
+    EXPECT_EQ(cmd.type, CMD_COUNTER_READ);
+    EXPECT_TRUE(cmd.payload.counter_read.reset);
+}
+
+TEST_F(SensorCommandsTest, CountersReturnTheirCountOrTheReason) {
+    worker_response_t resp = {};
+    g_hal_mock.counter_error = "Too many counters";
+    handle_counter_configure(&cmd, &resp);
+    EXPECT_STREQ(resp.error_msg, "Too many counters");
+    g_hal_mock.counter_count = -12;
+    g_hal_mock.counter_elapsed_ms = 1500;
+    cmd.payload.counter_read = {4, false};
+    handle_counter_read(&cmd, &resp);
+    EXPECT_EQ(resp.status, RESPONSE_SUCCESS);
+    EXPECT_EQ(resp.data.counter.count, -12);
+    EXPECT_EQ(resp.data.counter.elapsed_ms, 1500u);
+    g_hal_mock.counter_read_return = false;
+    handle_counter_read(&cmd, &resp);
+    EXPECT_EQ(resp.status, RESPONSE_ERROR);
+}
+
 // ==================== DISPATCH ====================
 
 TEST_F(SensorCommandsTest, SearchReturnsEveryRomTheBusReported) {

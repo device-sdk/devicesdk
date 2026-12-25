@@ -466,6 +466,42 @@ TEST_F(WebSocketHandlerTest, DhtReadRejectsUnknownModel) {
     EXPECT_EQ(test_get_last_queued_command(), nullptr);
 }
 
+TEST_F(WebSocketHandlerTest, CounterCommandsParse) {
+    ASSERT_TRUE(handle_websocket_message(
+        "{\"type\":\"counter_configure\",\"id\":\"c1\",\"payload\":{\"pin\":4,\"pin_b\":5,"
+        "\"edge\":\"falling\",\"pull\":\"up\",\"debounce_us\":5000}}"));
+    const worker_command_t *last = test_get_last_queued_command();
+    ASSERT_EQ(last->type, CMD_COUNTER_CONFIGURE);
+    const pulse_counter_config_t &config = last->payload.counter_configure;
+    EXPECT_EQ(config.pin, 4);
+    EXPECT_EQ(config.pin_b, 5);
+    EXPECT_TRUE(config.encoder);
+    EXPECT_EQ(config.edge, PULSE_EDGE_FALLING);
+    EXPECT_EQ(config.pull, WORKER_PULL_UP);
+    EXPECT_EQ(config.debounce_us, 5000u);
+
+    ASSERT_TRUE(handle_websocket_message(
+        "{\"type\":\"counter_read\",\"id\":\"c2\",\"payload\":{\"pin\":4,\"reset\":true}}"));
+    last = test_get_last_queued_command();
+    ASSERT_EQ(last->type, CMD_COUNTER_READ);
+    EXPECT_EQ(last->payload.counter_read.pin, 4);
+    EXPECT_TRUE(last->payload.counter_read.reset);
+}
+
+TEST_F(WebSocketHandlerTest, CounterConfigureRejectsBadPayloads) {
+    for (const char *payload : {
+             "{\"pin\":4,\"pin_b\":4,\"edge\":\"both\",\"pull\":\"up\",\"debounce_us\":0}",
+             "{\"pin\":-1,\"edge\":\"both\",\"pull\":\"up\",\"debounce_us\":0}",
+             "{\"pin\":4,\"edge\":\"both\",\"pull\":\"up\",\"debounce_us\":100001}",
+             "{\"pin\":4,\"pull\":\"up\",\"debounce_us\":0}",
+         }) {
+        std::string message = std::string("{\"type\":\"counter_configure\",\"payload\":") + payload + "}";
+        test_reset_last_queued_command();
+        handle_websocket_message(message.c_str());
+        EXPECT_EQ(test_get_last_queued_command(), nullptr) << payload;
+    }
+}
+
 TEST_F(WebSocketHandlerTest, DhtReadRejectsMissingModel) {
     test_reset_last_queued_command();
     const char *msg = "{\"type\":\"dht_read\",\"payload\":{\"pin\":15}}";

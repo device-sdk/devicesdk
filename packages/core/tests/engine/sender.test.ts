@@ -98,6 +98,33 @@ describe("engine device sender", () => {
 		expect(sent[0].expectsResponse).toBe(true);
 	});
 
+	test("counters have defaults for a contact to GND", async () => {
+		const { sender, sent } = makeSender();
+		await sender.configureCounter(4);
+		await sender.configureCounter(4, { pinB: 5, pull: "none" });
+		expect(sent.map(({ command }) => command.payload)).toEqual([
+			{ pin: 4, edge: "falling", pull: "up", debounce_us: 0 },
+			{ pin: 4, pin_b: 5, edge: "falling", pull: "none", debounce_us: 0 },
+		]);
+		await expect(sender.configureCounter(4, { pinB: 4 })).rejects.toThrow(
+			/invalid pinB/,
+		);
+	});
+
+	test("setServo turns an angle into a pulse at 50 Hz", async () => {
+		const { sender, sent } = makeSender();
+		await sender.setServo(5, 0);
+		await sender.setServo(5, 90, { minUs: 1000, maxUs: 2000 });
+		expect(sent.map(({ command }) => command.payload)).toEqual([
+			{ pin: 5, frequency: 50, duty_cycle: 0.0272 },
+			{ pin: 5, frequency: 50, duty_cycle: 0.075 },
+		]);
+		await expect(sender.setServo(5, 181)).rejects.toThrow(/invalid angle/);
+		await expect(sender.setServo(5, 1, { minUs: 3000 })).rejects.toThrow(
+			/invalid minUs/,
+		);
+	});
+
 	test("capability gate rejects before touching the transport", async () => {
 		const { sender, sent } = makeSender(["reboot"]);
 		await expect(sender.dhtRead(4, "dht22")).rejects.toMatchObject({

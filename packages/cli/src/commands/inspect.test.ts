@@ -202,3 +202,37 @@ describe("failsafe command", () => {
 		}
 	});
 });
+
+describe("counter and servo commands", () => {
+	it("builds the payloads", () => {
+		expect(parseCommand("counter start 4 rising 5000")).toEqual({
+			command: {
+				type: "counter_configure",
+				payload: { pin: 4, edge: "rising", pull: "up", debounce_us: 5000 },
+			},
+		});
+		expect(parseCommand("counter encoder 4 5")).toMatchObject({
+			command: { payload: { pin: 4, pin_b: 5 } },
+		});
+		expect(parseCommand("counter read 4 reset")).toMatchObject({
+			command: { type: "counter_read", payload: { pin: 4, reset: true } },
+		});
+		expect(parseCommand("servo 5 0")).toMatchObject({
+			command: { payload: { pin: 5, frequency: 50, duty_cycle: 0.0272 } },
+		});
+	});
+
+	it("refuses bad arguments", () => {
+		for (const line of [
+			"counter",
+			"counter read",
+			"counter start 4 up",
+			"counter encoder 4",
+			"counter stop 4",
+			"servo 5",
+			"servo 5 200",
+		]) {
+			expect(parseCommand(line), line).toHaveProperty("error");
+		}
+	});
+});

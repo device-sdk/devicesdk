@@ -59,6 +59,8 @@ export const COMMAND_CLASSES = {
 	onewire_search: "read",
 	onewire_read_temp: "read",
 	dht_read: "read",
+	counter_configure: "actuate",
+	counter_read: "read",
 } as const satisfies Record<DeviceCommandType, CommandClass>;
 
 // Compile-time guard: adding a command to DEVICE_COMMAND_TYPES without
@@ -114,6 +116,10 @@ export function commandEffects(type: DeviceCommandType): string[] {
 		case "dht_read":
 			return [
 				"Reads a DHT11/DHT22 on the given pin (tight line timing: other traffic on that pin can corrupt the reading).",
+			];
+		case "counter_read":
+			return [
+				"Reads a pulse counter; with `reset: true` the count starts again from zero, and the script loses those pulses.",
 			];
 		case "get_temperature":
 			return ["Reads the onboard temperature sensor."];

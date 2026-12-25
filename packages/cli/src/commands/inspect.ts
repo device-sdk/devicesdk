@@ -361,6 +361,75 @@ export function parseCommand(input: string): ParseResult | ParseError {
 		return { command: { type: "watchdog_feed", payload: {} } };
 	}
 
+	// servo <pin> <angle>
+	if (cmd === "servo") {
+		const pin = Number(parts[1]);
+		const angle = Number(parts[2]);
+		if (!Number.isInteger(pin) || !(angle >= 0 && angle <= 180)) {
+			return { error: "Usage: servo <pin> <angle from 0 to 180>" };
+		}
+		return {
+			command: {
+				type: "set_pwm_state",
+				payload: {
+					pin,
+					frequency: 50,
+					duty_cycle: (544 + (1856 * angle) / 180) / 20_000,
+				},
+			},
+		};
+	}
+
+	// counter start <pin> [rising|falling|both] [debounce_us]
+	// counter encoder <pin> <pin_b>
+	// counter read <pin> [reset]
+	if (cmd === "counter") {
+		const pin = Number(parts[2]);
+		if (!parts[2] || !Number.isInteger(pin)) {
+			return {
+				error:
+					"Usage: counter start <pin> [rising|falling|both] [debounce_us] | encoder <pin> <pin_b> | read <pin> [reset]",
+			};
+		}
+		if (parts[1] === "read") {
+			return {
+				command: {
+					type: "counter_read",
+					payload: { pin, reset: parts[3] === "reset" },
+				},
+			};
+		}
+		if (parts[1] === "encoder") {
+			const pin_b = Number(parts[3]);
+			if (!parts[3] || !Number.isInteger(pin_b)) {
+				return { error: `Invalid second pin: ${parts[3]}` };
+			}
+			return {
+				command: {
+					type: "counter_configure",
+					payload: { pin, pin_b, edge: "both", pull: "up", debounce_us: 0 },
+				},
+			};
+		}
+		if (parts[1] === "start") {
+			const edge = parts[3] ?? "falling";
+			const debounce_us = Number(parts[4] ?? 0);
+			if (edge !== "rising" && edge !== "falling" && edge !== "both") {
+				return { error: `Invalid edge: ${edge} (use rising|falling|both)` };
+			}
+			if (!Number.isInteger(debounce_us)) {
+				return { error: `Invalid debounce: ${parts[4]}` };
+			}
+			return {
+				command: {
+					type: "counter_configure",
+					payload: { pin, edge, pull: "up", debounce_us },
+				},
+			};
+		}
+		return { error: `Unknown counter command: ${parts[1]}` };
+	}
+
 	// failsafe off | failsafe <seconds> <pin>=<high|low>...
 	if (cmd === "failsafe") {
 		const off = parts[1] === "off";
@@ -607,6 +676,10 @@ Available commands:
   i2c write <bus> <addr> <data...>        Write bytes to I2C device
   monitor <pin> [up|down|none]            Enable GPIO input monitoring
   temperature (or temp)                   Read on-die temperature sensor
+  servo <pin> <angle>                     Move a servo (0 to 180)
+  counter start <pin> [edge] [debounce]   Count pulses (falling edges by default)
+  counter encoder <pin> <pin_b>           Count the steps of an encoder
+  counter read <pin> [reset]              Read a counter
   watchdog configure <ms> [disable]       Set watchdog timeout (ms)
   watchdog feed                           Feed the watchdog timer
   failsafe <seconds> <pin>=<state>...     Set outputs after this long offline

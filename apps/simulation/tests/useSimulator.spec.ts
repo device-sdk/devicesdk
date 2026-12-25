@@ -201,6 +201,13 @@ describe("useSimulator - shared defaults and capabilities", () => {
 			onewire_search: { pin: 4 },
 			onewire_read_temp: { pin: 4 },
 			dht_read: { pin: 15, model: "dht22" },
+			counter_configure: {
+				pin: 4,
+				edge: "falling",
+				pull: "up",
+				debounce_us: 0,
+			},
+			counter_read: { pin: 4, reset: false },
 		};
 
 		for (const capability of SIMULATOR_COMMAND_CAPABILITIES) {

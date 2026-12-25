@@ -98,6 +98,58 @@ await this.env.DEVICE.watchdogFeed(): Promise<void>
 
 Once enabled, the watchdog cannot be disabled until reboot. Call `watchdogFeed` within `timeoutMs` or the chip hard-resets.
 
+## Servo
+
+```typescript
+await this.env.DEVICE.setServo(pin: number, angle: number, options?: { minUs?: number; maxUs?: number }): Promise<void>
+```
+
+Moves a hobby servo to an angle from 0 to 180, and holds it there. `await this.env.DEVICE.setPwmState(pin, 50, 0)` releases it.
+
+- If the servo does not reach the ends, or pushes against them, change the pulse at 0 and at 180 degrees with `minUs` and `maxUs` (544 and 2400 microseconds by default). A servo for 90 degrees often needs 1000 and 2000.
+- Give the servo its own 5 V supply, with GND connected to the board. From the 3V3 pin it can restart the board when it moves.
+- On the Pico, do not use the other pin of the pair (0 and 1, 2 and 3, ...) for PWM at another frequency.
+
+## Counters
+
+```typescript
+await this.env.DEVICE.configureCounter(pin: number, options?: {
+  edge?: "rising" | "falling" | "both"; // default "falling"
+  pull?: "up" | "down" | "none";        // default "up"
+  debounceUs?: number;                  // default 0
+  pinB?: number;                        // second pin of an encoder
+}): Promise<void>
+await this.env.DEVICE.readCounter(pin: number, options?: { reset?: boolean }): Promise<{ count: number; elapsedMs: number }>
+```
+
+Counts pulses on the board: flow meters, energy meters, rain gauges, fans. No pulse is lost while your script does something else or the server is away.
+
+```typescript
+export class WaterMeter extends DeviceEntrypoint {
+  crons = { report: '* * * * *' };
+
+  async onDeviceConnect() {
+    await this.env.DEVICE.configureCounter(4);
+  }
+
+  async onCron() {
+    const { count, elapsedMs } = await this.env.DEVICE.readCounter(4, { reset: true });
+    // This sensor gives 450 pulses per litre.
+    await this.env.DEVICE.emitState('flow', (count / 450) * (60_000 / elapsedMs));
+    const total = ((await this.env.DEVICE.kv.get<number>('pulses')) ?? 0) + count;
+    await this.env.DEVICE.kv.put('pulses', total);
+    await this.env.DEVICE.emitState('litres', total / 450);
+  }
+}
+```
+
+- `elapsedMs` is the time since the count was zero, measured by the board. Use it to calculate a flow or a speed.
+- After a reconnect the count goes on. After a restart of the board it starts at zero, so keep totals in KV as above.
+- A mechanical contact, such as a reed switch, bounces: set `debounceUs` to about 5000. An edge then counts only when the pin was quiet for that long before it.
+- With `pinB`, the counter follows a quadrature encoder: the count goes up in one direction and down in the other, with four steps per cycle. Most knobs have one cycle per click.
+- Up to 8 counters. The limit is around 50,000 pulses per second for all of them together; it is for sensors, not for measuring fast signals.
+- The input must not be above 3.3 V. Many flow and energy meters have an open output, for which the default `pull: "up"` is right.
+
 ## Fail-safe outputs
 
 ```typescript

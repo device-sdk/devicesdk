@@ -186,15 +186,28 @@ static uint64_t gpio_input_configured_mask = 0;
 // reconfigure those as inputs: reading a pin you drive used to disable its
 // output, and reading a PWM pin silently killed the PWM.
 static uint64_t gpio_output_configured_mask = 0;
+// Pins connected to PWM now. Any other use of the pin disconnects it.
+static uint64_t gpio_pwm_mask = 0;
 
 // ADC
 static adc_oneshot_unit_handle_t adc1_handle = NULL;
 static bool adc_channels_configured[10] = {false};  // ADC1 channels 0-9
 
 // PWM (LEDC)
-#define LEDC_TIMER_RESOLUTION LEDC_TIMER_13_BIT
+// All timers share one clock. With LEDC_AUTO_CLK the first one chooses it, and
+// the frequencies that it cannot reach are refused from then on.
+#if SOC_LEDC_SUPPORT_APB_CLOCK
+#define LEDC_CLOCK LEDC_USE_APB_CLK
+#else
+#define LEDC_CLOCK LEDC_USE_PLL_DIV_CLK
+#endif
+#define LEDC_CLOCK_HZ 80000000u
 static int ledc_channel_map[GPIO_NUM_MAX];
 static int ledc_next_channel = 0;
+// Channels with the same frequency share a timer, so a servo at 50 Hz and an LED
+// at 1 kHz work together. 0 means that the timer is free.
+static uint32_t ledc_timer_frequency[LEDC_TIMER_MAX];
+static ledc_timer_t ledc_channel_timer[LEDC_CHANNEL_MAX];
 static bool ledc_channel_map_initialized = false;
 
 // I2C
@@ -516,6 +529,7 @@ void devicesdk_hal_set_gpio(uint8_t pin, gpio_state_t state) {
     gpio_config(&io_conf);
     gpio_output_configured_mask |= (1ULL << pin);
     gpio_input_configured_mask &= ~(1ULL << pin);
+    gpio_pwm_mask &= ~(1ULL << pin);
     gpio_set_level(pin, state == GPIO_STATE_HIGH ? 1 : 0);
 }
 
@@ -609,6 +623,31 @@ void devicesdk_hal_configure_gpio_input(uint8_t pin, gpio_pull_t pull) {
     gpio_config(&io_conf);
     gpio_input_configured_mask |= (1ULL << pin);
     gpio_output_configured_mask &= ~(1ULL << pin);
+    gpio_pwm_mask &= ~(1ULL << pin);
+}
+
+// Bits of the duty cycle. The faster the timer, the fewer steps it has: 13 bits
+// up to 9.7 kHz. A very slow one needs more, because its divider ends at 1023.
+static int ledc_resolution_for(uint32_t frequency) {
+    int bits = 13;
+    while (bits > 1 && (LEDC_CLOCK_HZ >> bits) < frequency) bits--;
+    while (bits < SOC_LEDC_TIMER_BIT_WIDTH && (LEDC_CLOCK_HZ >> bits) / 1000 >= frequency) bits++;
+    return bits;
+}
+
+// A timer that runs at `frequency`, or one that no other channel uses. -1 when
+// there is none. `channel` is the one that changes, or -1.
+static int ledc_timer_for(int channel, uint32_t frequency) {
+    int unused = -1;
+    for (int timer = 0; timer < LEDC_TIMER_MAX; timer++) {
+        if (ledc_timer_frequency[timer] == frequency) return timer;
+        bool shared = false;
+        for (int other = 0; other < ledc_next_channel; other++) {
+            if (other != channel && ledc_channel_timer[other] == (ledc_timer_t)timer) shared = true;
+        }
+        if (!shared && unused < 0) unused = timer;
+    }
+    return unused;
 }
 
 bool devicesdk_hal_set_pwm(uint8_t pin, uint32_t frequency, float duty_cycle) {
@@ -630,40 +669,44 @@ bool devicesdk_hal_set_pwm(uint8_t pin, uint32_t frequency, float duty_cycle) {
     } else if (duty_cycle > 1.0f) {
         duty_cycle = 1.0f;
     }
-    // Assign a LEDC channel to this pin if not already assigned
-    if (ledc_channel_map[pin] < 0) {
-        if (ledc_next_channel >= LEDC_CHANNEL_MAX) {
-            ESP_LOGE(TAG, "No more LEDC channels available");
-            return false;
-        }
-        int channel = ledc_next_channel;
-
-        // Configure timer (use timer 0 for all channels, update frequency)
+    int channel = ledc_channel_map[pin];
+    if (channel < 0 && ledc_next_channel >= LEDC_CHANNEL_MAX) {
+        ESP_LOGE(TAG, "No more LEDC channels available");
+        return false;
+    }
+    int timer = ledc_timer_for(channel, frequency);
+    if (timer < 0) {
+        ESP_LOGE(TAG, "All %d PWM timers have another frequency", LEDC_TIMER_MAX);
+        return false;
+    }
+    if (ledc_timer_frequency[timer] != frequency) {
         ledc_timer_config_t timer_conf = {
             .speed_mode = LEDC_LOW_SPEED_MODE,
-            .duty_resolution = LEDC_TIMER_RESOLUTION,
-            .timer_num = LEDC_TIMER_0,
+            .duty_resolution = (ledc_timer_bit_t)ledc_resolution_for(frequency),
+            .timer_num = (ledc_timer_t)timer,
             .freq_hz = frequency,
-            .clk_cfg = LEDC_AUTO_CLK,
+            .clk_cfg = LEDC_CLOCK,
         };
         esp_err_t err = ledc_timer_config(&timer_conf);
         if (err != ESP_OK) {
-            // A frequency the 13-bit timer cannot hit (too low) would make the
-            // channel config below fail too; report it instead of acking.
+            // A frequency that the timer cannot reach: report it instead of acking.
             ESP_LOGE(TAG, "Invalid PWM frequency %lu: %s", (unsigned long)frequency, esp_err_to_name(err));
             return false;
         }
-
+        ledc_timer_frequency[timer] = frequency;
+    }
+    if (channel < 0) {
+        channel = ledc_next_channel;
         ledc_channel_config_t ch_conf = {
             .gpio_num = pin,
             .speed_mode = LEDC_LOW_SPEED_MODE,
             .channel = (ledc_channel_t)channel,
             .intr_type = LEDC_INTR_DISABLE,
-            .timer_sel = LEDC_TIMER_0,
+            .timer_sel = (ledc_timer_t)timer,
             .duty = 0,
             .hpoint = 0,
         };
-        err = ledc_channel_config(&ch_conf);
+        esp_err_t err = ledc_channel_config(&ch_conf);
         if (err != ESP_OK) {
             ESP_LOGE(TAG, "Failed to attach PWM channel to GPIO %d: %s", pin, esp_err_to_name(err));
             return false;
@@ -671,25 +714,23 @@ bool devicesdk_hal_set_pwm(uint8_t pin, uint32_t frequency, float duty_cycle) {
         ledc_channel_map[pin] = channel;
         ledc_next_channel++;
     } else {
-        // set_gpio_state or a pin configuration may have taken the pin back.
-        ledc_set_pin(pin, LEDC_LOW_SPEED_MODE, (ledc_channel_t)ledc_channel_map[pin]);
+        if (ledc_channel_timer[channel] != (ledc_timer_t)timer) {
+            ledc_bind_channel_timer(LEDC_LOW_SPEED_MODE, (ledc_channel_t)channel, (ledc_timer_t)timer);
+        }
+        if (!(gpio_pwm_mask & (1ULL << pin))) {
+            ledc_set_pin(pin, LEDC_LOW_SPEED_MODE, (ledc_channel_t)channel);
+        }
     }
+    ledc_channel_timer[channel] = (ledc_timer_t)timer;
+    gpio_pwm_mask |= (1ULL << pin);
     // Keep the input buffer enabled so get_pin_state can read the pin.
     // gpio_set_direction() would also disconnect the pin from LEDC.
     gpio_input_enable(pin);
 
-    // Update frequency
-    esp_err_t err = ledc_set_freq(LEDC_LOW_SPEED_MODE, LEDC_TIMER_0, frequency);
-    if (err != ESP_OK) {
-        ESP_LOGE(TAG, "Failed to set PWM frequency %lu: %s", (unsigned long)frequency, esp_err_to_name(err));
-        return false;
-    }
-
-    // Set duty cycle (0.0 to 1.0 -> 0 to 2^13-1)
-    uint32_t max_duty = (1 << LEDC_TIMER_13_BIT) - 1;
-    uint32_t duty = (uint32_t)(duty_cycle * max_duty);
-    ledc_set_duty(LEDC_LOW_SPEED_MODE, (ledc_channel_t)ledc_channel_map[pin], duty);
-    ledc_update_duty(LEDC_LOW_SPEED_MODE, (ledc_channel_t)ledc_channel_map[pin]);
+    // Up to 2^bits, which is always on.
+    uint32_t duty = (uint32_t)(duty_cycle * (float)(1u << ledc_resolution_for(frequency)) + 0.5f);
+    ledc_set_duty(LEDC_LOW_SPEED_MODE, (ledc_channel_t)channel, duty);
+    ledc_update_duty(LEDC_LOW_SPEED_MODE, (ledc_channel_t)channel);
     gpio_output_configured_mask |= (1ULL << pin);
     gpio_input_configured_mask &= ~(1ULL << pin);
     return true;

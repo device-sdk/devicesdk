@@ -251,3 +251,18 @@ dht_read_status_t devicesdk_hal_dht_read(uint8_t pin, uint8_t model, float *cels
     *humidity_pct = g_hal_mock.dht_humidity_pct;
     return DHT_READ_OK;
 }
+
+bool devicesdk_hal_counter_configure(const pulse_counter_config_t *config, const char **error) {
+    g_hal_mock.counter_configure_call_count++;
+    g_hal_mock.counter_config = *config;
+    if (g_hal_mock.counter_error) *error = g_hal_mock.counter_error;
+    return g_hal_mock.counter_error == NULL;
+}
+
+bool devicesdk_hal_counter_read(uint8_t pin, bool reset, int32_t *count, uint32_t *elapsed_ms) {
+    (void)pin;
+    g_hal_mock.counter_reset = reset;
+    *count = g_hal_mock.counter_count;
+    *elapsed_ms = g_hal_mock.counter_elapsed_ms;
+    return g_hal_mock.counter_read_return;
+}

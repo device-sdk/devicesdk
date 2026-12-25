@@ -90,6 +90,13 @@ typedef struct {
     float humidity_pct;
 } dht_response_data_t;
 
+// Counter read response data
+typedef struct {
+    uint8_t pin;
+    int32_t count;
+    uint32_t elapsed_ms;
+} counter_response_data_t;
+
 // Display update response data
 typedef struct {
     uint8_t width;
@@ -109,6 +116,7 @@ typedef union {
     onewire_search_response_data_t onewire_search;
     onewire_temp_response_data_t onewire_temp;
     dht_response_data_t dht;
+    counter_response_data_t counter;
     spi_response_data_t spi;
     uart_read_response_data_t uart_read;
     display_update_response_data_t display;

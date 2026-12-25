@@ -60,6 +60,7 @@ add_executable(devicesdk-client
         src/device_capabilities.cpp
         src/hal.cpp
         src/hal_onewire_dht.cpp
+        src/hal_pulse.cpp
         src/utils/base64.cpp
         src/utils/hex.cpp
         src/utils/json_guard.cpp

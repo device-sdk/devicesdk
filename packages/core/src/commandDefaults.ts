@@ -136,6 +136,12 @@ export function defaultCommandResponse(
 					humidity_pct: DEFAULT_DHT_HUMIDITY_PCT,
 				},
 			};
+		case "counter_read":
+			return {
+				id,
+				type: "counter_read_result",
+				payload: { pin: Number(payload.pin), count: 0, elapsed_ms: 1000 },
+			};
 		case "set_pin_config":
 		case "reboot":
 		default:

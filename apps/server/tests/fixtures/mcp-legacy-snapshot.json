@@ -2333,7 +2333,7 @@
 			{
 				"name": "devicesdk_send_command",
 				"title": "Send a device command",
-				"description": "Send a hardware command to a connected device and wait for its response (GPIO, PWM, I2C, SPI, UART, display, watchdog, reboot, and OneWire/DHT sensor reads: onewire_search, onewire_read_temp, dht_read). Fails with `device_offline` (503) if the device isn't connected, `device_timeout` (504) if it doesn't answer in time, and `command_not_supported` (400) when the firmware did not announce that command. Disruptive commands (reboot, watchdog_configure) return a plan with a single-use plan_token unless called with confirm: true AND that plan_token; pass dry_run: true to validate and get a plan_token without touching the device. Requires the `hardware` token scope.",
+				"description": "Send a hardware command to a connected device and wait for its response (GPIO, PWM, I2C, SPI, UART, display, watchdog, reboot, and OneWire/DHT sensor reads: onewire_search, onewire_read_temp, dht_read, counter_read). Fails with `device_offline` (503) if the device isn't connected, `device_timeout` (504) if it doesn't answer in time, and `command_not_supported` (400) when the firmware did not announce that command. Disruptive commands (reboot, watchdog_configure) return a plan with a single-use plan_token unless called with confirm: true AND that plan_token; pass dry_run: true to validate and get a plan_token without touching the device. Requires the `hardware` token scope.",
 				"inputSchema": {
 					"type": "object",
 					"$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -2378,7 +2378,9 @@
 								"pio_ws2812_update",
 								"onewire_search",
 								"onewire_read_temp",
-								"dht_read"
+								"dht_read",
+								"counter_configure",
+								"counter_read"
 							],
 							"description": "Command type - see the device command reference docs."
 						},
@@ -3164,7 +3166,7 @@
 						},
 						"capabilities": {
 							"description": "Command types the simulated firmware implements. Defaults to all; others fail with command_not_supported.",
-							"maxItems": 28,
+							"maxItems": 30,
 							"type": "array",
 							"items": {
 								"type": "string",
@@ -3196,7 +3198,9 @@
 									"pio_ws2812_update",
 									"onewire_search",
 									"onewire_read_temp",
-									"dht_read"
+									"dht_read",
+									"counter_configure",
+									"counter_read"
 								]
 							}
 						},

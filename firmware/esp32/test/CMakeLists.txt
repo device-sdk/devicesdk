@@ -101,6 +101,7 @@ set(TEST_SOURCES
     unit/test_base64.cpp
     unit/test_worker_commands.cpp
     unit/test_failsafe.cpp
+    unit/test_pulse_counter.cpp
     unit/test_websocket_handler.cpp
     unit/test_device_capabilities.cpp
     unit/test_display_segment.cpp

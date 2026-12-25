@@ -152,6 +152,15 @@ typedef struct {
     float dht_celsius;
     float dht_humidity_pct;
 
+    // Counters
+    pulse_counter_config_t counter_config;
+    int counter_configure_call_count;
+    const char *counter_error;  // NULL when configuring works
+    bool counter_reset;
+    bool counter_read_return;
+    int32_t counter_count;
+    uint32_t counter_elapsed_ms;
+
     // Reboot tracking
     bool reboot_called;
 } hal_mock_state_t;

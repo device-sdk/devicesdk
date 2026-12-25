@@ -2,7 +2,8 @@
 #define SENSOR_COMMANDS_H
 
 // Parsing and worker dispatch for the single-wire sensor commands
-// (`onewire_search`, `onewire_read_temp`, `dht_read`), plus the pure protocol
+// (`onewire_search`, `onewire_read_temp`, `dht_read`) and the counters
+// (`counter_configure`, `counter_read`), plus the pure protocol
 // helpers they share with the HAL drivers.
 //
 // These live outside websocket_handler.cpp / core1_worker.cpp on purpose: both
@@ -54,11 +55,18 @@ bool parse_onewire_read_temp(const picojson::object& payload,
                              worker_command_t* cmd, std::string* error);
 bool parse_dht_read(const picojson::object& payload,
                     worker_command_t* cmd, std::string* error);
+bool parse_counter_configure(const picojson::object& payload,
+                             worker_command_t* cmd, std::string* error);
+bool parse_counter_read(const picojson::object& payload,
+                        worker_command_t* cmd, std::string* error);
 
 // Worker-side handlers: call the HAL and fill `resp`. Run on core 1.
 void handle_onewire_search(const worker_command_t* cmd, worker_response_t* resp);
 void handle_onewire_read_temp(const worker_command_t* cmd,
                               worker_response_t* resp);
 void handle_dht_read(const worker_command_t* cmd, worker_response_t* resp);
+void handle_counter_configure(const worker_command_t* cmd,
+                              worker_response_t* resp);
+void handle_counter_read(const worker_command_t* cmd, worker_response_t* resp);
 
 #endif // SENSOR_COMMANDS_H

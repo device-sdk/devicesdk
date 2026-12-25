@@ -269,6 +269,17 @@ export interface DhtReadResult extends BaseResponse {
 	};
 }
 
+export interface CounterReadResult extends BaseResponse {
+	type: "counter_read_result";
+	payload: {
+		pin: number;
+		/** Pulses, or encoder steps: these are negative in one direction. */
+		count: number;
+		/** Time since the count was zero. */
+		elapsed_ms: number;
+	};
+}
+
 export type DeviceResponse =
 	| DeviceConnected
 	| PinStateUpdate
@@ -283,7 +294,8 @@ export type DeviceResponse =
 	| UartReadResult
 	| OnewireSearchResult
 	| OnewireTempResult
-	| DhtReadResult;
+	| DhtReadResult
+	| CounterReadResult;
 
 // --- Command to Response Mapping ---
 export type CommandResponseTypeMap = {
@@ -314,4 +326,7 @@ export type CommandResponseTypeMap = {
 	onewire_search: OnewireSearchResult;
 	onewire_read_temp: OnewireTempResult;
 	dht_read: DhtReadResult;
+	configure_failsafe: CommandAck;
+	counter_configure: CommandAck;
+	counter_read: CounterReadResult;
 };

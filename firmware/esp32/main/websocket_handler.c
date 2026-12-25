@@ -589,6 +589,53 @@ bool handle_websocket_message_json(cJSON *json) {
         cmd.payload.dht_read.model = model;
         queue_command(&cmd);
     }
+    // === COUNTER CONFIGURE ===
+    else if (strcmp(type, "counter_configure") == 0) {
+        REQUIRE_PAYLOAD();
+        pulse_counter_config_t *config = &cmd.payload.counter_configure;
+        cJSON *pin_b_obj = cJSON_GetObjectItem(payload, "pin_b");
+        int pin = 0;
+        int pin_b = 0;
+        if (!parse_json_integer(cJSON_GetObjectItem(payload, "pin"), 0, 255, &pin) ||
+            (pin_b_obj && (!parse_json_integer(pin_b_obj, 0, 255, &pin_b) || pin_b == pin))) {
+            send_command_error(msg_id, "Invalid pin number");
+            goto done;
+        }
+        const char *edge = cJSON_GetStringValue(cJSON_GetObjectItem(payload, "edge"));
+        const char *pull = cJSON_GetStringValue(cJSON_GetObjectItem(payload, "pull"));
+        int debounce_us = 0;
+        if (!edge || !pull ||
+            !parse_json_integer(cJSON_GetObjectItem(payload, "debounce_us"), 0,
+                                MAX_PULSE_DEBOUNCE_US, &debounce_us)) {
+            send_command_error(msg_id, "Invalid edge, pull or debounce_us");
+            goto done;
+        }
+        cmd.type = CMD_COUNTER_CONFIGURE;
+        config->pin = (uint8_t)pin;
+        config->pin_b = (uint8_t)pin_b;
+        config->encoder = pin_b_obj != NULL;
+        config->edge = strcmp(edge, "rising") == 0    ? PULSE_EDGE_RISING
+                       : strcmp(edge, "falling") == 0 ? PULSE_EDGE_FALLING
+                                                      : PULSE_EDGE_BOTH;
+        config->pull = strcmp(pull, "up") == 0     ? WORKER_PULL_UP
+                       : strcmp(pull, "down") == 0 ? WORKER_PULL_DOWN
+                                                   : WORKER_PULL_NONE;
+        config->debounce_us = (uint32_t)debounce_us;
+        queue_command(&cmd);
+    }
+    // === COUNTER READ ===
+    else if (strcmp(type, "counter_read") == 0) {
+        REQUIRE_PAYLOAD();
+        int pin = 0;
+        if (!parse_json_integer(cJSON_GetObjectItem(payload, "pin"), 0, 255, &pin)) {
+            send_command_error(msg_id, "Invalid pin number");
+            goto done;
+        }
+        cmd.type = CMD_COUNTER_READ;
+        cmd.payload.counter_read.pin = (uint8_t)pin;
+        cmd.payload.counter_read.reset = cJSON_IsTrue(cJSON_GetObjectItem(payload, "reset"));
+        queue_command(&cmd);
+    }
     // === GET TEMPERATURE ===
     else if (strcmp(type, "get_temperature") == 0) {
         cmd.type = CMD_GET_TEMPERATURE;

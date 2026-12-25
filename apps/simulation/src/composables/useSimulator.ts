@@ -209,6 +209,28 @@ export function useSimulator() {
 				return reply;
 			}
 
+			case "counter_configure": {
+				const { pin, pin_b, edge } = command.payload;
+				simulator.addLog(
+					pin_b === undefined
+						? `Counting ${edge === "both" ? "both edges" : `${edge} edges`} on GPIO ${pin} (simulated)`
+						: `Counting encoder steps on GPIO ${pin} and ${pin_b} (simulated)`,
+					"counter_configure",
+				);
+				return defaultCommandResponse(command);
+			}
+
+			case "counter_read": {
+				const reply = defaultCommandResponse(command);
+				const count =
+					reply.type === "counter_read_result" ? reply.payload.count : 0;
+				simulator.addLog(
+					`Counter on GPIO ${command.payload.pin}: ${count} (simulated)`,
+					"counter_read",
+				);
+				return reply;
+			}
+
 			case "watchdog_configure": {
 				const { enable, timeout_ms } = command.payload;
 				simulator.addLog(

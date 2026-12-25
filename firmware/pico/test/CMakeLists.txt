@@ -61,6 +61,7 @@ set(TEST_SOURCES
     unit/test_sensor_commands.cpp
     unit/test_backoff.cpp
     unit/test_failsafe.cpp
+    unit/test_pulse_counter.cpp
     unit/test_ca_bundle.cpp
 )
 

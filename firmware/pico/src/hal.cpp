@@ -137,9 +137,9 @@ void hal_set_pwm(uint8_t pin, uint32_t frequency, float duty_cycle) {
         printf("PWM not supported on onboard LED\n");
         return;
     }
-    // PWM clock is 125MHz by default; the maximum achievable frequency is
-    // clock/2 (one count of resolution).
-    const uint32_t clock_freq = 125000000;
+    // 125 MHz on the RP2040 and 150 MHz on the RP2350. The maximum achievable
+    // frequency is clock/2 (one count of resolution).
+    const uint32_t clock_freq = clock_get_hz(clk_sys);
     if (frequency == 0 || frequency > clock_freq / 2) {
         printf("Invalid PWM frequency: %lu\n", (unsigned long)frequency);
         return;
@@ -154,11 +154,18 @@ void hal_set_pwm(uint8_t pin, uint32_t frequency, float duty_cycle) {
     gpio_set_function(pin, GPIO_FUNC_PWM);
     uint slice_num = pwm_gpio_to_slice_num(pin);
 
-    // Calculate wrap value for desired frequency
-    uint32_t wrap = clock_freq / frequency - 1;
+    // The counter has 16 bits: below about 2 kHz (a servo needs 50 Hz) the clock
+    // has to be divided first. The divider goes up to 255.
+    uint32_t divider = clock_freq / frequency / 65536 + 1;
+    if (divider > 255) {
+        printf("PWM frequency too low: %lu\n", (unsigned long)frequency);
+        divider = 255;
+    }
+    uint32_t wrap = clock_freq / divider / frequency - 1;
     if (wrap > 65535) wrap = 65535;
     if (wrap < 1) wrap = 1;
 
+    pwm_set_clkdiv_int_frac(slice_num, (uint8_t)divider, 0);
     pwm_set_wrap(slice_num, wrap);
 
     // Set duty cycle (0.0 to 1.0), clamping to the 16-bit level register.

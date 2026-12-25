@@ -702,6 +702,12 @@ static worker_response_t execute_command(const worker_command_t* cmd) {
         case CMD_DHT_READ:
             handle_dht_read(cmd, &resp);
             break;
+        case CMD_COUNTER_CONFIGURE:
+            handle_counter_configure(cmd, &resp);
+            break;
+        case CMD_COUNTER_READ:
+            handle_counter_read(cmd, &resp);
+            break;
         case CMD_WATCHDOG_CONFIGURE:
             handle_watchdog_configure(cmd, &resp);
             break;

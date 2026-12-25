@@ -472,6 +472,33 @@ TEST_F(WorkerCommandTest, DhtReadReturnsBothMeasurements) {
     EXPECT_EQ(g_hal_mock.dht_read_calls[0].model, DHT_MODEL_DHT22);
 }
 
+TEST_F(WorkerCommandTest, CountersReturnTheirCountOrTheReason) {
+    worker_command_t configure = make_cmd(CMD_COUNTER_CONFIGURE);
+    configure.payload.counter_configure.pin = 4;
+    EXPECT_EQ(worker_execute_command(&configure).status, RESPONSE_SUCCESS);
+    EXPECT_EQ(g_hal_mock.counter_config.pin, 4);
+    g_hal_mock.counter_error = "Too many counters";
+    EXPECT_STREQ(worker_execute_command(&configure).error_msg, "Too many counters");
+    configure.payload.counter_configure.pin = 16;
+    g_hal_mock.gpio_reserved_pin = 16;
+    EXPECT_STREQ(worker_execute_command(&configure).error_msg, "GPIO pin is reserved (flash/console)");
+    EXPECT_EQ(g_hal_mock.counter_configure_call_count, 2);
+
+    worker_command_t read = make_cmd(CMD_COUNTER_READ);
+    read.payload.counter_read.pin = 4;
+    read.payload.counter_read.reset = true;
+    EXPECT_EQ(worker_execute_command(&read).status, RESPONSE_ERROR);
+    g_hal_mock.counter_read_return = true;
+    g_hal_mock.counter_count = -12;
+    g_hal_mock.counter_elapsed_ms = 1500;
+    worker_response_t resp = worker_execute_command(&read);
+    EXPECT_EQ(resp.status, RESPONSE_SUCCESS);
+    EXPECT_EQ(resp.data.counter.pin, 4);
+    EXPECT_EQ(resp.data.counter.count, -12);
+    EXPECT_EQ(resp.data.counter.elapsed_ms, 1500u);
+    EXPECT_TRUE(g_hal_mock.counter_reset);
+}
+
 TEST_F(WorkerCommandTest, DhtReadFailureMentionsTheRateLimit) {
     g_hal_mock.dht_read_return = DHT_READ_RATE_LIMITED;
 

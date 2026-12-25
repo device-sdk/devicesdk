@@ -47,6 +47,7 @@ describe("device command classification", () => {
 			"onewire_search",
 			"onewire_read_temp",
 			"dht_read",
+			"counter_read",
 		]);
 		for (const type of ["set_gpio_state", "watchdog_feed", "display_update"]) {
 			expect(commandClass(type as (typeof DEVICE_COMMAND_TYPES)[number])).toBe(

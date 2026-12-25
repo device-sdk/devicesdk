@@ -144,6 +144,12 @@ void device_replies_send_responses(void) {
                     cJSON_AddNumberToObject(payload_obj, "celsius", resp.data.temperature.celsius);
                     break;
 
+                case CMD_FAILSAFE_CONFIGURE:
+                    cJSON_AddStringToObject(response, "type", "command_ack");
+                    cJSON_AddStringToObject(payload_obj, "command", "configure_failsafe");
+                    cJSON_AddStringToObject(payload_obj, "status", "success");
+                    break;
+
                 case CMD_WATCHDOG_CONFIGURE:
                     cJSON_AddStringToObject(response, "type", "command_ack");
                     cJSON_AddStringToObject(payload_obj, "command", "watchdog_configure");

@@ -23,4 +23,7 @@ worker_response_t worker_execute_command(const worker_command_t *cmd);
 // server was not draining). Surfaced in the diagnostic heartbeat.
 uint32_t worker_response_queue_drops(void);
 
+// True once after the fail-safe outputs were set, for the next handshake.
+bool worker_take_failsafe_applied(void);
+
 #endif // WORKER_TASK_H

@@ -235,6 +235,26 @@ export interface DeviceSenderInterface {
 	/** Pet the watchdog to reset its countdown. Call before `timeoutMs` elapses. */
 	watchdogFeed(): Promise<void>;
 
+	/**
+	 * Choose the state of some outputs for when the board loses the server: after
+	 * `timeoutMs` without a connection, the board sets them by itself. Without
+	 * this, an output keeps its last state for as long as the server is away.
+	 *
+	 * Call it from `onDeviceConnect`: the board forgets it when it restarts. When
+	 * the server is back the outputs stay as they are until the script sets them.
+	 *
+	 * @param timeoutMs From 1000 (1 s) to 86400000 (one day).
+	 * @param outputs Up to 16 pins. `{}` turns the fail-safe off.
+	 *
+	 * @example
+	 * // Heater and pump off after 30 seconds without the server.
+	 * await this.env.DEVICE.configureFailsafe(30_000, { 4: "low", 5: "low" });
+	 */
+	configureFailsafe(
+		timeoutMs: number,
+		outputs: Record<number, "high" | "low">,
+	): Promise<void>;
+
 	/** Configure an SPI bus. See `mode` for clock polarity/phase semantics. */
 	spiConfigure(
 		bus: number,

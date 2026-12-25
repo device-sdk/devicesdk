@@ -129,6 +129,7 @@ export class DeviceSim {
 				largest_free_block_bytes?: number;
 				rssi_dbm?: number;
 				reset_reason?: string;
+				failsafe_applied?: boolean;
 			};
 			buildSeq?: number;
 			flashSize?: number;

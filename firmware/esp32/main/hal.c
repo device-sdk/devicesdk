@@ -670,10 +670,13 @@ bool devicesdk_hal_set_pwm(uint8_t pin, uint32_t frequency, float duty_cycle) {
         }
         ledc_channel_map[pin] = channel;
         ledc_next_channel++;
-        // Keep the input buffer enabled so get_pin_state can read the pin
-        // while LEDC still drives it (the output routing is untouched).
-        gpio_set_direction(pin, GPIO_MODE_INPUT_OUTPUT);
+    } else {
+        // set_gpio_state or a pin configuration may have taken the pin back.
+        ledc_set_pin(pin, LEDC_LOW_SPEED_MODE, (ledc_channel_t)ledc_channel_map[pin]);
     }
+    // Keep the input buffer enabled so get_pin_state can read the pin.
+    // gpio_set_direction() would also disconnect the pin from LEDC.
+    gpio_input_enable(pin);
 
     // Update frequency
     esp_err_t err = ledc_set_freq(LEDC_LOW_SPEED_MODE, LEDC_TIMER_0, frequency);

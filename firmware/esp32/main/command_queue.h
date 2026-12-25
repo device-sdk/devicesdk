@@ -6,6 +6,7 @@
 #include <stdbool.h>
 
 #include "device_capabilities.h"
+#include "failsafe.h"
 
 // Maximum sizes for variable-length data in commands
 #define MAX_MESSAGE_ID_LEN 64
@@ -62,6 +63,9 @@ typedef enum {
     // Watchdog timer
     CMD_WATCHDOG_CONFIGURE,
     CMD_WATCHDOG_FEED,
+
+    // Outputs to set after too long without the server
+    CMD_FAILSAFE_CONFIGURE,
 
     // SPI commands
     CMD_SPI_CONFIGURE,
@@ -261,6 +265,7 @@ typedef union {
     i2c_write_payload_t i2c_write;
     i2c_read_payload_t i2c_read;
     watchdog_configure_payload_t watchdog_configure;
+    failsafe_config_t failsafe;
     spi_configure_payload_t spi_configure;
     spi_data_payload_t spi_data;
     spi_read_payload_t spi_read;

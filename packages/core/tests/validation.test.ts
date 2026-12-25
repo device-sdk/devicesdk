@@ -177,6 +177,28 @@ describe("validateDeviceCommandPayload", () => {
 		}
 	});
 
+	test("configure_failsafe checks the time and every output", () => {
+		const check = (timeout_ms: unknown, outputs: unknown) => () =>
+			validateDeviceCommandPayload({
+				type: "configure_failsafe",
+				payload: { timeout_ms, outputs },
+			} as never);
+		expect(check(30_000, [{ pin: 4, state: "low" }])).not.toThrow();
+		expect(check(1_000, [])).not.toThrow();
+		expect(check(999, [])).toThrow(/invalid timeoutMs/);
+		expect(check(30_000, undefined)).toThrow(/invalid outputs/);
+		expect(check(30_000, [{ pin: 4, state: "on" }])).toThrow(
+			/invalid state of pin 4/,
+		);
+		expect(check(30_000, [{ pin: 400, state: "low" }])).toThrow(/invalid pin/);
+		expect(
+			check(
+				30_000,
+				Array.from({ length: 17 }, (_, pin) => ({ pin, state: "low" })),
+			),
+		).toThrow(/invalid outputs/);
+	});
+
 	test("rejects more than 1024 hex bytes before the wire", () => {
 		const tooMany = Array.from({ length: 1025 }, () => "0x00");
 		expect(() =>

@@ -722,3 +722,36 @@ TEST_F(WebSocketHandlerTest, Ws2812CommandsRejectedWithoutAddressableBuild) {
     EXPECT_TRUE(test_last_message_unknown());
 }
 #endif
+
+TEST_F(WebSocketHandlerTest, ConfigureFailsafe) {
+    test_reset_last_queued_command();
+    EXPECT_TRUE(handle_websocket_message(
+        "{\"type\":\"configure_failsafe\",\"id\":\"f1\",\"payload\":{\"timeout_ms\":30000,"
+        "\"outputs\":[{\"pin\":4,\"state\":\"low\"},{\"pin\":5,\"state\":\"high\"}]}}"));
+    const worker_command_t *last = test_get_last_queued_command();
+    ASSERT_NE(last, nullptr);
+    EXPECT_EQ(last->type, CMD_FAILSAFE_CONFIGURE);
+    EXPECT_EQ(last->payload.failsafe.timeout_ms, 30000u);
+    ASSERT_EQ(last->payload.failsafe.count, 2);
+    EXPECT_EQ(last->payload.failsafe.outputs[0].pin, 4);
+    EXPECT_FALSE(last->payload.failsafe.outputs[0].high);
+    EXPECT_TRUE(last->payload.failsafe.outputs[1].high);
+}
+
+TEST_F(WebSocketHandlerTest, ConfigureFailsafeRejectsBadPayloads) {
+    std::string many;
+    for (int i = 0; i < 17; i++) many += std::string(i ? "," : "") + "{\"pin\":4,\"state\":\"low\"}";
+    for (const std::string &payload : {
+             std::string("{\"timeout_ms\":30000}"),
+             std::string("{\"timeout_ms\":999,\"outputs\":[]}"),
+             std::string("{\"timeout_ms\":30000,\"outputs\":[{\"pin\":4}]}"),
+             std::string("{\"timeout_ms\":30000,\"outputs\":[{\"pin\":4,\"state\":\"on\"}]}"),
+             std::string("{\"timeout_ms\":30000,\"outputs\":[7]}"),
+             std::string("{\"timeout_ms\":30000,\"outputs\":[") + many + "]}",
+         }) {
+        test_reset_last_queued_command();
+        handle_websocket_message(
+            ("{\"type\":\"configure_failsafe\",\"payload\":" + payload + "}").c_str());
+        EXPECT_EQ(test_get_last_queued_command(), nullptr) << payload;
+    }
+}

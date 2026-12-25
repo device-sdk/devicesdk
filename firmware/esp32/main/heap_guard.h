@@ -17,4 +17,7 @@ void heap_guard_reset(void);
 /** A connection failed: counts it if the heap was fragmented. */
 void heap_guard_note_connect_failure(void);
 
+/** The server could not be reached, so the heap was not the cause. */
+void heap_guard_note_network_failure(void);
+
 #endif

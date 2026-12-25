@@ -14,6 +14,10 @@ static std::map<uint8_t, bool> s_monitored_pins;
 static std::map<uint8_t, bool> s_gpio_states;
 static uint32_t s_last_gpio_poll_time = 0;
 
+static failsafe_t s_failsafe;
+static volatile bool s_connected = false;
+static volatile bool s_failsafe_applied = false;
+
 // Local framebuffer for display operations
 static std::vector<uint8_t> s_framebuffer;
 
@@ -25,6 +29,25 @@ void core1_worker_init(void) {
     s_monitored_pins.clear();
     s_gpio_states.clear();
     s_last_gpio_poll_time = 0;
+    memset(&s_failsafe, 0, sizeof(s_failsafe));
+}
+
+void core1_set_connected(bool connected) {
+    s_connected = connected;
+}
+
+bool core1_take_failsafe_applied(void) {
+    bool applied = s_failsafe_applied;
+    s_failsafe_applied = false;
+    return applied;
+}
+
+static void set_failsafe_outputs(void) {
+    for (int i = 0; i < s_failsafe.config.count; i++) {
+        const failsafe_output_t* output = &s_failsafe.config.outputs[i];
+        hal_set_gpio(output->pin, output->high ? GPIO_STATE_HIGH : GPIO_STATE_LOW);
+    }
+    s_failsafe_applied = true;
 }
 
 void core1_add_monitored_pin(uint8_t pin) {
@@ -51,6 +74,7 @@ void core1_entry(void) {
         if (now - s_last_gpio_poll_time >= 50) {
             s_last_gpio_poll_time = now;
             poll_gpio_pins();
+            if (failsafe_poll(&s_failsafe, s_connected, now)) set_failsafe_outputs();
         }
 
         // Small sleep to prevent busy-waiting
@@ -683,6 +707,10 @@ static worker_response_t execute_command(const worker_command_t* cmd) {
             break;
         case CMD_WATCHDOG_FEED:
             handle_watchdog_feed(cmd, &resp);
+            break;
+        case CMD_FAILSAFE_CONFIGURE:
+            failsafe_configure(&s_failsafe, &cmd->payload.failsafe,
+                               to_ms_since_boot(get_absolute_time()));
             break;
         case CMD_SPI_CONFIGURE:
             handle_spi_configure(cmd, &resp);

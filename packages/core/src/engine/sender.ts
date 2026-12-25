@@ -127,6 +127,23 @@ export class EngineDeviceSender implements DeviceSenderInterface {
 		await this.sendCommand({ type: "watchdog_feed", payload: {} });
 	}
 
+	async configureFailsafe(
+		timeoutMs: number,
+		outputs: Record<number, "high" | "low">,
+	): Promise<void> {
+		// The board can refuse a pin: this must not fail silently.
+		await this.sendCommandAndWait({
+			type: "configure_failsafe",
+			payload: {
+				timeout_ms: timeoutMs,
+				outputs: Object.entries(outputs).map(([pin, state]) => ({
+					pin: Number(pin),
+					state,
+				})),
+			},
+		});
+	}
+
 	async spiConfigure(
 		bus: number,
 		clkPin: number,

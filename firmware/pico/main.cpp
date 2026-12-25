@@ -322,6 +322,12 @@ static void process_worker_responses() {
                     payload["humidity_pct"] = picojson::value((double)resp.data.dht.humidity_pct);
                     break;
                 }
+                case CMD_FAILSAFE_CONFIGURE: {
+                    response["type"] = picojson::value("command_ack");
+                    payload["command"] = picojson::value("configure_failsafe");
+                    payload["status"] = picojson::value("success");
+                    break;
+                }
                 case CMD_WATCHDOG_CONFIGURE: {
                     response["type"] = picojson::value("command_ack");
                     payload["command"] = picojson::value("watchdog_configure");
@@ -646,6 +652,7 @@ int main() {
         process_gpio_notifications();
 
         uint32_t now = to_ms_since_boot(get_absolute_time());
+        core1_set_connected(client.is_connected());
 
         if (client.is_connected()) {
             if (!was_connected) {
@@ -676,6 +683,7 @@ int main() {
                 telemetry.free_heap_bytes = free_heap_bytes();
                 telemetry.rssi_dbm = (int16_t)rssi;
                 telemetry.reset_reason = reset_reason_string();
+                telemetry.failsafe_applied = core1_take_failsafe_applied();
                 std::string conn_msg = devicesdk_build_connected_message(
                     DEVICESDK_FIRMWARE_VERSION, DEVICESDK_DEVICE_TYPE, &telemetry);
                 client.send_text(conn_msg.c_str());

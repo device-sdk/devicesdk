@@ -60,6 +60,8 @@ export interface FirmwareTelemetry {
 	rssi_dbm?: number;
 	/** Why the device last booted, e.g. "power_on" or "watchdog". */
 	reset_reason?: string;
+	/** The board set its fail-safe outputs while it was offline. */
+	failsafe_applied?: boolean;
 }
 
 /**

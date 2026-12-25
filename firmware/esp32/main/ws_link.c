@@ -10,6 +10,7 @@
 #include "esp_random.h"
 #include "esp_system.h"
 #include "esp_timer.h"
+#include "esp_tls_errors.h"
 #include "esp_websocket_client.h"
 #include "esp_wifi.h"
 
@@ -25,6 +26,7 @@
 #include "ota_client.h"
 #include "trust_store.h"
 #include "websocket_handler.h"
+#include "worker_task.h"
 #include "ws_frame_tail.h"
 #include "ws_json_guard.h"
 #include "ws_rate_limit.h"
@@ -130,6 +132,10 @@ static void report_dropped_message(ws_rx_drop_reason_t reason) {
     ws_rx_state_reset(&s_ws_rx);
 }
 
+bool ws_link_is_connected(void) {
+    return ws_connected;
+}
+
 void ws_link_send(const char *text) {
     if (ws_client && ws_connected) {
         // Bounded timeout so a backed-up TX path can't stall the websocket
@@ -195,6 +201,7 @@ static void __attribute__((noinline)) send_handshake(void) {
         telemetry.rssi_dbm = (int16_t)ap_info.rssi;
     }
     telemetry.reset_reason = s_reset_reason;
+    telemetry.failsafe_applied = worker_take_failsafe_applied();
     if (devicesdk_build_connected_message(
             DEVICESDK_FIRMWARE_VERSION, DEVICESDK_DEVICE_TYPE,
             &telemetry, conn_msg, sizeof(conn_msg))) {
@@ -402,7 +409,17 @@ static void websocket_event_handler(void *handler_args, esp_event_base_t base, i
                              ws_auth_failure_count, (unsigned)(WS_AUTH_RETRY_MS / 60000));
                 }
             }
-            heap_guard_note_connect_failure();
+            switch (data->error_handle.esp_tls_last_esp_err) {
+                case ESP_ERR_ESP_TLS_CANNOT_RESOLVE_HOSTNAME:
+                case ESP_ERR_ESP_TLS_FAILED_CONNECT_TO_HOST:
+                case ESP_ERR_ESP_TLS_CONNECTION_TIMEOUT:
+                    // The server or the network is down. This is not a lack of
+                    // memory: a restart would only lose the state of the pins.
+                    heap_guard_note_network_failure();
+                    break;
+                default:
+                    heap_guard_note_connect_failure();
+            }
             break;
     }
 }

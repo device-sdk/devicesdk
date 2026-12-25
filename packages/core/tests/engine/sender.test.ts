@@ -81,6 +81,23 @@ describe("engine device sender", () => {
 		).rejects.toThrow(/invalid model/);
 	});
 
+	test("configureFailsafe sends each pin with its state", async () => {
+		const { sender, sent } = makeSender();
+		await sender.configureFailsafe(30_000, { 4: "low", 5: "high" });
+		expect(sent[0].command).toMatchObject({
+			type: "configure_failsafe",
+			payload: {
+				timeout_ms: 30_000,
+				outputs: [
+					{ pin: 4, state: "low" },
+					{ pin: 5, state: "high" },
+				],
+			},
+		});
+		// The board can refuse a pin, so the call waits for its answer.
+		expect(sent[0].expectsResponse).toBe(true);
+	});
+
 	test("capability gate rejects before touching the transport", async () => {
 		const { sender, sent } = makeSender(["reboot"]);
 		await expect(sender.dhtRead(4, "dht22")).rejects.toMatchObject({

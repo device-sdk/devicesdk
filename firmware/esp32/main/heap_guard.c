@@ -157,6 +157,10 @@ void heap_guard_note_connect_failure(void) {
              (unsigned)CONFIG_DEVICESDK_HEAP_FRAG_MAX_FAILURES);
 }
 
+void heap_guard_note_network_failure(void) {
+    s_heap_reduced_attempt = false;
+}
+
 void heap_guard_reset(void) {
     devicesdk_heap_counters_reset(&s_heap_counters);
     s_heap_reduced_attempt = false;

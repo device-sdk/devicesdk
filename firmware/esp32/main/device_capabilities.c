@@ -37,6 +37,7 @@ const char *const DEVICESDK_COMMAND_CAPABILITIES[] = {
     "dht_read",
     "watchdog_configure",
     "watchdog_feed",
+    "configure_failsafe",
     "spi_configure",
     "spi_transfer",
     "spi_write",
@@ -168,6 +169,9 @@ bool devicesdk_build_connected_message(
         cJSON_AddStringToObject(t, "reset_reason",
                                 telemetry->reset_reason ? telemetry->reset_reason
                                                         : "unknown");
+        if (telemetry->failsafe_applied) {
+            cJSON_AddBoolToObject(t, "failsafe_applied", true);
+        }
     }
 
     cJSON_AddItemToObject(root, "payload", payload);

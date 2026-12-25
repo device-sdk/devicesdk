@@ -714,6 +714,40 @@ bool handle_websocket_message_json(cJSON *json) {
         cmd.type = CMD_WATCHDOG_FEED;
         queue_command(&cmd);
     }
+    // === CONFIGURE FAILSAFE ===
+    else if (strcmp(type, "configure_failsafe") == 0) {
+        REQUIRE_PAYLOAD();
+        cJSON *outputs = cJSON_GetObjectItem(payload, "outputs");
+        int count = cJSON_GetArraySize(outputs);
+        if (!cJSON_IsArray(outputs) || count > MAX_FAILSAFE_OUTPUTS) {
+            send_command_error(msg_id, "outputs must be a list of up to 16 pins");
+            goto done;
+        }
+        int timeout_ms = 0;
+        if (!parse_json_integer(cJSON_GetObjectItem(payload, "timeout_ms"),
+                                MIN_FAILSAFE_TIMEOUT_MS, MAX_FAILSAFE_TIMEOUT_MS, &timeout_ms)) {
+            send_command_error(msg_id, "Invalid timeout_ms");
+            goto done;
+        }
+        cmd.type = CMD_FAILSAFE_CONFIGURE;
+        cmd.payload.failsafe.timeout_ms = (uint32_t)timeout_ms;
+        cmd.payload.failsafe.count = (uint8_t)count;
+        for (int i = 0; i < count; i++) {
+            cJSON *output = cJSON_GetArrayItem(outputs, i);
+            cJSON *state_obj = cJSON_GetObjectItem(output, "state");
+            const char *state = cJSON_IsString(state_obj) ? state_obj->valuestring : "";
+            bool high = strcmp(state, "high") == 0;
+            int pin = 0;
+            if (!parse_json_integer(cJSON_GetObjectItem(output, "pin"), 0, 255, &pin) ||
+                (!high && strcmp(state, "low") != 0)) {
+                send_command_error(msg_id, "Each output needs a pin and a state (high or low)");
+                goto done;
+            }
+            cmd.payload.failsafe.outputs[i].pin = (uint8_t)pin;
+            cmd.payload.failsafe.outputs[i].high = high;
+        }
+        queue_command(&cmd);
+    }
     // === SPI CONFIGURE ===
     else if (strcmp(type, "spi_configure") == 0) {
         REQUIRE_PAYLOAD();

@@ -50,6 +50,8 @@ typedef struct {
     bool has_rssi;
     int16_t rssi_dbm;
     const char *reset_reason;
+    // The fail-safe outputs were set while the device was offline.
+    bool failsafe_applied;
 } devicesdk_telemetry_t;
 
 /** Whether this firmware implements a command type. */

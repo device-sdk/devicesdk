@@ -260,6 +260,16 @@ export type DhtReadCommand = Command<
 	}
 >;
 
+// --- Fail-safe Command ---
+export type ConfigureFailsafeCommand = Command<
+	"configure_failsafe",
+	{
+		timeout_ms: number;
+		/** Empty turns the fail-safe off. */
+		outputs: { pin: number; state: "high" | "low" }[];
+	}
+>;
+
 // --- Device Commands ---
 export type RebootCommand = Command<"reboot", Record<string, never>>;
 
@@ -286,6 +296,7 @@ export const DEVICE_COMMAND_TYPES = [
 	"get_temperature",
 	"watchdog_configure",
 	"watchdog_feed",
+	"configure_failsafe",
 	"spi_configure",
 	"spi_transfer",
 	"spi_write",
@@ -326,6 +337,7 @@ export type DeviceCommand =
 	| GetTemperatureCommand
 	| WatchdogConfigureCommand
 	| WatchdogFeedCommand
+	| ConfigureFailsafeCommand
 	| SpiConfigureCommand
 	| SpiTransferCommand
 	| SpiWriteCommand

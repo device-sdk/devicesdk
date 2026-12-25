@@ -572,6 +572,51 @@ void handle_websocket_message(const picojson::value& v) {
         cmd.type = CMD_WATCHDOG_FEED;
         queue_command(&cmd);
     }
+    // === CONFIGURE FAILSAFE ===
+    else if (type == "configure_failsafe") {
+        auto timeout_it = payload.find("timeout_ms");
+        auto outputs_it = payload.find("outputs");
+        if (timeout_it == payload.end() || !timeout_it->second.is<double>() ||
+            outputs_it == payload.end() || !outputs_it->second.is<picojson::array>()) {
+            send_error("Missing timeout_ms or outputs parameter");
+            return;
+        }
+        double timeout_val = timeout_it->second.get<double>();
+        if (timeout_val < MIN_FAILSAFE_TIMEOUT_MS || timeout_val > MAX_FAILSAFE_TIMEOUT_MS ||
+            timeout_val != (double)(uint32_t)timeout_val) {
+            send_error("Invalid timeout_ms");
+            return;
+        }
+        const picojson::array& outputs = outputs_it->second.get<picojson::array>();
+        if (outputs.size() > MAX_FAILSAFE_OUTPUTS) {
+            send_error("outputs must be a list of up to 16 pins");
+            return;
+        }
+        cmd.type = CMD_FAILSAFE_CONFIGURE;
+        cmd.payload.failsafe.timeout_ms = (uint32_t)timeout_val;
+        cmd.payload.failsafe.count = (uint8_t)outputs.size();
+        for (size_t i = 0; i < outputs.size(); i++) {
+            if (!outputs[i].is<picojson::object>()) {
+                send_error("Each output needs a pin and a state (high or low)");
+                return;
+            }
+            const picojson::value& pin_val = outputs[i].get("pin");
+            const picojson::value& state_val = outputs[i].get("state");
+            std::string state = state_val.is<std::string>() ? state_val.get<std::string>() : "";
+            uint8_t pin;
+            if (!pin_val.is<double>() || !parse_pin_value(pin_val.get<double>(), true, &pin)) {
+                send_error("Pin not usable on this board");
+                return;
+            }
+            if (state != "high" && state != "low") {
+                send_error("Each output needs a pin and a state (high or low)");
+                return;
+            }
+            cmd.payload.failsafe.outputs[i].pin = pin;
+            cmd.payload.failsafe.outputs[i].high = state == "high";
+        }
+        queue_command(&cmd);
+    }
     // === SPI CONFIGURE ===
     else if (type == "spi_configure") {
         auto bus_it = payload.find("bus");

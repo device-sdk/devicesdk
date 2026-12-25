@@ -14,7 +14,7 @@ vi.mock("../utils.js", () => ({
 	loadConfig: vi.fn(),
 }));
 
-const { default: inspect } = await import("./inspect.js");
+const { default: inspect, parseCommand } = await import("./inspect.js");
 const { sendDeviceCommand } = await import("../api.js");
 
 describe("inspect REPL", () => {
@@ -174,5 +174,31 @@ describe("inspect REPL", () => {
 			data: { failed: 1 },
 		});
 		stdoutSpy.mockRestore();
+	});
+});
+
+describe("failsafe command", () => {
+	it("sends the outputs, or none for off", () => {
+		expect(parseCommand("failsafe 30 4=low 5=high")).toEqual({
+			command: {
+				type: "configure_failsafe",
+				payload: {
+					timeout_ms: 30_000,
+					outputs: [
+						{ pin: 4, state: "low" },
+						{ pin: 5, state: "high" },
+					],
+				},
+			},
+		});
+		expect(parseCommand("failsafe off")).toMatchObject({
+			command: { payload: { outputs: [] } },
+		});
+	});
+
+	it("refuses a missing time, a missing output and a wrong state", () => {
+		for (const line of ["failsafe", "failsafe 30", "failsafe 30 4=on"]) {
+			expect(parseCommand(line)).toHaveProperty("error");
+		}
 	});
 });

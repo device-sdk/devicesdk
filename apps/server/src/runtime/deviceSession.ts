@@ -499,6 +499,12 @@ export class DeviceSession {
 	): void {
 		if (!this.applyDeviceConnectedPayload(ws, payload)) return;
 		this.clearLastError();
+		if (this.firmware.capabilities?.telemetry?.failsafe_applied === true) {
+			this.persistLog(
+				"warn",
+				"The device was without the server for too long and set its fail-safe outputs",
+			);
+		}
 		const meta = this.meta;
 		if (!meta) {
 			this.deps.logger.error(

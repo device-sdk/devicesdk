@@ -20,6 +20,9 @@ void ws_link_task(void *pvParameters);
 /** Sends a text frame. Does nothing while disconnected. */
 void ws_link_send(const char *text);
 
+/** The connection to the server is open. */
+bool ws_link_is_connected(void);
+
 /** Closes the connection. Only from the WebSocket task. */
 void ws_link_stop(void);
 

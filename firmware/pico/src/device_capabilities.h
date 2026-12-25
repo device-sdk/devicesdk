@@ -44,6 +44,7 @@ struct devicesdk_telemetry_t {
     uint32_t free_heap_bytes;
     int16_t rssi_dbm;
     const char *reset_reason;  // "power_on", "watchdog", ...
+    bool failsafe_applied = false;  // The fail-safe outputs were set while offline
 };
 
 /** Whether this firmware implements a command type. */

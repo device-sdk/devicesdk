@@ -618,3 +618,13 @@ TEST_F(WorkerCommandTest, LedStripUpdateRejectsTooManyPixels) {
     EXPECT_EQ(resp.status, RESPONSE_ERROR);
     EXPECT_EQ(g_hal_mock.led_strip_update_call_count, 0);
 }
+
+TEST_F(WorkerCommandTest, ConfigureFailsafeDrivesNothingYet) {
+    worker_command_t cmd = make_cmd(CMD_FAILSAFE_CONFIGURE);
+    cmd.payload.failsafe.timeout_ms = 30000;
+    cmd.payload.failsafe.count = 1;
+    cmd.payload.failsafe.outputs[0].pin = 5;
+    EXPECT_EQ(worker_execute_command(&cmd).status, RESPONSE_SUCCESS);
+    // Nothing is driven until the server is gone for too long.
+    EXPECT_EQ(g_hal_mock.gpio_set_call_count, 0);
+}

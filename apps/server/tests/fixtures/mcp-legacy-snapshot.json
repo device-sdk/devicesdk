@@ -2337,6 +2337,7 @@
 								"get_temperature",
 								"watchdog_configure",
 								"watchdog_feed",
+								"configure_failsafe",
 								"spi_configure",
 								"spi_transfer",
 								"spi_write",
@@ -3134,7 +3135,7 @@
 						},
 						"capabilities": {
 							"description": "Command types the simulated firmware implements. Defaults to all; others fail with command_not_supported.",
-							"maxItems": 27,
+							"maxItems": 28,
 							"type": "array",
 							"items": {
 								"type": "string",
@@ -3154,6 +3155,7 @@
 									"get_temperature",
 									"watchdog_configure",
 									"watchdog_feed",
+									"configure_failsafe",
 									"spi_configure",
 									"spi_transfer",
 									"spi_write",

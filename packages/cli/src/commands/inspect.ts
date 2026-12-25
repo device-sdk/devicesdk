@@ -361,6 +361,33 @@ export function parseCommand(input: string): ParseResult | ParseError {
 		return { command: { type: "watchdog_feed", payload: {} } };
 	}
 
+	// failsafe off | failsafe <seconds> <pin>=<high|low>...
+	if (cmd === "failsafe") {
+		const off = parts[1] === "off";
+		const seconds = off ? 1 : Number(parts[1]);
+		if (!Number.isInteger(seconds) || seconds < 1) {
+			return { error: "Usage: failsafe <seconds> <pin>=<high|low>... | off" };
+		}
+		const outputs: { pin: number; state: "high" | "low" }[] = [];
+		for (const part of off ? [] : parts.slice(2)) {
+			const match = /^(\d+)=(high|low)$/.exec(part);
+			if (!match) return { error: `Invalid output: ${part} (use 4=low)` };
+			outputs.push({
+				pin: Number(match[1]),
+				state: match[2] as "high" | "low",
+			});
+		}
+		if (!off && outputs.length === 0) {
+			return { error: "Name at least one output, for example 4=low" };
+		}
+		return {
+			command: {
+				type: "configure_failsafe",
+				payload: { timeout_ms: seconds * 1000, outputs },
+			},
+		};
+	}
+
 	// spi configure <bus> <clk> <mosi> <miso> <cs> <freq> [mode]
 	if (cmd === "spi" && parts[1] === "configure") {
 		const bus = parseInt(parts[2], 10);
@@ -582,6 +609,8 @@ Available commands:
   temperature (or temp)                   Read on-die temperature sensor
   watchdog configure <ms> [disable]       Set watchdog timeout (ms)
   watchdog feed                           Feed the watchdog timer
+  failsafe <seconds> <pin>=<state>...     Set outputs after this long offline
+  failsafe off                            Turn the fail-safe off
   spi configure <bus> <clk> <mosi> <miso> <cs> <freq> [mode]
                                           Configure SPI bus
   spi transfer <bus> <hex_bytes...>       Full-duplex SPI transfer

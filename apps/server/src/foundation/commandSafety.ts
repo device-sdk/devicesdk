@@ -46,6 +46,7 @@ export const COMMAND_CLASSES = {
 	// can trip an immediate reset. Treated as disruptive on purpose.
 	watchdog_configure: "disrupt",
 	watchdog_feed: "actuate",
+	configure_failsafe: "actuate",
 	spi_configure: "actuate",
 	spi_transfer: "actuate",
 	spi_write: "actuate",
@@ -120,6 +121,11 @@ export function commandEffects(type: DeviceCommandType): string[] {
 			break;
 	}
 
+	if (type === "configure_failsafe") {
+		return [
+			"Changes what the outputs do when the device loses the server: this replaces the fail-safe that the script configured, until the device restarts or the script sets it again.",
+		];
+	}
 	switch (commandClass(type)) {
 		case "read":
 			return ["Reads state from the device; no outputs or buses are changed."];

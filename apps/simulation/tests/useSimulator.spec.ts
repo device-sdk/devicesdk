@@ -172,6 +172,10 @@ describe("useSimulator - shared defaults and capabilities", () => {
 			get_temperature: {},
 			watchdog_configure: { timeout_ms: 1000, enable: true },
 			watchdog_feed: {},
+			configure_failsafe: {
+				timeout_ms: 1000,
+				outputs: [{ pin: 4, state: "low" }],
+			},
 			spi_configure: {
 				bus: 0,
 				clk_pin: 1,

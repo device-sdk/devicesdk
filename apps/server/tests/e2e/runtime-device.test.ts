@@ -455,6 +455,19 @@ export class VarsRig {
 		await device.close();
 	});
 
+	test("the device log says that the fail-safe outputs were used", async () => {
+		const token = await setupRig("fwfailsafe");
+		const device = await srv.connectDevice(token, "fwfailsafe", "dev");
+		device.sendConnected({ telemetry: { failsafe_applied: true } });
+		await Bun.sleep(100);
+
+		const res = await srv.get("/v1/projects/fwfailsafe/devices/dev/logs", {
+			token,
+		});
+		expect(res.text).toContain("set its fail-safe outputs");
+		await device.close();
+	});
+
 	test("trust state and build_seq are exposed in the device status", async () => {
 		const token = await setupRig("fwtrust");
 		const device = await srv.connectDevice(token, "fwtrust", "dev");

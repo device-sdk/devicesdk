@@ -223,6 +223,17 @@ export function useSimulator() {
 				return defaultCommandResponse(command);
 			}
 
+			case "configure_failsafe": {
+				const { timeout_ms, outputs } = command.payload;
+				simulator.addLog(
+					outputs.length > 0
+						? `Fail-safe after ${timeout_ms / 1000} s without the server: ${outputs.map(({ pin, state }) => `GPIO ${pin} ${state}`).join(", ")} (simulated)`
+						: "Fail-safe off (simulated)",
+					"configure_failsafe",
+				);
+				return defaultCommandResponse(command);
+			}
+
 			case "spi_configure": {
 				simulator.addLog(
 					`SPI bus ${command.payload.bus} configured: CLK=GPIO ${command.payload.clk_pin}, MOSI=GPIO ${command.payload.mosi_pin}, MISO=GPIO ${command.payload.miso_pin}, CS=GPIO ${command.payload.cs_pin}`,

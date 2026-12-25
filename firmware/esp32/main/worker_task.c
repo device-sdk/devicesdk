@@ -11,6 +11,7 @@
 #include "esp_timer.h"
 #include "shared_buffers.h"
 #include "display.h"
+#include "ws_link.h"
 
 static const char *TAG = "Worker";
 
@@ -33,6 +34,23 @@ typedef struct {
 static monitored_pin_t s_monitored_pins[MAX_MONITORED_PINS];
 static int s_monitored_pin_count = 0;
 static uint32_t s_response_queue_drops = 0;
+
+static failsafe_t s_failsafe;
+static volatile bool s_failsafe_applied = false;
+
+bool worker_take_failsafe_applied(void) {
+    bool applied = s_failsafe_applied;
+    s_failsafe_applied = false;
+    return applied;
+}
+
+static uint32_t now_ms(void) {
+#ifdef UNIT_TEST
+    return 0;
+#else
+    return (uint32_t)(esp_timer_get_time() / 1000);
+#endif
+}
 
 uint32_t worker_response_queue_drops(void) {
     return s_response_queue_drops;
@@ -57,6 +75,7 @@ static void handle_i2c_read(const worker_command_t *cmd, worker_response_t *resp
 static void handle_get_temperature(const worker_command_t *cmd, worker_response_t *resp);
 static void handle_watchdog_configure(const worker_command_t *cmd, worker_response_t *resp);
 static void handle_watchdog_feed(const worker_command_t *cmd, worker_response_t *resp);
+static void handle_failsafe_configure(const worker_command_t *cmd, worker_response_t *resp);
 static void handle_spi_configure(const worker_command_t *cmd, worker_response_t *resp);
 static void handle_spi_transfer(const worker_command_t *cmd, worker_response_t *resp);
 static void handle_spi_write(const worker_command_t *cmd, worker_response_t *resp);
@@ -77,6 +96,7 @@ void worker_task_init(void) {
     s_monitored_pin_count = 0;
     memset(s_framebuffer, 0, sizeof(s_framebuffer));
     s_framebuffer_size = 0;
+    memset(&s_failsafe, 0, sizeof(s_failsafe));
 }
 
 worker_response_t worker_execute_command(const worker_command_t *cmd) {
@@ -136,6 +156,9 @@ worker_response_t worker_execute_command(const worker_command_t *cmd) {
             break;
         case CMD_WATCHDOG_FEED:
             handle_watchdog_feed(cmd, &resp);
+            break;
+        case CMD_FAILSAFE_CONFIGURE:
+            handle_failsafe_configure(cmd, &resp);
             break;
         case CMD_SPI_CONFIGURE:
             handle_spi_configure(cmd, &resp);
@@ -202,6 +225,16 @@ static void poll_gpio_pins(void) {
     }
 }
 
+static void set_failsafe_outputs(void) {
+    ESP_LOGW(TAG, "No server for %lu ms: setting the fail-safe outputs",
+             (unsigned long)s_failsafe.config.timeout_ms);
+    for (int i = 0; i < s_failsafe.config.count; i++) {
+        const failsafe_output_t *output = &s_failsafe.config.outputs[i];
+        devicesdk_hal_set_gpio(output->pin, output->high ? GPIO_STATE_HIGH : GPIO_STATE_LOW);
+    }
+    s_failsafe_applied = true;
+}
+
 void worker_task_entry(void *pvParameters) {
     (void)pvParameters;
     ESP_LOGI(TAG, "Worker task started");
@@ -232,6 +265,9 @@ void worker_task_entry(void *pvParameters) {
         if (now_us - last_gpio_poll_us >= 50000) {
             last_gpio_poll_us = now_us;
             poll_gpio_pins();
+            if (failsafe_poll(&s_failsafe, ws_link_is_connected(), now_ms())) {
+                set_failsafe_outputs();
+            }
         }
 
         // Small sleep to prevent busy-waiting
@@ -535,6 +571,18 @@ static void handle_watchdog_configure(const worker_command_t *cmd, worker_respon
 static void handle_watchdog_feed(const worker_command_t *cmd, worker_response_t *resp) {
     (void)cmd;
     devicesdk_hal_watchdog_feed();
+    resp->status = RESPONSE_SUCCESS;
+}
+
+static void handle_failsafe_configure(const worker_command_t *cmd, worker_response_t *resp) {
+    const failsafe_config_t *config = &cmd->payload.failsafe;
+    for (int i = 0; i < config->count; i++) {
+        if (devicesdk_hal_gpio_is_reserved(config->outputs[i].pin)) {
+            set_error(resp, "GPIO pin is reserved (flash/console)");
+            return;
+        }
+    }
+    failsafe_configure(&s_failsafe, config, now_ms());
     resp->status = RESPONSE_SUCCESS;
 }
 

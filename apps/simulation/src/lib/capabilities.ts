@@ -25,6 +25,7 @@ export const SIMULATOR_COMMAND_CAPABILITIES: readonly DeviceCommandType[] = [
 	"dht_read",
 	"watchdog_configure",
 	"watchdog_feed",
+	"configure_failsafe",
 	"spi_configure",
 	"spi_transfer",
 	"spi_write",

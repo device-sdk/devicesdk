@@ -23,6 +23,9 @@ export const PIN_MAX = 99;
 export const SENSOR_PIN_MAX = 28;
 export const I2C_ADDRESS_RE = /^0x[0-9A-Fa-f]{1,2}$/;
 export const I2C_BYTE_RE = /^0x[0-9A-Fa-f]{1,2}$/;
+export const FAILSAFE_MIN_MS = 1_000;
+export const FAILSAFE_MAX_MS = 86_400_000;
+export const FAILSAFE_MAX_OUTPUTS = 16;
 export const ONEWIRE_ROM_RE = /^[0-9A-F]{16}$/;
 
 function fail(
@@ -439,6 +442,33 @@ export function validateDeviceCommandPayload(
 				fail("model", payload.model, '"dht11" or "dht22"', SENSOR_DOCS);
 			}
 			return;
+		case "configure_failsafe": {
+			if (!isIntegerIn(payload.timeout_ms, FAILSAFE_MIN_MS, FAILSAFE_MAX_MS)) {
+				fail(
+					"timeoutMs",
+					payload.timeout_ms,
+					`an integer in ${FAILSAFE_MIN_MS}..${FAILSAFE_MAX_MS}`,
+					DEVICE_DOCS,
+				);
+			}
+			const outputs = payload.outputs;
+			if (!Array.isArray(outputs) || outputs.length > FAILSAFE_MAX_OUTPUTS) {
+				fail(
+					"outputs",
+					outputs,
+					`up to ${FAILSAFE_MAX_OUTPUTS} pins with their state`,
+					DEVICE_DOCS,
+				);
+			}
+			for (const output of outputs as unknown[]) {
+				const { pin, state } = (output ?? {}) as Record<string, unknown>;
+				validatePin(pin);
+				if (state !== "high" && state !== "low") {
+					fail(`state of pin ${pin}`, state, '"high" or "low"', DEVICE_DOCS);
+				}
+			}
+			return;
+		}
 		case "get_temperature":
 		case "watchdog_feed":
 		case "reboot":

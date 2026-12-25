@@ -1,6 +1,6 @@
 ---
 title: Device API reference
-description: Every method on this.env.DEVICE - GPIO, PWM, I2C, SPI, UART, KV, watchdog
+description: Every method on this.env.DEVICE - GPIO, PWM, I2C, SPI, UART, KV, watchdog, fail-safe
 sidebar:
   order: 25
 ---
@@ -97,6 +97,27 @@ await this.env.DEVICE.watchdogFeed(): Promise<void>
 ```
 
 Once enabled, the watchdog cannot be disabled until reboot. Call `watchdogFeed` within `timeoutMs` or the chip hard-resets.
+
+## Fail-safe outputs
+
+```typescript
+await this.env.DEVICE.configureFailsafe(timeoutMs: number, outputs: Record<number, "high" | "low">): Promise<void>
+```
+
+An output keeps its last state when the board loses the server: a relay that was on stays on. With a fail-safe, the board sets the outputs that you choose by itself, after `timeoutMs` (1 second to one day) without a connection.
+
+```typescript
+async onDeviceConnect() {
+  // Heater and pump off after 30 seconds without the server.
+  await this.env.DEVICE.configureFailsafe(30_000, { 4: "low", 5: "low" });
+}
+```
+
+- Call it from `onDeviceConnect`. The board forgets it when it restarts. Until the script runs again, only a resistor on the pin can hold an output in a safe state.
+- It covers a server that stops, a Wi-Fi that fails and a cut cable. It does not cover a script that blocks or crashes while the board stays connected.
+- The board can take up to 30 seconds to notice that a network failed without closing the connection. The time counts from there.
+- When the server is back, the outputs stay as they are until your script sets them. The device log has a line saying that the fail-safe was used.
+- Up to 16 pins, including PWM pins, which stop their signal. A new call replaces the previous one, and `{}` turns it off.
 
 ## Onboard temperature
 

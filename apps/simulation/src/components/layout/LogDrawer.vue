@@ -50,6 +50,8 @@ function badgeInfo(
 		case "watchdog_configure":
 		case "watchdog_feed":
 			return { label: "WDT", classes: "bg-amber-100 text-amber-800" };
+		case "configure_failsafe":
+			return { label: "Fail-safe", classes: "bg-amber-100 text-amber-800" };
 		default:
 			return null;
 	}

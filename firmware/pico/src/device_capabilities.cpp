@@ -34,6 +34,7 @@ const char *const DEVICESDK_COMMAND_CAPABILITIES[] = {
     "dht_read",
     "watchdog_configure",
     "watchdog_feed",
+    "configure_failsafe",
     "spi_configure",
     "spi_transfer",
     "spi_write",
@@ -84,6 +85,7 @@ std::string devicesdk_build_connected_message(const char *firmware_version,
         t["free_heap_bytes"] = picojson::value(static_cast<double>(telemetry->free_heap_bytes));
         t["rssi_dbm"] = picojson::value(static_cast<double>(telemetry->rssi_dbm));
         t["reset_reason"] = picojson::value(telemetry->reset_reason ? telemetry->reset_reason : "unknown");
+        if (telemetry->failsafe_applied) t["failsafe_applied"] = picojson::value(true);
         payload["telemetry"] = picojson::value(t);
     }
 

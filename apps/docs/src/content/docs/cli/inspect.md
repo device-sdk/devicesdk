@@ -42,6 +42,7 @@ Commands are sent sequentially - if you send input via a pipe, each command wait
 | `i2c read <bus> <addr> <bytes> [register]` | Read bytes from an I2C device |
 | `i2c write <bus> <addr> <data...>` | Write bytes to an I2C device |
 | `monitor <pin> [up\|down\|none]` | Enable GPIO input change monitoring |
+| `failsafe <seconds> <pin>=high\|low ...` | Set outputs when the device loses the server for that long (`failsafe off` turns it off) |
 | `reboot` | Reboot the device (prompts for confirmation) |
 | `help` | Show available commands |
 | `exit` / `quit` / Ctrl-C | Exit inspect mode |

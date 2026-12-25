@@ -198,7 +198,11 @@ image never 404s on first boot.
   Authorization/Cookie header) instead of duplicating query logic - one source
   of truth for validation and response shapes; scope checks, rate limits (429
   envelope before the handler), schemas, annotations and Bearer/OAuth auth are
-  unchanged. `devicesdk_docs_search` queries a SQLite FTS5 index built at
+  unchanged. **MCP parity is a rule**: whatever the dashboard or REST API can do
+  must have a tool. A new authenticated route needs a tool, or an entry with its
+  reason in `ROUTES_WITHOUT_TOOL` (`src/mcp/catalog.ts`);
+  `tests/unit/mcp-route-coverage.test.ts` checks it. New body or query fields
+  must reach the tool too. `devicesdk_docs_search` queries a SQLite FTS5 index built at
   server build time from `apps/docs/src/content/docs/**/*.md`
   (`scripts/build-docs-index.ts`), not a network call. GET/DELETE /mcp are 405
   (stateless - nothing to resume or terminate).

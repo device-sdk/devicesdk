@@ -29,6 +29,8 @@ export const MCP_ERROR_CODES = [
 	"handshake_incomplete",
 	"firmware_too_old",
 	"command_not_supported",
+	"script_error",
+	"action_timeout",
 	"simulation_disabled",
 	"simulation_inline_disabled",
 	"simulation_timeout",
@@ -128,6 +130,16 @@ const ERROR_SPECS: Record<McpErrorCode, ErrorSpec> = {
 		retryable: false,
 		docs: `${SITE}/errors/command_not_supported/`,
 		hint: "The connected firmware does not implement this command. Reflash the device with a release that supports it, or use a command it announced.",
+	},
+	script_error: {
+		retryable: false,
+		docs: `${SITE}/errors/script_error/`,
+		hint: "The method of the device script threw, or returned a value that is not JSON. Read the message, fix the script and deploy it again; devicesdk_device_logs has the line.",
+	},
+	action_timeout: {
+		retryable: false,
+		docs: `${SITE}/errors/action_timeout/`,
+		hint: "The method did not finish in 30 seconds and may still be running, so calling it again can repeat its effect. Check devicesdk_device_logs first.",
 	},
 	simulation_disabled: {
 		retryable: false,
@@ -331,6 +343,14 @@ function cappedDetails(value: unknown): unknown[] | undefined {
 	return value.slice(0, MAX_DETAIL_ENTRIES).map(cappedEntry);
 }
 
+/** REST codes whose status alone would give the agent the wrong advice. */
+const REST_CODE_ALIASES: Partial<Record<string, McpErrorCode>> = {
+	result_not_serializable: "script_error",
+	// 409, but retrying does not help.
+	no_deployed_script: "invalid_request",
+	alerts_disabled: "invalid_request",
+};
+
 /**
  * Maps a failed REST response onto the MCP envelope. Stable codes are
  * preferred over status heuristics: when the REST body already carries a code
@@ -368,8 +388,9 @@ export function errorFromRest(
 	if (warnings) details.warnings = warnings;
 
 	// A known REST code wins outright: it is more specific than the status.
-	if (restCode && isMcpErrorCode(restCode)) {
-		return errorEnvelope(restCode, {
+	const known = restCode && (REST_CODE_ALIASES[restCode] ?? restCode);
+	if (known && isMcpErrorCode(known)) {
+		return errorEnvelope(known, {
 			message: restMessage ?? `The request failed (HTTP ${result.status}).`,
 			hint: restHint,
 			details,

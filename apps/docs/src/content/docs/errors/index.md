@@ -39,6 +39,8 @@ catch (err) {
 - [`device_offline`](./device_offline/) - the device is not connected
 - [`unavailable`](./unavailable/) - a backend/device-service failure (retryable, not a device statement)
 - [`device_timeout`](./device_timeout/) - the device did not answer within 5 seconds
+- [`script_error`](./script_error/) - a method of the device script threw or returned a value that is not JSON
+- [`action_timeout`](./action_timeout/) - a method of the device script gave no result in 30 seconds
 - [`handshake_incomplete`](./handshake_incomplete/) - socket open, firmware never announced capabilities
 - [`firmware_too_old`](./firmware_too_old/) - firmware predates the capabilities handshake; reflash
 - [`command_not_supported`](./command_not_supported/) - the connected firmware does not implement the command

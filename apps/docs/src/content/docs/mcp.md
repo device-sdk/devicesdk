@@ -255,14 +255,14 @@ reverse proxy. There is no environment variable to force OAuth over insecure HTT
 | `devicesdk_update_project` | Rename/re-describe a project, or delete it with `action: "delete"` (admin + `confirm` + `plan_token`). |
 | `devicesdk_list_devices` | List devices in a project. |
 | `devicesdk_create_device` | Create a device; the result carries the `flash` instructions for its bound firmware image. |
-| `devicesdk_update_device` | Rename/re-describe a device, or delete it with `action: "delete"` (admin + `confirm` + `plan_token`). |
+| `devicesdk_update_device` | Rename/re-describe a device, mute its alerts (`alertsMuted`), or delete it with `action: "delete"` (admin + `confirm` + `plan_token`). |
 | `devicesdk_device_status` | Live connection status for a device (connected, connected_since, current script version). |
 | `devicesdk_device_logs` | Point-in-time page of persisted device logs, newest first, with cursor pagination and level filtering. For live tailing, use the dashboard's log view instead. |
 | `devicesdk_metrics` | Usage metrics for one device (`deviceId`) or the whole project (omit it), over `1h`/`12h`/`7d`. |
 | `devicesdk_list_versions` | List uploaded script versions for a device, flagging the current one. |
 | `devicesdk_get_script_version` | Read a version's code and metadata, or the currently deployed script when `versionId` is omitted (null when nothing is deployed). Script source is capped at 64,000 characters per call; page with `offset`. |
 | `devicesdk_get_entities` | Read the Home Assistant entity declarations a device published. |
-| `devicesdk_device_state` | Read persisted entity state: last-known value per entity, or one entity's history (`since`, `until`, `limit`, `cursor`; newest rows unless `since` is set). |
+| `devicesdk_device_state` | Read persisted entity state: last-known value per entity, or one entity's history (`since`, `until`, `limit`, `cursor`, `downsample`; newest rows unless `since` is set). |
 | `devicesdk_device_kv` | Read persisted `DEVICE.kv` entries (read-only): list keys with `prefix`/`limit`/`cursor` (above 4096 bytes truncated and flagged), or read one `key`. Internal `__internal:` keys are never returned; values are untrusted device data. |
 | `devicesdk_diagnostics` | One-call triage: connection, capabilities, deployed version, the 10 latest error lines, the 10 latest warning lines, metrics and handshake telemetry (5 REST reads, 5 read units). |
 | `devicesdk_env_list` | List env var keys for a project with their `secret` flag. The API never returns values, so neither does this tool. |
@@ -283,8 +283,26 @@ reverse proxy. There is no environment variable to force OAuth over insecure HTT
 | `devicesdk_device_ota` | Validate and send a signed OTA offer to one connected 8 MB ESP32 device (hardware + `confirm` + `plan_token`; an explicit `build` requires admin; `dry_run` returns the plan with `plan_token`). |
 | `devicesdk_device_ota_status` | Return the latest OTA attempt for one device (build, status, bytes served, result code). |
 | `devicesdk_tls_status` | Show the server TLS CA fingerprint, leaf fingerprint/expiry, SANs and pinned-CA mode (admin; private keys are never returned). |
+| `devicesdk_call_method` | Call a public method of the deployed script and return its value, like [`devicesdk call`](/guides/actions/). It runs your code, so it can move hardware. |
+| `devicesdk_check_script` | Check a script for syntax, import and class errors, with their lines, without running or storing it. |
+| `devicesdk_set_entities` | Replace the Home Assistant entity declarations of a device. The next `devicesdk deploy` overwrites them. |
+| `devicesdk_wifi_setup` | Name and password of the network an ESP32 opens to change its Wi-Fi (hardware). |
+| `devicesdk_list_webhooks` | List the signed webhooks of a device, without their secrets. |
+| `devicesdk_create_webhook` | Create a signed webhook that calls one method (admin). The secret is shown once. |
+| `devicesdk_delete_webhook` | Delete a webhook (admin + `confirm` + `plan_token`). |
+| `devicesdk_project_ota_status` | Firmware state of every device of a project: running version, available update, approval and last attempt. |
+| `devicesdk_project_ota` | Update every connected device of a project, or a list of them, to the newest signed build (hardware + `confirm` + `plan_token`). |
+| `devicesdk_list_tokens` | List the API, OAuth and CLI tokens of the account (admin); only the last four characters are shown. |
+| `devicesdk_create_token` | Create an API token (admin + `confirm` + `plan_token`). The value is shown once. |
+| `devicesdk_revoke_token` | Revoke an API, OAuth or CLI token (admin + `confirm` + `plan_token`). |
+| `devicesdk_device_token_revoke` | Revoke the credential of a device; it stays offline until it is flashed again (admin + `confirm` + `plan_token`). |
+| `devicesdk_test_alert` | Send a test alert to the configured targets and return the outcome (admin). |
 | `devicesdk_docs_search` | Full-text search over an **offline** copy of these docs matching your server's version - no internet call, so results can lag the live site until your server image is updated. Returns doc **sections** with path, anchor, heading, snippet and score. |
 | `devicesdk_docs_read` | Read one docs page or section from the same offline index, by `path` and optional `anchor`. |
+
+Almost everything that the dashboard and the REST API can do has a tool. The
+exceptions stay with a person: flashing over USB, downloading a backup, exporting
+the standby keys, changing the account password and deleting the account.
 
 Every tool declares `outputSchema`, returns `structuredContent` (JSON) plus the
 same JSON as text, and carries annotations (`readOnlyHint`, `destructiveHint`,
@@ -477,7 +495,9 @@ whether retrying the same call can succeed without changing anything.
 | 503 (`handshake_incomplete`) | `handshake_incomplete` | yes |
 | 503 (`device_offline`) | `device_offline` | yes |
 | 503 (other) | `unavailable` | yes |
-| 504 | `device_timeout` | yes |
+| 500 (`script_error`, `result_not_serializable`) | `script_error` | no |
+| 504 (`action_timeout`) | `action_timeout` | no |
+| 504 (other) | `device_timeout` | yes |
 | 500 / unexpected | `internal_error` | no |
 
 Input that fails the tool's own JSON schema is rejected by the MCP layer before
@@ -640,8 +660,10 @@ exact operation that was returned in a plan.
     versions);
   - `devicesdk_update_project` / `devicesdk_update_device` with
     `action: "delete"`, `devicesdk_device_token_rotate`,
-    `devicesdk_backup_create`, `devicesdk_ota_sign` and
-    `devicesdk_device_ota` (destructive, secret/credential or OTA actions that
+    `devicesdk_backup_create`, `devicesdk_ota_sign`,
+    `devicesdk_device_ota`, `devicesdk_project_ota`, `devicesdk_delete_webhook`,
+    `devicesdk_create_token`, `devicesdk_revoke_token` and
+    `devicesdk_device_token_revoke` (destructive, secret/credential or OTA actions that
     always gate on `confirm`).
 
   When `confirm` is not a gate - non-disruptive `send_command`, and
@@ -775,6 +797,11 @@ descriptions:
 | Tool | readOnly | destructive | idempotent | openWorld |
 | --- | --- | --- | --- | --- |
 | reads (`whoami`, lists, status, logs, metrics, env list, versions, docs, `ota_keys`, `ota_releases`, `ota_trust`, `device_ota_status`, `tls_status`, `backup_list`) | yes | no | yes | no |
+| `check_script`, `list_webhooks`, `project_ota_status`, `wifi_setup`, `list_tokens` | yes | no | yes | no |
+| `call_method` | no | **yes** (runs your script) | no | **yes** (physical hardware) |
+| `test_alert` | no | no | no | **yes** (sends a message) |
+| `create_webhook`, `create_token` | no | no | no | no |
+| `set_entities`, `delete_webhook`, `revoke_token`, `device_token_revoke`, `project_ota` | no | **yes** | yes | no |
 | `env_set` | no | no | yes | no |
 | `env_delete` | no | **yes** | yes | no |
 | `send_command` | no | **yes** (reboot is in the enum) | no | **yes** (physical hardware) |
@@ -794,7 +821,7 @@ bucket per class plus one for `/mcp` itself:
 | read tools | 120/min | `MCP_RATE_LIMIT_READ_PER_MIN` |
 | write tools | 30/min | `MCP_RATE_LIMIT_WRITE_PER_MIN` |
 | hardware tools | 20/min | `MCP_RATE_LIMIT_HARDWARE_PER_MIN` |
-| admin tools (token rotation, backups, OTA keys/signing, TLS status) | 10/min | `MCP_RATE_LIMIT_ADMIN_PER_MIN` |
+| admin tools (tokens, webhooks, test alert, backups, OTA keys/signing, TLS status) | 10/min | `MCP_RATE_LIMIT_ADMIN_PER_MIN` |
 | `/mcp` requests | 240/min | `MCP_RATE_LIMIT_REQUESTS_PER_MIN` |
 
 `0` disables a bucket. The key is the token row id (so a second token has its

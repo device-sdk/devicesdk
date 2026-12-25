@@ -63,6 +63,20 @@ export const TOOL_SCOPES = {
 	devicesdk_device_ota: "hardware",
 	devicesdk_device_ota_status: "read",
 	devicesdk_tls_status: "admin",
+	devicesdk_call_method: "write",
+	devicesdk_check_script: "read",
+	devicesdk_set_entities: "write",
+	devicesdk_wifi_setup: "hardware",
+	devicesdk_list_webhooks: "read",
+	devicesdk_create_webhook: "admin",
+	devicesdk_delete_webhook: "admin",
+	devicesdk_project_ota_status: "read",
+	devicesdk_project_ota: "hardware",
+	devicesdk_list_tokens: "admin",
+	devicesdk_create_token: "admin",
+	devicesdk_revoke_token: "admin",
+	devicesdk_device_token_revoke: "admin",
+	devicesdk_test_alert: "admin",
 	// devicesdk_docs_search / devicesdk_docs_read (F2.5), both local and both
 	// requiring `read`. Their module owns the table; this merge is the single
 	// runtime import edge (docsTools never imports this module at runtime).
@@ -210,6 +224,62 @@ export const TOOL_ROUTES = {
 		path: "/v1/projects/:projectId/devices/:deviceId/ota",
 	},
 	devicesdk_tls_status: { method: "GET", path: "/v1/admin/tls" },
+	devicesdk_call_method: {
+		method: "POST",
+		path: "/v1/projects/:projectId/devices/:deviceId/call/:method",
+	},
+	devicesdk_check_script: {
+		method: "POST",
+		path: "/v1/projects/:projectId/devices/:deviceId/script/check",
+	},
+	devicesdk_set_entities: {
+		method: "PUT",
+		path: "/v1/projects/:projectId/devices/:deviceId/entities",
+	},
+	devicesdk_wifi_setup: {
+		method: "GET",
+		path: "/v1/projects/:projectId/devices/:deviceId/wifi-setup",
+	},
+	devicesdk_list_webhooks: {
+		method: "GET",
+		path: "/v1/projects/:projectId/devices/:deviceId/webhooks",
+	},
+	devicesdk_create_webhook: {
+		method: "POST",
+		path: "/v1/projects/:projectId/devices/:deviceId/webhooks",
+	},
+	devicesdk_delete_webhook: {
+		method: "DELETE",
+		path: "/v1/projects/:projectId/devices/:deviceId/webhooks/:webhookId",
+	},
+	devicesdk_project_ota_status: {
+		method: "GET",
+		path: "/v1/projects/:projectId/ota",
+	},
+	devicesdk_project_ota: {
+		method: "POST",
+		path: "/v1/projects/:projectId/ota",
+	},
+	devicesdk_list_tokens: {
+		method: "GET",
+		path: "/v1/tokens",
+	},
+	devicesdk_create_token: {
+		method: "POST",
+		path: "/v1/tokens",
+	},
+	devicesdk_revoke_token: {
+		method: "DELETE",
+		path: "/v1/tokens/:tokenId",
+	},
+	devicesdk_device_token_revoke: {
+		method: "DELETE",
+		path: "/v1/projects/:projectId/devices/:deviceId/token",
+	},
+	devicesdk_test_alert: {
+		method: "POST",
+		path: "/v1/admin/alerts/test",
+	},
 	// Docs tools read the local FTS index and never re-enter REST.
 	...DOCS_TOOL_ROUTES,
 } as const satisfies Record<ToolName, ToolRoute>;
@@ -307,7 +377,83 @@ export const TOOL_EXTRA_ROUTES = {
 			policy: "read",
 		},
 	],
+	// The plan shows which devices would update.
+	devicesdk_project_ota: [
+		{ method: "GET", path: "/v1/projects/:projectId/ota", policy: "read" },
+	],
+	devicesdk_list_tokens: [
+		{ method: "GET", path: "/v1/tokens/cli", policy: "admin" },
+	],
+	devicesdk_revoke_token: [
+		{ method: "DELETE", path: "/v1/tokens/cli/:tokenId", policy: "admin" },
+		// The plan names the token that would stop working.
+		{ method: "GET", path: "/v1/tokens", policy: "admin" },
+		{ method: "GET", path: "/v1/tokens/cli", policy: "admin" },
+	],
 } as const satisfies Partial<Record<ToolName, readonly ToolExtraRoute[]>>;
+
+/**
+ * Authenticated REST routes that have no tool on purpose, with the reason.
+ * Everything else that the dashboard or the API can do must be possible over
+ * MCP: `tests/unit/mcp-route-coverage.test.ts` fails when a route is neither
+ * here nor used by a tool.
+ */
+export const ROUTES_WITHOUT_TOOL: readonly {
+	method: string;
+	path: string;
+	reason: string;
+}[] = [
+	{
+		method: "POST",
+		path: "/v1/auth/logout",
+		reason: "Ends a browser session, which an MCP client does not have.",
+	},
+	{
+		method: "POST",
+		path: "/v1/auth/change-password",
+		reason: "The account password must not pass through an agent.",
+	},
+	{
+		method: "DELETE",
+		path: "/v1/user/me",
+		reason: "Deletes the account that the agent works for; needs a person.",
+	},
+	{
+		method: "PATCH",
+		path: "/v1/user/me/onboarding",
+		reason: "Only hides the welcome tour of the dashboard.",
+	},
+	{
+		method: "POST",
+		path: "/v1/cli/auth/revoke",
+		reason:
+			"The CLI signs itself out by sending its own token; devicesdk_revoke_token does the same by id.",
+	},
+	...["ota/keys", "tls"].flatMap((area) =>
+		["export", "confirm"].map((step) => ({
+			method: "POST",
+			path: `/v1/admin/${area}/standby/${step}`,
+			reason: "Moves a private key; use the CLI on a trusted machine.",
+		})),
+	),
+	{
+		method: "GET",
+		path: "/v1/admin/backups/:id",
+		reason: "Binary archive with every secret of the server; use the CLI.",
+	},
+	{
+		method: "POST",
+		path: "/v1/projects/:projectId/devices/:deviceId/firmware",
+		reason:
+			"Binary image with credentials, to be written over USB; use `devicesdk flash` or the dashboard.",
+	},
+	{
+		method: "GET",
+		path: "/v1/projects/:projectId/devices/:deviceId/watch",
+		reason:
+			"Live WebSocket; the logs, state and status tools read the same data.",
+	},
+];
 
 /**
  * Appends the required scope to a tool description. A tool registered without

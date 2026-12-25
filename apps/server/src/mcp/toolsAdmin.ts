@@ -287,13 +287,7 @@ export function registerAdminTools(
 			annotations: TOOL_ANNOTATIONS.devicesdk_ota_keys,
 		},
 		guarded("devicesdk_ota_keys", async () =>
-			call(
-				"devicesdk_ota_keys",
-				"GET",
-				["v1", "admin", "ota", "keys"],
-				undefined,
-				(body) => body.result as Record<string, unknown>,
-			),
+			call("devicesdk_ota_keys", "GET", ["v1", "admin", "ota", "keys"]),
 		),
 	);
 
@@ -310,13 +304,7 @@ export function registerAdminTools(
 			annotations: TOOL_ANNOTATIONS.devicesdk_ota_releases,
 		},
 		guarded("devicesdk_ota_releases", async () =>
-			call(
-				"devicesdk_ota_releases",
-				"GET",
-				["v1", "admin", "ota", "releases"],
-				undefined,
-				(body) => body.result as Record<string, unknown>,
-			),
+			call("devicesdk_ota_releases", "GET", ["v1", "admin", "ota", "releases"]),
 		),
 	);
 
@@ -333,13 +321,7 @@ export function registerAdminTools(
 			annotations: TOOL_ANNOTATIONS.devicesdk_ota_trust,
 		},
 		guarded("devicesdk_ota_trust", async () =>
-			call(
-				"devicesdk_ota_trust",
-				"GET",
-				["v1", "admin", "ota", "trust"],
-				undefined,
-				(body) => body.result as Record<string, unknown>,
-			),
+			call("devicesdk_ota_trust", "GET", ["v1", "admin", "ota", "trust"]),
 		),
 	);
 
@@ -427,7 +409,6 @@ export function registerAdminTools(
 				"POST",
 				["v1", "admin", "ota", "sign"],
 				{ body },
-				(body) => body.result as Record<string, unknown>,
 			);
 		}),
 	);
@@ -517,7 +498,6 @@ export function registerAdminTools(
 						...(args.build !== undefined ? { build: args.build } : {}),
 					},
 				},
-				(body) => body.result as Record<string, unknown>,
 			);
 		}),
 	);
@@ -534,13 +514,7 @@ export function registerAdminTools(
 			annotations: TOOL_ANNOTATIONS.devicesdk_tls_status,
 		},
 		guarded("devicesdk_tls_status", async () =>
-			call(
-				"devicesdk_tls_status",
-				"GET",
-				["v1", "admin", "tls"],
-				undefined,
-				(body) => body.result as Record<string, unknown>,
-			),
+			call("devicesdk_tls_status", "GET", ["v1", "admin", "tls"]),
 		),
 	);
 	server.registerTool(
@@ -559,13 +533,14 @@ export function registerAdminTools(
 			annotations: TOOL_ANNOTATIONS.devicesdk_device_ota_status,
 		},
 		guarded("devicesdk_device_ota_status", async ({ projectId, deviceId }) =>
-			call(
-				"devicesdk_device_ota_status",
-				"GET",
-				["v1", "projects", projectId, "devices", deviceId, "ota"],
-				undefined,
-				(body) => body.result as Record<string, unknown>,
-			),
+			call("devicesdk_device_ota_status", "GET", [
+				"v1",
+				"projects",
+				projectId,
+				"devices",
+				deviceId,
+				"ota",
+			]),
 		),
 	);
 }

@@ -296,7 +296,7 @@ export function registerProjectTools(
 			title: TOOL_ANNOTATIONS.devicesdk_update_device.title,
 			description: scopedDescription(
 				"devicesdk_update_device",
-				'Rename/re-describe a device, or delete it with `action: "delete"`. Deleting ' +
+				'Rename/re-describe a device, mute its alerts, or delete it with `action: "delete"`. Deleting ' +
 					"removes the device with its scripts, logs, KV, entities and token and closes " +
 					"its WebSocket; it needs the `admin` scope and `confirm: true` with the " +
 					"plan_token returned by the plan call, and without " +
@@ -313,6 +313,10 @@ export function registerProjectTools(
 					),
 				name: z.string().max(100).optional(),
 				description: z.string().max(500).optional(),
+				alertsMuted: z
+					.boolean()
+					.optional()
+					.describe("Stop (true) or resume (false) the alerts of this device."),
 				confirm: z
 					.boolean()
 					.optional()
@@ -332,6 +336,7 @@ export function registerProjectTools(
 				action,
 				name,
 				description,
+				alertsMuted,
 				confirm,
 				plan_token,
 			}: {
@@ -340,6 +345,7 @@ export function registerProjectTools(
 				action?: "update" | "delete";
 				name?: string;
 				description?: string;
+				alertsMuted?: boolean;
 				confirm?: boolean;
 				plan_token?: string;
 			}) => {
@@ -407,7 +413,7 @@ export function registerProjectTools(
 					"devicesdk_update_device",
 					"PUT",
 					["v1", "projects", projectId, "devices", deviceId],
-					{ body: { name, description } },
+					{ body: { name, description, alerts_muted: alertsMuted } },
 				);
 			},
 		),

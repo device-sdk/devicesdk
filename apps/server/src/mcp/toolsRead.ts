@@ -266,6 +266,15 @@ export function registerReadTools(
 					.max(128)
 					.optional()
 					.describe("Opaque `next_cursor` from a previous history response."),
+				downsample: z.coerce
+					.number()
+					.int()
+					.min(2)
+					.max(2000)
+					.optional()
+					.describe(
+						"Reduce the history to at most this many rows, keeping the last value of each time slice.",
+					),
 			}),
 			outputSchema: TOOL_OUTPUT_SCHEMAS.devicesdk_device_state,
 			annotations: TOOL_ANNOTATIONS.devicesdk_device_state,
@@ -280,6 +289,7 @@ export function registerReadTools(
 				until,
 				limit,
 				cursor,
+				downsample,
 			}: {
 				projectId: string;
 				deviceId: string;
@@ -288,6 +298,7 @@ export function registerReadTools(
 				until?: number;
 				limit?: number;
 				cursor?: string;
+				downsample?: number;
 			}) => {
 				const base = ["v1", "projects", projectId, "devices", deviceId];
 				const transform = (body: Record<string, unknown>) => ({
@@ -303,7 +314,7 @@ export function registerReadTools(
 							"devicesdk_device_state",
 							"GET",
 							[...base, "state", entity],
-							{ query: { since, until, limit, cursor } },
+							{ query: { since, until, limit, cursor, downsample } },
 							transform,
 						)
 					: call(

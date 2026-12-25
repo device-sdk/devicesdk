@@ -4,6 +4,8 @@ import { registerPrompts } from "./prompts";
 import { registerResources } from "./resources";
 import { createToolHelpers, type ToolDeps } from "./toolHelpers";
 import { registerAdminTools } from "./toolsAdmin";
+import { registerCredentialTools } from "./toolsCredentials";
+import { registerDeviceTools } from "./toolsDevice";
 import { registerDiagnosticsTools } from "./toolsDiagnostics";
 import { registerProjectTools } from "./toolsProjects";
 import { registerReadTools } from "./toolsRead";
@@ -33,6 +35,8 @@ export function registerTools(server: McpServer, deps: ToolDeps): void {
 	registerSimulateTool(server, helpers, deps);
 	registerAdminTools(server, helpers, deps);
 	registerDiagnosticsTools(server, helpers, deps);
+	registerDeviceTools(server, helpers, deps);
+	registerCredentialTools(server, helpers, deps);
 	registerResources(server, helpers, deps);
 	registerPrompts(server);
 	// Docs tools/resources never re-enter REST (local FTS index) and live in

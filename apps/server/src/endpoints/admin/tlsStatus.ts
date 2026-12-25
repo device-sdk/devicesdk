@@ -155,11 +155,25 @@ export class TlsStatus extends BaseRoute {
 					}),
 				),
 			},
+			"404": { description: "The server has no TLS certificate of its own" },
 		},
 	};
 
 	public async handle(c: AppContext) {
-		const material = await readTlsMaterial(c.env.config.dataDir);
+		const { dataDir } = c.env.config;
+		// A server behind a TLS proxy never creates its own certificates.
+		if (!(await Bun.file(`${dataDir}/tls/ca.pem`).exists())) {
+			return c.json(
+				{
+					success: false,
+					error:
+						"This server has no TLS certificate of its own: it runs without TLS or behind a proxy.",
+					code: "no_tls_identity",
+				},
+				404,
+			);
+		}
+		const material = await readTlsMaterial(dataDir);
 		return c.json({
 			success: true,
 			result: {

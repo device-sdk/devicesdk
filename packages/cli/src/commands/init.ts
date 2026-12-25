@@ -436,7 +436,7 @@ Tokens page, or restart the OAuth flow and grant it on the consent screen
 | \`devicesdk_update_project\` | write | Rename, or delete with \`action:"delete"\` (admin) |
 | \`devicesdk_list_devices\` | read | List devices in a project |
 | \`devicesdk_create_device\` | write | Create a device (returns flash instructions) |
-| \`devicesdk_update_device\` | write | Rename, or delete with \`action:"delete"\` (admin) |
+| \`devicesdk_update_device\` | write | Rename, mute alerts, or delete with \`action:"delete"\` (admin) |
 | \`devicesdk_device_status\` | read | Live status and announced capabilities |
 | \`devicesdk_device_logs\` | read | Paged persisted logs, newest first |
 | \`devicesdk_metrics\` | read | Usage buckets for one device or the project |
@@ -464,6 +464,20 @@ Tokens page, or restart the OAuth flow and grant it on the consent screen
 | \`devicesdk_device_ota\` | hardware | Send a signed OTA offer to one connected 8 MB ESP32 (needs confirm; explicit build needs admin) |
 | \`devicesdk_tls_status\` | admin | TLS CA fingerprint, leaf SANs and pinned-CA mode |
 | \`devicesdk_device_ota_status\` | read | Latest OTA attempt for one device |
+| \`devicesdk_call_method\` | write | Call a public method of the deployed script |
+| \`devicesdk_check_script\` | read | Check a script for errors without deploying it |
+| \`devicesdk_set_entities\` | write | Replace a device's Home Assistant entities |
+| \`devicesdk_wifi_setup\` | hardware | Network an ESP32 opens to change its Wi-Fi |
+| \`devicesdk_list_webhooks\` | read | Signed webhooks of a device |
+| \`devicesdk_create_webhook\` | admin | Signed URL that calls one method (secret shown once) |
+| \`devicesdk_delete_webhook\` | admin | Delete a webhook (needs confirm) |
+| \`devicesdk_project_ota_status\` | read | Firmware state of every device of a project |
+| \`devicesdk_project_ota\` | hardware | Update all devices of a project (needs confirm) |
+| \`devicesdk_list_tokens\` | admin | API, OAuth and CLI tokens of the account |
+| \`devicesdk_create_token\` | admin | Create an API token (needs confirm, shown once) |
+| \`devicesdk_revoke_token\` | admin | Revoke a token (needs confirm) |
+| \`devicesdk_device_token_revoke\` | admin | Revoke a device credential (needs confirm) |
+| \`devicesdk_test_alert\` | admin | Send a test alert |
 | \`devicesdk_docs_search\` | read | Search the server's offline docs index |
 | \`devicesdk_docs_read\` | read | Read a docs page or section (path + optional anchor) |
 
@@ -474,10 +488,11 @@ acting. \`confirm:true\` requires **that \`plan_token\`** where it is a gate:
 disruptive commands (reboot/watchdog), deletes, batch deploys, and upload/deploy
 while the device is connected or connectivity is unknown. Non-disruptive
 commands and known-offline upload/deploy execute directly and ignore confirm
-without needing a token. Deletes, \`devicesdk_device_token_rotate\`,
-\`devicesdk_backup_create\` and \`devicesdk_ota_sign\` need admin **and**
+without needing a token. Deletes, \`devicesdk_device_token_rotate\` and
+\`devicesdk_device_token_revoke\`, \`devicesdk_create_token\` and
+\`devicesdk_revoke_token\`, \`devicesdk_backup_create\` and \`devicesdk_ota_sign\` need admin **and**
 \`confirm:true\` with the \`plan_token\` from the plan;
-\`devicesdk_device_ota\` needs \`hardware\` and \`confirm:true\` with the plan
+\`devicesdk_device_ota\` and \`devicesdk_project_ota\` need \`hardware\` and \`confirm:true\` with the plan
 token (an explicit build also needs admin).
 Without confirm they return the plan. Plan tokens expire after 5 minutes, are
 bound to the credential, tool, exact arguments and the state seen by the

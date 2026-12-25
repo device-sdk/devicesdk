@@ -87,6 +87,11 @@ describe("MCP tool contracts", () => {
 			"devicesdk_backup_create",
 			"devicesdk_ota_sign",
 			"devicesdk_device_ota",
+			"devicesdk_project_ota",
+			"devicesdk_delete_webhook",
+			"devicesdk_create_token",
+			"devicesdk_revoke_token",
+			"devicesdk_device_token_revoke",
 		] as const) {
 			const json = JSON.stringify(z.toJSONSchema(TOOL_OUTPUT_SCHEMAS[name]));
 			expect({ name, hasPlanToken: json.includes('"plan_token"') }).toEqual({
@@ -122,6 +127,7 @@ describe("MCP tool contracts", () => {
 		const readOnly = names.filter((n) => TOOL_ANNOTATIONS[n].readOnlyHint);
 		expect(readOnly).toEqual([
 			"devicesdk_backup_list",
+			"devicesdk_check_script",
 			"devicesdk_device_kv",
 			"devicesdk_device_logs",
 			"devicesdk_device_ota_status",
@@ -135,13 +141,17 @@ describe("MCP tool contracts", () => {
 			"devicesdk_get_script_version",
 			"devicesdk_list_devices",
 			"devicesdk_list_projects",
+			"devicesdk_list_tokens",
 			"devicesdk_list_versions",
+			"devicesdk_list_webhooks",
 			"devicesdk_metrics",
 			"devicesdk_ota_keys",
 			"devicesdk_ota_releases",
 			"devicesdk_ota_trust",
+			"devicesdk_project_ota_status",
 			"devicesdk_tls_status",
 			"devicesdk_whoami",
+			"devicesdk_wifi_setup",
 		]);
 		for (const name of readOnly) {
 			expect(TOOL_ANNOTATIONS[name].destructiveHint).toBe(false);
@@ -166,21 +176,31 @@ describe("MCP tool contracts", () => {
 			(n) => TOOL_ANNOTATIONS[n].destructiveHint,
 		);
 		expect(destructive).toEqual([
+			"devicesdk_call_method",
+			"devicesdk_delete_webhook",
 			"devicesdk_deploy_batch",
 			"devicesdk_deploy_version",
 			"devicesdk_device_ota",
+			"devicesdk_device_token_revoke",
 			"devicesdk_device_token_rotate",
 			"devicesdk_env_delete",
+			"devicesdk_project_ota",
+			"devicesdk_revoke_token",
 			"devicesdk_send_command",
+			"devicesdk_set_entities",
 			"devicesdk_update_device",
 			"devicesdk_update_project",
 			"devicesdk_upload_script",
 		]);
 	});
 
-	test("only send_command is open-world (it leaves the server)", () => {
+	test("only the tools whose effect leaves the server are open-world", () => {
 		const openWorld = names.filter((n) => TOOL_ANNOTATIONS[n].openWorldHint);
-		expect(openWorld).toEqual(["devicesdk_send_command"]);
+		expect(openWorld).toEqual([
+			"devicesdk_call_method",
+			"devicesdk_send_command",
+			"devicesdk_test_alert",
+		]);
 		// Re-sending a hardware command repeats the physical action.
 		expect(TOOL_ANNOTATIONS.devicesdk_send_command.idempotentHint).toBe(false);
 	});

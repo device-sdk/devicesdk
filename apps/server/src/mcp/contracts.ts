@@ -112,6 +112,29 @@ const scriptVersion = z
 	})
 	.passthrough();
 
+const webhookShape = z
+	.object({
+		id: z.string(),
+		method: z.string(),
+		path: z.string(),
+		created_at: num,
+		last_used_at: z.number().nullable().optional(),
+	})
+	.passthrough();
+
+const tokenShape = z
+	.object({
+		id: z.string(),
+		created_at: num,
+		last_four: str,
+		description: z.string().nullable().optional(),
+		managed: z.boolean().optional(),
+		scopes: z.array(z.string()).optional(),
+		expires_at: z.number().nullable().optional(),
+		last_used_at: z.number().nullable().optional(),
+	})
+	.passthrough();
+
 const page = {
 	page: z.number().optional(),
 	per_page: z.number().optional(),
@@ -652,6 +675,111 @@ export const TOOL_OUTPUT_SCHEMAS = {
 			})
 			.passthrough(),
 	),
+	// The script decides what it returns.
+	devicesdk_call_method: ok(
+		z
+			.object({
+				value: z.unknown().optional(),
+				content_trust: str,
+				untrusted_fields: z.array(z.string()).optional(),
+			})
+			.passthrough(),
+	),
+	devicesdk_check_script: ok(
+		z
+			.object({
+				errors: z.array(
+					z
+						.object({ message: z.string(), line: num, column: num })
+						.passthrough(),
+				),
+			})
+			.passthrough(),
+	),
+	devicesdk_set_entities: ok(z.object({ count: num }).passthrough()),
+	devicesdk_wifi_setup: ok(
+		z.object({ network: z.string(), password: z.string() }).passthrough(),
+	),
+	devicesdk_list_webhooks: ok(
+		z.object({ webhooks: z.array(webhookShape) }).passthrough(),
+	),
+	// Secret shown once; never persisted by the client contract.
+	devicesdk_create_webhook: ok(webhookShape.extend({ secret: z.string() })),
+	devicesdk_delete_webhook: okOrPlan(
+		z.object({ deleted: z.boolean(), id: str }).passthrough(),
+	),
+	devicesdk_project_ota_status: ok(
+		z
+			.object({
+				releases: z.array(z.record(z.string(), z.unknown())).optional(),
+				devices: z.array(
+					z
+						.object({
+							device_id: z.string(),
+							state: str,
+							firmware_version: z.string().nullable().optional(),
+							update: z.record(z.string(), z.unknown()).nullable().optional(),
+							last_attempt: z
+								.record(z.string(), z.unknown())
+								.nullable()
+								.optional(),
+						})
+						.passthrough(),
+				),
+			})
+			.passthrough(),
+	),
+	devicesdk_project_ota: okOrPlan(
+		z
+			.object({
+				sent: z.number(),
+				devices: z.array(
+					z
+						.object({
+							device_id: z.string(),
+							sent: z.boolean(),
+							build: num,
+							code: str,
+							error: str,
+						})
+						.passthrough(),
+				),
+			})
+			.passthrough(),
+	),
+	devicesdk_list_tokens: ok(
+		z
+			.object({
+				items: z.array(tokenShape),
+				cli_tokens: z.array(tokenShape),
+				...page,
+			})
+			.passthrough(),
+	),
+	// Token shown once; never persisted by the client contract.
+	devicesdk_create_token: okOrPlan(tokenShape.extend({ token: z.string() })),
+	devicesdk_revoke_token: okOrPlan(
+		z.object({ revoked: z.boolean(), id: z.string() }).passthrough(),
+	),
+	devicesdk_device_token_revoke: okOrPlan(
+		z.object({ revoked: z.boolean() }).passthrough(),
+	),
+	devicesdk_test_alert: ok(
+		z
+			.object({
+				deliveries: z.array(
+					z
+						.object({
+							target: z.string(),
+							ok: z.boolean(),
+							status: z.number().nullable().optional(),
+							error: z.string().nullable().optional(),
+						})
+						.passthrough(),
+				),
+			})
+			.passthrough(),
+	),
 	devicesdk_docs_search: ok(
 		z
 			.object({
@@ -699,9 +827,9 @@ export const TOOL_OUTPUT_SCHEMAS = {
  * Client annotations, per the catalogue in plans/016 section 5.1.
  *
  * `readOnlyHint`/`idempotentHint` follow the catalogue. `openWorldHint` is true
- * only for `send_command`, the one tool whose effect leaves the server (it
- * commands physical hardware); every other tool reads or writes this
- * self-hosted server's own database. The MCP defaults are unsafe for this
+ * for the tools whose effect leaves the server: `send_command` and
+ * `call_method` (physical hardware) and `test_alert` (outbound message); every
+ * other tool reads or writes this self-hosted server's own database. The MCP defaults are unsafe for this
  * server (destructive/open-world default to true), so all four are explicit.
  *
  * Destructive hints are justified one by one below because a wrong
@@ -795,6 +923,36 @@ export const TOOL_ANNOTATIONS = {
 	devicesdk_device_ota: writeTool("Send a signed OTA offer", true, true),
 	devicesdk_device_ota_status: readTool("Show the latest OTA attempt"),
 	devicesdk_tls_status: readTool("Show TLS identity and CA fingerprint"),
+
+	// DEST and open-world, like send_command: the method may move hardware, and
+	// calling it again repeats the action.
+	devicesdk_call_method: {
+		title: "Call a device script method",
+		readOnlyHint: false,
+		destructiveHint: true,
+		idempotentHint: false,
+		openWorldHint: true,
+	},
+	devicesdk_check_script: readTool("Check a device script"),
+	// DEST: replaces the whole list.
+	devicesdk_set_entities: writeTool("Set device entities", true),
+	devicesdk_wifi_setup: readTool("Wi-Fi setup network"),
+	devicesdk_list_webhooks: readTool("List device webhooks"),
+	devicesdk_create_webhook: writeTool("Create a device webhook", false, false),
+	devicesdk_delete_webhook: writeTool("Delete a device webhook", true),
+	devicesdk_project_ota_status: readTool("Project firmware state"),
+	devicesdk_project_ota: writeTool("Update a project's firmware", true),
+	devicesdk_list_tokens: readTool("List account tokens"),
+	devicesdk_create_token: writeTool("Create an API token", false, false),
+	devicesdk_revoke_token: writeTool("Revoke a token", true),
+	devicesdk_device_token_revoke: writeTool("Revoke a device token", true),
+	devicesdk_test_alert: {
+		title: "Send a test alert",
+		readOnlyHint: false,
+		destructiveHint: false,
+		idempotentHint: false,
+		openWorldHint: true,
+	},
 } as const satisfies Record<ToolName, ToolAnnotations>;
 
 function readTool(title: string): ToolAnnotations {

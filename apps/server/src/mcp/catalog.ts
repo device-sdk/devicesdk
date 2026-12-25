@@ -68,6 +68,9 @@ export const TOOL_SCOPES = {
 	devicesdk_check_script: "read",
 	devicesdk_set_entities: "write",
 	devicesdk_wifi_setup: "hardware",
+	devicesdk_list_alerts: "read",
+	devicesdk_create_alert: "write",
+	devicesdk_delete_alert: "write",
 	devicesdk_list_webhooks: "read",
 	devicesdk_create_webhook: "admin",
 	devicesdk_delete_webhook: "admin",
@@ -241,6 +244,18 @@ export const TOOL_ROUTES = {
 	devicesdk_wifi_setup: {
 		method: "GET",
 		path: "/v1/projects/:projectId/devices/:deviceId/wifi-setup",
+	},
+	devicesdk_list_alerts: {
+		method: "GET",
+		path: "/v1/projects/:projectId/devices/:deviceId/alerts",
+	},
+	devicesdk_create_alert: {
+		method: "POST",
+		path: "/v1/projects/:projectId/devices/:deviceId/alerts",
+	},
+	devicesdk_delete_alert: {
+		method: "DELETE",
+		path: "/v1/projects/:projectId/devices/:deviceId/alerts/:ruleId",
 	},
 	devicesdk_list_webhooks: {
 		method: "GET",

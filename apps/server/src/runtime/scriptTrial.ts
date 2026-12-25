@@ -84,7 +84,7 @@ export class ScriptTrial {
 	}
 
 	onError(kind: string, error: unknown, message: string): void {
-		const { meta } = this;
+		const meta = this.meta;
 		if (!meta || this.passedVersion === meta.versionId) return;
 		if (!this.isSerious(kind, error)) return;
 		this.failed = true;

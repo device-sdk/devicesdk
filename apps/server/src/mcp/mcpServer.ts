@@ -56,7 +56,8 @@ per route.
 Script actions: devicesdk_call_method runs a public method of the deployed
 script, often the best way to operate a device because the author already wrote
 the behavior. devicesdk_create_webhook gives another service a signed URL for
-one method.
+one method. devicesdk_create_alert notifies the user when a value crosses a
+limit; prefer it to alert code in the script.
 
 Not available here, tell the user to use the dashboard or the CLI: flashing over
 USB, downloading backups, changing the account password, deleting the account.

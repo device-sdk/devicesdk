@@ -288,6 +288,9 @@ reverse proxy. There is no environment variable to force OAuth over insecure HTT
 | `devicesdk_check_script` | Check a script for syntax, import and class errors, with their lines, without running or storing it. |
 | `devicesdk_set_entities` | Replace the Home Assistant entity declarations of a device. The next `devicesdk deploy` overwrites them. |
 | `devicesdk_wifi_setup` | Name and password of the network an ESP32 opens to change its Wi-Fi (hardware). |
+| `devicesdk_list_alerts` | List the [alerts by value](/guides/alerts/#alerts-by-value) of a device and which ones are firing. |
+| `devicesdk_create_alert` | Alert when a value crosses a limit, e.g. temperature above 30 for 5 minutes. |
+| `devicesdk_delete_alert` | Delete an alert by value. |
 | `devicesdk_list_webhooks` | List the signed webhooks of a device, without their secrets. |
 | `devicesdk_create_webhook` | Create a signed webhook that calls one method (admin). The secret is shown once. |
 | `devicesdk_delete_webhook` | Delete a webhook (admin + `confirm` + `plan_token`). |
@@ -798,11 +801,11 @@ descriptions:
 | Tool | readOnly | destructive | idempotent | openWorld |
 | --- | --- | --- | --- | --- |
 | reads (`whoami`, lists, status, logs, metrics, env list, versions, docs, `ota_keys`, `ota_releases`, `ota_trust`, `device_ota_status`, `tls_status`, `backup_list`) | yes | no | yes | no |
-| `check_script`, `list_webhooks`, `project_ota_status`, `wifi_setup`, `list_tokens` | yes | no | yes | no |
+| `check_script`, `list_alerts`, `list_webhooks`, `project_ota_status`, `wifi_setup`, `list_tokens` | yes | no | yes | no |
 | `call_method` | no | **yes** (runs your script) | no | **yes** (physical hardware) |
 | `test_alert` | no | no | no | **yes** (sends a message) |
-| `create_webhook`, `create_token` | no | no | no | no |
-| `set_entities`, `delete_webhook`, `revoke_token`, `device_token_revoke`, `project_ota` | no | **yes** | yes | no |
+| `create_alert`, `create_webhook`, `create_token` | no | no | no | no |
+| `set_entities`, `delete_alert`, `delete_webhook`, `revoke_token`, `device_token_revoke`, `project_ota` | no | **yes** | yes | no |
 | `env_set` | no | no | yes | no |
 | `env_delete` | no | **yes** | yes | no |
 | `send_command` | no | **yes** (reboot is in the enum) | no | **yes** (physical hardware) |

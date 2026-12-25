@@ -186,6 +186,21 @@ export const ROUTE_SCOPES: readonly RouteScopeRule[] = [
 		path: "/v1/projects/:projectId/devices/:deviceId/call/:method",
 		policy: "write",
 	},
+	{
+		method: "GET",
+		path: "/v1/projects/:projectId/devices/:deviceId/alerts",
+		policy: "read",
+	},
+	{
+		method: "POST",
+		path: "/v1/projects/:projectId/devices/:deviceId/alerts",
+		policy: "write",
+	},
+	{
+		method: "DELETE",
+		path: "/v1/projects/:projectId/devices/:deviceId/alerts/:ruleId",
+		policy: "write",
+	},
 	// A webhook is a standing credential to call one method: admin to mint or
 	// remove, like tokens. Listing never returns secrets.
 	{

@@ -1,5 +1,6 @@
 import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
+import { alertRuleFields } from "../endpoints/devices/alertRules";
 import { HaEntityDeclarationSchema } from "../endpoints/devices/upsertDeviceEntities";
 import { MAX_SCRIPT_SIZE_BYTES } from "../foundation/consts";
 import { methodNameSchema } from "../foundation/deviceActions";
@@ -163,6 +164,86 @@ export function registerDeviceTools(
 		},
 		guarded("devicesdk_wifi_setup", async (args: DeviceArgs) =>
 			call("devicesdk_wifi_setup", "GET", [...devicePath(args), "wifi-setup"]),
+		),
+	);
+
+	server.registerTool(
+		"devicesdk_list_alerts",
+		{
+			title: TOOL_ANNOTATIONS.devicesdk_list_alerts.title,
+			description: scopedDescription(
+				"devicesdk_list_alerts",
+				"List the alerts by value of a device and if each one is firing now. " +
+					"`delivery: false` means that the server has no webhook or ntfy target, so " +
+					"nothing is sent. Offline and script-error alerts are automatic and not here.",
+			),
+			inputSchema: z.object(deviceParams),
+			outputSchema: TOOL_OUTPUT_SCHEMAS.devicesdk_list_alerts,
+			annotations: TOOL_ANNOTATIONS.devicesdk_list_alerts,
+		},
+		guarded("devicesdk_list_alerts", async (args: DeviceArgs) =>
+			call("devicesdk_list_alerts", "GET", [...devicePath(args), "alerts"]),
+		),
+	);
+
+	server.registerTool(
+		"devicesdk_create_alert",
+		{
+			title: TOOL_ANNOTATIONS.devicesdk_create_alert.title,
+			description: scopedDescription(
+				"devicesdk_create_alert",
+				"Notify the user when a value of a device crosses a limit, for example " +
+					"temperature above 30 for 5 minutes, and again when it is back to normal. " +
+					"It needs no change in the script when the script already emits the value: " +
+					"see the entities with devicesdk_device_state.",
+			),
+			inputSchema: z.object({ ...deviceParams, ...alertRuleFields }),
+			outputSchema: TOOL_OUTPUT_SCHEMAS.devicesdk_create_alert,
+			annotations: TOOL_ANNOTATIONS.devicesdk_create_alert,
+		},
+		guarded(
+			"devicesdk_create_alert",
+			async ({
+				projectId,
+				deviceId,
+				...body
+			}: DeviceArgs & Record<string, unknown>) =>
+				call(
+					"devicesdk_create_alert",
+					"POST",
+					[...devicePath({ projectId, deviceId }), "alerts"],
+					{ body },
+				),
+		),
+	);
+
+	server.registerTool(
+		"devicesdk_delete_alert",
+		{
+			title: TOOL_ANNOTATIONS.devicesdk_delete_alert.title,
+			description: scopedDescription(
+				"devicesdk_delete_alert",
+				"Delete an alert by value of a device.",
+			),
+			inputSchema: z.object({
+				...deviceParams,
+				alertId: z.uuid().describe("The id from devicesdk_list_alerts."),
+			}),
+			outputSchema: TOOL_OUTPUT_SCHEMAS.devicesdk_delete_alert,
+			annotations: TOOL_ANNOTATIONS.devicesdk_delete_alert,
+		},
+		guarded(
+			"devicesdk_delete_alert",
+			async ({
+				projectId,
+				deviceId,
+				alertId,
+			}: DeviceArgs & { alertId: string }) =>
+				call("devicesdk_delete_alert", "DELETE", [
+					...devicePath({ projectId, deviceId }),
+					"alerts",
+					alertId,
+				]),
 		),
 	);
 

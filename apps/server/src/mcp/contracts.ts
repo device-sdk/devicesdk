@@ -122,6 +122,20 @@ const webhookShape = z
 	})
 	.passthrough();
 
+const alertRuleShape = z
+	.object({
+		id: z.string(),
+		name: z.string().nullable(),
+		entity_id: z.string(),
+		condition: z.string(),
+		value: z.union([z.number(), z.string(), z.boolean()]),
+		for_seconds: num,
+		firing: z.boolean(),
+		fired_at: z.number().nullable(),
+		created_at: num,
+	})
+	.passthrough();
+
 const tokenShape = z
 	.object({
 		id: z.string(),
@@ -722,6 +736,15 @@ export const TOOL_OUTPUT_SCHEMAS = {
 	devicesdk_wifi_setup: ok(
 		z.object({ network: z.string(), password: z.string() }).passthrough(),
 	),
+	devicesdk_list_alerts: ok(
+		z
+			.object({ rules: z.array(alertRuleShape), delivery: z.boolean() })
+			.passthrough(),
+	),
+	devicesdk_create_alert: ok(alertRuleShape),
+	devicesdk_delete_alert: ok(
+		z.object({ deleted: z.boolean(), id: str }).passthrough(),
+	),
 	devicesdk_list_webhooks: ok(
 		z.object({ webhooks: z.array(webhookShape) }).passthrough(),
 	),
@@ -960,6 +983,9 @@ export const TOOL_ANNOTATIONS = {
 	// DEST: replaces the whole list.
 	devicesdk_set_entities: writeTool("Set device entities", true),
 	devicesdk_wifi_setup: readTool("Wi-Fi setup network"),
+	devicesdk_list_alerts: readTool("List alerts by value"),
+	devicesdk_create_alert: writeTool("Create an alert by value", false, false),
+	devicesdk_delete_alert: writeTool("Delete an alert by value", true),
 	devicesdk_list_webhooks: readTool("List device webhooks"),
 	devicesdk_create_webhook: writeTool("Create a device webhook", false, false),
 	devicesdk_delete_webhook: writeTool("Delete a device webhook", true),

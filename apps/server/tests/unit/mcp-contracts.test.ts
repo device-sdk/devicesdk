@@ -139,6 +139,7 @@ describe("MCP tool contracts", () => {
 			"devicesdk_env_list",
 			"devicesdk_get_entities",
 			"devicesdk_get_script_version",
+			"devicesdk_list_alerts",
 			"devicesdk_list_devices",
 			"devicesdk_list_projects",
 			"devicesdk_list_tokens",
@@ -177,6 +178,7 @@ describe("MCP tool contracts", () => {
 		);
 		expect(destructive).toEqual([
 			"devicesdk_call_method",
+			"devicesdk_delete_alert",
 			"devicesdk_delete_webhook",
 			"devicesdk_deploy_batch",
 			"devicesdk_deploy_version",

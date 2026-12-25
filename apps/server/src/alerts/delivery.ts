@@ -6,6 +6,8 @@ export type AlertEvent =
 	| "device.online"
 	| "device.script_error"
 	| "device.script_rolled_back"
+	| "device.value_alert"
+	| "device.value_normal"
 	| "server.backup_failed"
 	| "test";
 
@@ -50,6 +52,16 @@ const NTFY_STYLE: Record<
 		title: "Script went back to the previous version",
 		priority: 4,
 		tags: ["leftwards_arrow_with_hook"],
+	},
+	"device.value_alert": {
+		title: "Device value alert",
+		priority: 4,
+		tags: ["warning"],
+	},
+	"device.value_normal": {
+		title: "Device value back to normal",
+		priority: 3,
+		tags: ["white_check_mark"],
 	},
 	"server.backup_failed": {
 		title: "Backup failed",

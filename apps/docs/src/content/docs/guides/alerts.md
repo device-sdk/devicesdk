@@ -1,12 +1,12 @@
 ---
 title: Alerts
-description: Get a webhook or ntfy notification when a device goes offline, its script fails or a backup fails
+description: Get a webhook or ntfy notification when a device goes offline, its script fails, a value crosses a limit or a backup fails
 sidebar:
   order: 998
 ---
 
 The server can notify you when a device stays offline, when it comes back, and
-when its script throws, or when the daily backup fails. Alerts are **off by default**: nothing leaves your
+when its script throws, when a [value crosses a limit](#alerts-by-value), or when the daily backup fails. Alerts are **off by default**: nothing leaves your
 server until you configure a target.
 
 ## Configuration
@@ -51,9 +51,38 @@ curl -X POST https://devicesdk.local:8080/v1/admin/alerts/test \
 Failed deliveries are retried after 5 seconds, 30 seconds and 2 minutes for
 network errors, `408`, `429` and `5xx`. Redirects are not followed.
 
+## Alerts by value
+
+Get an alert when a value crosses a limit, for example a temperature above 30 for 5 minutes. The
+script only has to send the value with
+[`emitState`](/concepts/emit-state/); the limit is not in the script, so you change it without a
+deploy. Add them in the **Alerts** tab of the device, through [MCP](/mcp/), or with the API:
+
+```bash
+curl -X POST https://devicesdk.local:8080/v1/projects/home/devices/shed/alerts \
+  -H "Authorization: Bearer $DEVICESDK_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"entity_id": "temperature", "condition": "above", "value": 30, "for_seconds": 300}'
+```
+
+| Field | Meaning |
+|---|---|
+| `entity_id` | The name given to `emitState`, or `temperature` and `gpio_pin_<n>` for the readings of the board. |
+| `condition` | `above`, `below`, `equals` or `not_equals`. `above` and `below` need numbers. |
+| `value` | The limit: a number, a text or `true`/`false`. |
+| `for_seconds` | How long the condition must hold, up to a day. `0` alerts at once. |
+| `name` | Optional, shown in the alert instead of `entity_id`. |
+
+You get one alert when it starts and one when the value is back to normal. The return to normal
+waits for the same time, so a value that swings around the limit does not repeat the alert. While
+the device is offline nothing changes. A restart of the server neither loses nor repeats an alert.
+
+`GET .../alerts` lists the rules and which ones are `firing`; `DELETE .../alerts/<id>` removes one.
+A device can have 50.
+
 ## Mute a device
 
-Turn on **Mute offline and script-error alerts** in the device's Settings tab,
+Turn on **Mute alerts** in the device's Settings tab,
 or use the API:
 
 ```bash
@@ -82,6 +111,7 @@ curl -X PUT https://devicesdk.local:8080/v1/projects/home/devices/shed \
 | `device.online` | `offline_since`, `offline_seconds` |
 | `device.script_error` | `kind` (`onMessage`, `onCron`, `load`, `async`, ...), `error` |
 | `device.script_rolled_back` | `from_version_id`, `to_version_id`, `reason` |
+| `device.value_alert`, `device.value_normal` | `rule_id`, `name`, `entity_id`, `condition`, `limit`, `for_seconds`, `value` |
 | `server.backup_failed` | `error`; `project` and `device` are `null` |
 | `test` | empty; `project` and `device` are `null` |
 

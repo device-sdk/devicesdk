@@ -156,10 +156,12 @@ export class DeviceFeed {
 		return [...latest.values()];
 	}
 
-	/** Publishes the pin or temperature reading that a message carries. */
-	publishHardwareState(message: DeviceResponse): void {
+	/** Publishes and returns the pin or temperature reading of a message. */
+	publishHardwareState(
+		message: DeviceResponse,
+	): ReturnType<typeof stateFromMessage> {
 		const state = stateFromMessage(message);
-		if (!state) return;
+		if (!state) return state;
 		this.hardwareStates.set(state.entity_id, {
 			...state,
 			value: JSON.stringify(state.value),
@@ -169,6 +171,7 @@ export class DeviceFeed {
 			this.liveDuringReplay.get(watcher)?.add(state.entity_id);
 		}
 		broadcastToWatchers(this.watchers, "state", state);
+		return state;
 	}
 
 	/** Sends one batch of replay frames, then schedules the next (or `done`). */

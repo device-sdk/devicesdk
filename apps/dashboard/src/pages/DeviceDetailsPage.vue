@@ -64,6 +64,7 @@
           <q-tab name="overview" label="Overview" icon="info" />
           <q-tab name="metrics" label="Metrics" icon="bar_chart" />
           <q-tab name="state" label="State" icon="sensors" />
+          <q-tab name="alerts" label="Alerts" icon="notifications" />
           <q-tab name="storage" label="Storage" icon="storage" />
           <q-tab name="script" label="Script" icon="code" />
           <q-tab name="versions" label="Versions" icon="history" />
@@ -175,6 +176,14 @@
 
           <q-tab-panel name="state" class="q-pa-lg">
             <DeviceStatePanel :project-id="projectId" :device-id="deviceId" />
+          </q-tab-panel>
+
+          <q-tab-panel name="alerts" class="q-pa-lg">
+            <DeviceAlertsPanel
+              :key="`${projectId}/${deviceId}`"
+              :project-id="projectId"
+              :device-id="deviceId"
+            />
           </q-tab-panel>
 
           <q-tab-panel name="storage" class="q-pa-lg">
@@ -341,7 +350,7 @@
                 />
                 <q-toggle
                   v-model="editForm.alertsMuted"
-                  label="Mute offline and script-error alerts"
+                  label="Mute alerts"
                   class="q-mb-md block"
                 />
                 <q-toggle
@@ -502,6 +511,7 @@ import DeviceLogs from '@/components/DeviceLogs.vue';
 import DeviceStatePanel from '@/components/DeviceStatePanel.vue';
 import FlashDeviceDialog from '@/components/FlashDeviceDialog.vue';
 import WifiSetupDialog from '@/components/WifiSetupDialog.vue';
+import DeviceAlertsPanel from '@/components/DeviceAlertsPanel.vue';
 import DeviceKvPanel from '@/components/DeviceKvPanel.vue';
 import DeviceMetricsPanel from '@/components/metrics/DeviceMetricsPanel.vue';
 import { useScriptEditor } from '@/composables/useScriptEditor';

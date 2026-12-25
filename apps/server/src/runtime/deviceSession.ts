@@ -500,7 +500,14 @@ export class DeviceSession {
 		try {
 			// Fan out structured state events to watchers for known hardware
 			// messages, alongside pending-command resolution and user dispatch.
-			this.feed.publishHardwareState(message);
+			const reading = this.feed.publishHardwareState(message);
+			if (reading) {
+				this.deps.alerts?.entityValue(
+					this.deviceId,
+					reading.entity_id,
+					reading.value,
+				);
+			}
 
 			// Endpoint commands work even when the script failed to load.
 			if (this.direct.settle(message)) return;
@@ -783,6 +790,7 @@ export class DeviceSession {
 
 	emitState(entityId: string, value: unknown): void {
 		this.feed.emitState(entityId, value);
+		this.deps.alerts?.entityValue(this.deviceId, entityId, value);
 	}
 
 	// ----------------------------------------------------------------- user KV

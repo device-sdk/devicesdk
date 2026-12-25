@@ -477,6 +477,53 @@ export const kvService = {
   },
 };
 
+export type AlertCondition = 'above' | 'below' | 'equals' | 'not_equals';
+
+export interface AlertRuleInput {
+  name?: string | undefined;
+  entity_id: string;
+  condition: AlertCondition;
+  value: number | string | boolean;
+  for_seconds: number;
+}
+
+export interface AlertRule extends Omit<AlertRuleInput, 'name'> {
+  id: string;
+  name: string | null;
+  firing: boolean;
+  fired_at: number | null;
+  created_at: number;
+}
+
+/** Alerts when a value of a device crosses a limit. */
+export const alertRuleService = {
+  async list(
+    projectId: string,
+    deviceId: string,
+  ): Promise<{ rules: AlertRule[]; delivery: boolean }> {
+    const data = await api.call<ApiResponse<{ rules: AlertRule[]; delivery: boolean }>>(
+      `/v1/projects/${projectId}/devices/${deviceId}/alerts`,
+    );
+    if (!data || !data.success) throw new Error('Failed to fetch alerts');
+    return data.result;
+  },
+
+  async create(projectId: string, deviceId: string, input: AlertRuleInput): Promise<AlertRule> {
+    const data = await api.call<ApiResponse<AlertRule>>(
+      `/v1/projects/${projectId}/devices/${deviceId}/alerts`,
+      { method: 'POST', body: JSON.stringify(input) },
+    );
+    if (!data || !data.success) throw new Error('Failed to create the alert');
+    return data.result;
+  },
+
+  async delete(projectId: string, deviceId: string, id: string): Promise<void> {
+    await api.call(`/v1/projects/${projectId}/devices/${deviceId}/alerts/${id}`, {
+      method: 'DELETE',
+    });
+  },
+};
+
 export const deviceService = {
   async getAll(projectId: string, signal?: AbortSignal): Promise<Device[]> {
     return fetchAllPages<Device>(`/v1/projects/${projectId}/devices`, signal);

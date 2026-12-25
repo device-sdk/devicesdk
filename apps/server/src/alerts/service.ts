@@ -9,6 +9,7 @@ import {
 	deliverOnce,
 	isRetryable,
 } from "./delivery";
+import { describeRule, type ValueChange, ValueRules } from "./valueRules";
 
 /** What the device runtime reports; implemented by AlertService. */
 export interface AlertSink {
@@ -16,6 +17,8 @@ export interface AlertSink {
 	deviceOffline(deviceId: string): void;
 	scriptError(deviceId: string, kind: string, message: string): void;
 	scriptRolledBack(deviceId: string, rollback: ScriptRollback): void;
+	/** A new value of an entity: `emitState` or a reading of the board. */
+	entityValue(deviceId: string, entityId: string, value: unknown): void;
 }
 
 interface AlertDeviceRow {
@@ -56,6 +59,8 @@ export interface AlertServiceDeps {
  */
 export class AlertService implements AlertSink {
 	readonly config: AlertsConfig;
+	/** Alerts by value. They follow the values even without a target. */
+	readonly rules: ValueRules;
 	private readonly deps: AlertServiceDeps;
 	private readonly retryDelaysMs: readonly number[];
 	private readonly offlineTimers = new Map<
@@ -70,6 +75,9 @@ export class AlertService implements AlertSink {
 		this.deps = deps;
 		this.config = deps.config;
 		this.retryDelaysMs = deps.retryDelaysMs ?? DEFAULT_RETRY_DELAYS_MS;
+		this.rules = new ValueRules(deps.db, (deviceId, change) =>
+			this.guard("valueRule", () => this.valueChanged(deviceId, change)),
+		);
 	}
 
 	get enabled(): boolean {
@@ -82,6 +90,7 @@ export class AlertService implements AlertSink {
 	 * reconnect before they count as offline.
 	 */
 	start(now = Date.now()): void {
+		this.guard("rules", () => this.rules.start());
 		if (!this.enabled) return;
 		this.guard("start", () => {
 			this.deps.db
@@ -100,6 +109,7 @@ export class AlertService implements AlertSink {
 
 	stop(): void {
 		this.stopped = true;
+		this.rules.stop();
 		for (const timer of this.offlineTimers.values()) clearTimeout(timer);
 		this.offlineTimers.clear();
 		for (const timer of this.retryTimers) clearTimeout(timer);
@@ -182,6 +192,40 @@ export class AlertService implements AlertSink {
 				),
 			);
 		});
+	}
+
+	entityValue(deviceId: string, entityId: string, value: unknown): void {
+		this.guard("entityValue", () =>
+			this.rules.observe(deviceId, entityId, value),
+		);
+	}
+
+	private valueChanged(deviceId: string, change: ValueChange): void {
+		if (!this.enabled || this.stopped) return;
+		const row = this.loadDevice(deviceId);
+		if (!row || row.alerts_muted) return;
+		const { rule, firing, value } = change;
+		const name = rule.name ?? rule.entity_id;
+		const now = value === null ? "" : ` is ${value}`;
+		this.send(
+			this.payload(
+				firing ? "device.value_alert" : "device.value_normal",
+				row,
+				Date.now(),
+				firing
+					? `${name}${now} (${describeRule(rule)})`
+					: `${name}${now}, back to normal (was ${describeRule(rule)})`,
+				{
+					rule_id: rule.id,
+					name: rule.name,
+					entity_id: rule.entity_id,
+					condition: rule.condition,
+					limit: rule.value,
+					for_seconds: rule.for_seconds,
+					value,
+				},
+			),
+		);
 	}
 
 	backupFailed(error: string): void {

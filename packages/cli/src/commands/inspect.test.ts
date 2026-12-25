@@ -217,6 +217,9 @@ describe("counter and servo commands", () => {
 		expect(parseCommand("counter read 4 reset")).toMatchObject({
 			command: { type: "counter_read", payload: { pin: 4, reset: true } },
 		});
+		expect(parseCommand("sleep 60")).toEqual({
+			command: { type: "deep_sleep", payload: { seconds: 60 } },
+		});
 		expect(parseCommand("servo 5 0")).toMatchObject({
 			command: { payload: { pin: 5, frequency: 50, duty_cycle: 0.0272 } },
 		});
@@ -231,6 +234,8 @@ describe("counter and servo commands", () => {
 			"counter stop 4",
 			"servo 5",
 			"servo 5 200",
+			"sleep",
+			"sleep 0",
 		]) {
 			expect(parseCommand(line), line).toHaveProperty("error");
 		}

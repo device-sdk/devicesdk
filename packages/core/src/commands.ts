@@ -260,6 +260,9 @@ export type DhtReadCommand = Command<
 	}
 >;
 
+// --- Deep Sleep Command ---
+export type DeepSleepCommand = Command<"deep_sleep", { seconds: number }>;
+
 // --- Counter Commands ---
 export type CounterConfigureCommand = Command<
 	"counter_configure",
@@ -332,6 +335,7 @@ export const DEVICE_COMMAND_TYPES = [
 	"dht_read",
 	"counter_configure",
 	"counter_read",
+	"deep_sleep",
 ] as const satisfies readonly DeviceCommand["type"][];
 
 export type DeviceCommandType = (typeof DEVICE_COMMAND_TYPES)[number];
@@ -374,4 +378,5 @@ export type DeviceCommand =
 	| OnewireReadTempCommand
 	| DhtReadCommand
 	| CounterConfigureCommand
-	| CounterReadCommand;
+	| CounterReadCommand
+	| DeepSleepCommand;

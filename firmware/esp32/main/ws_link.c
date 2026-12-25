@@ -16,6 +16,7 @@
 
 #include "command_queue.h"
 #include "config.h"
+#include "deep_sleep.h"
 #include "device_capabilities.h"
 #include "device_config.h"
 #include "device_replies.h"
@@ -605,13 +606,14 @@ void ws_link_task(void *pvParameters) {
                 display_boot_text("Connected");
                 // Only announce the connection before user code has touched
                 // the hardware; blinking later could stomp a user PWM/strip.
-                if (!ws_user_commands_seen) devicesdk_hal_blink_led(3);
+                if (!ws_user_commands_seen && !deep_sleep_woke()) devicesdk_hal_blink_led(3);
             } else if (want_display == WS_DISPLAY_SERVER) {
                 display_boot_text("Server");
             }
         }
 
         ota_client_poll();
+        deep_sleep_poll(ws_connected);
         if (ws_connected) {
             // Process responses from worker task and send via WebSocket
             device_replies_send_responses();

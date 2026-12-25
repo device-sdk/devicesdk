@@ -1,6 +1,6 @@
 idf_component_register(SRCS "backoff.c" "devicesdk_main.c" "hal.c" "websocket_handler.c" "worker_task.c"
                             "base64.c" "shared_buffers.c" "display.c" "font5x7.c"
-                            "onewire_dht.c" "pulse_hal.c" "sensor_utils.c" "device_capabilities.c"
+                            "onewire_dht.c" "deep_sleep.c" "pulse_hal.c" "sensor_utils.c" "device_capabilities.c"
                             "ws_rx_state.c" "ws_reconnect.c" "boot_reason.c"
                             "build_seq.c" "trust_store.c" "sha256.c" "ota_canonical.c" "config_seed.c" "config_store.c" "heap_guard_policy.c" "heap_guard_state.c"
                             "wifi_portal.c" "portal_form.c"

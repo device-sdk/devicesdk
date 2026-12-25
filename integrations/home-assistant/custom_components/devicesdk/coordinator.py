@@ -38,6 +38,8 @@ class Device:
     # None until the watch WebSocket reports it, and while that is closed.
     connected: bool | None = None
     connected_since: int | None = None
+    # In deep sleep: off on purpose until the next reading.
+    asleep: bool = False
     # Last value of each stream (see `stream_key`).
     states: dict[str, Any] = field(default_factory=dict)
     # What Home Assistant last set, by entity id. The hardware does not report
@@ -83,6 +85,7 @@ class Device:
                     self.states.pop(stream, None)
                 self.configured_strips.clear()
             self.connected = bool(data.get("connected"))
+            self.asleep = data.get("sleepingUntil") is not None
             return True
         if frame.get("event") == "state" and "entity_id" in data:
             stream = data["entity_id"]
@@ -188,6 +191,7 @@ class DeviceSDKCoordinator(DataUpdateCoordinator[dict[DeviceKey, Device]]):
                 _LOGGER.debug("Watching %s failed: %s", device.slug, err)
             finally:
                 device.connected = None
+                device.asleep = False
                 self.async_update_listeners()
             await asyncio.sleep(delay)
             delay = min(delay * 2, RECONNECT_MAX)

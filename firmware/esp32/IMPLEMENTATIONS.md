@@ -19,6 +19,8 @@ hardware. For build/flash instructions and the status-LED codes, see [`README.md
 | `main/device_replies.c/.h` | Builds the JSON of command results and GPIO events. |
 | `main/ota_client.c/.h` | Signed OTA: offer checks, download, commit and rollback. |
 | `main/heap_guard.c/.h` | Free-heap check before TLS and OTA (policy in `heap_guard_policy.c`). |
+| `main/deep_sleep.c/.h` | Deep sleep: when to sleep, and sleeping again when there is no server after waking up. |
+| `main/pulse_hal.c`, `main/pulse_counter.h` | Pulse and encoder counters on GPIO interrupts (logic shared with the Pico). |
 | `main/websocket_handler.c/.h` | Parses incoming `{type, payload}` JSON (cJSON) into typed commands and enqueues them. |
 | `main/worker_task.c/.h` | FreeRTOS worker: dequeues commands, calls the HAL, enqueues responses. |
 | `main/hal.c/.h` | Hardware abstraction layer (`devicesdk_hal_*`) - GPIO/PWM/ADC/I2C/SPI/UART/temperature/watchdog/LED/reboot. |

@@ -26,6 +26,7 @@ export const I2C_BYTE_RE = /^0x[0-9A-Fa-f]{1,2}$/;
 export const FAILSAFE_MIN_MS = 1_000;
 export const FAILSAFE_MAX_MS = 86_400_000;
 export const FAILSAFE_MAX_OUTPUTS = 16;
+export const DEEP_SLEEP_MAX_SECONDS = 604_800;
 export const COUNTER_MAX_DEBOUNCE_US = 100_000;
 export const ONEWIRE_ROM_RE = /^[0-9A-F]{16}$/;
 
@@ -492,6 +493,16 @@ export function validateDeviceCommandPayload(
 					"debounceUs",
 					payload.debounce_us,
 					`an integer in 0..${COUNTER_MAX_DEBOUNCE_US}`,
+					DEVICE_DOCS,
+				);
+			}
+			return;
+		case "deep_sleep":
+			if (!isIntegerIn(payload.seconds, 1, DEEP_SLEEP_MAX_SECONDS)) {
+				fail(
+					"seconds",
+					payload.seconds,
+					`an integer in 1..${DEEP_SLEEP_MAX_SECONDS} (one week)`,
 					DEVICE_DOCS,
 				);
 			}

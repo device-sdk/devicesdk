@@ -323,6 +323,12 @@ export function registerProjectTools(
 					.describe(
 						"Go back to the previous script version when a new one fails right after its deploy (default true).",
 					),
+				keepAwake: z
+					.boolean()
+					.optional()
+					.describe(
+						"Do not let the script send the device to deep sleep, to update or examine it. Turn it off afterwards.",
+					),
 				confirm: z
 					.boolean()
 					.optional()
@@ -344,6 +350,7 @@ export function registerProjectTools(
 				description,
 				alertsMuted,
 				autoRollback,
+				keepAwake,
 				confirm,
 				plan_token,
 			}: {
@@ -354,6 +361,7 @@ export function registerProjectTools(
 				description?: string;
 				alertsMuted?: boolean;
 				autoRollback?: boolean;
+				keepAwake?: boolean;
 				confirm?: boolean;
 				plan_token?: string;
 			}) => {
@@ -427,6 +435,7 @@ export function registerProjectTools(
 							description,
 							alerts_muted: alertsMuted,
 							auto_rollback: autoRollback,
+							keep_awake: keepAwake,
 						},
 					},
 				);

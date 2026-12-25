@@ -38,7 +38,8 @@ curl -X POST https://devicesdk.local:8080/v1/admin/alerts/test \
 - **Offline**: once per outage, after the delay. Deploy reboots and short Wi-Fi
   drops stay silent. A server restart neither loses nor repeats the alert. A
   device that loses power is only detected after up to 60 seconds of silence,
-  and the delay starts then.
+  and the delay starts then. A device in [deep sleep](/guides/battery/) alerts
+  only when it does not wake up in time.
 - **Back online**: only after an outage that alerted.
 - **Script error**: a failing handler, cron, load or timer callback. Further
   errors of that device are dropped until the cooldown ends; all of them are

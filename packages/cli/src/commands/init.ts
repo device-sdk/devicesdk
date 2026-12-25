@@ -588,6 +588,7 @@ export class Thermostat extends DeviceEntrypoint {
   \`onewireSearch(pin)\`, \`onewireReadTemperature(pin, rom?)\` (DS18B20),
   \`dhtRead(pin, "dht11"|"dht22")\`, \`configureCounter(pin, options?)\` and
   \`readCounter(pin, { reset })\` (pulses, encoders), \`setServo(pin, angle)\`,
+  \`deepSleep(seconds)\` (ESP32 on a battery),
   \`emitState(entityId, value)\`,
   \`reboot()\`, and \`kv.{get,put,delete}\`.
 - \`this.env.VARS\` - project-scoped env vars (\`get(key)\`, \`getAll()\`).

@@ -201,6 +201,11 @@ worker_response_t worker_execute_command(const worker_command_t *cmd) {
         case CMD_REBOOT:
             handle_reboot(cmd, &resp);
             break;
+        case CMD_DEEP_SLEEP:
+            // The WebSocket task sleeps after it sent this response.
+            resp.data.deep_sleep_seconds = cmd->payload.deep_sleep_seconds;
+            resp.status = RESPONSE_SUCCESS;
+            break;
         default:
             set_error(&resp, "Unknown command type");
             break;

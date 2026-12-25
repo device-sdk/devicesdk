@@ -411,6 +411,25 @@ export interface DeviceSenderInterface {
 	dhtRead(pin: number, model: "dht11" | "dht22"): Promise<DeviceResponse>;
 
 	/**
+	 * Turn the board off for some seconds, up to a week, to run on a battery.
+	 * ESP32 only. Then it starts again and `onDeviceConnect` runs, so take the
+	 * readings there. Crons do not run while the board sleeps, and the pins lose
+	 * their state.
+	 *
+	 * With "Keep awake" on in the device settings, this does nothing.
+	 *
+	 * @example
+	 * async onDeviceConnect() {
+	 *   const reading = await this.env.DEVICE.dhtRead(4, "dht22");
+	 *   if (reading.type === "dht_read_result") {
+	 *     await this.env.DEVICE.emitState("temperature", reading.payload.celsius);
+	 *   }
+	 *   await this.env.DEVICE.deepSleep(600);
+	 * }
+	 */
+	deepSleep(seconds: number): Promise<void>;
+
+	/**
 	 * Count the pulses of a pin on the board itself: a flow meter, an energy
 	 * meter, a rain gauge. No pulse is lost while the script does something else
 	 * or the server is away. With `pinB`, count the steps of a quadrature encoder.

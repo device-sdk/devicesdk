@@ -29,6 +29,12 @@ export class GetDeviceStatus extends BaseRoute {
 						result: z.object({
 							connected: z.boolean(),
 							connected_since: z.number().nullable(),
+							sleeping_until: z
+								.number()
+								.nullable()
+								.describe(
+									"When a board in deep sleep should wake up. Null when it is awake, or did not wake up in time.",
+								),
 							last_connected_at: z.number().nullable(),
 							current_version_id: z.string().nullable(),
 							firmware_version: z.string().nullable(),
@@ -145,6 +151,7 @@ export class GetDeviceStatus extends BaseRoute {
 			result: {
 				connected: liveStatus.connected,
 				connected_since: liveStatus.connectedSince,
+				sleeping_until: liveStatus.sleepingUntil,
 				last_connected_at: device.last_connected_at ?? null,
 				current_version_id: device.current_version_id ?? null,
 				firmware_version: liveStatus.connected

@@ -6,6 +6,8 @@ import { logger } from "./logger";
 export interface DeviceStatusResult {
 	connected: boolean;
 	connectedSince: number | null;
+	/** When a board in deep sleep should wake up; null when it is not asleep. */
+	sleepingUntil: number | null;
 	firmwareVersion: string | null;
 	deviceType: string | null;
 	protocol: number | null;
@@ -50,6 +52,7 @@ export async function getDeviceConnectionStatus(
 		return {
 			connected: false,
 			connectedSince: null,
+			sleepingUntil: null,
 			firmwareVersion: null,
 			deviceType: null,
 			protocol: null,

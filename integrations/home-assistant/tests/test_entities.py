@@ -109,6 +109,21 @@ async def test_connectivity_and_availability(setup: Setup) -> None:
     assert setup.state("binary_sensor.desk_door") == "unavailable"
 
 
+async def test_deep_sleep_keeps_the_readings(setup: Setup) -> None:
+    """A device that sleeps on purpose has readings but takes no commands."""
+    await setup.start(DOOR, RELAY)
+    await setup.emit("gpio_pin_15", "low")
+    asleep = {"connected": False, "sleepingUntil": 1_800_000_000_000}
+    await setup.send({"event": "status", "data": asleep})
+    assert setup.state("binary_sensor.desk_connectivity") == "off"
+    assert setup.state("binary_sensor.desk_door") == "on"
+    assert setup.state("switch.desk_relay") == "unavailable"
+    await setup.send(
+        {"event": "status", "data": {"connected": False, "sleepingUntil": None}}
+    )
+    assert setup.state("binary_sensor.desk_door") == "unavailable"
+
+
 async def test_reads_inputs_once_connected(
     setup: Setup, monkeypatch: pytest.MonkeyPatch
 ) -> None:

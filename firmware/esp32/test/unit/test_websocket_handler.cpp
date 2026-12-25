@@ -488,6 +488,22 @@ TEST_F(WebSocketHandlerTest, CounterCommandsParse) {
     EXPECT_TRUE(last->payload.counter_read.reset);
 }
 
+TEST_F(WebSocketHandlerTest, DeepSleepParses) {
+    ASSERT_TRUE(handle_websocket_message(
+        "{\"type\":\"deep_sleep\",\"id\":\"s1\",\"payload\":{\"seconds\":600}}"));
+    const worker_command_t *last = test_get_last_queued_command();
+    ASSERT_NE(last, nullptr);
+    EXPECT_EQ(last->type, CMD_DEEP_SLEEP);
+    EXPECT_EQ(last->payload.deep_sleep_seconds, 600u);
+    for (const char *seconds : {"0", "604801", "1.5", "\"60\"", "null"}) {
+        test_reset_last_queued_command();
+        std::string message =
+            std::string("{\"type\":\"deep_sleep\",\"payload\":{\"seconds\":") + seconds + "}}";
+        handle_websocket_message(message.c_str());
+        EXPECT_EQ(test_get_last_queued_command(), nullptr) << seconds;
+    }
+}
+
 TEST_F(WebSocketHandlerTest, CounterConfigureRejectsBadPayloads) {
     for (const char *payload : {
              "{\"pin\":4,\"pin_b\":4,\"edge\":\"both\",\"pull\":\"up\",\"debounce_us\":0}",

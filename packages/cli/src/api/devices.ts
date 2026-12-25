@@ -68,6 +68,8 @@ export async function createDevice(
 export interface DeviceStatus {
 	connected: boolean;
 	connected_since: number | null;
+	/** When a board in deep sleep should wake up. */
+	sleeping_until?: number | null;
 	last_connected_at: number | null;
 	current_version_id: string | null;
 	firmware_version: string | null;

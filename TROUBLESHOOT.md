@@ -529,3 +529,17 @@ uint8_t com_pins = (height == 32) ? 0x02 : 0x12;
 **Root Cause**: Since the capabilities handshake (F1.3) the first frame must be `{type:"device_connected", payload:{protocol, firmware_version, device_type, capabilities, limits}}`. There is no legacy compatibility mode: firmware that predates the handshake, or a simulator/harness that sends the bare frame, is rejected so the server never guesses capabilities.
 **Solution**: Reflash the device with a current release (`devicesdk flash <device>`). For in-repo emitters, build the frame with `buildDeviceConnectedFrame()` from `@devicesdk/core` instead of hand-writing the object; `apps/server/tests/unit/device-connected-emitters.test.ts` fails when an emitter omits the payload. The "firmware too old" device-log line is throttled to once per device per minute so a reconnect loop cannot flood the log; the `reason` on the close frame still carries the detail.
 **Rule**: Anything that impersonates a device (simulator, test harness, docs snippet) must speak the current protocol; check `GET /v1/projects/<project>/devices/<device>/status` for `protocol`/`capabilities` when debugging a handshake.
+
+### ESP32 deep sleep: the server never got the answer to `deep_sleep`
+**Date**: 2026-12-25
+**Question/Problem**: About 2% of the wake-ups ended with `Timeout: No response from device for command 'deep_sleep'`, although the board had slept.
+**Root Cause**: Packets get lost in the first second after joining the Wi-Fi. The board slept 1 s after answering, before TCP sent the answer again.
+**Solution**: The server closes the connection when it gets the answer, and the board sleeps when it sees that, or after 8 s (`DEEP_SLEEP_CLOSE_MS`).
+**Rule**: Do not turn the radio off after a fixed short delay: wait until the other side shows that it got the last message.
+
+### ESP32 PWM: a frequency is refused after another one worked
+**Date**: 2026-12-25
+**Question/Problem**: `ledc_timer_config` failed with `timer clock conflict` for 5 kHz while another pin ran at 50 Hz.
+**Root Cause**: All LEDC timers share one clock source. With `LEDC_AUTO_CLK` the first timer chooses it, and 50 Hz chooses a slow one.
+**Solution**: Always use the 80 MHz clock and change the resolution instead (`ledc_resolution_for` in `hal.c`).
+**Rule**: Never use `LEDC_AUTO_CLK` with more than one timer.

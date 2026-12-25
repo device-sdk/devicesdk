@@ -337,6 +337,15 @@ export function parseCommand(input: string): ParseResult | ParseError {
 		return { command: { type: "reboot", payload: {} } };
 	}
 
+	// sleep <seconds>
+	if (cmd === "sleep") {
+		const seconds = Number(parts[1]);
+		if (!Number.isInteger(seconds) || seconds < 1 || seconds > 604_800) {
+			return { error: "Usage: sleep <seconds, up to 604800>" };
+		}
+		return { command: { type: "deep_sleep", payload: { seconds } } };
+	}
+
 	// temperature (or temp)
 	if (cmd === "temperature" || cmd === "temp") {
 		return { command: { type: "get_temperature", payload: {} } };
@@ -676,6 +685,7 @@ Available commands:
   i2c write <bus> <addr> <data...>        Write bytes to I2C device
   monitor <pin> [up|down|none]            Enable GPIO input monitoring
   temperature (or temp)                   Read on-die temperature sensor
+  sleep <seconds>                         Deep sleep (ESP32)
   servo <pin> <angle>                     Move a servo (0 to 180)
   counter start <pin> [edge] [debounce]   Count pulses (falling edges by default)
   counter encoder <pin> <pin_b>           Count the steps of an encoder

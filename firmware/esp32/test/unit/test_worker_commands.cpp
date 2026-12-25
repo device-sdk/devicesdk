@@ -472,6 +472,14 @@ TEST_F(WorkerCommandTest, DhtReadReturnsBothMeasurements) {
     EXPECT_EQ(g_hal_mock.dht_read_calls[0].model, DHT_MODEL_DHT22);
 }
 
+TEST_F(WorkerCommandTest, DeepSleepIsLeftToTheConnectionTask) {
+    worker_command_t cmd = make_cmd(CMD_DEEP_SLEEP);
+    cmd.payload.deep_sleep_seconds = 600;
+    worker_response_t resp = worker_execute_command(&cmd);
+    EXPECT_EQ(resp.status, RESPONSE_SUCCESS);
+    EXPECT_EQ(resp.data.deep_sleep_seconds, 600u);
+}
+
 TEST_F(WorkerCommandTest, CountersReturnTheirCountOrTheReason) {
     worker_command_t configure = make_cmd(CMD_COUNTER_CONFIGURE);
     configure.payload.counter_configure.pin = 4;

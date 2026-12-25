@@ -42,6 +42,7 @@ Commands are sent sequentially - if you send input via a pipe, each command wait
 | `i2c read <bus> <addr> <bytes> [register]` | Read bytes from an I2C device |
 | `i2c write <bus> <addr> <data...>` | Write bytes to an I2C device |
 | `monitor <pin> [up\|down\|none]` | Enable GPIO input change monitoring |
+| `sleep <seconds>` | Deep sleep (ESP32) |
 | `servo <pin> <angle>` | Move a servo to an angle from 0 to 180 |
 | `counter start <pin> [rising\|falling\|both] [debounce_us]` | Count pulses on a pin |
 | `counter encoder <pin> <pin_b>` | Count the steps of an encoder |

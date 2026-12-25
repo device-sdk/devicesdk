@@ -329,4 +329,5 @@ export type CommandResponseTypeMap = {
 	configure_failsafe: CommandAck;
 	counter_configure: CommandAck;
 	counter_read: CounterReadResult;
+	deep_sleep: CommandAck;
 };

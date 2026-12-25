@@ -21,6 +21,7 @@
  */
 const char *const DEVICESDK_COMMAND_CAPABILITIES[] = {
     "reboot",
+    "deep_sleep",
     "set_gpio_state",
     "get_pin_state",
     "set_pwm_state",

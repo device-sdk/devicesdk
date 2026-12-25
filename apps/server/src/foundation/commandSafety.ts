@@ -60,6 +60,7 @@ export const COMMAND_CLASSES = {
 	onewire_read_temp: "read",
 	dht_read: "read",
 	counter_configure: "actuate",
+	deep_sleep: "actuate",
 	counter_read: "read",
 } as const satisfies Record<DeviceCommandType, CommandClass>;
 
@@ -116,6 +117,10 @@ export function commandEffects(type: DeviceCommandType): string[] {
 		case "dht_read":
 			return [
 				"Reads a DHT11/DHT22 on the given pin (tight line timing: other traffic on that pin can corrupt the reading).",
+			];
+		case "deep_sleep":
+			return [
+				"Turns the board off for the given seconds (ESP32). It cannot be reached until it wakes up, and its pins lose their state.",
 			];
 		case "counter_read":
 			return [

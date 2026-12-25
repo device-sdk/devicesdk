@@ -232,6 +232,14 @@ Values published with `emitState` are stored by the server:
   - `downsample` - target number of points; keeps the last real sample per time bucket, never averages.
 - Watchers receive the last-known values as `state` frames with `replay: true` on connect.
 
+## Deep sleep
+
+```typescript
+await this.env.DEVICE.deepSleep(seconds: number): Promise<void>
+```
+
+Turns an ESP32 off for up to a week, to run on a battery. It then starts again, connects and runs `onDeviceConnect`. While it sleeps the device is not offline: it sends no alert and shows when it wakes up. See [Running on a battery](/guides/battery/).
+
 ## Reboot
 
 ```typescript

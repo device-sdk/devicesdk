@@ -15,12 +15,12 @@ export class DirectCommands {
 		}
 	>();
 
-	/** `write` sends a frame, or throws when the device is not connected. */
-	constructor(private readonly write: (frame: string) => void) {}
+	/** `write` sends a command, or throws when the device is not connected. */
+	constructor(private readonly write: (command: DeviceCommand) => void) {}
 
 	/** Sends a command without waiting for its response. */
 	post(command: Omit<DeviceCommand, "id">): void {
-		this.write(JSON.stringify({ ...command, id: crypto.randomUUID() }));
+		this.write({ ...command, id: crypto.randomUUID() } as DeviceCommand);
 	}
 
 	/** Sends a command and waits for its response. */
@@ -41,7 +41,7 @@ export class DirectCommands {
 			}, DEFAULT_COMMAND_TIMEOUT_MS);
 			this.pending.set(full.id, { resolve, reject, timer });
 			try {
-				this.write(JSON.stringify(full));
+				this.write(full);
 			} catch (error) {
 				clearTimeout(timer);
 				this.pending.delete(full.id);

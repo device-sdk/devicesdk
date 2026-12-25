@@ -17,7 +17,10 @@ once the device reconnects.
    firmware version.
 2. Check the device's power, WiFi credentials and server URL; see the device
    logs for reconnect attempts.
-3. Retry the call when `connected` is `true`.
+3. If `sleeping_until` is set, the device is in deep sleep. Turn on `keepAwake`
+   with `devicesdk_update_device` and wait for it to wake up. See
+   [Running on a battery](/guides/battery/).
+4. Retry the call when `connected` is `true`.
 
 If the device is connected but never announced capabilities, the code is
 `handshake_incomplete` instead.

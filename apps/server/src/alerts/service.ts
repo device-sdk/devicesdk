@@ -14,7 +14,8 @@ import { describeRule, type ValueChange, ValueRules } from "./valueRules";
 /** What the device runtime reports; implemented by AlertService. */
 export interface AlertSink {
 	deviceOnline(deviceId: string): void;
-	deviceOffline(deviceId: string): void;
+	/** `since` is in the future for a board that sleeps until about then. */
+	deviceOffline(deviceId: string, since?: number): void;
 	scriptError(deviceId: string, kind: string, message: string): void;
 	scriptRolledBack(deviceId: string, rollback: ScriptRollback): void;
 	/** A new value of an entity: `emitState` or a reading of the board. */
@@ -100,10 +101,10 @@ export class AlertService implements AlertSink {
 				.run(now);
 			const rows = this.deps.db
 				.query(
-					"SELECT id FROM devices WHERE offline_since IS NOT NULL AND offline_alerted_at IS NULL",
+					"SELECT id, offline_since FROM devices WHERE offline_since IS NOT NULL AND offline_alerted_at IS NULL",
 				)
-				.all() as { id: string }[];
-			for (const row of rows) this.armOfflineTimer(row.id);
+				.all() as { id: string; offline_since: number }[];
+			for (const row of rows) this.armOfflineTimer(row.id, row.offline_since);
 		});
 	}
 
@@ -116,7 +117,7 @@ export class AlertService implements AlertSink {
 		this.retryTimers.clear();
 	}
 
-	deviceOffline(deviceId: string): void {
+	deviceOffline(deviceId: string, since = Date.now()): void {
 		if (!this.enabled || this.stopped) return;
 		this.guard("deviceOffline", () => {
 			// COALESCE: a rejected handshake during an outage must not restart it.
@@ -124,8 +125,8 @@ export class AlertService implements AlertSink {
 				.query(
 					"UPDATE devices SET offline_since = COALESCE(offline_since, ?1) WHERE id = ?2",
 				)
-				.run(Date.now(), deviceId);
-			this.armOfflineTimer(deviceId);
+				.run(since, deviceId);
+			this.armOfflineTimer(deviceId, since);
 		});
 	}
 
@@ -252,15 +253,18 @@ export class AlertService implements AlertSink {
 		});
 	}
 
-	private armOfflineTimer(deviceId: string): void {
+	private armOfflineTimer(deviceId: string, since = 0): void {
 		if (this.offlineTimers.has(deviceId)) return;
 		// Outside the script context: this can run from a user handler's stack,
 		// and a script's crash-isolation scope must not own server timers.
 		const timer = runOutsideScriptContext(() =>
-			setTimeout(() => {
-				this.offlineTimers.delete(deviceId);
-				this.guard("offlineTimer", () => this.raiseOffline(deviceId));
-			}, this.config.offlineDelayMs),
+			setTimeout(
+				() => {
+					this.offlineTimers.delete(deviceId);
+					this.guard("offlineTimer", () => this.raiseOffline(deviceId));
+				},
+				Math.max(0, since - Date.now()) + this.config.offlineDelayMs,
+			),
 		);
 		timer.unref?.();
 		this.offlineTimers.set(deviceId, timer);

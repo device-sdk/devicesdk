@@ -12,6 +12,7 @@
 #include "esp_wifi.h"
 
 #include "backoff.h"
+#include "deep_sleep.h"
 #include "device_config.h"
 #include "display.h"
 #include "hal.h"
@@ -117,6 +118,9 @@ static int wifi_get_last_failure(void) { return wifi_last_failure; }
 
 void wifi_link_wait_or_setup(void) {
     if (wifi_is_connected() || !device_config.valid) return;
+    // Nobody waits for the setup network of a board that sleeps on a battery.
+    // Reset the board to open it.
+    if (deep_sleep_woke()) return;
     // A freshly installed OTA image must confirm itself or roll back; the
     // WebSocket task enforces that deadline, so do not hold it up here.
     if (ota_client_awaits_commit()) return;
@@ -177,6 +181,7 @@ void wifi_link_start(void) {
 
     wifi_config_t wifi_config = {
         .sta = {
+            .channel = deep_sleep_wifi_channel(),
             .threshold.authmode = device_config.wifi_password[0] ? WIFI_AUTH_WPA2_PSK : WIFI_AUTH_OPEN,
         },
     };
@@ -200,7 +205,7 @@ void wifi_link_start(void) {
     if (bits & WIFI_CONNECTED_BIT) {
         ESP_LOGI(TAG, "connected to ap SSID:%s", device_config.wifi_ssid);
         display_boot_text("WiFi");
-        devicesdk_hal_blink_led(2);
+        if (!deep_sleep_woke()) devicesdk_hal_blink_led(2);
     } else if (bits & WIFI_FAIL_BIT) {
         ESP_LOGI(TAG, "Failed to connect to SSID:%s", device_config.wifi_ssid);
     } else {

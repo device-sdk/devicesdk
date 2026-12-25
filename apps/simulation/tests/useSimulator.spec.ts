@@ -208,6 +208,7 @@ describe("useSimulator - shared defaults and capabilities", () => {
 				debounce_us: 0,
 			},
 			counter_read: { pin: 4, reset: false },
+			deep_sleep: { seconds: 600 },
 		};
 
 		for (const capability of SIMULATOR_COMMAND_CAPABILITIES) {

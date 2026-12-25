@@ -73,6 +73,13 @@ export class ScriptTrial {
 		this.timer = null;
 	}
 
+	/** The script did its work and put the board to sleep: the minute is over. */
+	finish(): void {
+		if (!this.timer || !this.meta) return;
+		this.stop();
+		this.pass(this.meta.versionId);
+	}
+
 	/** The user deployed a version: the previous rollback is history. */
 	deployed(): void {
 		this.lastRollback = null;

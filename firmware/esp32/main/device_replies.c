@@ -2,6 +2,7 @@
 
 #include <stdio.h>
 #include <stdlib.h>
+#include "deep_sleep.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
 #include "freertos/task.h"
@@ -306,6 +307,12 @@ void device_replies_send_responses(void) {
                     cJSON_AddStringToObject(payload_obj, "status", "rebooting");
                     break;
 
+                case CMD_DEEP_SLEEP:
+                    cJSON_AddStringToObject(response, "type", "command_ack");
+                    cJSON_AddStringToObject(payload_obj, "command", "deep_sleep");
+                    cJSON_AddStringToObject(payload_obj, "status", "success");
+                    break;
+
                 default:
                     cJSON_AddStringToObject(response, "type", "command_ack");
                     cJSON_AddStringToObject(payload_obj, "status", "success");
@@ -330,6 +337,9 @@ void device_replies_send_responses(void) {
         if (resp.original_cmd == CMD_REBOOT && resp.status == RESPONSE_SUCCESS) {
             vTaskDelay(100 / portTICK_PERIOD_MS);
             devicesdk_hal_reboot();
+        }
+        if (resp.original_cmd == CMD_DEEP_SLEEP && resp.status == RESPONSE_SUCCESS) {
+            deep_sleep_request(resp.data.deep_sleep_seconds);
         }
     }
 }

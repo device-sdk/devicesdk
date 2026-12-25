@@ -119,6 +119,7 @@ typedef union {
     onewire_temp_response_data_t onewire_temp;
     dht_response_data_t dht;
     counter_response_data_t counter;
+    uint32_t deep_sleep_seconds;
     spi_response_data_t spi;
     uart_read_response_data_t uart_read;
     display_update_response_data_t display;

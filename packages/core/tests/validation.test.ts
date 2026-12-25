@@ -67,6 +67,7 @@ describe("validateDeviceCommandPayload", () => {
 			},
 			{ type: "dht_read", payload: { pin: 15, model: "dht22" } },
 			{ type: "counter_read", payload: { pin: 39, reset: false } },
+			{ type: "deep_sleep", payload: { seconds: 600 } },
 		] as const;
 		for (const command of valid) {
 			expect(() =>
@@ -171,6 +172,7 @@ describe("validateDeviceCommandPayload", () => {
 			[{ type: "dht_read", payload: { pin: 29, model: "dht22" } }, "pin"],
 			[{ type: "dht_read", payload: { pin: 4, model: "dht20" } }, "model"],
 			[{ type: "counter_read", payload: { pin: 99 } }, "pin"],
+			[{ type: "deep_sleep", payload: { seconds: 0 } }, "seconds"],
 			[{ type: "counter_configure", payload: { pin: 4, edge: "low" } }, "edge"],
 			[
 				{

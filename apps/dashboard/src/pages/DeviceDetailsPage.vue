@@ -40,7 +40,7 @@
             :text-color="isOnline ? 'white' : 'grey-7'"
             size="sm"
           >
-            {{ isOnline ? 'Online' : 'Offline' }}
+            {{ statusLabel }}
           </q-chip>
         </div>
         <p class="page-subtitle font-mono">{{ device.device_id }}</p>
@@ -100,7 +100,7 @@
                       :text-color="isOnline ? 'white' : 'grey-7'"
                       size="sm"
                     >
-                      {{ isOnline ? 'Online' : 'Offline' }}
+                      {{ statusLabel }}
                     </q-chip>
                   </div>
                   <div class="info-row">
@@ -374,6 +374,11 @@
                   label="Go back to the previous version when a deploy fails"
                   class="q-mb-md block"
                 />
+                <q-toggle
+                  v-model="editForm.keepAwake"
+                  label="Keep awake: no deep sleep, to update or examine the device"
+                  class="q-mb-md block"
+                />
                 <q-btn
                   unelevated
                   color="primary"
@@ -551,6 +556,7 @@ const device = ref<Device | null>(null);
 const loading = ref(true);
 const loadError = ref<string | null>(null);
 const connected = ref(false);
+const sleepingUntil = ref<number | null>(null);
 const liveFirmwareVersion = ref<string | null>(null);
 const rollback = ref<ScriptRollback | null>(null);
 const liveDeviceType = ref<string | null>(null);
@@ -569,12 +575,18 @@ const editForm = ref({
   description: '',
   alertsMuted: false,
   autoRollback: true,
+  keepAwake: false,
 });
 
 // Authoritative live connection state from the device's Durable Object (same
 // source as the project list's online/offline column), not a client-side
 // last-seen guess — so the chip can't disagree with the list view.
 const isOnline = computed(() => connected.value);
+const statusLabel = computed(() => {
+  if (isOnline.value) return 'Online';
+  if (!sleepingUntil.value) return 'Offline';
+  return `Asleep until ${formatDate(sleepingUntil.value, { withTime: true })}`;
+});
 
 // Script tab: editor, deploy/rollback, and version list state live in the
 // composable (useScriptEditor.ts) to keep this page under the LOC guideline.
@@ -632,6 +644,7 @@ const fetchDevice = async () => {
       description: device.value.description || '',
       alertsMuted: device.value.alerts_muted ?? false,
       autoRollback: device.value.auto_rollback ?? true,
+      keepAwake: device.value.keep_awake ?? false,
     };
     void refreshStatus(controller.signal);
   } catch (error) {
@@ -650,6 +663,7 @@ const refreshStatus = async (signal?: AbortSignal) => {
   try {
     const status = await deviceService.getStatus(projectId.value, deviceId.value, signal);
     connected.value = status.connected;
+    sleepingUntil.value = status.sleeping_until ?? null;
     liveFirmwareVersion.value = status.firmware_version;
     liveDeviceType.value = status.device_type;
     rollback.value = status.rollback ?? null;
@@ -659,6 +673,7 @@ const refreshStatus = async (signal?: AbortSignal) => {
     // Reset the live firmware refs too, so a failed fetch can't leak the
     // previously-viewed device's firmware onto this page.
     connected.value = false;
+    sleepingUntil.value = null;
     liveFirmwareVersion.value = null;
     liveDeviceType.value = null;
     rollback.value = null;
@@ -683,6 +698,7 @@ const updateDevice = async () => {
       description: editForm.value.description || undefined,
       alerts_muted: editForm.value.alertsMuted,
       auto_rollback: editForm.value.autoRollback,
+      keep_awake: editForm.value.keepAwake,
     });
     $q.notify({ type: 'positive', message: 'Device updated', position: 'top' });
     showEditDialog.value = false;
@@ -734,7 +750,7 @@ watch(() => route.params, (newParams) => {
     // device. fetchDevice repopulates editForm on success.
     showEditDialog.value = false;
     showDeleteDialog.value = false;
-    editForm.value = { name: '', description: '', alertsMuted: false, autoRollback: true };
+    editForm.value = { name: '', description: '', alertsMuted: false, autoRollback: true, keepAwake: false };
     void fetchDevice();
     void fetchCurrentScript();
     void fetchVersions();

@@ -55,6 +55,11 @@ export class EngineDeviceSender implements DeviceSenderInterface {
 		await this.sendCommand({ type: "reboot", payload: {} });
 	}
 
+	async deepSleep(seconds: number): Promise<void> {
+		// Wait for the board: the commands before this one ran by then.
+		await this.sendCommandAndWait({ type: "deep_sleep", payload: { seconds } });
+	}
+
 	async setGpioState(pin: number, state: "high" | "low"): Promise<void> {
 		await this.sendCommand({ type: "set_gpio_state", payload: { pin, state } });
 	}

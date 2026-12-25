@@ -11,6 +11,8 @@ export class DeviceCommands {
 			isOpen(): boolean;
 			/** That socket completed the firmware handshake. */
 			isReady(): boolean;
+			/** When a board in deep sleep should wake up. */
+			sleepingUntil(): number | null;
 			firmware: DeviceFirmware;
 			host: EngineHost;
 			direct: DirectCommands;
@@ -40,7 +42,17 @@ export class DeviceCommands {
 		command: Omit<DeviceCommand, "id">,
 	): Promise<{ status: number; body: string }> {
 		if (!this.connection.isOpen()) {
-			return { status: 503, body: "Device not connected" };
+			const until = this.connection.sleepingUntil();
+			if (until === null) return { status: 503, body: "Device not connected" };
+			return {
+				status: 503,
+				body: JSON.stringify({
+					error: `Device is asleep until about ${new Date(until).toISOString()}`,
+					code: "device_offline",
+					hint: 'Turn on "Keep awake" (`keep_awake`) and wait for it to wake up. Turn it off afterwards.',
+					docs: "https://docs.devicesdk.com/guides/battery/",
+				}),
+			};
 		}
 		if (!this.connection.isReady()) {
 			return {

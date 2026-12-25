@@ -36,6 +36,8 @@ describe("DeviceSession close logging", () => {
 				rollback_from TEXT,
 				rollback_reason TEXT,
 				rollback_at INTEGER,
+				sleeping_until INTEGER,
+				sleep_deadline INTEGER,
 				connected INTEGER,
 				last_connected_at INTEGER
 			)`,

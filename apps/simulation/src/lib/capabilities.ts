@@ -25,6 +25,7 @@ export const SIMULATOR_COMMAND_CAPABILITIES: readonly DeviceCommandType[] = [
 	"dht_read",
 	"counter_configure",
 	"counter_read",
+	"deep_sleep",
 	"watchdog_configure",
 	"watchdog_feed",
 	"configure_failsafe",

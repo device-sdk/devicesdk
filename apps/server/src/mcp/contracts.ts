@@ -207,6 +207,7 @@ export const TOOL_OUTPUT_SCHEMAS = {
 			.object({
 				connected: z.boolean(),
 				connected_since: z.number().nullable().optional(),
+				sleeping_until: z.number().nullable().optional(),
 				last_connected_at: z.number().nullable().optional(),
 				current_version_id: z.string().nullable().optional(),
 				firmware_version: z.string().nullable().optional(),

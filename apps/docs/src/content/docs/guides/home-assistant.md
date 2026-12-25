@@ -170,6 +170,8 @@ The value that the method returns is in `result.value`. See [Actions](/guides/ac
 
 **An entity is missing.** Check that `devicesdk deploy` printed the number of entities it uploaded, then wait a minute.
 
+**A device sleeps.** Sensors of a device in [deep sleep](/guides/battery/) keep their last value. Its switches and other controls are unavailable until it wakes up.
+
 **A device is unavailable.** It is not connected to the DeviceSDK server; its connectivity sensor is off. If that sensor is unavailable too, Home Assistant can't reach the server. It reconnects by itself.
 
 **A switch or light gives an error.** The message comes from the server. *This request needs the `hardware` scope* means that the token doesn't have the `hardware` scope: create another and enter it with **Reconfigure** in the menu of the integration.

@@ -1,6 +1,7 @@
 import { contentJson } from "chanfana";
 import { z } from "zod";
 import { BaseRoute } from "../../foundation/baseRoute";
+import { getDeviceStub } from "../../foundation/deviceHandle";
 import { resolveProjectAndDevice } from "../../foundation/projectDeviceResolve";
 import type { AppContext, tableDevices } from "../../types";
 
@@ -25,6 +26,12 @@ export class UpdateDevice extends BaseRoute {
 						.describe(
 							"Go back to the previous version when a new one fails right after its deploy (default true).",
 						),
+					keep_awake: z
+						.boolean()
+						.optional()
+						.describe(
+							"Do not let the script send the device to deep sleep, to update or examine it (default false).",
+						),
 				}),
 			),
 		},
@@ -41,6 +48,7 @@ export class UpdateDevice extends BaseRoute {
 							description: z.string().nullable(),
 							alerts_muted: z.boolean(),
 							auto_rollback: z.boolean(),
+							keep_awake: z.boolean(),
 							updated_at: z.number(),
 						}),
 					}),
@@ -61,6 +69,7 @@ export class UpdateDevice extends BaseRoute {
 			description?: string;
 			alerts_muted?: boolean;
 			auto_rollback?: boolean;
+			keep_awake?: boolean;
 		} = data.body;
 		const { projectId, deviceId } = params;
 
@@ -91,6 +100,10 @@ export class UpdateDevice extends BaseRoute {
 			updateData.auto_rollback = body.auto_rollback ? 1 : 0;
 		}
 
+		if (body.keep_awake !== undefined) {
+			updateData.keep_awake = body.keep_awake ? 1 : 0;
+		}
+
 		await qb
 			.update({
 				tableName: "devices",
@@ -101,6 +114,9 @@ export class UpdateDevice extends BaseRoute {
 				},
 			})
 			.execute();
+		if (body.keep_awake === false) {
+			getDeviceStub(c.env, device.project_id, device.id).allowSleep();
+		}
 
 		return c.json({
 			success: true,
@@ -114,6 +130,7 @@ export class UpdateDevice extends BaseRoute {
 						: device.description,
 				alerts_muted: body.alerts_muted ?? Boolean(device.alerts_muted),
 				auto_rollback: body.auto_rollback ?? Boolean(device.auto_rollback),
+				keep_awake: body.keep_awake ?? Boolean(device.keep_awake),
 				updated_at: now,
 			},
 		});

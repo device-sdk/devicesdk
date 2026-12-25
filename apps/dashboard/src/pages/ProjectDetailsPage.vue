@@ -167,7 +167,7 @@
                       :color="props.row.status === 'online' ? 'positive' : 'grey-4'"
                       :text-color="props.row.status === 'online' ? 'white' : 'grey-7'"
                       size="sm"
-                      :icon="props.row.status === 'online' ? 'wifi' : 'wifi_off'"
+                      :icon="props.row.status === 'online' ? 'wifi' : props.row.status === 'asleep' ? 'bedtime' : 'wifi_off'"
                     >
                       {{ props.row.status }}
                     </q-chip>

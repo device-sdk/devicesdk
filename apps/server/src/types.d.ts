@@ -104,6 +104,10 @@ export type tableDevices = {
 	alerts_muted?: number;
 	/** 1 when a version that fails after its deploy is replaced. */
 	auto_rollback?: number;
+	/** 1 when the script cannot send the device to deep sleep. */
+	keep_awake?: number;
+	sleeping_until?: number | null;
+	sleep_deadline?: number | null;
 	rollback_from?: string | null;
 	rollback_reason?: string | null;
 	rollback_at?: number | null;

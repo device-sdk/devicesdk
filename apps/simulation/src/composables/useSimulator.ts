@@ -231,6 +231,13 @@ export function useSimulator() {
 				return reply;
 			}
 
+			case "deep_sleep":
+				simulator.addLog(
+					`Deep sleep for ${command.payload.seconds} s (simulated: the device stays on)`,
+					"deep_sleep",
+				);
+				return defaultCommandResponse(command);
+
 			case "watchdog_configure": {
 				const { enable, timeout_ms } = command.payload;
 				simulator.addLog(

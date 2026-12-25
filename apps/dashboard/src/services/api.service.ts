@@ -98,6 +98,8 @@ export interface Device {
   alerts_muted?: boolean;
   /** Go back to the previous version when a new one fails after its deploy. */
   auto_rollback?: boolean;
+  /** The script cannot send the device to deep sleep. */
+  keep_awake?: boolean;
   created_at: number;
   updated_at: number;
 }
@@ -114,6 +116,8 @@ export interface DeviceLiveStatus {
   rollback?: ScriptRollback | null;
   connected: boolean;
   connected_since: number | null;
+  /** When a board in deep sleep should wake up. */
+  sleeping_until?: number | null;
   last_connected_at: number | null;
   current_version_id: string | null;
   firmware_version: string | null;
@@ -412,6 +416,7 @@ export interface UpdateDeviceInput {
   description?: string | undefined;
   alerts_muted?: boolean | undefined;
   auto_rollback?: boolean | undefined;
+  keep_awake?: boolean | undefined;
 }
 
 // ============================================================================
@@ -927,6 +932,7 @@ export interface DeviceLog {
 export interface DeviceStatus {
   connected: boolean;
   connectedSince: number | null;
+  sleepingUntil?: number | null;
   firmwareVersion?: string | null;
   deviceType?: string | null;
 }

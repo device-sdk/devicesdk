@@ -86,6 +86,20 @@ describe("status command", () => {
 		);
 	});
 
+	it("shows a board in deep sleep and when it wakes up", async () => {
+		apiMocks.listDevices.mockResolvedValue([makeDevice("sensor-1")]);
+		apiMocks.getDeviceStatus.mockResolvedValue({
+			...makeStatus(),
+			connected: false,
+			connected_since: null,
+			sleeping_until: Date.now() + 600_000,
+		});
+		await status({});
+		const output = consoleSpy.mock.calls.flat().join("\n");
+		expect(output).toContain("asleep");
+		expect(output).toContain("wakes up in 10m");
+	});
+
 	it("prints 'No devices found' when project has no devices", async () => {
 		apiMocks.listDevices.mockResolvedValue([]);
 

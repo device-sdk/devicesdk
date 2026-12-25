@@ -30,7 +30,7 @@ export class GetProject extends BaseRoute {
 								z.object({
 									device_id: z.string(),
 									name: z.string().nullable(),
-									status: z.string(),
+									status: z.enum(["online", "asleep", "offline"]),
 									last_connected_at: z.number().nullable(),
 									firmware_version: z.string().nullable(),
 									device_type: z.string().nullable(),
@@ -93,7 +93,12 @@ export class GetProject extends BaseRoute {
 					devices: devices.map((d) => ({
 						device_id: d.device_slug,
 						name: d.name || null,
-						status: d.connected === 1 ? "online" : "offline",
+						status:
+							d.connected === 1
+								? "online"
+								: (d.sleep_deadline ?? 0) > Date.now()
+									? "asleep"
+									: "offline",
 						last_connected_at: d.last_connected_at || null,
 						firmware_version: d.firmware_version ?? null,
 						device_type: d.device_type ?? null,

@@ -18,6 +18,7 @@ export interface DeviceHandle {
 	getConnectionStatus(): Promise<{
 		connected: boolean;
 		connectedSince: number | null;
+		sleepingUntil: number | null;
 		firmwareVersion: string | null;
 		deviceType: string | null;
 		protocol: number | null;
@@ -35,6 +36,8 @@ export interface DeviceHandle {
 		command: Omit<DeviceCommand, "id">,
 	): Promise<{ status: number; body: string }>;
 	triggerRebootForDeploy(): Promise<{ rebooted: boolean; reason: string }>;
+	/** The device may sleep again: `keep_awake` was turned off. */
+	allowSleep(): void;
 	/** Forgets the last error and rollback: the user deployed a version. */
 	scriptDeployed(): void;
 }

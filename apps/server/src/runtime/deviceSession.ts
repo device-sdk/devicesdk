@@ -36,6 +36,7 @@ import { DeviceErrors } from "./deviceErrors";
 import { DeviceFeed } from "./deviceFeed";
 import { DeviceFirmware } from "./deviceFirmware";
 import { applyOtaResult, reconcileOtaAttempt } from "./deviceOta";
+import { DeviceSleep } from "./deviceSleep";
 import { DirectCommands } from "./directCommands";
 import { SqliteEngineStorage } from "./engineAdapters";
 import { EngineHost } from "./engineHost";
@@ -130,6 +131,7 @@ export class DeviceSession {
 	private readonly host: EngineHost;
 	private readonly commands: DeviceCommands;
 	private readonly cron: CronTimer;
+	private readonly sleep: DeviceSleep;
 
 	constructor(projectId: string, deviceId: string, deps: SessionDeps) {
 		this.projectId = projectId;
@@ -164,8 +166,21 @@ export class DeviceSession {
 		);
 		this.firmware = new DeviceFirmware(this.context);
 		this.usage = new UsageMeter(this.context, projectId, deps.usageTickMs);
-		this.direct = new DirectCommands((frame) => {
+		this.sleep = new DeviceSleep(this.context, {
+			fallAsleep: (byScript) => {
+				if (byScript) this.trial.finish();
+				const ws = this.deviceWs;
+				this.handleConnectionLost("The device went to sleep");
+				ws?.close(1000, "Sleep");
+			},
+			run: (command) => this.commands.run(command),
+			log: (level, message) => this.persistLog(level, message),
+			publishStatus: () => this.feed.publishStatus(),
+		});
+		this.direct = new DirectCommands((command) => {
+			const frame = JSON.stringify(command);
 			this.writeFrame(frame);
+			this.sleep.sent(command, false);
 			this.usage.record({ messagesOut: 1, bytesOut: frame.length });
 		});
 		this.engineStorage = new SqliteEngineStorage(
@@ -181,10 +196,19 @@ export class DeviceSession {
 			sink: this.createSink(),
 			blockTimeoutMs: deps.scriptBlockTimeoutMs,
 			send: (command, expectsResponse) => {
+				if (!this.sleep.allows(command)) {
+					this.host.engine?.receive({
+						id: command.id,
+						type: "command_ack",
+						payload: { command_type: command.type },
+					});
+					return;
+				}
 				const frame = JSON.stringify(command);
 				this.writeFrame(frame);
 				this.usage.record({ bytesOut: frame.length });
 				if (expectsResponse) this.awaited.add(command.id);
+				this.sleep.sent(command, true);
 			},
 			firmware: () => this.firmware.capabilities,
 			isConnectionAlive: () =>
@@ -202,6 +226,7 @@ export class DeviceSession {
 		this.commands = new DeviceCommands({
 			isOpen: () => this.deviceWs !== null,
 			isReady: () => this.handshakeDone,
+			sleepingUntil: () => this.sleep.until,
 			firmware: this.firmware,
 			host: this.host,
 			direct: this.direct,
@@ -216,7 +241,8 @@ export class DeviceSession {
 				.query(
 					`SELECT protocol, capabilities, limits, firmware_version, device_type,
 					        last_error_message, last_error_kind, last_error_at,
-					        current_version_id, rollback_from, rollback_reason, rollback_at
+					        current_version_id, rollback_from, rollback_reason, rollback_at,
+					        sleeping_until, sleep_deadline
 					 FROM devices WHERE id = ?1`,
 				)
 				.get(deviceId) as
@@ -228,9 +254,12 @@ export class DeviceSession {
 						rollback_from?: string | null;
 						rollback_reason?: string | null;
 						rollback_at?: number | null;
+						sleeping_until?: number | null;
+						sleep_deadline?: number | null;
 				  })
 				| null;
 			this.firmware.restore(row);
+			if (row) this.sleep.restore(row);
 			if (row?.last_error_message && row.last_error_at != null) {
 				this.errors.restore({
 					message: row.last_error_message,
@@ -309,6 +338,7 @@ export class DeviceSession {
 		this.meta = meta;
 		this.handshakeDone = false;
 		this.connectedSince = Date.now();
+		this.sleep.woke();
 		this.feed.resetHardwareStates();
 		this.usage.start(this.connectedSince);
 
@@ -420,6 +450,7 @@ export class DeviceSession {
 	private buildStatusEvent(): {
 		connected: boolean;
 		connectedSince: number | null;
+		sleepingUntil: number | null;
 		firmwareVersion: string | null;
 		deviceType: string | null;
 		protocol: number | null;
@@ -432,6 +463,7 @@ export class DeviceSession {
 		return {
 			connected: this.deviceWs !== null,
 			connectedSince: this.connectedSince,
+			sleepingUntil: this.sleep.until,
 			...this.firmware.status(this.deviceWs !== null),
 			lastError: this.errors.last,
 			rollback: this.trial.last,
@@ -511,12 +543,16 @@ export class DeviceSession {
 			}
 
 			// Endpoint commands work even when the script failed to load.
-			if (this.direct.settle(message)) return;
+			if (this.direct.settle(message)) {
+				this.sleep.answered(message);
+				return;
+			}
 
 			// A response goes straight to the script: onDeviceConnect may be the
 			// one waiting for it, and whenReady waits for onDeviceConnect.
 			if (message.id && this.awaited.delete(message.id)) {
 				this.host.engine?.receive(message);
+				this.sleep.answered(message);
 				return;
 			}
 
@@ -527,6 +563,7 @@ export class DeviceSession {
 					this.host.engine?.receive(message);
 				})
 				.catch((error) => this.errors.record("onMessage", error));
+			this.sleep.answered(message);
 		} catch (error) {
 			this.deps.logger.error(error, "Failed to dispatch device message", {
 				data,
@@ -632,7 +669,10 @@ export class DeviceSession {
 				error: (err as Error).message,
 			});
 		}
-		this.deps.alerts?.deviceOffline(this.deviceId);
+		this.deps.alerts?.deviceOffline(
+			this.deviceId,
+			this.sleep.deadline ?? undefined,
+		);
 
 		const engine = this.host.engine;
 		if (engine?.isConnected) {
@@ -664,6 +704,7 @@ export class DeviceSession {
 	async getConnectionStatus(): Promise<{
 		connected: boolean;
 		connectedSince: number | null;
+		sleepingUntil: number | null;
 		firmwareVersion: string | null;
 		deviceType: string | null;
 		protocol: number | null;
@@ -680,6 +721,7 @@ export class DeviceSession {
 		return {
 			connected: this.deviceWs !== null,
 			connectedSince: this.deviceWs ? this.connectedSince : null,
+			sleepingUntil: this.sleep.until,
 			...this.firmware.status(this.deviceWs !== null),
 			...this.firmware.liveStatus(this.deviceWs !== null),
 			lastError: this.errors.last,
@@ -712,6 +754,11 @@ export class DeviceSession {
 
 	triggerRebootForDeploy(): Promise<{ rebooted: boolean; reason: string }> {
 		return this.commands.rebootForDeploy();
+	}
+
+	/** `keep_awake` was turned off. */
+	allowSleep(): void {
+		this.sleep.resume();
 	}
 
 	// -------------------------------------------------------- inter-device RPC
@@ -777,6 +824,7 @@ export class DeviceSession {
 		this.usage.cancel();
 		this.errors.dispose();
 		this.trial.stop();
+		this.sleep.stop();
 		this.host.dispose("Device deleted");
 		this.direct.rejectAll("Device deleted");
 		try {

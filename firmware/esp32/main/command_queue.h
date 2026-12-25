@@ -98,7 +98,8 @@ typedef enum {
     CMD_LED_STRIP_UPDATE,
 
     // System commands
-    CMD_REBOOT
+    CMD_REBOOT,
+    CMD_DEEP_SLEEP
 } command_type_t;
 
 // GPIO state enum matching hal.h
@@ -288,6 +289,7 @@ typedef union {
     dht_read_payload_t dht_read;
     pulse_counter_config_t counter_configure;
     counter_read_payload_t counter_read;
+    uint32_t deep_sleep_seconds;
     display_update_payload_t display;
     led_strip_configure_payload_t led_strip_configure;
     led_strip_update_payload_t led_strip_update;

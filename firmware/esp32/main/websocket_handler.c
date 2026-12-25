@@ -1,4 +1,5 @@
 #include "websocket_handler.h"
+#include "deep_sleep.h"
 #include "device_capabilities.h"
 #include "command_queue.h"
 #include "response_queue.h"
@@ -759,6 +760,19 @@ bool handle_websocket_message_json(cJSON *json) {
     // === WATCHDOG FEED ===
     else if (strcmp(type, "watchdog_feed") == 0) {
         cmd.type = CMD_WATCHDOG_FEED;
+        queue_command(&cmd);
+    }
+    // === DEEP SLEEP ===
+    else if (strcmp(type, "deep_sleep") == 0) {
+        REQUIRE_PAYLOAD();
+        int seconds = 0;
+        if (!parse_json_integer(cJSON_GetObjectItem(payload, "seconds"), 1, DEEP_SLEEP_MAX_SECONDS,
+                                &seconds)) {
+            send_command_error(msg_id, "seconds must be from 1 to 604800");
+            goto done;
+        }
+        cmd.type = CMD_DEEP_SLEEP;
+        cmd.payload.deep_sleep_seconds = (uint32_t)seconds;
         queue_command(&cmd);
     }
     // === CONFIGURE FAILSAFE ===

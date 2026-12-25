@@ -68,7 +68,7 @@ class DeviceSDKEntity(CoordinatorEntity[DeviceSDKCoordinator]):
     @property
     def available(self) -> bool:
         """Entities are unavailable while the device is offline."""
-        return self.device.connected is True
+        return self.device.connected is True or self.device.asleep
 
 
 class DeclaredEntity(DeviceSDKEntity):
@@ -94,6 +94,11 @@ class DeclaredEntity(DeviceSDKEntity):
 
 class ControllableEntity(DeclaredEntity):
     """An entity that drives an output of the device."""
+
+    @property
+    def available(self) -> bool:
+        """A device in deep sleep keeps its readings but takes no commands."""
+        return self.device.connected is True
 
     @property
     def last_value(self) -> Any:

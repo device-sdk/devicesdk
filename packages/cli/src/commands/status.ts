@@ -31,6 +31,15 @@ function formatLastSeen(status: DeviceStatus): string {
 	if (status.connected && status.connected_since !== null) {
 		return `connected ${formatRelativeTime(status.connected_since)}`;
 	}
+	if (status.sleeping_until) {
+		const seconds = Math.round((status.sleeping_until - Date.now()) / 1000);
+		if (seconds < 1) return "wakes up now";
+		if (seconds < 60) return `wakes up in ${seconds}s`;
+		const minutes = Math.round(seconds / 60);
+		return minutes < 120
+			? `wakes up in ${minutes}m`
+			: `wakes up in ${Math.round(minutes / 60)}h`;
+	}
 	if (status.last_connected_at !== null) {
 		return formatRelativeTime(status.last_connected_at);
 	}
@@ -149,6 +158,7 @@ export default async function status(
 					deviceId: device.device_id,
 					connected: statuses[i].connected,
 					connectedSince: statuses[i].connected_since,
+					sleepingUntil: statuses[i].sleeping_until ?? null,
 					lastConnectedAt: statuses[i].last_connected_at,
 					currentVersionId: statuses[i].current_version_id,
 					firmwareVersion: statuses[i].firmware_version,
@@ -203,7 +213,9 @@ export default async function status(
 				? "⚠ error  "
 				: s.connected
 					? "● online "
-					: "○ offline";
+					: s.sleeping_until
+						? "◐ asleep "
+						: "○ offline";
 			const version = formatVersion(s.current_version_id).padEnd(
 				maxVersionLen + 2,
 			);

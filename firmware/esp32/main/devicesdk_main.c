@@ -15,6 +15,7 @@
 #include "boot_reason.h"
 #include "build_seq.h"
 #include "command_queue.h"
+#include "deep_sleep.h"
 #include "device_config.h"
 #include "display.h"
 #include "hal.h"
@@ -152,11 +153,14 @@ void app_main(void) {
     ESP_LOGI(TAG, "reset reason: %s (code %d)", s_reset_reason, (int)boot_reason);
 
     devicesdk_hal_init();
-    // Probe + init the on-board OLED (FN4 / 0.42" boards). NACK on boards
-    // without one (DevKitM-1) → boot text becomes a no-op for the rest of boot.
-    display_boot_init();
-    display_boot_text("Booting");
-    devicesdk_hal_blink_led(1);
+    deep_sleep_init(boot_reason == ESP_RST_DEEPSLEEP);
+    if (!deep_sleep_woke()) {
+        // Probe + init the on-board OLED (FN4 / 0.42" boards). NACK on boards
+        // without one (DevKitM-1) → boot text becomes a no-op for the rest of boot.
+        display_boot_init();
+        display_boot_text("Booting");
+        devicesdk_hal_blink_led(1);
+    }
 
     // Initialize inter-task queues
     cmd_queue = xQueueCreate(8, sizeof(worker_command_t));

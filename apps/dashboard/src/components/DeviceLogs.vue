@@ -27,7 +27,7 @@
         size="sm"
         icon="circle"
       >
-        {{ deviceStatus.connected ? 'Online' : 'Offline' }}
+        {{ deviceStatus.connected ? 'Online' : deviceStatus.sleepingUntil ? 'Asleep' : 'Offline' }}
       </q-chip>
       <q-btn flat icon="delete_sweep" aria-label="Clear logs" @click="clearLogs">
         <q-tooltip>Clear logs</q-tooltip>

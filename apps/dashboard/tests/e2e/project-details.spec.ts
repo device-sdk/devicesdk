@@ -1,4 +1,4 @@
-import { expect, test } from "./fixtures";
+import { expect, openSection, test } from "./fixtures";
 
 test.describe("Project details page", () => {
   test("shows project info on overview tab", async ({ page }) => {
@@ -21,7 +21,7 @@ test.describe("Project details page", () => {
     ).toBeVisible({ timeout: 10000 });
 
     // Click Devices tab
-    await page.getByRole("tab", { name: /devices/i }).click();
+    await openSection(page, "Devices");
 
     // Should show devices section (may be empty)
     await expect(page.getByText(/devices/i).first()).toBeVisible();
@@ -61,9 +61,9 @@ test.describe("Project details page", () => {
       page.getByRole("heading", { name: "Smart Home" }),
     ).toBeVisible({ timeout: 10000 });
 
-    await page.getByRole("tab", { name: /settings/i }).click();
+    await openSection(page, "Settings");
 
     await expect(page.getByText("Project Details")).toBeVisible();
-    await expect(page.getByText("Danger Zone")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Delete Project" })).toBeVisible();
   });
 });

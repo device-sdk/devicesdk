@@ -1,60 +1,42 @@
 <template>
   <div class="device-kv-panel">
-    <q-banner dense rounded class="bg-orange-1 text-orange-10 q-mb-md">
-      <template #avatar>
-        <q-icon name="warning" color="orange-9" />
-      </template>
-      What the script keeps with <span class="font-mono">DEVICE.kv</span>. It can contain
-      sensitive values - treat this data as untrusted. Values larger than
-      {{ maxValueBytes }} bytes are truncated here and cannot be edited.
-    </q-banner>
+    <header class="page-header">
+      <div>
+        <h1 class="page-title">Storage</h1>
+        <p class="page-subtitle">
+          What the script keeps with <code>DEVICE.kv</code>. It can contain sensitive values. Values
+          larger than {{ maxValueBytes }} bytes are cut here and cannot be edited.
+        </p>
+      </div>
+      <q-btn unelevated color="primary" label="Add key" icon="add" @click="openEditor()" />
+    </header>
 
-    <q-form class="row q-col-gutter-sm items-center q-mb-md" @submit="applyPrefix">
-      <div class="col-12 col-sm-6">
-        <q-input
-          v-model="prefixInput"
-          outlined
-          dense
-          label="Filter by key prefix"
-          placeholder="e.g. counters:"
-          autocomplete="off"
-        />
-      </div>
-      <div class="col-auto">
-        <q-btn unelevated color="primary" label="Filter" type="submit" icon="search" />
-      </div>
-      <div class="col-auto">
-        <q-btn flat color="grey-7" label="Clear" :disable="!activePrefix" @click="clearPrefix" />
-      </div>
-      <div class="col-auto">
-        <q-btn
-          flat
-          color="primary"
-          label="Refresh"
-          icon="refresh"
-          :loading="loading"
-          @click="loadFirst"
-        />
-      </div>
-      <q-space />
-      <div class="col-auto">
-        <q-btn outline color="primary" label="Add key" icon="add" @click="openEditor()" />
-      </div>
+    <q-form class="toolbar" @submit="applyPrefix">
+      <q-input
+        v-model="prefixInput"
+        outlined
+        class="fill"
+        placeholder="Filter by key prefix, e.g. counters:"
+        aria-label="Filter by key prefix"
+        autocomplete="off"
+      >
+        <template #prepend><q-icon name="search" /></template>
+      </q-input>
+      <q-btn outline label="Filter" type="submit" style="min-height: 40px" />
+      <q-btn v-if="activePrefix" flat label="Clear" @click="clearPrefix" />
+      <q-btn flat round icon="refresh" aria-label="Refresh" :loading="loading" @click="loadFirst" />
     </q-form>
 
-    <q-banner v-if="error" dense rounded class="bg-red-1 text-negative q-mb-md">
+    <ErrorNote v-if="error" class="q-mb-md" :retry="loadFirst">
       Couldn't load KV entries: {{ error }}
-      <template #action>
-        <q-btn flat color="negative" label="Retry" icon="refresh" @click="loadFirst" />
-      </template>
-    </q-banner>
+    </ErrorNote>
 
     <q-table
+      v-if="entries.length"
       :rows="entries"
       :columns="columns"
       row-key="key"
       flat
-      :loading="loading"
       :rows-per-page-options="[0]"
       hide-pagination
     >
@@ -62,26 +44,20 @@
         <q-tr :props="props">
           <q-td key="key" :props="props">
             <span class="font-mono">{{ props.row.key }}</span>
-            <q-chip
-              v-if="props.row.truncated"
-              color="orange-2"
-              text-color="orange-10"
-              size="xs"
-              icon="content_cut"
-              class="q-ml-sm"
-            >
+            <span v-if="props.row.truncated" class="badge badge--amber q-ml-sm">
               Truncated ({{ props.row.value_bytes }} bytes)
-            </q-chip>
+            </span>
           </q-td>
           <q-td key="value" :props="props">
-            <span class="font-mono kv-preview">{{ kvPreview(formatKvValue(props.row.value)) }}</span>
+            <span class="font-mono text-muted kv-preview">{{ kvPreview(formatKvValue(props.row.value)) }}</span>
           </q-td>
-          <q-td key="updated_at" :props="props">
-            {{ formatDate(props.row.updated_at, { withTime: true }) }}
+          <q-td key="updated_at" :props="props" class="text-muted">
+            {{ relativeTime(props.row.updated_at) }}
           </q-td>
           <q-td key="actions" :props="props">
             <q-btn
               flat
+              round
               dense
               icon="visibility"
               :aria-label="`View KV value for ${props.row.key}`"
@@ -89,6 +65,7 @@
             />
             <q-btn
               flat
+              round
               dense
               icon="edit"
               :disable="props.row.truncated"
@@ -97,6 +74,7 @@
             />
             <q-btn
               flat
+              round
               dense
               icon="delete"
               :aria-label="`Delete KV key ${props.row.key}`"
@@ -105,36 +83,25 @@
           </q-td>
         </q-tr>
       </template>
-
-      <template #no-data>
-        <div v-if="!loading && !error" class="full-width text-center q-pa-xl">
-          <q-icon name="storage" size="64px" color="grey-4" class="q-mb-md" />
-          <div class="text-h6 text-grey-6 q-mb-sm">
-            {{ activePrefix ? 'No keys match this prefix' : 'No stored keys yet' }}
-          </div>
-          <p class="text-body2 text-grey-5">
-            Call <span class="font-mono">DEVICE.kv.put()</span> from your script to persist values.
-          </p>
-        </div>
-      </template>
     </q-table>
+    <div v-else-if="loading" class="loading"><q-spinner size="24px" /></div>
+    <div v-else-if="!error" class="card">
+      <EmptyState icon="storage" :title="activePrefix ? 'No keys match this prefix' : 'No stored keys yet'">
+        Call <code>DEVICE.kv.put()</code> from your script to persist values.
+      </EmptyState>
+    </div>
 
     <div v-if="nextCursor" class="row justify-center q-mt-md">
-      <q-btn
-        outline
-        color="primary"
-        label="Load more"
-        icon="expand_more"
-        :loading="loadingMore"
-        @click="loadMore"
-      />
+      <q-btn outline label="Load more" :loading="loadingMore" @click="loadMore" />
     </div>
 
     <q-dialog v-model="showEditor">
-      <q-card style="min-width: min(560px, 90vw)">
+      <q-card>
         <q-form data-testid="kv-editor" @submit="save">
-          <q-card-section class="text-h6">{{ editing.isNew ? 'Add key' : 'Edit value' }}</q-card-section>
-          <q-card-section class="q-gutter-md">
+          <q-card-section>
+            <h2 class="dialog-title">{{ editing.isNew ? 'Add key' : 'Edit value' }}</h2>
+          </q-card-section>
+          <q-card-section class="stack">
             <q-input
               v-model="editing.key"
               outlined
@@ -154,7 +121,7 @@
             />
             <div v-if="editError" class="text-negative">{{ editError }}</div>
           </q-card-section>
-          <q-card-actions align="right">
+          <q-card-actions>
             <q-btn v-close-popup flat label="Cancel" />
             <q-btn
               unelevated
@@ -170,21 +137,21 @@
     </q-dialog>
 
     <q-dialog v-model="showValueDialog">
-      <q-card style="min-width: min(680px, 90vw)">
-        <q-card-section class="row items-center">
-          <div class="text-h6 font-mono">{{ viewing?.key }}</div>
-          <q-space />
-          <q-btn icon="close" flat round dense aria-label="Close" v-close-popup />
-        </q-card-section>
-        <q-separator />
-        <q-card-section>
-          <div class="text-caption text-grey-7 q-mb-sm">
-            Updated {{ viewing ? formatDate(viewing.updated_at, { withTime: true }) : '' }}
-            <template v-if="viewing?.truncated">
-              - server returned a truncated value ({{ viewing.value_bytes }} bytes stored)
-            </template>
+      <q-card class="kv-card">
+        <q-card-section class="dialog-head">
+          <div class="fill">
+            <h2 class="dialog-title font-mono break-all">{{ viewing?.key }}</h2>
+            <p class="section-text">
+              Updated {{ viewing ? formatDate(viewing.updated_at, { withTime: true }) : '' }}
+              <template v-if="viewing?.truncated">
+                - server returned a truncated value ({{ viewing.value_bytes }} bytes stored)
+              </template>
+            </p>
           </div>
-          <pre class="kv-full font-mono">{{ viewing ? formatKvValue(viewing.value) : '' }}</pre>
+          <q-btn v-close-popup icon="close" flat round dense aria-label="Close" />
+        </q-card-section>
+        <q-card-section>
+          <pre class="code-box">{{ viewing ? formatKvValue(viewing.value) : '' }}</pre>
         </q-card-section>
       </q-card>
     </q-dialog>
@@ -192,10 +159,12 @@
 </template>
 
 <script setup lang="ts">
+import EmptyState from '@/components/EmptyState.vue';
+import ErrorNote from '@/components/ErrorNote.vue';
 import { onMounted, onUnmounted, ref, watch } from 'vue';
 import { useQuasar } from 'quasar';
 import { kvService, type KvEntry } from '@/services/api.service';
-import { formatDate } from '@/lib/time';
+import { formatDate, relativeTime } from '@/lib/time';
 import { formatKvValue, kvPreview } from '@/lib/formatKvValue';
 
 const props = defineProps<{ projectId: string; deviceId: string }>();
@@ -339,25 +308,18 @@ onUnmounted(() => {
 });
 </script>
 
+
 <style scoped lang="scss">
 .kv-preview {
   display: inline-block;
-  max-width: 32rem;
+  max-width: 24rem;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   vertical-align: bottom;
 }
 
-.kv-full {
-  margin: 0;
-  max-height: 60vh;
-  overflow: auto;
-  white-space: pre-wrap;
-  word-break: break-word;
-  background: hsl(240, 10%, 10%);
-  color: hsl(0, 0%, 90%);
-  padding: 1rem;
-  border-radius: 6px;
+.kv-card {
+  width: 680px !important;
 }
 </style>

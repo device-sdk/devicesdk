@@ -1,37 +1,36 @@
 <template>
   <div class="env-vars-panel">
-    <div class="text-subtitle1 text-weight-bold q-mb-sm">Environment Variables</div>
-    <p class="text-body2 text-grey-7 q-mb-md">
-      Values are write-only: the server never returns them. Secret values are stored
-      encrypted and are only decrypted inside the device runtime.
-    </p>
+    <header class="page-header">
+      <div>
+        <h1 class="page-title">Environment Variables</h1>
+        <p class="page-subtitle">
+          Values are write-only: the server never returns them. Secret values are stored encrypted
+          and are only decrypted inside the device runtime.
+        </p>
+      </div>
+    </header>
 
-    <q-form class="row q-col-gutter-sm items-end q-mb-lg" @submit="saveVar">
-      <div class="col-12 col-sm-4">
+    <q-form class="card q-mb-lg" @submit="saveVar">
+      <div class="card__body form-line">
         <q-input
           v-model.trim="formKey"
           outlined
-          dense
           label="Key"
           placeholder="API_KEY"
+          input-class="font-mono"
           autocomplete="off"
         />
-      </div>
-      <div class="col-12 col-sm-4">
         <q-input
           v-model="formValue"
           outlined
-          dense
           type="password"
-          label="Value (write-only)"
+          label="Value"
           placeholder="New value"
           autocomplete="new-password"
         />
       </div>
-      <div class="col-auto">
+      <div class="card__footer">
         <q-checkbox v-model="formSecret" label="Secret" dense />
-      </div>
-      <div class="col-auto">
         <q-btn
           unelevated
           color="primary"
@@ -43,18 +42,16 @@
       </div>
     </q-form>
 
-    <q-banner v-if="error" dense rounded class="bg-red-1 text-negative q-mb-md">
-      {{ error }}
-    </q-banner>
+    <ErrorNote v-if="error" class="q-mb-md">{{ error }}</ErrorNote>
 
     <q-table
+      v-if="vars.length"
       :rows="vars"
       :columns="columns"
       row-key="key"
-      :loading="loading"
       flat
-      dense
       :rows-per-page-options="[10, 25, 50]"
+      :hide-pagination="vars.length <= 10"
     >
       <template #body="props">
         <q-tr :props="props">
@@ -62,50 +59,39 @@
             <span class="font-mono">{{ props.row.key }}</span>
           </q-td>
           <q-td key="value" :props="props">
-            <span class="font-mono" aria-label="Hidden value">{{ MASK }}</span>
+            <span class="font-mono text-muted" aria-label="Hidden value">{{ MASK }}</span>
           </q-td>
           <q-td key="secret" :props="props">
-            <q-chip
-              :color="props.row.secret ? 'deep-purple-1' : 'grey-3'"
-              :text-color="props.row.secret ? 'deep-purple-9' : 'grey-8'"
-              :icon="props.row.secret ? 'lock' : 'lock_open'"
-              size="sm"
-            >
+            <span class="badge" :class="{ 'badge--purple': props.row.secret }">
               {{ props.row.secret ? 'Secret' : 'Visible to script' }}
-            </q-chip>
+            </span>
           </q-td>
-          <q-td key="updated_at" :props="props">
-            {{ formatDate(props.row.updated_at, { withTime: true }) }}
+          <q-td key="updated_at" :props="props" class="text-muted">
+            {{ relativeTime(props.row.updated_at) }}
           </q-td>
           <q-td key="actions" :props="props">
             <q-btn flat round dense icon="edit" aria-label="Edit key" @click="editKey(props.row)" />
-            <q-btn
-              flat
-              round
-              dense
-              color="negative"
-              icon="delete"
-              aria-label="Delete key"
-              @click="removeKey(props.row.key)"
-            />
+            <q-btn flat round dense icon="delete" aria-label="Delete key" @click="removeKey(props.row.key)" />
           </q-td>
         </q-tr>
       </template>
-
-      <template #no-data>
-        <div class="full-width text-center q-pa-lg text-grey-6">
-          No environment variables set for this project.
-        </div>
-      </template>
     </q-table>
+    <div v-else-if="loading" class="loading"><q-spinner size="24px" /></div>
+    <div v-else-if="!error" class="card">
+      <EmptyState icon="variables" title="No environment variables">
+        Scripts read them from <code>env.VARS</code>
+      </EmptyState>
+    </div>
   </div>
 </template>
 
 <script setup lang="ts">
+import EmptyState from '@/components/EmptyState.vue';
+import ErrorNote from '@/components/ErrorNote.vue';
 import { onMounted, ref } from 'vue';
 import { useQuasar } from 'quasar';
 import { envVarService, type EnvVarSummary } from '@/services/api.service';
-import { formatDate } from '@/lib/time';
+import { relativeTime } from '@/lib/time';
 
 const props = defineProps<{ projectId: string }>();
 const $q = useQuasar();
@@ -122,7 +108,7 @@ const formSecret = ref(false);
 const columns = [
   { name: 'key', label: 'Key', field: 'key', align: 'left' as const },
   { name: 'value', label: 'Value', field: 'value', align: 'left' as const },
-  { name: 'secret', label: 'Secret', field: 'secret', align: 'left' as const },
+  { name: 'secret', label: 'Type', field: 'secret', align: 'left' as const },
   { name: 'updated_at', label: 'Updated', field: 'updated_at', align: 'left' as const },
   { name: 'actions', label: '', field: 'actions', align: 'right' as const },
 ];
@@ -181,3 +167,4 @@ const removeKey = async (key: string) => {
 
 onMounted(load);
 </script>
+

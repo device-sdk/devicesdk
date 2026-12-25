@@ -5,46 +5,47 @@ test.describe("Account page", () => {
     await page.goto("/account");
 
     await expect(
-      page.getByRole("heading", { name: "Account" }),
+      page.getByRole("heading", { name: "Settings" }),
     ).toBeVisible({ timeout: 10000 });
-    await expect(
-      page.getByText("Manage your profile and settings"),
-    ).toBeVisible();
 
     // Profile section shows user details
-    await expect(page.getByText("Profile", { exact: true })).toBeVisible();
-    await expect(page.getByText("Alice Johnson")).toBeVisible();
+    await expect(
+      page.getByRole("heading", { name: "Alice Johnson" }),
+    ).toBeVisible();
     await expect(page.getByText("alice@example.com").first()).toBeVisible();
   });
 
   test("shows email verification status", async ({ page }) => {
     await page.goto("/account");
-    await expect(page.getByText("Profile", { exact: true })).toBeVisible({ timeout: 10000 });
-
-    await expect(page.getByText("Email Verified")).toBeVisible();
     await expect(page.getByText("Verified", { exact: true })).toBeVisible();
   });
 
   test("shows member since date", async ({ page }) => {
     await page.goto("/account");
-    await expect(page.getByText("Profile", { exact: true })).toBeVisible({ timeout: 10000 });
-
-    await expect(page.getByText("Member Since")).toBeVisible();
+    await expect(page.getByText("Member since")).toBeVisible();
   });
 
-  test("shows preferences placeholder", async ({ page }) => {
+  test("keeps the chosen theme after a reload", async ({ page }) => {
     await page.goto("/account");
-    await expect(page.getByText("Profile", { exact: true })).toBeVisible({ timeout: 10000 });
+    await page.getByRole("radio", { name: "Dark" }).click();
+    await expect(page.locator("body")).toHaveClass(/body--dark/);
+    await page.reload();
+    await expect(page.locator("body")).toHaveClass(/body--dark/);
+    await page.getByRole("radio", { name: "Light" }).click();
+    await expect(page.locator("body")).toHaveClass(/body--light/);
+  });
 
-    await expect(page.getByText("Preferences", { exact: true })).toBeVisible();
+  test("shows the state of the server backup", async ({ page }) => {
+    await page.goto("/account");
     await expect(
-      page.getByText("Preferences will be available in a future update"),
-    ).toBeVisible();
+      page.getByRole("heading", { name: "Server backup" }),
+    ).toBeVisible({ timeout: 10000 });
+    await expect(page.getByText("Last backup")).toBeVisible();
   });
 
   test("delete account dialog requires typing DELETE", async ({ page }) => {
     await page.goto("/account");
-    await expect(page.getByText("Danger Zone")).toBeVisible({ timeout: 10000 });
+    await expect(page.getByRole("button", { name: "Delete Account" })).toBeVisible({ timeout: 10000 });
 
     // Click Delete Account button
     await page

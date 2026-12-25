@@ -50,16 +50,16 @@ export function scopeOption(scope: string): TokenScopeOption | undefined {
   return TOKEN_SCOPE_OPTIONS.find((option) => option.value === scope);
 }
 
-/** Quasar chip colour for a scope badge. */
-export function scopeChipColor(scope: string): string {
+/** Colour of the badge of a scope; the more it allows, the louder. */
+export function scopeBadgeClass(scope: string): string {
   switch (scope) {
     case 'admin':
-      return 'negative';
+      return 'badge--red';
     case 'hardware':
-      return 'warning';
+      return 'badge--amber';
     case 'write':
-      return 'primary';
+      return 'badge--blue';
     default:
-      return 'grey-7';
+      return '';
   }
 }

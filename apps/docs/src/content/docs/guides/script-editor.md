@@ -5,7 +5,7 @@ sidebar:
   order: 6
 ---
 
-The **Script** tab of a device has an editor to write a script and deploy it from the browser. Use it to try an idea or make a quick fix. For anything bigger, use the [CLI](/cli/), which keeps your code in files and checks the types.
+The **Script** page of a device has an editor to write a script and deploy it from the browser. Use it to try an idea or make a quick fix. For anything bigger, use the [CLI](/cli/), which keeps your code in files and checks the types.
 
 ## Deploy a script
 
@@ -13,13 +13,13 @@ The **Script** tab of a device has an editor to write a script and deploy it fro
 2. Write your script, or choose a starting point in **Load Template**.
 3. Click **Deploy Script**. The device restarts and runs it.
 
-Every deploy is kept in the **Versions** tab, where you can go back to an earlier one.
+Every deploy is kept in the **Versions** page, where you can go back to an earlier one.
 
 ## Errors
 
 The server checks the script as you type and marks the line with the problem: a syntax error, an import that it can't resolve, or a missing class. Hover the mark to read the message. Types are not checked.
 
-Errors that happen while the script runs appear in the **Logs** tab, with the line of the script.
+Errors that happen while the script runs appear in the **Logs** page, with the line of the script.
 
 ## What a script can contain
 

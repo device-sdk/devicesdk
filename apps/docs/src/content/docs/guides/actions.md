@@ -43,7 +43,7 @@ curl -X POST https://devicesdk.local:8080/v1/projects/home/devices/lamp/call/set
 ```
 
 `GET .../devices/lamp/methods` lists the methods that you can call. In the dashboard, the
-**Control** tab of the device has a button for each one.
+**Control** page of the device has a button for each one.
 
 The token needs the `write` scope. `args` holds up to 16 positional arguments,
 the body is limited to 64 KiB, and the method has 30 seconds to finish.
@@ -77,7 +77,7 @@ devicesdk webhook list doorbell
 devicesdk webhook delete doorbell <webhook-id>
 ```
 
-You can also manage them in the **Control** tab of the device.
+You can also manage them in the **Control** page of the device.
 
 The secret is shown once. Creating and deleting webhooks needs an `admin` token.
 

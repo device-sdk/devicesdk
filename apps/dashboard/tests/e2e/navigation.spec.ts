@@ -44,7 +44,7 @@ test.describe("Navigation", () => {
 
     // Should redirect to login (may take a moment for the SPA router guard)
     await expect(page).toHaveURL(/\/login/, { timeout: 15000 });
-    await expect(page.getByText("Welcome back")).toBeVisible();
+    await expect(page.getByText("Sign in to DeviceSDK")).toBeVisible();
 
     await context.close();
   });
@@ -61,7 +61,7 @@ test.describe("Navigation", () => {
 
     // Local auth replaced Google OAuth: email + password fields and a
     // "Sign in" button, under the DeviceSDK brand.
-    await expect(page.getByText("Welcome back")).toBeVisible();
+    await expect(page.getByText("Sign in to DeviceSDK")).toBeVisible();
     await expect(page.locator('input[type="email"]')).toBeVisible();
     await expect(page.locator('input[type="password"]')).toBeVisible();
     await expect(page.getByRole("button", { name: "Sign in" })).toBeVisible();

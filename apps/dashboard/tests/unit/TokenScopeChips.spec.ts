@@ -7,7 +7,7 @@ describe("TokenScopeChips", () => {
     const wrapper = mount(TokenScopeChips, {
       props: { scopes: ["read", "write", "admin"] },
     });
-    const chips = wrapper.findAll("q-chip");
+    const chips = wrapper.findAll(".badge");
     expect(chips.length).toBe(3);
     expect(chips.map((chip) => chip.text())).toEqual([
       "read",
@@ -22,14 +22,14 @@ describe("TokenScopeChips", () => {
       props: { scopes: ["admin", "hardware", "read"] },
     });
     const colours = wrapper
-      .findAll("q-chip")
-      .map((chip) => chip.attributes("color"));
-    expect(colours).toEqual(["negative", "warning", "grey-7"]);
+      .findAll(".badge")
+      .map((chip) => chip.classes().find((name) => name.startsWith("badge--")));
+    expect(colours).toEqual(["badge--red", "badge--amber", undefined]);
   });
 
   it("falls back to 'none' when no scopes are reported", () => {
     const wrapper = mount(TokenScopeChips, { props: {} });
-    expect(wrapper.findAll("q-chip").length).toBe(0);
+    expect(wrapper.findAll(".badge").length).toBe(0);
     expect(wrapper.text()).toContain("none");
   });
 });

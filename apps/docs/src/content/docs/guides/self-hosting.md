@@ -340,7 +340,8 @@ environment:
   BACKUP_S3_SECRET_ACCESS_KEY: "..."
 ```
 
-Then run `devicesdk backup run` once to test it.
+Then run `devicesdk backup run` once to test it, or use **Back up now** in the dashboard under
+**Settings**, which also shows the last backup, the next one and the state of each copy.
 
 | Variable | Default | Description |
 |---|---|---|
@@ -602,7 +603,7 @@ credential-patched: Wi-Fi/token/host/IDs are read from NVS seeded by the
 previous USB image, and the pinned CA stays in the trust store. ESP32 images
 without the config marker are refused with `firmware_predates_config_marker`.
 
-The dashboard does all of this from the project's **Firmware** tab; see
+The dashboard does all of this from the project's **Firmware** page; see
 [Updating firmware](/guides/updating-firmware/). With the CLI:
 
 1. Sign the cached app with `devicesdk ota sign <target>` (attestation required;

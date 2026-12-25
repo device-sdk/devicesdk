@@ -57,7 +57,7 @@ network errors, `408`, `429` and `5xx`. Redirects are not followed.
 Get an alert when a value crosses a limit, for example a temperature above 30 for 5 minutes. The
 script only has to send the value with
 [`emitState`](/concepts/emit-state/); the limit is not in the script, so you change it without a
-deploy. Add them in the **Alerts** tab of the device, through [MCP](/mcp/), or with the API:
+deploy. Add them in the **Alerts** page of the device, through [MCP](/mcp/), or with the API:
 
 ```bash
 curl -X POST https://devicesdk.local:8080/v1/projects/home/devices/shed/alerts \
@@ -83,7 +83,7 @@ A device can have 50.
 
 ## Mute a device
 
-Turn on **Mute alerts** in the device's Settings tab,
+Turn on **Mute alerts** in the device's Settings page,
 or use the API:
 
 ```bash

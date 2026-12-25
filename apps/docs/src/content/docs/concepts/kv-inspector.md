@@ -75,7 +75,7 @@ the same `truncated: true` flag.
 
 ## Dashboard
 
-The device details page has a **Storage** tab listing KV entries with prefix
+A device has a **Storage** page listing KV entries with prefix
 filtering, cursor **Load more**, value formatting, a full-value dialog and a
 truncation badge. You can add, edit and delete entries there. It shows a warning that KV data is
 script-supplied and may be sensitive.

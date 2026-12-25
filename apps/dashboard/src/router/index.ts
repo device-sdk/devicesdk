@@ -66,7 +66,6 @@ export default function () {
             type: 'warning',
             message:
               'Unable to reach the server. Check your connection and try again.',
-            position: 'top',
             // A held navigation cannot be resumed in place; reloading re-runs
             // the auth probe and lands on the requested page once the server
             // is back.
@@ -92,7 +91,8 @@ export default function () {
   // history entries, and screen-reader announcements are distinguishable
   // instead of all reading "DeviceSDK".
   Router.afterEach((to) => {
-    const title = to.meta.title as string | undefined;
+    const { projectId, deviceId, tab } = to.params as Record<string, string | undefined>;
+    const title = [tab, deviceId ?? projectId ?? to.meta.title].filter(Boolean).join(' · ');
     document.title = title ? `${title} · DeviceSDK` : 'DeviceSDK';
   });
 

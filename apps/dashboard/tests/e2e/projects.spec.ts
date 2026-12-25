@@ -29,8 +29,8 @@ test.describe("Projects page", () => {
       timeout: 10000,
     });
 
-    // Click the smart-home project row in the table
-    await page.locator(".q-table").getByText("smart-home").first().click();
+    // Click the card of the project
+    await page.getByRole("link", { name: "Smart Home" }).click();
 
     await expect(page).toHaveURL(/\/projects\/smart-home/);
   });

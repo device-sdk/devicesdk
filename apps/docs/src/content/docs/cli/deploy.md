@@ -108,7 +108,7 @@ devicesdk rollback sensor-1 --version <version-id>
 `-c, --config`) and reports whether a connected device was rebooted to load the
 selected version. Without `--version`, it fails with an actionable hint when
 there is no version older than the current one - pass a version id from the
-dashboard's *Versions* tab instead. With `--json` it writes the standard
+dashboard's *Versions* page instead. With `--json` it writes the standard
 envelope (`data.versionId`, `data.previousVersionId`, `data.deviceRebooted`,
 `data.rebootReason`).
 

@@ -1,420 +1,296 @@
 <template>
-  <q-page class="device-details-page q-pa-lg">
-    <div class="row items-center q-mb-lg">
-      <q-btn
-        flat
-        color="primary"
-        icon="arrow_back"
-        label="Back"
-        :to="`/projects/${projectId}`"
-        class="back-btn"
-      />
-      <q-breadcrumbs class="q-ml-md text-grey-7">
-        <q-breadcrumbs-el label="Projects" icon="folder" aria-label="Projects" to="/projects" />
-        <q-breadcrumbs-el :label="projectId" :to="`/projects/${projectId}`" />
-        <q-breadcrumbs-el :label="device?.name || deviceId" />
-      </q-breadcrumbs>
-    </div>
+  <q-page class="page" :class="{ 'page--narrow': activeTab === 'settings' }">
+    <div v-if="loading" class="loading"><q-spinner size="24px" /> Loading device...</div>
 
-    <div v-if="loading" class="text-center q-pa-xl">
-      <q-spinner-dots color="primary" size="50px" />
-      <p class="q-mt-md text-grey-6">Loading device...</p>
-    </div>
-
-    <div v-else-if="loadError" class="text-center q-pa-xl">
-      <q-icon name="error_outline" size="56px" color="negative" class="q-mb-md" />
-      <div class="text-h6 text-grey-7 q-mb-sm">Couldn't load this device</div>
-      <p class="text-body2 text-grey-6 q-mb-lg">{{ loadError }}</p>
-      <div class="row q-gutter-sm justify-center">
-        <q-btn unelevated color="primary" label="Retry" icon="refresh" @click="fetchDevice" />
-        <q-btn flat color="grey-7" label="Back to project" :to="`/projects/${projectId}`" />
-      </div>
+    <div v-else-if="loadError" class="card">
+      <EmptyState icon="error" title="Couldn't load this device">
+        {{ loadError }}
+        <template #actions>
+          <q-btn outline label="Back to project" :to="`/projects/${projectId}`" />
+          <q-btn unelevated color="primary" label="Retry" @click="fetchDevice" />
+        </template>
+      </EmptyState>
     </div>
 
     <template v-else-if="device">
-      <div class="q-mb-md">
-        <div class="row items-center q-gutter-sm">
-          <h1 class="page-title">{{ device.name || device.device_id }}</h1>
-          <q-chip
-            :color="isOnline ? 'positive' : 'grey-4'"
-            :text-color="isOnline ? 'white' : 'grey-7'"
-            size="sm"
-          >
-            {{ statusLabel }}
-          </q-chip>
+      <div v-if="rollback" class="note note--amber q-mb-lg">
+        <q-icon name="undo" />
+        <div class="fill">
+          Version {{ rollback.from_version_id.slice(0, 8) }} failed right after its deploy, so this
+          device is back on version {{ rollback.to_version_id.slice(0, 8) }}.
+          <div class="font-mono">{{ rollback.reason }}</div>
         </div>
-        <p class="page-subtitle font-mono">{{ device.device_id }}</p>
       </div>
 
-      <q-banner v-if="rollback" rounded class="bg-warning text-dark q-mb-md">
-        <template #avatar><q-icon name="undo" /></template>
-        Version {{ rollback.from_version_id.slice(0, 8) }} failed right after its deploy, so this
-        device is back on version {{ rollback.to_version_id.slice(0, 8) }}.
-        <div class="font-mono text-caption">{{ rollback.reason }}</div>
-      </q-banner>
+      <template v-if="activeTab === 'overview'">
+        <header class="page-header">
+          <div>
+            <h1 class="page-title">{{ device.name || device.device_id }}</h1>
+            <p class="page-subtitle">{{ device.description || device.device_id }}</p>
+          </div>
+          <div class="page-actions">
+            <q-btn outline label="Edit Device" @click="showEditDialog = true" />
+            <q-btn outline label="Change Wi-Fi" @click="showWifiDialog = true" />
+            <q-btn outline label="Flash Firmware" @click="showFlashDialog = true" />
+            <q-btn unelevated color="primary" label="Upload Script" :to="`${devicePath}/script`" />
+          </div>
+        </header>
 
-      <q-card class="modern-card" flat bordered>
-        <q-tabs
-          v-model="activeTab"
-          class="text-grey-8"
-          active-color="primary"
-          indicator-color="primary"
-          align="left"
+        <div class="columns">
+          <section class="card card__body">
+            <h2 class="card__title q-mb-md">Device Information</h2>
+            <dl class="facts">
+              <div>
+                <dt>Status</dt>
+                <dd><StatusBadge v-bind="status" /></dd>
+              </div>
+              <div>
+                <dt>Last Connected</dt>
+                <dd>
+                  <template v-if="device.last_connected_at">
+                    {{ relativeTime(device.last_connected_at) }}
+                    <q-tooltip>{{ formatDate(device.last_connected_at, { withTime: true }) }}</q-tooltip>
+                  </template>
+                  <template v-else>Never</template>
+                </dd>
+              </div>
+              <div>
+                <dt>Firmware</dt>
+                <dd>{{ firmwareLabel }}</dd>
+              </div>
+              <div>
+                <dt>Slug</dt>
+                <dd class="font-mono">{{ device.device_id }}</dd>
+              </div>
+              <div>
+                <dt>Created</dt>
+                <dd>{{ formatDate(device.created_at, { withTime: true }) }}</dd>
+              </div>
+            </dl>
+          </section>
+
+          <section class="card">
+            <div class="card__body">
+              <h2 class="card__title">Current Script</h2>
+              <EmptyState v-if="!device.current_version_id" icon="code" title="No script deployed">
+                Upload a script so that the device has something to run
+              </EmptyState>
+              <dl v-else class="facts q-mt-md">
+                <div>
+                  <dt>Version</dt>
+                  <dd class="font-mono">{{ device.current_version_id }}</dd>
+                </div>
+                <div>
+                  <dt>Updated</dt>
+                  <dd>{{ relativeTime(device.updated_at) }}</dd>
+                </div>
+              </dl>
+            </div>
+            <div v-if="device.current_version_id" class="card__footer">
+              <router-link :to="`${devicePath}/versions`" class="text-muted">All versions</router-link>
+              <q-btn outline dense label="Edit script" :to="`${devicePath}/script`" />
+            </div>
+          </section>
+        </div>
+      </template>
+
+      <template v-else-if="activeTab === 'control'">
+        <header class="page-header"><h1 class="page-title">Control</h1></header>
+        <div :key="`${projectId}/${deviceId}`" class="stack">
+          <DeviceMethodsPanel
+            :project-id="projectId"
+            :device-id="deviceId"
+            @loaded="methodNames = $event"
+          />
+          <DeviceWebhooksPanel
+            :project-id="projectId"
+            :device-id="deviceId"
+            :methods="methodNames"
+          />
+        </div>
+      </template>
+
+      <DeviceMetricsPanel
+        v-else-if="activeTab === 'metrics'"
+        :project-id="projectId"
+        :device-id="deviceId"
+      />
+      <DeviceStatePanel
+        v-else-if="activeTab === 'state'"
+        :project-id="projectId"
+        :device-id="deviceId"
+      />
+      <DeviceAlertsPanel
+        v-else-if="activeTab === 'alerts'"
+        :key="`${projectId}/${deviceId}`"
+        :project-id="projectId"
+        :device-id="deviceId"
+      />
+      <DeviceKvPanel
+        v-else-if="activeTab === 'storage'"
+        :project-id="projectId"
+        :device-id="deviceId"
+      />
+      <DeviceLogs v-else-if="activeTab === 'logs'" :project-id="projectId" :device-id="deviceId" />
+
+      <template v-else-if="activeTab === 'script'">
+        <header class="page-header items-center">
+          <h1 class="page-title">Script Editor</h1>
+          <q-select
+            v-model="selectedTemplate"
+            :options="scriptTemplates"
+            display-value="Load Template"
+            aria-label="Load Template"
+            outlined
+            emit-value
+            map-options
+            style="min-width: 200px"
+            @update:model-value="loadTemplate"
+          />
+        </header>
+
+        <div class="card">
+          <div class="script-editor">
+            <CodeEditor :key="deviceId" v-model="scriptContent" :check="checkScript" />
+          </div>
+          <div class="card__footer">
+            <q-input
+              v-model="deployMessage"
+              outlined
+              aria-label="Deployment message (optional)"
+              placeholder="Deployment message (optional)"
+              class="fill deploy-message"
+              maxlength="500"
+            />
+            <span :class="{ 'text-negative': isScriptTooLarge }">
+              {{ scriptContent.length.toLocaleString() }} / 1,048,576 characters
+              <strong v-if="isScriptTooLarge"> - Script too large!</strong>
+            </span>
+            <q-btn
+              unelevated
+              color="primary"
+              label="Deploy Script"
+              :loading="deploying"
+              :disable="!scriptContent.trim() || isScriptTooLarge"
+              @click="deployScript"
+            />
+          </div>
+        </div>
+      </template>
+
+      <template v-else-if="activeTab === 'versions'">
+        <header class="page-header"><h1 class="page-title">Version History</h1></header>
+
+        <ErrorNote v-if="versionsError" class="q-mb-md" :retry="() => fetchVersions(true)">
+          Couldn't load version history: {{ versionsError }}
+        </ErrorNote>
+        <div v-else-if="loadingVersions && !versions.length" class="loading"><q-spinner size="24px" /></div>
+        <div v-else-if="!versions.length" class="card">
+          <EmptyState icon="history" title="No versions yet">
+            Deploy your first script to create a version
+          </EmptyState>
+        </div>
+
+        <q-table
+          v-if="versions.length"
+          :rows="versions"
+          :columns="versionColumns"
+          row-key="version_id"
+          flat
+          :rows-per-page-options="[10, 25, 50]"
+          :hide-pagination="versions.length <= 10"
         >
-          <q-tab name="overview" label="Overview" icon="info" />
-          <q-tab name="control" label="Control" icon="tune" />
-          <q-tab name="metrics" label="Metrics" icon="bar_chart" />
-          <q-tab name="state" label="State" icon="sensors" />
-          <q-tab name="alerts" label="Alerts" icon="notifications" />
-          <q-tab name="storage" label="Storage" icon="storage" />
-          <q-tab name="script" label="Script" icon="code" />
-          <q-tab name="versions" label="Versions" icon="history" />
-          <q-tab name="logs" label="Logs" icon="article" />
-          <q-tab name="settings" label="Settings" icon="settings" />
-        </q-tabs>
-
-        <q-separator />
-
-        <q-tab-panels v-model="activeTab" animated>
-          <q-tab-panel name="overview" class="q-pa-lg">
-            <div class="row q-col-gutter-lg">
-              <div class="col-12 col-md-6">
-                <div class="info-section">
-                  <div class="text-subtitle2 text-weight-bold q-mb-md">Device Information</div>
-                  <div class="info-row">
-                    <span class="info-label">Slug</span>
-                    <span class="info-value font-mono">{{ device.device_id }}</span>
-                  </div>
-                  <div class="info-row">
-                    <span class="info-label">Name</span>
-                    <span class="info-value">{{ device.name || '—' }}</span>
-                  </div>
-                  <div class="info-row">
-                    <span class="info-label">Description</span>
-                    <span class="info-value">{{ device.description || '—' }}</span>
-                  </div>
-                  <div class="info-row">
-                    <span class="info-label">Status</span>
-                    <q-chip
-                      :color="isOnline ? 'positive' : 'grey-4'"
-                      :text-color="isOnline ? 'white' : 'grey-7'"
-                      size="sm"
-                    >
-                      {{ statusLabel }}
-                    </q-chip>
-                  </div>
-                  <div class="info-row">
-                    <span class="info-label">Last Connected</span>
-                    <span class="info-value">
-                      {{ device.last_connected_at ? formatDate(device.last_connected_at, { withTime: true }) : 'Never' }}
-                    </span>
-                  </div>
-                  <div class="info-row">
-                    <span class="info-label">Firmware</span>
-                    <span class="info-value">{{ firmwareLabel }}</span>
-                  </div>
-                  <div class="info-row">
-                    <span class="info-label">Created</span>
-                    <span class="info-value">{{ formatDate(device.created_at, { withTime: true }) }}</span>
-                  </div>
-                </div>
-              </div>
-              <div class="col-12 col-md-6">
-                <div class="info-section">
-                  <div class="text-subtitle2 text-weight-bold q-mb-md">Current Script</div>
-                  <div v-if="device.current_version_id" class="info-row">
-                    <span class="info-label">Version ID</span>
-                    <span class="info-value font-mono">{{ device.current_version_id }}</span>
-                  </div>
-                  <div v-else class="text-grey-6 text-center q-pa-lg">
-                    <q-icon name="code_off" size="48px" class="q-mb-md" />
-                    <div>No script deployed</div>
-                  </div>
-                </div>
-
-                <div class="info-section q-mt-md">
-                  <div class="text-subtitle2 text-weight-bold q-mb-md">Quick Actions</div>
-                  <q-btn
-                    outline
-                    color="primary"
-                    label="Upload Script"
-                    icon="upload"
-                    class="full-width q-mb-sm"
-                    @click="activeTab = 'script'"
-                  />
-                  <q-btn
-                    outline
-                    color="primary"
-                    label="Flash Firmware"
-                    icon="usb"
-                    class="full-width q-mb-sm"
-                    @click="showFlashDialog = true"
-                  />
-                  <q-btn
-                    outline
-                    color="grey-7"
-                    label="Change Wi-Fi"
-                    icon="wifi"
-                    class="full-width q-mb-sm"
-                    @click="showWifiDialog = true"
-                  />
-                  <q-btn
-                    outline
-                    color="grey-7"
-                    label="Edit Device"
-                    icon="edit"
-                    class="full-width"
-                    @click="showEditDialog = true"
-                  />
-                </div>
-              </div>
-            </div>
-          </q-tab-panel>
-
-          <q-tab-panel name="control" class="q-pa-lg">
-            <div :key="`${projectId}/${deviceId}`">
-              <DeviceMethodsPanel
-                :project-id="projectId"
-                :device-id="deviceId"
-                @loaded="methodNames = $event"
-              />
-              <DeviceWebhooksPanel
-                :project-id="projectId"
-                :device-id="deviceId"
-                :methods="methodNames"
-              />
-            </div>
-          </q-tab-panel>
-
-          <q-tab-panel name="metrics" class="q-pa-lg">
-            <DeviceMetricsPanel :project-id="projectId" :device-id="deviceId" />
-          </q-tab-panel>
-
-          <q-tab-panel name="state" class="q-pa-lg">
-            <DeviceStatePanel :project-id="projectId" :device-id="deviceId" />
-          </q-tab-panel>
-
-          <q-tab-panel name="alerts" class="q-pa-lg">
-            <DeviceAlertsPanel
-              :key="`${projectId}/${deviceId}`"
-              :project-id="projectId"
-              :device-id="deviceId"
-            />
-          </q-tab-panel>
-
-          <q-tab-panel name="storage" class="q-pa-lg">
-            <DeviceKvPanel
-              v-if="activeTab === 'storage'"
-              :project-id="projectId"
-              :device-id="deviceId"
-            />
-          </q-tab-panel>
-
-          <q-tab-panel name="script" class="q-pa-lg">
-            <div class="row items-center justify-between q-mb-md">
-              <div class="text-subtitle1 text-weight-bold">Script Editor</div>
-              <q-select
-                v-model="selectedTemplate"
-                :options="scriptTemplates"
-                label="Load Template"
-                outlined
-                dense
-                emit-value
-                map-options
-                style="min-width: 200px"
-                @update:model-value="loadTemplate"
-              />
-            </div>
-
-            <div class="code-editor-container q-mb-md">
-              <div class="script-editor">
-                <CodeEditor :key="deviceId" v-model="scriptContent" :check="checkScript" />
-              </div>
-              <div :class="['text-caption q-mt-xs', isScriptTooLarge ? 'text-negative' : 'text-grey-6']">
-                {{ scriptContent.length.toLocaleString() }} / 1,048,576 characters
-                <span v-if="isScriptTooLarge" class="text-weight-bold"> - Script too large!</span>
-              </div>
-            </div>
-
-            <div class="row items-center q-gutter-md">
-              <q-input
-                v-model="deployMessage"
-                outlined
-                dense
-                label="Deployment message (optional)"
-                class="col"
-                maxlength="500"
-              />
-              <q-btn
-                unelevated
-                color="primary"
-                label="Deploy Script"
-                icon="rocket_launch"
-                :loading="deploying"
-                :disable="!scriptContent.trim() || isScriptTooLarge"
-                @click="deployScript"
-              />
-            </div>
-          </q-tab-panel>
-
-          <q-tab-panel name="versions" class="q-pa-lg">
-            <div class="text-subtitle1 text-weight-bold q-mb-lg">Version History</div>
-
-            <q-banner v-if="versionsError" class="q-mb-md" rounded type="warning">
-              <template v-slot:avatar>
-                <q-icon name="error_outline" color="warning" />
-              </template>
-              Couldn't load version history: {{ versionsError }}
-              <template v-slot:action>
+          <template #body="props">
+            <q-tr :props="props">
+              <q-td key="version_id" :props="props">
+                <span class="font-mono">{{ props.row.version_id.slice(0, 8) }}</span>
+                <span v-if="props.row.is_current" class="badge badge--blue q-ml-sm">Current</span>
+              </q-td>
+              <q-td key="message" :props="props">
+                <span :class="{ 'text-muted': !props.row.message }">{{ props.row.message || 'No message' }}</span>
+              </q-td>
+              <q-td key="created_at" :props="props" class="text-muted">
+                {{ formatDate(props.row.created_at, { withTime: true }) }}
+              </q-td>
+              <q-td key="actions" :props="props">
+                <q-btn
+                  v-if="!props.row.is_current"
+                  flat
+                  round
+                  dense
+                  icon="restore"
+                  aria-label="Deploy this version"
+                  :loading="rollingBackId === props.row.version_id"
+                  :disable="rollingBackId !== null"
+                  @click="promptRollback(props.row.version_id)"
+                >
+                  <q-tooltip>Deploy this version</q-tooltip>
+                </q-btn>
                 <q-btn
                   flat
-                  color="warning"
-                  label="Retry"
-                  icon="refresh"
-                  @click="fetchVersions(true)"
-                />
-              </template>
-            </q-banner>
+                  round
+                  dense
+                  icon="visibility"
+                  aria-label="View this version"
+                  @click="viewVersion(props.row.version_id)"
+                >
+                  <q-tooltip>View</q-tooltip>
+                </q-btn>
+              </q-td>
+            </q-tr>
+          </template>
+        </q-table>
+      </template>
 
-            <q-table
-              :rows="versions"
-              :columns="versionColumns"
-              row-key="version_id"
-              flat
-              :loading="loadingVersions"
-              :rows-per-page-options="[10, 25, 50]"
-            >
-              <template #body="props">
-                <q-tr :props="props">
-                  <q-td key="version_id" :props="props">
-                    <div class="row items-center">
-                      <span class="font-mono">{{ props.row.version_id.slice(0, 8) }}...</span>
-                      <q-chip
-                        v-if="props.row.is_current"
-                        color="primary"
-                        text-color="white"
-                        size="xs"
-                        class="q-ml-sm"
-                      >
-                        Current
-                      </q-chip>
-                    </div>
-                  </q-td>
-                  <q-td key="message" :props="props">
-                    {{ props.row.message || '—' }}
-                  </q-td>
-                  <q-td key="created_at" :props="props">
-                    {{ formatDate(props.row.created_at, { withTime: true }) }}
-                  </q-td>
-                  <q-td key="actions" :props="props">
-                    <q-btn
-                      flat
-                      dense
-                      icon="visibility"
-                      @click="viewVersion(props.row.version_id)"
-                    >
-                      <q-tooltip>View</q-tooltip>
-                    </q-btn>
-                    <q-btn
-                      v-if="!props.row.is_current"
-                      flat
-                      dense
-                      icon="restore"
-                      color="primary"
-                      aria-label="Deploy this version"
-                      :loading="rollingBackId === props.row.version_id"
-                      :disable="rollingBackId !== null"
-                      @click="promptRollback(props.row.version_id)"
-                    >
-                      <q-tooltip>Deploy this version</q-tooltip>
-                    </q-btn>
-                  </q-td>
-                </q-tr>
-              </template>
+      <template v-else>
+        <header class="page-header"><h1 class="page-title">Device Settings</h1></header>
 
-              <template #no-data>
-                <div v-if="!versionsError" class="full-width text-center q-pa-xl">
-                  <q-icon name="history" size="64px" color="grey-4" class="q-mb-md" />
-                  <div class="text-h6 text-grey-6 q-mb-sm">No versions yet</div>
-                  <p class="text-body2 text-grey-5">Deploy your first script to create a version</p>
-                </div>
-              </template>
-            </q-table>
-          </q-tab-panel>
-
-          <q-tab-panel name="logs" class="q-pa-lg">
-            <DeviceLogs :project-id="projectId" :device-id="deviceId" />
-          </q-tab-panel>
-
-          <q-tab-panel name="settings" class="q-pa-lg">
-            <div class="settings-section q-mb-xl">
-              <div class="text-subtitle1 text-weight-bold q-mb-md">Device Details</div>
-              <q-form @submit="updateDevice">
-                <q-input
-                  v-model="editForm.name"
-                  outlined
-                  label="Device Name"
-                  class="q-mb-md"
-                />
-                <q-input
-                  v-model="editForm.description"
-                  outlined
-                  label="Description"
-                  type="textarea"
-                  rows="3"
-                  class="q-mb-md"
-                />
-                <q-toggle
-                  v-model="editForm.alertsMuted"
-                  label="Mute alerts"
-                  class="q-mb-md block"
-                />
-                <q-toggle
-                  v-model="editForm.autoRollback"
-                  label="Go back to the previous version when a deploy fails"
-                  class="q-mb-md block"
-                />
-                <q-toggle
-                  v-model="editForm.keepAwake"
-                  label="Keep awake: no deep sleep, to update or examine the device"
-                  class="q-mb-md block"
-                />
-                <q-btn
-                  unelevated
-                  color="primary"
-                  label="Save Changes"
-                  type="submit"
-                  :loading="saving"
-                />
-              </q-form>
+        <div class="stack">
+          <q-form class="card" @submit="updateDevice">
+            <div class="card__body stack">
+              <h2 class="card__title">Device Details</h2>
+              <q-input v-model="editForm.name" outlined label="Device Name" />
+              <q-input v-model="editForm.description" outlined label="Description" type="textarea" rows="3" />
             </div>
-
-            <q-separator class="q-my-lg" />
-
-            <div class="danger-zone">
-              <div class="text-subtitle1 text-weight-bold text-negative q-mb-md">Danger Zone</div>
-              <q-card flat bordered class="bg-red-1">
-                <q-card-section>
-                  <div class="row items-center justify-between">
-                    <div>
-                      <div class="text-weight-medium">Delete Device</div>
-                      <div class="text-caption text-grey-7">
-                        Permanently delete this device and all its scripts
-                      </div>
-                    </div>
-                    <q-btn
-                      outline
-                      color="negative"
-                      label="Delete Device"
-                      @click="showDeleteDialog = true"
-                    />
-                  </div>
-                </q-card-section>
-              </q-card>
+            <div class="setting">
+              <div class="fill">
+                <div class="text-weight-medium">Mute alerts</div>
+                <div class="text-muted">Send nothing when this device goes offline or its script fails.</div>
+              </div>
+              <q-toggle v-model="editForm.alertsMuted" aria-label="Mute alerts" />
             </div>
-          </q-tab-panel>
-        </q-tab-panels>
-      </q-card>
+            <div class="setting">
+              <div class="fill">
+                <div class="text-weight-medium">Automatic rollback</div>
+                <div class="text-muted">Go back to the previous version when a deploy fails.</div>
+              </div>
+              <q-toggle v-model="editForm.autoRollback" aria-label="Automatic rollback" />
+            </div>
+            <div class="setting">
+              <div class="fill">
+                <div class="text-weight-medium">Keep awake</div>
+                <div class="text-muted">No deep sleep, to update or examine the device.</div>
+              </div>
+              <q-toggle v-model="editForm.keepAwake" aria-label="Keep awake" />
+            </div>
+            <div class="card__footer">
+              <q-btn unelevated color="primary" label="Save Changes" type="submit" :loading="saving" />
+            </div>
+          </q-form>
+
+          <div class="card card--danger">
+            <div class="card__body">
+              <h2 class="card__title">Delete Device</h2>
+              <p class="card__text">
+                Permanently delete this device and all its scripts. This action cannot be undone.
+              </p>
+            </div>
+            <div class="card__footer">
+              <q-btn unelevated color="negative" label="Delete Device" @click="showDeleteDialog = true" />
+            </div>
+          </div>
+        </div>
+      </template>
     </template>
 
     <FlashDeviceDialog
@@ -433,84 +309,57 @@
     />
 
     <q-dialog v-model="showEditDialog">
-      <q-card style="min-width: 400px">
-        <q-card-section>
-          <div class="text-h6">Edit Device</div>
-        </q-card-section>
-        <q-card-section>
-          <q-input v-model="editForm.name" outlined label="Name" class="q-mb-md" />
+      <q-card>
+        <q-card-section><h2 class="dialog-title">Edit Device</h2></q-card-section>
+        <q-card-section class="stack">
+          <q-input v-model="editForm.name" outlined autofocus label="Name" />
           <q-input v-model="editForm.description" outlined label="Description" type="textarea" rows="3" />
         </q-card-section>
-        <q-card-actions align="right">
-          <q-btn flat label="Cancel" v-close-popup />
+        <q-card-actions>
+          <q-btn v-close-popup flat label="Cancel" />
           <q-btn unelevated color="primary" label="Save" :loading="saving" @click="updateDevice" />
         </q-card-actions>
       </q-card>
     </q-dialog>
 
     <q-dialog v-model="showDeleteDialog">
-      <q-card style="min-width: 400px">
-        <q-card-section class="row items-center">
-          <q-icon name="warning" color="negative" size="32px" class="q-mr-md" />
-          <span class="text-h6">Delete Device</span>
-        </q-card-section>
+      <q-card>
+        <q-card-section><h2 class="dialog-title">Delete Device</h2></q-card-section>
         <q-card-section>
-          <p>Are you sure you want to delete <strong>{{ deviceId }}</strong>?</p>
-          <p class="text-caption text-negative">This action cannot be undone.</p>
+          Are you sure you want to delete <strong>{{ deviceId }}</strong>? This action cannot be undone.
         </q-card-section>
-        <q-card-actions align="right">
-          <q-btn flat label="Cancel" v-close-popup />
-          <q-btn
-            flat
-            color="negative"
-            label="Delete"
-            :loading="deleting"
-            @click="deleteDevice"
-          />
+        <q-card-actions>
+          <q-btn v-close-popup flat label="Cancel" />
+          <q-btn unelevated color="negative" label="Delete" :loading="deleting" @click="deleteDevice" />
         </q-card-actions>
       </q-card>
     </q-dialog>
 
-    <q-dialog v-model="showVersionDialog" maximized>
-      <q-card>
-        <q-card-section class="row items-center">
-          <div class="text-h6">Script Version: {{ viewingVersion?.version_id?.slice(0, 8) }}...</div>
-          <q-space />
-          <q-btn
-            flat
-            dense
-            no-caps
-            icon="content_copy"
-            label="Copy"
-            class="q-mr-sm"
-            aria-label="Copy script to clipboard"
-            @click="copyViewingScript"
-          />
-          <q-btn icon="close" flat round dense aria-label="Close" v-close-popup />
+    <q-dialog v-model="showVersionDialog">
+      <q-card class="version-card">
+        <q-card-section class="dialog-head">
+          <h2 class="dialog-title">Version {{ viewingVersion?.version_id?.slice(0, 8) }}</h2>
+          <div class="row no-wrap">
+            <q-btn flat round dense icon="content_copy" aria-label="Copy script to clipboard" @click="copyViewingScript" />
+            <q-btn v-close-popup flat round dense icon="close" aria-label="Close" class="q-ml-sm" />
+          </div>
         </q-card-section>
-        <q-separator />
-        <q-card-section class="q-pa-none version-view">
+        <div class="version-view">
           <CodeEditor :model-value="viewingVersion?.script ?? ''" readonly />
-        </q-card-section>
+        </div>
       </q-card>
     </q-dialog>
 
     <q-dialog v-model="showRollbackDialog">
-      <q-card style="min-width: 400px">
-        <q-card-section class="row items-center">
-          <q-icon name="rocket_launch" color="primary" size="28px" class="q-mr-md" />
-          <span class="text-h6">Deploy this version?</span>
-        </q-card-section>
+      <q-card>
+        <q-card-section><h2 class="dialog-title">Deploy this version?</h2></q-card-section>
         <q-card-section>
-          <p class="q-mb-none">
-            This replaces the script currently running on
-            <strong>{{ device?.name || deviceId }}</strong> with version
-            <strong class="font-mono">{{ pendingRollbackId?.slice(0, 8) }}</strong>.
-            The device will reload its script.
-          </p>
+          This replaces the script currently running on
+          <strong>{{ device?.name || deviceId }}</strong> with version
+          <code>{{ pendingRollbackId?.slice(0, 8) }}</code>. The device will reload its script.
         </q-card-section>
-        <q-card-actions align="right">
-          <q-btn flat label="Cancel" v-close-popup />
+        <q-card-actions>
+          <q-btn v-close-popup flat label="Cancel" />
           <q-btn
             unelevated
             color="primary"
@@ -528,6 +377,9 @@
 import { ref, computed, defineAsyncComponent, onMounted, onUnmounted, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { useQuasar } from 'quasar';
+import EmptyState from '@/components/EmptyState.vue';
+import ErrorNote from '@/components/ErrorNote.vue';
+import StatusBadge from '@/components/StatusBadge.vue';
 import DeviceLogs from '@/components/DeviceLogs.vue';
 import DeviceStatePanel from '@/components/DeviceStatePanel.vue';
 import FlashDeviceDialog from '@/components/FlashDeviceDialog.vue';
@@ -539,7 +391,7 @@ import DeviceWebhooksPanel from '@/components/DeviceWebhooksPanel.vue';
 import DeviceMetricsPanel from '@/components/metrics/DeviceMetricsPanel.vue';
 import { useScriptEditor } from '@/composables/useScriptEditor';
 import { scriptTemplates } from '@/lib/scriptTemplates';
-import { formatDate } from '@/lib/time';
+import { formatDate, relativeTime } from '@/lib/time';
 import { formatFirmwareLabel } from '@/lib/firmwareLabel';
 import { deviceService, type Device, type ScriptRollback } from '@/services/api.service';
 
@@ -560,7 +412,8 @@ const sleepingUntil = ref<number | null>(null);
 const liveFirmwareVersion = ref<string | null>(null);
 const rollback = ref<ScriptRollback | null>(null);
 const liveDeviceType = ref<string | null>(null);
-const activeTab = ref('overview');
+const activeTab = computed(() => (route.params.tab as string) || 'overview');
+const devicePath = computed(() => `/projects/${projectId.value}/devices/${deviceId.value}`);
 const methodNames = ref<string[]>([]);
 const saving = ref(false);
 const deleting = ref(false);
@@ -582,10 +435,13 @@ const editForm = ref({
 // source as the project list's online/offline column), not a client-side
 // last-seen guess — so the chip can't disagree with the list view.
 const isOnline = computed(() => connected.value);
-const statusLabel = computed(() => {
-  if (isOnline.value) return 'Online';
-  if (!sleepingUntil.value) return 'Offline';
-  return `Asleep until ${formatDate(sleepingUntil.value, { withTime: true })}`;
+const status = computed(() => {
+  if (isOnline.value) return { status: 'online' };
+  if (!sleepingUntil.value) return { status: 'offline' };
+  return {
+    status: 'asleep',
+    label: `Asleep until ${formatDate(sleepingUntil.value, { withTime: true })}`,
+  };
 });
 
 // Script tab: editor, deploy/rollback, and version list state live in the
@@ -632,7 +488,7 @@ const fetchDevice = async () => {
   const controller = new AbortController();
   fetchController = controller;
   try {
-    loading.value = true;
+    loading.value = !device.value;
     loadError.value = null;
     device.value = await deviceService.getById(
       projectId.value,
@@ -700,13 +556,13 @@ const updateDevice = async () => {
       auto_rollback: editForm.value.autoRollback,
       keep_awake: editForm.value.keepAwake,
     });
-    $q.notify({ type: 'positive', message: 'Device updated', position: 'top' });
+    $q.notify({ type: 'positive', message: 'Device updated' });
     showEditDialog.value = false;
     await fetchDevice();
   } catch (error) {
     console.error('Error updating device:', error);
     const message = error instanceof Error ? error.message : 'Failed to update device';
-    $q.notify({ type: 'negative', message, position: 'top' });
+    $q.notify({ type: 'negative', message });
   } finally {
     saving.value = false;
   }
@@ -716,30 +572,27 @@ const deleteDevice = async () => {
   try {
     deleting.value = true;
     await deviceService.delete(projectId.value, deviceId.value);
-    $q.notify({ type: 'positive', message: 'Device deleted', position: 'top' });
+    $q.notify({ type: 'positive', message: 'Device deleted' });
     void router.push(`/projects/${projectId.value}`);
   } catch (error) {
     console.error('Error deleting device:', error);
     const message = error instanceof Error ? error.message : 'Failed to delete device';
-    $q.notify({ type: 'negative', message, position: 'top' });
+    $q.notify({ type: 'negative', message });
   } finally {
     deleting.value = false;
   }
 };
 
 watch(activeTab, (tab) => {
-  if (tab === 'script' && !scriptContent.value) {
-    void fetchCurrentScript();
-  }
-  if (tab === 'versions') {
-    void fetchVersions();
-  }
-});
+  if (tab === 'script' && !scriptContent.value) void fetchCurrentScript();
+  if (tab === 'versions') void fetchVersions();
+}, { immediate: true });
 
-watch(() => route.params, (newParams) => {
-  if (newParams.projectId && newParams.deviceId) {
-    projectId.value = newParams.projectId as string;
-    deviceId.value = newParams.deviceId as string;
+watch([() => route.params.projectId, () => route.params.deviceId], ([newProject, newDevice]) => {
+  if (newProject && newDevice) {
+    projectId.value = newProject as string;
+    deviceId.value = newDevice as string;
+    device.value = null;
     // This page stays mounted when navigating between devices of the same
     // route, so every device-scoped bit of state must reset here - otherwise
     // the Script tab would show (and deploy!) the previous device's code.
@@ -766,33 +619,34 @@ onUnmounted(() => {
 });
 </script>
 
+
 <style scoped lang="scss">
-.device-details-page {
-  background: var(--background-secondary);
-  min-height: 100vh;
-}
-
-.page-title {
-  font-size: 1.5rem;
-  font-weight: 600;
-  letter-spacing: -0.025em;
-  color: var(--foreground);
-  margin: 0;
-}
-
-.page-subtitle {
-  font-size: 0.875rem;
-  color: var(--foreground-muted);
-  margin: 0.25rem 0 0;
-}
-
 .script-editor {
-  height: 60vh;
+  overflow: hidden;
+  border-radius: 11px 11px 0 0;
+  height: calc(100vh - 290px);
   min-height: 320px;
 }
 
+.deploy-message {
+  min-width: 220px;
+}
+
+.setting {
+  display: flex;
+  align-items: center;
+  gap: 24px;
+  padding: 16px 16px 16px 24px;
+  border-top: 1px solid var(--border);
+}
+
+.version-card {
+  width: 960px !important;
+  max-width: calc(100vw - 32px) !important;
+}
+
 .version-view {
-  height: calc(100vh - 100px);
-  overflow: auto;
+  height: 70vh;
+  border-top: 1px solid var(--border);
 }
 </style>

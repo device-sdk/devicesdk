@@ -55,7 +55,7 @@ export function useScriptEditor(opts: {
     { name: 'version_id', label: 'Version', field: 'version_id', align: 'left' as const },
     { name: 'message', label: 'Message', field: 'message', align: 'left' as const },
     { name: 'created_at', label: 'Created', field: 'created_at', align: 'left' as const },
-    { name: 'actions', label: 'Actions', field: 'actions', align: 'right' as const },
+    { name: 'actions', label: '', field: 'actions', align: 'right' as const },
   ];
 
   const isScriptTooLarge = computed(() => scriptContent.value.length > SCRIPT_MAX_LENGTH);
@@ -128,7 +128,7 @@ export function useScriptEditor(opts: {
 
   const deployScript = async () => {
     if (isScriptTooLarge.value) {
-      $q.notify({ type: 'negative', message: 'Script exceeds maximum size of 1MB', position: 'top' });
+      $q.notify({ type: 'negative', message: 'Script exceeds maximum size of 1MB' });
       return;
     }
     const pid = projectId.value;
@@ -140,7 +140,7 @@ export function useScriptEditor(opts: {
         script,
         message: deployMessage.value || undefined,
       });
-      $q.notify({ type: 'positive', message: 'Script deployed successfully', position: 'top' });
+      $q.notify({ type: 'positive', message: 'Script deployed successfully' });
       // The user may have switched device while the upload was in flight: the
       // deploy succeeded for the old device, but the editor state now belongs
       // to the new one and must not be overwritten with stale content.
@@ -153,7 +153,7 @@ export function useScriptEditor(opts: {
     } catch (error) {
       console.error('Error deploying script:', error);
       const message = error instanceof Error ? error.message : 'Failed to deploy script';
-      $q.notify({ type: 'negative', message, position: 'top' });
+      $q.notify({ type: 'negative', message });
     } finally {
       deploying.value = false;
     }
@@ -171,7 +171,7 @@ export function useScriptEditor(opts: {
       showVersionDialog.value = true;
     } catch (error) {
       console.error('Error fetching version:', error);
-      $q.notify({ type: 'negative', message: 'Failed to load version', position: 'top' });
+      $q.notify({ type: 'negative', message: 'Failed to load version' });
     }
   };
 
@@ -187,7 +187,7 @@ export function useScriptEditor(opts: {
       rollingBackId.value = versionId;
       await scriptService.deployVersion(projectId.value, deviceId.value, versionId);
       showRollbackDialog.value = false;
-      $q.notify({ type: 'positive', message: 'Version deployed successfully', position: 'top' });
+      $q.notify({ type: 'positive', message: 'Version deployed successfully' });
       versionsCached.value = false;
       await onDeployed();
       await fetchVersions(true);
@@ -195,7 +195,7 @@ export function useScriptEditor(opts: {
     } catch (error) {
       console.error('Error deploying version:', error);
       const message = error instanceof Error ? error.message : 'Failed to deploy version';
-      $q.notify({ type: 'negative', message, position: 'top' });
+      $q.notify({ type: 'negative', message });
     } finally {
       rollingBackId.value = null;
       pendingRollbackId.value = null;
@@ -209,9 +209,9 @@ export function useScriptEditor(opts: {
     if (!viewingVersion.value?.script) return;
     try {
       await copyToClipboard(viewingVersion.value.script);
-      $q.notify({ type: 'positive', message: 'Script copied to clipboard', position: 'top' });
+      $q.notify({ type: 'positive', message: 'Script copied to clipboard' });
     } catch {
-      $q.notify({ type: 'negative', message: 'Failed to copy script', position: 'top' });
+      $q.notify({ type: 'negative', message: 'Failed to copy script' });
     }
   };
 

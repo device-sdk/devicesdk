@@ -1096,6 +1096,47 @@ export const metricsService = {
 };
 
 // ============================================================================
+// Server Backups
+// ============================================================================
+
+export interface DailyBackup {
+  enabled: boolean;
+  /** Hour of the day on the server, 0 to 23. */
+  hour: number;
+  keep: number;
+  running: boolean;
+  /** Encrypted with the passphrase of the owner, not with the key of the server. */
+  own_passphrase: boolean;
+  last_backup_id: string | null;
+  last_success_at: string | null;
+  next_at: string | null;
+  error: string | null;
+  copies: {
+    target: 'folder' | 's3';
+    backup_id: string | null;
+    at: string | null;
+    error: string | null;
+  }[];
+}
+
+export const backupService = {
+  async getDaily(): Promise<DailyBackup> {
+    const data = await api.call<ApiResponse<{ daily: DailyBackup }>>('/v1/admin/backups');
+    if (!data || !data.success) throw new Error('Failed to fetch the backups');
+    return data.result.daily;
+  },
+
+  /** Answers after a few seconds even when the backup still runs. */
+  async runDaily(): Promise<DailyBackup> {
+    const data = await api.call<ApiResponse<{ daily: DailyBackup }>>('/v1/admin/backup/daily', {
+      method: 'POST',
+    });
+    if (!data || !data.success) throw new Error('Failed to start the backup');
+    return data.result.daily;
+  },
+};
+
+// ============================================================================
 // Token Endpoints
 // ============================================================================
 

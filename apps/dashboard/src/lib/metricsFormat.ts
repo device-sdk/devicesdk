@@ -41,9 +41,9 @@ export function formatDuration(seconds: number): string {
 // Shared chart scaffolding - a time x-axis with a compact-count y-axis.
 function timeSeriesBase(): EChartsOption {
   return {
-    grid: { top: 40, right: 16, bottom: 32, left: 56 },
+    grid: { top: 48, right: 20, bottom: 28, left: 40 },
     tooltip: { trigger: 'axis' },
-    legend: { top: 0 },
+    legend: { top: 0, left: 0 },
     xAxis: { type: 'time' },
     yAxis: {
       type: 'value',
@@ -61,16 +61,14 @@ export function buildDeviceMessagesOption(series: UsageBucket[]): EChartsOption 
         name: 'Received',
         type: 'line',
         showSymbol: false,
-        smooth: true,
-        areaStyle: { opacity: 0.08 },
+        areaStyle: { opacity: 0.06 },
         data: series.map((b) => [b.ts, b.messages_in]),
       },
       {
         name: 'Sent',
         type: 'line',
         showSymbol: false,
-        smooth: true,
-        areaStyle: { opacity: 0.08 },
+        areaStyle: { opacity: 0.06 },
         data: series.map((b) => [b.ts, b.messages_out]),
       },
     ],
@@ -86,12 +84,11 @@ export function buildProjectMessagesOption(
 ): EChartsOption {
   return {
     ...timeSeriesBase(),
-    legend: { top: 0, type: 'scroll' },
+    legend: { top: 0, left: 0, type: 'scroll' },
     series: devices.map((d) => ({
       name: d.name || d.device_id,
       type: 'line',
       showSymbol: false,
-      smooth: true,
       data: d.series.map((b) => [b.ts, b.messages_in + b.messages_out]),
     })),
   };

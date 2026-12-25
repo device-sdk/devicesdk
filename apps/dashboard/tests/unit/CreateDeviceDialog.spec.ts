@@ -29,15 +29,10 @@ describe("CreateDeviceDialog", () => {
     expect(wrapper.text()).toContain("npx @devicesdk/cli deploy");
   });
 
-  it("contains manual creation option and device form", () => {
+  it("shows the device form after choosing to create it manually", async () => {
     const wrapper = mountDialog();
-    const html = wrapper.html();
-
-    // The "Create manually instead" button exists as a q-btn stub
-    expect(html).toContain('label="Create manually instead"');
-
-    // Step 2 content (Device Slug form) is rendered in the DOM
-    // because q-stepper is stubbed and both steps are visible
-    expect(wrapper.text()).toContain("Device Slug");
+    expect(wrapper.html()).not.toContain('label="Device Slug"');
+    await wrapper.get('[label="Create manually instead"]').trigger("click");
+    expect(wrapper.html()).toContain('label="Device Slug"');
   });
 });

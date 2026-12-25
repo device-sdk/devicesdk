@@ -1,160 +1,104 @@
 <template>
   <q-layout view="lHh Lpr lFf">
     <a href="#main-content" class="skip-link">Skip to main content</a>
-    <q-header class="app-header">
-      <q-toolbar class="q-px-md">
-        <q-btn flat dense round icon="menu" aria-label="Toggle navigation menu" @click="toggleLeftDrawer" />
 
-        <q-toolbar-title class="logo-text">
-          <img src="/favicon.svg" alt="DeviceSDK" class="logo-icon" />
-          DeviceSDK
-        </q-toolbar-title>
+    <q-header class="topbar">
+      <q-btn
+        v-if="$q.screen.lt.md"
+        flat
+        round
+        dense
+        icon="menu"
+        aria-label="Toggle navigation menu"
+        @click="drawerOpen = !drawerOpen"
+      />
+      <q-breadcrumbs separator="/" class="fill">
+        <q-breadcrumbs-el v-for="crumb in crumbs" :key="crumb.to" :label="crumb.label" :to="crumb.to" />
+      </q-breadcrumbs>
+      <q-btn
+        flat
+        dense
+        label="Docs"
+        href="https://docs.devicesdk.com"
+        target="_blank"
+        rel="noopener"
+        class="topbar__docs"
+      />
+    </q-header>
 
-        <q-space />
+    <q-drawer v-model="drawerOpen" show-if-above :width="240" class="sidebar">
+      <router-link to="/projects" class="sidebar__brand">
+        <img src="/favicon.svg" alt="" width="22" height="22" />
+        DeviceSDK
+      </router-link>
 
-        <q-btn flat no-caps class="user-btn q-ml-sm" aria-label="Account menu">
-          <q-avatar size="28px" class="q-mr-sm">
-            <img v-if="auth.user?.picture" :src="auth.user.picture" />
-            <q-icon v-else name="person" size="16px" />
-          </q-avatar>
-          <span class="user-email">{{ auth.user?.email }}</span>
-          <q-icon name="expand_more" size="18px" class="q-ml-xs" />
+      <SideNav />
 
-          <q-menu anchor="bottom right" self="top right" class="user-menu">
-            <q-list style="min-width: 200px">
-              <q-item class="user-menu-header">
-                <q-item-section>
-                  <q-item-label class="text-weight-medium">{{ auth.user?.name || 'User' }}</q-item-label>
-                  <q-item-label caption>{{ auth.user?.email }}</q-item-label>
-                </q-item-section>
+      <div class="sidebar__user">
+        <button type="button" class="user-btn" aria-label="Account menu">
+          <UserAvatar :user="auth.user" />
+          <span class="fill ellipsis">{{ auth.user?.name || auth.user?.email }}</span>
+          <q-icon name="unfold_more" size="14px" class="text-muted" />
+
+          <q-menu anchor="top left" self="bottom left" :offset="[0, 8]" style="width: 240px">
+            <div class="user-menu__head">
+              <div class="ellipsis text-weight-medium">{{ auth.user?.name || 'User' }}</div>
+              <div class="ellipsis text-muted">{{ auth.user?.email }}</div>
+            </div>
+            <q-separator />
+            <div class="user-menu__theme">Theme <ThemeSwitch /></div>
+            <q-separator />
+            <q-list>
+              <q-item v-close-popup clickable to="/account">
+                <q-item-section>Account settings</q-item-section>
               </q-item>
-
-              <q-separator />
-
-              <q-item clickable v-close-popup to="/account">
-                <q-item-section avatar>
-                  <q-icon name="settings" size="20px" />
-                </q-item-section>
-                <q-item-section>Settings</q-item-section>
-              </q-item>
-
-              <q-separator />
-
-              <q-item clickable v-close-popup @click="handleSignOut" class="text-negative">
-                <q-item-section avatar>
-                  <q-icon name="logout" size="20px" />
-                </q-item-section>
+              <q-item v-close-popup clickable class="text-negative" @click="auth.signOut()">
                 <q-item-section>Sign out</q-item-section>
               </q-item>
             </q-list>
           </q-menu>
-        </q-btn>
-      </q-toolbar>
-    </q-header>
-
-    <q-drawer v-model="leftDrawerOpen" show-if-above bordered class="app-drawer">
-      <div class="drawer-header">
-        <div class="drawer-logo">
-          <img src="/favicon.svg" alt="DeviceSDK" class="logo-icon" />
-          DeviceSDK
-        </div>
+        </button>
       </div>
-
-      <q-list class="nav-list">
-        <q-item-label header class="nav-header">Platform</q-item-label>
-
-        <q-item
-          clickable
-          :active="$route.path.startsWith('/projects')"
-          active-class="nav-item-active"
-          to="/projects"
-          class="nav-item"
-        >
-          <q-item-section avatar>
-            <q-icon name="folder_open" size="20px" />
-          </q-item-section>
-          <q-item-section>
-            <q-item-label>Projects</q-item-label>
-          </q-item-section>
-        </q-item>
-
-        <q-item
-          clickable
-          :active="$route.path === '/tokens'"
-          active-class="nav-item-active"
-          to="/tokens"
-          class="nav-item"
-        >
-          <q-item-section avatar>
-            <q-icon name="key" size="20px" />
-          </q-item-section>
-          <q-item-section>
-            <q-item-label>API Tokens</q-item-label>
-          </q-item-section>
-        </q-item>
-
-        <q-separator class="q-my-md" />
-
-        <q-item-label header class="nav-header">Account</q-item-label>
-
-        <q-item
-          clickable
-          :active="$route.path === '/account'"
-          active-class="nav-item-active"
-          to="/account"
-          class="nav-item"
-        >
-          <q-item-section avatar>
-            <q-icon name="settings" size="20px" />
-          </q-item-section>
-          <q-item-section>
-            <q-item-label>Settings</q-item-label>
-          </q-item-section>
-        </q-item>
-
-        <q-item
-          clickable
-          class="nav-item text-negative"
-          @click="handleSignOut"
-        >
-          <q-item-section avatar>
-            <q-icon name="logout" size="20px" />
-          </q-item-section>
-          <q-item-section>
-            <q-item-label>Sign out</q-item-label>
-          </q-item-section>
-        </q-item>
-      </q-list>
     </q-drawer>
 
     <q-page-container id="main-content">
-      <q-banner
-        v-if="showBetaBanner"
-        class="beta-banner bg-blue-1 text-blue-9"
-        dense
-      >
-        <template v-slot:avatar>
-          <q-icon name="info" color="blue-7" />
-        </template>
-        DeviceSDK is in open beta. Report issues via
-        <a href="mailto:support@devicesdk.com" class="text-blue-8 text-weight-medium">support@devicesdk.com</a>,
-        <a href="https://github.com/device-sdk" target="_blank" rel="noopener" class="text-blue-8 text-weight-medium">GitHub</a>, or
-        <a href="https://discord.gg/WuNhbXGsBy" target="_blank" rel="noopener" class="text-blue-8 text-weight-medium">Discord</a>.
-        <template v-slot:action>
-          <q-btn flat dense icon="close" color="blue-7" @click="dismissBetaBanner" />
-        </template>
-      </q-banner>
+      <div v-if="showBetaBanner" class="beta">
+        <div class="fill">
+          DeviceSDK is in open beta. Report issues via
+          <a href="mailto:support@devicesdk.com">support@devicesdk.com</a>,
+          <a href="https://github.com/device-sdk" target="_blank" rel="noopener">GitHub</a>, or
+          <a href="https://discord.gg/WuNhbXGsBy" target="_blank" rel="noopener">Discord</a>.
+        </div>
+        <q-btn flat round dense icon="close" aria-label="Dismiss" @click="dismissBetaBanner" />
+      </div>
       <router-view />
     </q-page-container>
   </q-layout>
 </template>
 
 <script setup lang="ts">
-import { ref } from 'vue';
+import { computed, ref } from 'vue';
+import { useRoute } from 'vue-router';
+import SideNav from '@/components/SideNav.vue';
+import ThemeSwitch from '@/components/ThemeSwitch.vue';
+import UserAvatar from '@/components/UserAvatar.vue';
 import { useAuth } from '@/composables/useAuth';
 
 const auth = useAuth();
-const leftDrawerOpen = ref(false);
+const route = useRoute();
+const drawerOpen = ref(false);
+
+const crumbs = computed(() => {
+  const { projectId, deviceId } = route.params as { projectId?: string; deviceId?: string };
+  if (!projectId) return [{ label: String(route.meta.title), to: route.path }];
+  const project = `/projects/${projectId}`;
+  return [
+    { label: 'Projects', to: '/projects' },
+    { label: projectId, to: project },
+    ...(deviceId ? [{ label: deviceId, to: `${project}/devices/${deviceId}` }] : []),
+  ];
+});
+
 // Versioned key: bump the suffix to re-surface the banner to everyone after a
 // material change to its content, instead of it staying dismissed forever.
 const BETA_BANNER_KEY = 'devicesdk-beta-banner-dismissed-v1';
@@ -164,158 +108,124 @@ function dismissBetaBanner() {
   showBetaBanner.value = false;
   localStorage.setItem(BETA_BANNER_KEY, 'true');
 }
-
-function toggleLeftDrawer() {
-  leftDrawerOpen.value = !leftDrawerOpen.value;
-}
-
-async function handleSignOut() {
-  await auth.signOut();
-}
 </script>
 
 <style scoped lang="scss">
 .skip-link {
   position: absolute;
-  left: -9999px;
   top: 0;
+  left: -9999px;
   z-index: 10000;
-  padding: 0.5rem 1rem;
-  background: var(--primary);
-  color: var(--primary-foreground);
+  padding: 8px 16px;
   border-radius: var(--radius);
-  font-size: 0.875rem;
+  background: var(--solid);
+  color: var(--on-solid);
   font-weight: 500;
 
   &:focus {
-    left: 0.5rem;
-    top: 0.5rem;
+    top: 8px;
+    left: 8px;
   }
 }
 
-.app-header {
-  background: var(--background);
-  color: var(--foreground);
-  border-bottom: 1px solid var(--border);
-  box-shadow: none;
-
-  :deep(.q-toolbar) {
-    min-height: 56px;
-  }
-}
-
-.logo-text {
-  font-size: 1rem;
-  font-weight: 600;
-  letter-spacing: -0.025em;
-  color: var(--foreground);
+.topbar {
   display: flex;
   align-items: center;
-  gap: 0.5rem;
-}
+  gap: 8px;
+  height: 52px;
+  padding: 0 24px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-page);
+  color: var(--text);
 
-.logo-icon {
-  width: 22px;
-  height: 22px;
-  border-radius: 3px;
-}
-
-.header-icon {
-  color: var(--foreground-muted);
-
-  &:hover {
-    color: var(--foreground);
-    background: var(--accent);
+  @media (max-width: 599px) {
+    padding: 0 12px;
   }
+
+  :deep(.q-breadcrumbs > div) {
+    flex-wrap: nowrap;
+    white-space: nowrap;
+    overflow: hidden;
+  }
+
+  &__docs {
+    margin-right: -8px;
+  }
+}
+
+:deep(.sidebar) {
+  display: flex;
+  flex-direction: column;
+  border-right: 1px solid var(--border);
+}
+
+.sidebar__brand {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 10px;
+  height: 52px;
+  padding: 0 16px;
+  color: var(--text);
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+
+  img {
+    border-radius: 4px;
+  }
+}
+
+.sidebar__user {
+  flex: none;
+  padding: 8px;
+  border-top: 1px solid var(--border);
 }
 
 .user-btn {
-  padding: 0.375rem 0.75rem;
-  border-radius: var(--radius);
-  color: var(--foreground);
-
-  &:hover {
-    background: var(--accent);
-  }
-
-  .user-email {
-    font-size: 0.875rem;
-    max-width: 200px;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-}
-
-.app-drawer {
-  background: var(--background);
-}
-
-.drawer-header {
-  padding: 1rem 1.25rem;
-  border-bottom: 1px solid var(--border);
-}
-
-.drawer-logo {
-  font-size: 1rem;
-  font-weight: 600;
-  letter-spacing: -0.025em;
-  color: var(--foreground);
   display: flex;
   align-items: center;
-  gap: 0.5rem;
-}
-
-.nav-list {
-  padding: 0.75rem;
-}
-
-.nav-header {
-  font-size: 0.75rem;
-  font-weight: 500;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-  color: var(--foreground-muted);
-  padding: 0.5rem 0.75rem;
-  margin-bottom: 0.25rem;
-}
-
-.nav-item {
+  gap: 10px;
+  width: 100%;
+  height: 40px;
+  padding: 0 8px;
+  border: 0;
   border-radius: var(--radius);
-  min-height: 40px;
-  padding: 0 0.75rem;
-  margin-bottom: 2px;
-  transition: background-color 0.15s ease;
-
-  :deep(.q-item__section--avatar) {
-    min-width: 32px;
-    color: var(--foreground-muted);
-  }
-
-  :deep(.q-item__label) {
-    font-size: 0.875rem;
-    font-weight: 500;
-  }
+  background: none;
+  color: var(--text);
+  font: 500 14px/20px var(--font-sans);
+  text-align: left;
+  cursor: pointer;
 
   &:hover {
-    background: var(--accent);
+    background: var(--bg-hover);
   }
 }
 
-.nav-item-active {
-  background: var(--accent) !important;
-
-  :deep(.q-item__section--avatar) {
-    color: var(--foreground);
-  }
-
-  :deep(.q-item__label) {
-    color: var(--foreground);
-    font-weight: 600;
-  }
+.user-menu__head {
+  padding: 8px 10px;
+  font-size: 14px;
 }
 
-.beta-banner {
-  font-size: 0.875rem;
+.user-menu__theme {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 4px 6px 4px 10px;
+}
+
+.beta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 16px 4px 24px;
   border-bottom: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text-muted);
+  font-size: 13px;
+
+  a {
+    color: var(--text);
+  }
 }
 </style>

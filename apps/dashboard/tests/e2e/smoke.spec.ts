@@ -1,4 +1,4 @@
-import { expect, test } from "./fixtures";
+import { expect, openSection, test } from "./fixtures";
 
 // Smoke test: full new-user dashboard flow in a single sequential test.
 // Running as one test means a failure at any step produces a clear message
@@ -42,7 +42,7 @@ test("smoke: full user flow (create project → device → token → delete)", a
   });
 
   // ── Step 3: navigate into the project ────────────────────────────────────
-  await page.locator(".q-table").getByText(SMOKE_PROJECT).first().click();
+  await page.getByRole("link", { name: "Smoke E2E Project" }).click();
 
   await expect(page).toHaveURL(new RegExp(`/projects/${SMOKE_PROJECT}`), {
     timeout: 10000,
@@ -79,7 +79,7 @@ test("smoke: full user flow (create project → device → token → delete)", a
   ).toBeVisible({ timeout: 10000 });
 
   // ── Step 5: device details show offline status ────────────────────────────
-  await page.getByRole("tab", { name: /devices/i }).click();
+  await openSection(page, "Devices");
   await page.locator(".q-table").getByText("smoke-device").first().click();
 
   await expect(page).toHaveURL(
@@ -116,7 +116,7 @@ test("smoke: full user flow (create project → device → token → delete)", a
     page.getByRole("heading", { name: "Smoke E2E Project" }),
   ).toBeVisible({ timeout: 10000 });
 
-  await page.getByRole("tab", { name: /settings/i }).click();
+  await openSection(page, "Settings");
   await page.getByRole("button", { name: "Delete Project" }).click();
 
   await expect(

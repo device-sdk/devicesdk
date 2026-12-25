@@ -1,62 +1,48 @@
 <template>
   <div class="device-state-panel">
-    <div v-if="entities.length === 0" class="state-empty">
-      <q-icon name="sensors" size="40px" class="q-mb-sm" />
-      <div>No state yet - call DEVICE.emitState() from your script</div>
+    <header class="page-header">
+      <div>
+        <h1 class="page-title">State</h1>
+        <p class="page-subtitle">The last value of everything that the device reports, live.</p>
+      </div>
+    </header>
+
+    <div v-if="!loaded && entities.length === 0" class="loading"><q-spinner size="24px" /></div>
+    <div v-else-if="entities.length === 0" class="card">
+      <EmptyState icon="sensors" title="No state yet">
+        Call <code>DEVICE.emitState()</code> from your script
+      </EmptyState>
     </div>
 
     <template v-else>
-      <div class="row q-col-gutter-md q-mb-lg">
-        <div
-          v-for="row in entities"
-          :key="row.entity_id"
-          class="col-12 col-sm-6 col-md-4"
-        >
-          <q-card flat bordered class="state-card">
-            <div class="text-caption text-grey-7 font-mono">
-              {{ row.entity_id }}
-            </div>
-            <div class="state-value" :title="displayValue(row.value)">
-              {{ displayValue(row.value) }}
-            </div>
-            <div class="text-caption text-grey-6">
-              {{ row.source }}
-              <template v-if="row.updated_at">
-                · updated {{ relativeTime(row.updated_at) }}
-              </template>
-            </div>
-          </q-card>
+      <div class="values">
+        <div v-for="row in entities" :key="row.entity_id" class="card value">
+          <div class="stat__label font-mono ellipsis">{{ row.entity_id }}</div>
+          <div class="stat__value" :title="displayValue(row.value)">{{ displayValue(row.value) }}</div>
+          <div class="stat__note">
+            {{ row.source }}<template v-if="row.updated_at"> · {{ relativeTime(row.updated_at) }}</template>
+          </div>
         </div>
       </div>
 
-      <div v-if="numericEntities.length > 0" class="state-history">
-        <div class="row items-center q-col-gutter-sm q-mb-sm">
-          <div class="col-12 col-sm-4">
-            <q-select
-              v-model="selectedEntity"
-              :options="numericEntities"
-              label="Numeric entity"
-              dense
-              outlined
-              options-dense
-              :disable="historyLoading"
-              @update:model-value="fetchHistory"
-            />
-          </div>
-          <div class="col-auto">
-            <q-btn-toggle
-              v-model="window"
-              :options="windowOptions"
-              unelevated
-              no-caps
-              toggle-color="primary"
-              color="grey-3"
-              text-color="grey-8"
-              size="sm"
-              :disable="historyLoading"
-              @update:model-value="fetchHistory"
-            />
-          </div>
+      <section v-if="numericEntities.length > 0" class="card card__body section">
+        <div class="toolbar justify-between">
+          <q-select
+            v-model="selectedEntity"
+            :options="numericEntities"
+            aria-label="Numeric entity"
+            outlined
+            style="min-width: 200px"
+            :disable="historyLoading"
+            @update:model-value="fetchHistory"
+          />
+          <q-btn-toggle
+            v-model="window"
+            :options="windowOptions"
+            unelevated
+            :disable="historyLoading"
+            @update:model-value="fetchHistory"
+          />
         </div>
 
         <MetricsChart
@@ -67,16 +53,18 @@
           empty-label="No history for this entity in the selected window"
           :aria-label="chartAriaLabel"
         />
-      </div>
+      </section>
     </template>
   </div>
 </template>
 
 <script setup lang="ts">
+import EmptyState from '@/components/EmptyState.vue';
 import type { EChartsOption } from 'echarts';
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import MetricsChart from '@/components/metrics/MetricsChart.vue';
 import { useDeviceStream } from '@/composables/useDeviceStream';
+import { relativeTime } from '@/lib/time';
 import { stateService, type EntityStateRow } from '@/services/api.service';
 
 const props = defineProps<{ projectId: string; deviceId: string }>();
@@ -96,6 +84,7 @@ const windowOptions = [
 ];
 
 const latest = ref<Map<string, EntityStateRow>>(new Map());
+const loaded = ref(false);
 const selectedEntity = ref<string | null>(null);
 const window = ref<StateWindow>('1h');
 const history = ref<Array<[number, number]>>([]);
@@ -129,19 +118,9 @@ const displayValue = (value: unknown): string => {
   }
 };
 
-const relativeTime = (at: number): string => {
-  const seconds = Math.floor((Date.now() - at) / 1000);
-  if (seconds < 60) return `${Math.max(seconds, 0)}s ago`;
-  const minutes = Math.floor(seconds / 60);
-  if (minutes < 60) return `${minutes}m ago`;
-  const hours = Math.floor(minutes / 60);
-  if (hours < 24) return `${hours}h ago`;
-  return `${Math.floor(hours / 24)}d ago`;
-};
-
 const chartOption = computed<EChartsOption>(() => ({
   tooltip: { trigger: 'axis' },
-  grid: { left: 48, right: 16, top: 16, bottom: 32 },
+  grid: { left: 40, right: 20, top: 16, bottom: 28 },
   xAxis: { type: 'time' },
   yAxis: { type: 'value', scale: true },
   series: [
@@ -149,6 +128,7 @@ const chartOption = computed<EChartsOption>(() => ({
       name: selectedEntity.value ?? 'value',
       type: 'line',
       showSymbol: false,
+      areaStyle: { opacity: 0.06 },
       data: history.value,
     },
   ],
@@ -205,6 +185,8 @@ async function fetchLatest(): Promise<void> {
     }
   } catch (err) {
     console.error('Error fetching entity state:', err);
+  } finally {
+    loaded.value = true;
   }
 }
 
@@ -213,6 +195,7 @@ async function fetchLatest(): Promise<void> {
 // entity that received the frame, so a replaced map appends exactly one point
 // per new value (never the whole map again).
 const lastAppliedAt = new Map<string, number>();
+let refetchTimer: ReturnType<typeof setTimeout> | undefined;
 
 watch(
   () => stream.entityStates.value,
@@ -220,6 +203,15 @@ watch(
     if (frames.size === 0) return;
     const next = new Map(latest.value);
     for (const frame of frames.values()) {
+      if (frame.replay) {
+        // Without the time of the value; the API has it.
+        if (frame.received_at > (lastAppliedAt.get(frame.entity_id) ?? 0)) {
+          lastAppliedAt.set(frame.entity_id, frame.received_at);
+          clearTimeout(refetchTimer);
+          refetchTimer = setTimeout(() => void fetchLatest(), 100);
+        }
+        continue;
+      }
       next.set(frame.entity_id, {
         entity_id: frame.entity_id,
         value: frame.value,
@@ -270,34 +262,22 @@ onMounted(() => {
 });
 
 onUnmounted(() => {
+  clearTimeout(refetchTimer);
   fetchController?.abort();
   stream.disconnect();
 });
 </script>
 
+
 <style scoped lang="scss">
-.device-state-panel {
-  .state-empty {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    padding: 48px 0;
-    color: var(--q-grey-6);
-  }
+.values {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 16px;
+}
 
-  .state-card {
-    padding: 12px 16px;
-    border-radius: 8px;
-  }
-
-  .state-value {
-    font-size: 1.35rem;
-    font-weight: 600;
-    margin: 2px 0 4px;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
+.value {
+  min-width: 0;
+  padding: 16px 20px;
 }
 </style>

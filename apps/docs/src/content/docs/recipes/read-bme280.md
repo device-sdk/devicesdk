@@ -69,7 +69,7 @@ export class EnvSensor extends DeviceEntrypoint {
 - Configuring an I2C bus with `Pico.i2c({ ... })` for compile-time-validated pin pairs.
 - Reading a sensor with a [ready-made driver](/guides/using-i2c/#sensor-drivers), which loads the chip's calibration and applies Bosch's compensation formulas.
 - A `crons` schedule firing `onCron` once a minute.
-- Publishing a value with `emitState`, so it shows up in the dashboard's State tab with its history.
+- Publishing a value with `emitState`, so it shows up in the dashboard's State page with its history.
 
 If the sensor is missing or mis-wired, `read()` throws with the address and the reason. The error shows up in the device logs and the next cron tries again.
 

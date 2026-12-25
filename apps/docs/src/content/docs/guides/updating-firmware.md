@@ -19,7 +19,7 @@ A device must have been flashed over USB once with firmware 1.0.0 or later.
 
 ## From the dashboard
 
-1. Open the project and go to the **Firmware** tab. It lists the firmware each device runs and the update it can take.
+1. Open the project and go to the **Firmware** page. It lists the firmware each device runs and the update it can take.
 2. Click **Update** next to a device, or **Update all**.
 3. Wait for the status to go back to **Up to date**. A device takes about a minute, and its script does not run during the restart.
 

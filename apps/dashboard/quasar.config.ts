@@ -11,24 +11,18 @@ export default (/* ctx */) => {
     // app boot file (/src/boot)
     // --> boot files are part of "main.js"
     // https://v2.quasar.dev/quasar-cli-vite/boot-files
-    boot: ['error-handler', 'auth'],
+    boot: ['theme', 'error-handler', 'auth'],
 
     // https://v2.quasar.dev/quasar-cli-vite/quasar-config-file#css
-    css: ['app.scss'],
+    css: [
+      '~@fontsource-variable/geist/index.css',
+      '~@fontsource-variable/geist-mono/index.css',
+      'app.scss',
+    ],
 
     // https://github.com/quasarframework/quasar/tree/dev/extras
-    extras: [
-      // 'ionicons-v4',
-      // 'mdi-v7',
-      // 'fontawesome-v6',
-      // 'eva-icons',
-      // 'themify',
-      // 'line-awesome',
-      // 'roboto-font-latin-ext', // this or either 'roboto-font', NEVER both!
-
-      'roboto-font', // optional, you are not bound to it
-      'material-icons', // optional, you are not bound to it
-    ],
+    // Fonts come from @fontsource and icons from src/lib/icons.ts, so none of these.
+    extras: [],
 
     // Full list of options: https://v2.quasar.dev/quasar-cli-vite/quasar-config-file#build
     build: {
@@ -90,10 +84,10 @@ export default (/* ctx */) => {
     // https://v2.quasar.dev/quasar-cli-vite/quasar-config-file#framework
     framework: {
       config: {
-        // Follow the OS colour scheme. The CSS design tokens in app.scss have a
-        // matching `prefers-color-scheme: dark` block, and Quasar restyles its
-        // own components (cards, drawer, inputs) to dark in tandem.
+        // src/boot/theme.ts applies the choice of the user; app.scss has the colours.
         dark: 'auto',
+        ripple: false,
+        notify: { position: 'bottom-right' },
       },
 
       // iconSet: 'material-icons', // Quasar icon set

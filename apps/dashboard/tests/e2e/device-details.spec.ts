@@ -1,4 +1,4 @@
-import { expect, test } from "./fixtures";
+import { expect, openSection, test } from "./fixtures";
 
 test.describe("Device details page", () => {
   const deviceUrl = "/projects/smart-home/devices/temp-sensor";
@@ -35,9 +35,9 @@ test.describe("Device details page", () => {
         page.getByRole("heading", { name: "Temperature Sensor" }),
       ).toBeVisible({ timeout: 10000 });
 
-      await expect(page.getByText("Quick Actions")).toBeVisible();
+      await expect(page.getByRole("button", { name: "Flash Firmware" })).toBeVisible();
       await expect(
-        page.getByRole("button", { name: "Upload Script" }),
+        page.getByRole("link", { name: "Upload Script" }),
       ).toBeVisible();
       await expect(
         page.getByRole("button", { name: "Edit Device" }),
@@ -50,7 +50,7 @@ test.describe("Device details page", () => {
         page.getByRole("heading", { name: "Temperature Sensor" }),
       ).toBeVisible({ timeout: 10000 });
 
-      await page.getByRole("button", { name: "Upload Script" }).click();
+      await page.getByRole("link", { name: "Upload Script" }).click();
 
       await expect(page.getByText("Script Editor")).toBeVisible();
     });
@@ -63,10 +63,10 @@ test.describe("Device details page", () => {
         page.getByRole("heading", { name: "Temperature Sensor" }),
       ).toBeVisible({ timeout: 10000 });
 
-      await page.getByRole("tab", { name: /script/i }).click();
+      await openSection(page, "Script");
 
       await expect(page.getByText("Script Editor")).toBeVisible();
-      await expect(page.getByText("Load Template")).toBeVisible();
+      await expect(page.getByRole("combobox", { name: "Load Template" })).toBeVisible();
       await expect(page.getByLabel("Device script")).toBeVisible();
     });
 
@@ -76,14 +76,11 @@ test.describe("Device details page", () => {
         page.getByRole("heading", { name: "Temperature Sensor" }),
       ).toBeVisible({ timeout: 10000 });
 
-      await page.getByRole("tab", { name: /script/i }).click();
+      await openSection(page, "Script");
       await expect(page.getByText("Script Editor")).toBeVisible();
 
       // Open template dropdown and select Basic Blink
-      await page
-        .locator(".q-select")
-        .filter({ hasText: "Load Template" })
-        .click();
+      await page.getByRole("combobox", { name: "Load Template" }).click();
       await page.locator(".q-menu").getByText("Basic Blink").click();
 
       await expect(page.getByLabel("Device script")).toContainText("LED_PIN");
@@ -95,7 +92,7 @@ test.describe("Device details page", () => {
         page.getByRole("heading", { name: "Temperature Sensor" }),
       ).toBeVisible({ timeout: 10000 });
 
-      await page.getByRole("tab", { name: /script/i }).click();
+      await openSection(page, "Script");
       await expect(page.getByText("Script Editor")).toBeVisible();
 
       // Character count should show
@@ -108,7 +105,7 @@ test.describe("Device details page", () => {
         page.getByRole("heading", { name: "Temperature Sensor" }),
       ).toBeVisible({ timeout: 10000 });
 
-      await page.getByRole("tab", { name: /script/i }).click();
+      await openSection(page, "Script");
       await expect(page.getByText("Script Editor")).toBeVisible();
 
       await expect(
@@ -124,7 +121,7 @@ test.describe("Device details page", () => {
         page.getByRole("heading", { name: "Temperature Sensor" }),
       ).toBeVisible({ timeout: 10000 });
 
-      await page.getByRole("tab", { name: /script/i }).click();
+      await openSection(page, "Script");
       await expect(page.getByText("Script Editor")).toBeVisible();
 
       // Deploy button should be disabled when script is empty
@@ -132,10 +129,7 @@ test.describe("Device details page", () => {
       await expect(deployBtn).toBeDisabled();
 
       // Load a template
-      await page
-        .locator(".q-select")
-        .filter({ hasText: "Load Template" })
-        .click();
+      await page.getByRole("combobox", { name: "Load Template" }).click();
       await page.locator(".q-menu").getByText("Basic Blink").click();
 
       // Wait for template to load into editor
@@ -163,7 +157,7 @@ test.describe("Device details page", () => {
 
     test("marks the line of a syntax error", async ({ page }) => {
       await page.goto(deviceUrl);
-      await page.getByRole("tab", { name: /script/i }).click();
+      await openSection(page, "Script");
       const editor = page.getByLabel("Device script");
       await editor.click();
       await page.keyboard.press("Control+a");
@@ -182,7 +176,7 @@ test.describe("Device details page", () => {
         page.getByRole("heading", { name: "Temperature Sensor" }),
       ).toBeVisible({ timeout: 10000 });
 
-      await page.getByRole("tab", { name: /versions/i }).click();
+      await openSection(page, "Versions");
 
       await expect(page.getByText("Version History")).toBeVisible();
     });
@@ -194,7 +188,7 @@ test.describe("Device details page", () => {
         page.getByRole("heading", { name: "LED Controller" }),
       ).toBeVisible({ timeout: 10000 });
 
-      await page.getByRole("tab", { name: /versions/i }).click();
+      await openSection(page, "Versions");
 
       await expect(page.getByText("No versions yet")).toBeVisible();
       await expect(
@@ -210,7 +204,7 @@ test.describe("Device details page", () => {
         page.getByRole("heading", { name: "Temperature Sensor" }),
       ).toBeVisible({ timeout: 10000 });
 
-      await page.getByRole("tab", { name: /logs/i }).click();
+      await openSection(page, "Logs");
 
       await expect(page.getByText("No logs yet")).toBeVisible();
       await expect(
@@ -224,16 +218,12 @@ test.describe("Device details page", () => {
         page.getByRole("heading", { name: "Temperature Sensor" }),
       ).toBeVisible({ timeout: 10000 });
 
-      await page.getByRole("tab", { name: /logs/i }).click();
+      await openSection(page, "Logs");
 
       // Logs panel is WS-only since May 2026; the legacy "Live" toggle is gone.
       // What remains: the level filter and an Online/Offline status chip.
-      // Scope to the logs tab panel - there are two other Online/Offline chips
-      // on the page (header + overview "Status" row) that would trip strict mode.
-      const logsPanel = page
-        .locator(".q-tab-panel")
-        .filter({ hasText: "Level" });
-      await expect(logsPanel.getByText("Level", { exact: true })).toBeVisible();
+      const logsPanel = page.locator(".device-logs");
+      await expect(logsPanel.getByLabel("Level", { exact: true })).toBeVisible();
       await expect(logsPanel.getByText(/Online|Offline/)).toBeVisible();
     });
   });
@@ -245,7 +235,7 @@ test.describe("Device details page", () => {
         page.getByRole("heading", { name: "Temperature Sensor" }),
       ).toBeVisible({ timeout: 10000 });
 
-      await page.getByRole("tab", { name: /settings/i }).click();
+      await openSection(page, "Settings");
 
       await expect(page.getByText("Device Details")).toBeVisible();
       await expect(page.getByLabel("Device Name")).toHaveValue(
@@ -259,15 +249,15 @@ test.describe("Device details page", () => {
       ).toBeVisible();
     });
 
-    test("shows danger zone with delete button", async ({ page }) => {
+    test("shows the delete button", async ({ page }) => {
       await page.goto(deviceUrl);
       await expect(
         page.getByRole("heading", { name: "Temperature Sensor" }),
       ).toBeVisible({ timeout: 10000 });
 
-      await page.getByRole("tab", { name: /settings/i }).click();
+      await openSection(page, "Settings");
 
-      await expect(page.getByText("Danger Zone")).toBeVisible();
+      await expect(page.getByText("Permanently delete this device")).toBeVisible();
       await expect(
         page.getByRole("button", { name: "Delete Device" }),
       ).toBeVisible();
@@ -281,11 +271,11 @@ test.describe("Device details page", () => {
         page.getByRole("heading", { name: "Temperature Sensor" }),
       ).toBeVisible({ timeout: 10000 });
 
-      // Breadcrumb should show project slug and device name
+      // Breadcrumb should show project and device slugs
       const breadcrumbs = page.locator(".q-breadcrumbs");
       await expect(breadcrumbs.getByText("smart-home")).toBeVisible();
       await expect(
-        breadcrumbs.getByText("Temperature Sensor"),
+        breadcrumbs.getByText("temp-sensor"),
       ).toBeVisible();
     });
 

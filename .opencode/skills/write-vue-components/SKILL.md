@@ -36,7 +36,7 @@ This codebase has two Vue apps with different UI frameworks. Identify the target
     </q-table>
 
     <q-dialog v-model="showCreateDialog">
-      <q-card style="min-width: 400px">
+      <q-card>
         <q-card-section class="text-h6">Create Thing</q-card-section>
         <q-card-section>
           <q-form @submit="handleCreate">
@@ -98,9 +98,28 @@ onMounted(fetchItems);
 </script>
 
 <style lang="scss" scoped>
-// Scoped SCSS with CSS custom properties
+// Only what app.scss does not have yet
 </style>
 ```
+
+### Look
+
+The dashboard follows Vercel's style. The design system is `src/css/app.scss`: read its
+sections before you write any CSS.
+
+- **Colours**: only the CSS variables (`--text`, `--text-muted`, `--border`, `--bg`, ...), which
+  have a light and a dark value. Never a Quasar colour such as `grey-7`, nor a hex value.
+- **Classes**: `page`, `page-header`, `card` (`card__body`, `card__footer`), `stats`, `facts`,
+  `rows`, `badge`, `note`, `code-box`. Most pages need no style block.
+- **Components**: `EmptyState`, `ErrorNote`, `StatusBadge`, `CommandBlock`, `DialogHead`.
+- **Buttons**: `unelevated color="primary"` for the one main action, `outline` for the others,
+  `flat round dense` with an `aria-label` for icons, `color="negative"` to delete.
+- **Dialogs**: `DialogHead`, `q-card-section`, then `q-card-actions` with a flat Cancel first.
+- **Icons**: names of `src/lib/icons.ts` only; there is no icon font. Add new ones there.
+- **Navigation**: each section of a project or device is a route (`/:tab`) and an entry in
+  `SideNav.vue`.
+
+Check new screens in light, dark and at 390 px wide.
 
 ### Key Quasar Patterns
 
@@ -108,8 +127,7 @@ onMounted(fetchItems);
 - **Forms**: `q-form` with `@submit`, `q-input` with `:rules` array
 - **Tables**: `q-table` with `:rows`, `:columns`, `:loading`, `row-key`
 - **Notifications**: `useQuasar()` → `$q.notify({ type, message })`
-- **Steppers**: `q-stepper` for multi-step flows (device setup wizard)
-- **Layout**: `q-page padding`, row/column classes
+- **Layout**: `q-page class="page"`, row/column classes
 
 ### Services
 

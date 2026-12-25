@@ -1,65 +1,54 @@
 <template>
   <div class="project-metrics">
-    <div class="row items-center justify-between q-mb-md">
-      <div class="text-subtitle1 text-weight-bold">Usage across devices</div>
+    <header class="page-header items-center">
+      <h1 class="page-title">Analytics</h1>
       <q-btn-toggle
         v-model="window"
         :options="windowOptions"
         unelevated
-        no-caps
-        toggle-color="primary"
-        color="grey-3"
-        text-color="grey-8"
-        size="sm"
         :disable="loading"
         @update:model-value="fetchMetrics"
       />
-    </div>
+    </header>
 
-    <div class="row q-col-gutter-md q-mb-lg">
-      <div class="col-6 col-md-4">
-        <div class="stat-card">
-          <q-icon name="swap_vert" size="28px" color="primary" />
-          <div class="stat-value">{{ formatCount(totalMessages) }}</div>
-          <div class="stat-label">Messages ({{ window }})</div>
-        </div>
+    <div class="stats">
+      <div class="stat">
+        <div class="stat__label">Messages</div>
+        <div class="stat__value">{{ formatCount(totalMessages) }}</div>
       </div>
-      <div class="col-6 col-md-4">
-        <div class="stat-card">
-          <q-icon name="schedule" size="28px" color="secondary" />
-          <div class="stat-value">{{ formatCount(totals.cron_fires) }}</div>
-          <div class="stat-label">Cron fires ({{ window }})</div>
-        </div>
+      <div class="stat">
+        <div class="stat__label">Cron fires</div>
+        <div class="stat__value">{{ formatCount(totals.cron_fires) }}</div>
+      </div>
+      <div class="stat">
+        <div class="stat__label">Active devices</div>
+        <div class="stat__value">{{ rankedDevices.length }}</div>
       </div>
     </div>
 
-    <div class="text-subtitle2 text-weight-bold q-mb-sm">
-      Messages per device
-    </div>
-    <MetricsChart
-      :option="messagesOption"
-      :loading="loading"
-      :error="!loading && error"
-      :empty="!loading && !error && noDeviceUsage"
-      empty-label="No device usage for this period yet"
-      :aria-label="`Messages per device over the ${window} window: ${formatCount(totalMessages)} total.`"
-    />
+    <section class="card card__body section">
+      <h2 class="card__title q-mb-md">Messages per device</h2>
+      <MetricsChart
+        :option="messagesOption"
+        :loading="loading"
+        :error="!loading && error"
+        :empty="!loading && !error && noDeviceUsage"
+        empty-label="No device usage for this period yet"
+        :aria-label="`Messages per device over the ${window} window: ${formatCount(totalMessages)} total.`"
+      />
+    </section>
 
-    <div v-if="rankedDevices.length" class="q-mt-lg">
-      <div class="text-subtitle2 text-weight-bold q-mb-sm">
-        Top consumers ({{ window }})
-      </div>
+    <section v-if="rankedDevices.length" class="section">
+      <h2 class="section-title q-mb-md">Most active devices</h2>
       <q-table
         flat
-        dense
         :rows="rankedDevices"
         :columns="columns"
         row-key="device_id"
         hide-pagination
         :pagination="{ rowsPerPage: 0 }"
       />
-    </div>
-
+    </section>
   </div>
 </template>
 
@@ -169,7 +158,7 @@ const fetchMetrics = async () => {
     console.error('Error fetching project metrics:', err);
     error.value = true;
     const message = err instanceof Error ? err.message : 'Failed to load metrics';
-    $q.notify({ type: 'negative', message, position: 'top' });
+    $q.notify({ type: 'negative', message });
   } finally {
     if (fetchController === controller) {
       loading.value = false;
@@ -192,3 +181,4 @@ onUnmounted(() => {
   fetchController?.abort();
 });
 </script>
+

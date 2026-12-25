@@ -1,5 +1,5 @@
 <template>
-  <q-page class="projects-page q-pa-lg">
+  <q-page class="page">
     <OnboardingWizard
       v-if="showOnboarding"
       @skip="completeOnboarding"
@@ -7,180 +7,97 @@
     />
 
     <template v-else>
-      <div class="page-header q-mb-md">
-        <div>
-          <h1 class="q-my-none page-title">Projects</h1>
-          <p class="page-subtitle q-mb-none">Manage and monitor your IoT projects</p>
-        </div>
+      <header class="page-header">
+        <h1 class="page-title">Projects</h1>
         <q-btn
           unelevated
           color="primary"
           label="Create Project"
           icon="add"
-          class="create-btn"
           @click="showCreateDialog = true"
         />
+      </header>
+
+      <div v-if="loading && !projects.length" class="loading"><q-spinner size="24px" /></div>
+
+      <div v-else-if="!projects.length" class="card">
+        <EmptyState icon="folder" title="No projects yet">
+          Create your first project to get started with DeviceSDK
+          <template #actions>
+            <q-btn unelevated color="primary" label="Create Project" @click="showCreateDialog = true" />
+          </template>
+        </EmptyState>
       </div>
 
-      <q-card class="modern-card" flat bordered>
-        <q-card-section class="q-pb-none">
-          <div class="row items-center q-gutter-md">
-            <q-input
-              v-model="searchQuery"
-              outlined
-              dense
-              placeholder="Search projects..."
-              class="search-input"
-              clearable
-            >
-              <template #prepend>
-                <q-icon name="search" />
-              </template>
-            </q-input>
-          </div>
-        </q-card-section>
+      <template v-else>
+        <q-input
+          v-model="searchQuery"
+          outlined
+          class="q-mb-md"
+          placeholder="Search projects..."
+          aria-label="Search projects"
+        >
+          <template #prepend><q-icon name="search" /></template>
+        </q-input>
 
-        <q-card-section class="q-pa-none q-mt-md">
-          <q-table
-            :rows="filteredProjects"
-            :columns="columns"
-            row-key="id"
-            :loading="loading"
-            flat
-            :rows-per-page-options="[10, 25, 50]"
-            class="modern-table"
-          >
-            <template #header="props">
-              <q-tr :props="props" class="table-header">
-                <q-th
-                  v-for="col in props.cols"
-                  :key="col.name"
-                  :props="props"
-                  class="text-weight-bold"
-                >
-                  {{ col.label }}
-                </q-th>
-              </q-tr>
-            </template>
+        <p v-if="!filteredProjects.length" class="loading">No projects match your search</p>
 
-            <template #body="props">
-              <q-tr
-                :props="props"
-                class="table-row"
-                style="cursor: pointer"
-                tabindex="0"
-                :aria-label="`Open project ${props.row.name || props.row.project_slug}`"
-                @click="openProject(props.row.project_slug)"
-                @keydown.enter="openProject(props.row.project_slug)"
-                @keydown.space.prevent="openProject(props.row.project_slug)"
-              >
-                <q-td key="project_slug" :props="props">
-                  <div class="row items-center">
-                    <q-icon name="folder" color="primary" size="24px" class="q-mr-sm" />
-                    <div>
-                      <div class="text-weight-medium">{{ props.row.name || props.row.project_slug }}</div>
-                      <div class="text-caption text-grey-6 font-mono">{{ props.row.project_slug }}</div>
-                    </div>
-                  </div>
-                </q-td>
-                <q-td key="description" :props="props">
-                  <span class="text-grey-8 description-cell ellipsis">
-                    {{ props.row.description || '—' }}
-                    <q-tooltip v-if="props.row.description">{{ props.row.description }}</q-tooltip>
-                  </span>
-                </q-td>
-                <q-td key="device_count" :props="props">
-                  <q-chip
-                    :color="(props.row.device_count || 0) > 0 ? 'primary' : 'grey-4'"
-                    :text-color="(props.row.device_count || 0) > 0 ? 'white' : 'grey-7'"
-                    size="sm"
-                    icon="memory"
-                  >
-                    {{ props.row.device_count || 0 }} devices
-                  </q-chip>
-                </q-td>
-                <q-td key="created_at" :props="props">
-                  <div class="text-grey-8">
-                    {{ formatDate(props.row.created_at) }}
-                  </div>
-                </q-td>
-                <q-td key="actions" :props="props">
-                  <q-btn
-                    flat
-                    round
-                    dense
-                    icon="more_vert"
-                    aria-label="Project actions"
-                    @click.stop
-                  >
-                    <q-menu>
-                      <q-list style="min-width: 150px">
-                        <q-item clickable v-close-popup @click="confirmDelete(props.row)">
-                          <q-item-section avatar>
-                            <q-icon name="delete" color="negative" />
-                          </q-item-section>
-                          <q-item-section class="text-negative">Delete</q-item-section>
-                        </q-item>
-                      </q-list>
-                    </q-menu>
-                  </q-btn>
-                </q-td>
-              </q-tr>
-            </template>
-
-            <template #no-data>
-              <div class="full-width row flex-center q-pa-xl text-grey-7">
-                <div class="text-center empty-state">
-                  <q-icon name="folder_open" size="80px" class="q-mb-md empty-icon" />
-                  <div class="text-h6 text-weight-medium q-mb-sm">No projects yet</div>
-                  <p class="text-body2 q-mb-lg">Create your first project to get started with DeviceSDK</p>
-                  <q-btn
-                    unelevated
-                    color="primary"
-                    label="Create Project"
-                    icon="add"
-                    class="create-btn"
-                    @click="showCreateDialog = true"
-                  />
-                </div>
+        <div class="projects">
+          <article v-for="project in filteredProjects" :key="project.id" class="project-card">
+            <div class="row no-wrap items-center">
+              <span class="icon-tile q-mr-md"><q-icon name="folder" /></span>
+              <div class="fill">
+                <router-link :to="`/projects/${project.project_slug}`" class="project-card__name ellipsis">
+                  {{ project.name || project.project_slug }}
+                </router-link>
+                <div class="text-muted font-mono ellipsis">{{ project.project_slug }}</div>
               </div>
-            </template>
+              <q-btn flat round dense icon="more_vert" aria-label="Project actions" class="project-card__menu">
+                <q-menu auto-close anchor="bottom right" self="top right">
+                  <q-list style="min-width: 160px">
+                    <q-item clickable :to="`/projects/${project.project_slug}/settings`">
+                      <q-item-section>Settings</q-item-section>
+                    </q-item>
+                    <q-item clickable class="text-negative" @click="confirmDelete(project)">
+                      <q-item-section>Delete</q-item-section>
+                    </q-item>
+                  </q-list>
+                </q-menu>
+              </q-btn>
+            </div>
+            <p class="project-card__text">{{ project.description }}</p>
+            <div class="project-card__foot">
+              <span>{{ project.device_count === 1 ? '1 device' : `${project.device_count || 0} devices` }}</span>
+              <span>Created {{ relativeTime(project.created_at) }}</span>
+            </div>
+          </article>
+        </div>
+      </template>
 
-            <template #loading>
-              <div class="q-pa-md">
-                <q-linear-progress indeterminate color="primary" class="loading-bar" />
-              </div>
-            </template>
-          </q-table>
-        </q-card-section>
-      </q-card>
-
-      <CreateProjectDialog
-        v-model="showCreateDialog"
-        @project-created="fetchProjects"
-      />
+      <CreateProjectDialog v-model="showCreateDialog" @project-created="fetchProjects" />
 
       <q-dialog v-model="showDeleteDialog">
-        <q-card style="min-width: 400px">
-          <q-card-section class="row items-center">
-            <q-icon name="warning" color="negative" size="32px" class="q-mr-md" />
-            <span class="text-h6">Delete Project</span>
+        <q-card>
+          <q-card-section>
+            <h2 class="dialog-title">Delete Project</h2>
           </q-card-section>
           <q-card-section>
-            <p>Are you sure you want to delete <strong>{{ projectToDelete?.project_slug }}</strong>?</p>
-            <p class="text-caption text-negative">This action cannot be undone. All devices and scripts will be permanently deleted.</p>
+            <p>
+              This permanently deletes <strong>{{ projectToDelete?.project_slug }}</strong> with all its
+              devices and scripts. This action cannot be undone.
+            </p>
             <q-input
               v-model="deleteConfirmation"
               outlined
-              dense
-              :placeholder="`Type '${projectToDelete?.project_slug}' to confirm`"
-              class="q-mt-md"
+              autofocus
+              label="Type the project slug to confirm"
+              :placeholder="projectToDelete?.project_slug"
             />
           </q-card-section>
-          <q-card-actions align="right">
-            <q-btn flat label="Cancel" v-close-popup />
+          <q-card-actions>
+            <q-btn v-close-popup flat label="Cancel" />
             <q-btn
-              flat
+              unelevated
               label="Delete"
               color="negative"
               :disable="deleteConfirmation !== projectToDelete?.project_slug"
@@ -196,19 +113,18 @@
 
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue';
-import { useRouter } from 'vue-router';
 import { useQuasar } from 'quasar';
 import { projectService, userService, type Project } from '@/services/api.service';
-import { formatDate } from '@/lib/time';
+import { relativeTime } from '@/lib/time';
 import { useAuth } from '@/composables/useAuth';
 import CreateProjectDialog from '@/components/CreateProjectDialog.vue';
+import EmptyState from '@/components/EmptyState.vue';
 import OnboardingWizard from '@/components/OnboardingWizard.vue';
 
-const router = useRouter();
 const $q = useQuasar();
 const auth = useAuth();
 const projects = ref<Project[]>([]);
-const loading = ref(false);
+const loading = ref(true);
 const showCreateDialog = ref(false);
 const searchQuery = ref('');
 
@@ -233,47 +149,11 @@ const projectToDelete = ref<Project | null>(null);
 const deleteConfirmation = ref('');
 const deleting = ref(false);
 
-const columns = [
-  {
-    name: 'project_slug',
-    label: 'Project',
-    field: 'project_slug',
-    align: 'left' as const,
-    sortable: true,
-  },
-  {
-    name: 'description',
-    label: 'Description',
-    field: 'description',
-    align: 'left' as const,
-  },
-  {
-    name: 'device_count',
-    label: 'Devices',
-    field: 'device_count',
-    align: 'center' as const,
-    sortable: true,
-  },
-  {
-    name: 'created_at',
-    label: 'Created',
-    field: 'created_at',
-    align: 'left' as const,
-    sortable: true,
-  },
-  {
-    name: 'actions',
-    label: '',
-    field: 'actions',
-    align: 'right' as const,
-  },
-];
-
 const filteredProjects = computed(() => {
-  if (!searchQuery.value) return projects.value;
-  const query = searchQuery.value.toLowerCase();
+  const query = searchQuery.value.trim().toLowerCase();
   return projects.value.filter(
     (p) =>
+      !query ||
       p.project_slug.toLowerCase().includes(query) ||
       (p.name && p.name.toLowerCase().includes(query)) ||
       (p.description && p.description.toLowerCase().includes(query))
@@ -287,14 +167,10 @@ const fetchProjects = async () => {
   } catch (error) {
     console.error('Error fetching projects:', error);
     const message = error instanceof Error ? error.message : 'Failed to load projects';
-    $q.notify({ type: 'negative', message, position: 'top' });
+    $q.notify({ type: 'negative', message });
   } finally {
     loading.value = false;
   }
-};
-
-const openProject = (projectSlug: string) => {
-  void router.push(`/projects/${projectSlug}`);
 };
 
 const confirmDelete = (project: Project) => {
@@ -311,14 +187,13 @@ const deleteProject = async () => {
     $q.notify({
       type: 'positive',
       message: `Project "${projectToDelete.value.project_slug}" deleted`,
-      position: 'top',
     });
     showDeleteDialog.value = false;
     await fetchProjects();
   } catch (error) {
     console.error('Error deleting project:', error);
     const message = error instanceof Error ? error.message : 'Failed to delete project';
-    $q.notify({ type: 'negative', message, position: 'top' });
+    $q.notify({ type: 'negative', message });
   } finally {
     deleting.value = false;
   }
@@ -329,68 +204,74 @@ onMounted(() => {
 });
 </script>
 
+
 <style scoped lang="scss">
-.projects-page {
-  background: var(--background-secondary);
-  min-height: 100vh;
+.projects {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(320px, 100%), 1fr));
+  gap: 16px;
 }
 
-.page-header {
+.project-card {
+  position: relative;
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 1rem;
-  flex-wrap: wrap;
-}
-
-.page-title {
-  font-size: 1.5rem;
-  font-weight: 600;
-  letter-spacing: -0.025em;
-  color: var(--foreground);
-  margin: 0;
-}
-
-.page-subtitle {
-  font-size: 0.875rem;
-  color: var(--foreground-muted);
-  margin: 0.25rem 0 0;
-}
-
-.create-btn {
-  background: var(--primary) !important;
-  color: var(--primary-foreground) !important;
-  font-weight: 500;
-  padding: 0.5rem 1rem;
+  flex-direction: column;
+  padding: 20px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--bg);
+  transition:
+    border-color 0.15s,
+    box-shadow 0.15s;
 
   &:hover {
-    opacity: 0.9;
+    border-color: var(--border-strong);
+    box-shadow: 0 2px 8px rgb(0 0 0 / 0.04);
   }
-}
 
-.search-input {
-  max-width: 320px;
+  &__name {
+    display: block;
+    color: var(--text);
+    font-weight: 600;
+    letter-spacing: -0.01em;
 
-  :deep(.q-field__control) {
-    background: var(--background);
+    // The link covers the whole card.
+    &::after {
+      position: absolute;
+      inset: 0;
+      border-radius: var(--radius-lg);
+      content: '';
+    }
+
+    &:focus-visible {
+      box-shadow: none;
+
+      &::after {
+        box-shadow: var(--ring);
+      }
+    }
   }
-}
 
-.table-row {
-  cursor: pointer;
-}
+  &__menu {
+    z-index: 1;
+  }
 
-.description-cell {
-  display: inline-block;
-  max-width: 280px;
-  vertical-align: middle;
-}
+  &__text {
+    display: -webkit-box;
+    flex: 1;
+    min-height: 40px;
+    margin: 16px 0;
+    overflow: hidden;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+  }
 
-.empty-state {
-  padding: 4rem 2rem;
-}
-
-.empty-icon {
-  opacity: 0.2;
+  &__foot {
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+    color: var(--text-muted);
+    font-size: 13px;
+  }
 }
 </style>

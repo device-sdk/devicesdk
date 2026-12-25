@@ -66,7 +66,9 @@ tokens) for AI coding agents.
 
 **`apps/dashboard`** - Vue 3 + Quasar SPA. Local email/password auth
 (register/login). Built `dist/spa` is served same-origin by the server;
-`VITE_API_HOST` only matters for `quasar dev`.
+`VITE_API_HOST` only matters for `quasar dev`. The look follows Vercel's: tokens
+and shared classes in `src/css/app.scss`, icons in `src/lib/icons.ts` (see the
+`write-vue-components` skill).
 
 **`packages/core`** - published types + `DeviceEntrypoint` base class (user
 script surface), the headless harness (`@devicesdk/core/harness`) and the shared

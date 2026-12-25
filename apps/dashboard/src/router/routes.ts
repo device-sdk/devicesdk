@@ -13,41 +13,22 @@ const routes: RouteRecordRaw[] = [
   },
   {
     path: '/',
+    component: () => import('layouts/MainLayout.vue'),
     redirect: '/projects',
-  },
-  {
-    path: '/projects',
-    component: () => import('layouts/MainLayout.vue'),
     children: [
-      { path: '', component: () => import('pages/ProjectsPage.vue'), meta: { title: 'Projects' } },
-    ],
-  },
-  {
-    path: '/projects/:projectId',
-    component: () => import('layouts/MainLayout.vue'),
-    children: [
-      { path: '', component: () => import('pages/ProjectDetailsPage.vue'), meta: { title: 'Project' } },
-    ],
-  },
-  {
-    path: '/projects/:projectId/devices/:deviceId',
-    component: () => import('layouts/MainLayout.vue'),
-    children: [
-      { path: '', component: () => import('pages/DeviceDetailsPage.vue'), meta: { title: 'Device' } },
-    ],
-  },
-  {
-    path: '/tokens',
-    component: () => import('layouts/MainLayout.vue'),
-    children: [
-      { path: '', component: () => import('pages/TokensPage.vue'), meta: { title: 'API Tokens' } },
-    ],
-  },
-  {
-    path: '/account',
-    component: () => import('layouts/MainLayout.vue'),
-    children: [
-      { path: '', component: () => import('pages/AccountPage.vue'), meta: { title: 'Account' } },
+      { path: 'projects', component: () => import('pages/ProjectsPage.vue'), meta: { title: 'Projects' } },
+      {
+        path: 'projects/:projectId/:tab(devices|analytics|firmware|env|settings)?',
+        component: () => import('pages/ProjectDetailsPage.vue'),
+        meta: { title: 'Project' },
+      },
+      {
+        path: 'projects/:projectId/devices/:deviceId/:tab(control|metrics|state|alerts|storage|script|versions|logs|settings)?',
+        component: () => import('pages/DeviceDetailsPage.vue'),
+        meta: { title: 'Device' },
+      },
+      { path: 'tokens', component: () => import('pages/TokensPage.vue'), meta: { title: 'API Tokens' } },
+      { path: 'account', component: () => import('pages/AccountPage.vue'), meta: { title: 'Settings' } },
     ],
   },
 

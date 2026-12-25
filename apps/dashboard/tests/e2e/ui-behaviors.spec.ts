@@ -1,4 +1,4 @@
-import { expect, test } from "./fixtures";
+import { expect, openSection, test } from "./fixtures";
 
 test.describe("UI behaviors", () => {
   test.describe("Form validation", () => {
@@ -67,7 +67,7 @@ test.describe("UI behaviors", () => {
         page.getByRole("heading", { name: /Weather Station/i }),
       ).toBeVisible({ timeout: 10000 });
 
-      await page.getByRole("tab", { name: /devices/i }).click();
+      await openSection(page, "Devices");
 
       await expect(page.getByText("No devices yet")).toBeVisible();
       await expect(
@@ -81,7 +81,7 @@ test.describe("UI behaviors", () => {
         page.getByRole("heading", { name: /LED Controller/i }),
       ).toBeVisible({ timeout: 10000 });
 
-      await page.getByRole("tab", { name: /versions/i }).click();
+      await openSection(page, "Versions");
 
       await expect(page.getByText("No versions yet")).toBeVisible();
     });
@@ -92,7 +92,7 @@ test.describe("UI behaviors", () => {
         page.getByRole("heading", { name: /LED Controller/i }),
       ).toBeVisible({ timeout: 10000 });
 
-      await page.getByRole("tab", { name: /logs/i }).click();
+      await openSection(page, "Logs");
 
       await expect(page.getByText("No logs yet")).toBeVisible();
     });
@@ -110,7 +110,7 @@ test.describe("UI behaviors", () => {
       const breadcrumbs = page.locator(".q-breadcrumbs");
       await expect(breadcrumbs).toBeVisible();
 
-      // Click the folder icon breadcrumb to go back to projects
+      // Click the first breadcrumb to go back to projects
       await breadcrumbs.locator("a").first().click();
       await expect(page).toHaveURL(/\/projects$/, { timeout: 10000 });
     });
@@ -123,7 +123,7 @@ test.describe("UI behaviors", () => {
         page.getByRole("heading", { name: "Smart Home" }),
       ).toBeVisible({ timeout: 10000 });
 
-      await page.getByRole("tab", { name: /devices/i }).click();
+      await openSection(page, "Devices");
 
       // Click on temp-sensor device row
       await page.locator(".q-table").getByText("temp-sensor").first().click();
@@ -197,9 +197,9 @@ test.describe("UI behaviors", () => {
         timeout: 10000,
       });
 
-      // Click the menu button on smart-home row - use more_vert icon
+      // Click the menu button of the smart-home card
       await page
-        .locator(".q-table .q-tr")
+        .locator(".project-card")
         .filter({ hasText: "smart-home" })
         .getByRole("button")
         .click();

@@ -1,63 +1,45 @@
 <template>
   <div class="device-metrics">
-    <div class="row items-center justify-between q-mb-md">
-      <div class="text-subtitle1 text-weight-bold">Usage</div>
+    <header class="page-header items-center">
+      <h1 class="page-title">Metrics</h1>
       <q-btn-toggle
         v-model="window"
         :options="windowOptions"
         unelevated
-        no-caps
-        toggle-color="primary"
-        color="grey-3"
-        text-color="grey-8"
-        size="sm"
         :disable="loading"
         @update:model-value="fetchMetrics"
       />
-    </div>
+    </header>
 
-    <div class="row q-col-gutter-md q-mb-lg">
-      <div class="col-6 col-md-3">
-        <div class="stat-card">
-          <q-icon name="south" size="28px" color="primary" />
-          <div class="stat-value">{{ formatCount(totals.messages_in) }}</div>
-          <div class="stat-label">Messages received</div>
-        </div>
+    <div class="stats">
+      <div class="stat">
+        <div class="stat__label">Messages received</div>
+        <div class="stat__value">{{ formatCount(totals.messages_in) }}</div>
       </div>
-      <div class="col-6 col-md-3">
-        <div class="stat-card">
-          <q-icon name="north" size="28px" color="secondary" />
-          <div class="stat-value">{{ formatCount(totals.messages_out) }}</div>
-          <div class="stat-label">Messages sent</div>
-        </div>
+      <div class="stat">
+        <div class="stat__label">Messages sent</div>
+        <div class="stat__value">{{ formatCount(totals.messages_out) }}</div>
       </div>
-      <div class="col-6 col-md-3">
-        <div class="stat-card">
-          <q-icon name="schedule" size="28px" color="grey-7" />
-          <div class="stat-value">{{ formatDuration(totals.connected_seconds) }}</div>
-          <div class="stat-label">Connected</div>
-        </div>
+      <div class="stat">
+        <div class="stat__label">Connected</div>
+        <div class="stat__value">{{ formatDuration(totals.connected_seconds) }}</div>
       </div>
-      <div class="col-6 col-md-3">
-        <div class="stat-card">
-          <q-icon name="payments" size="28px" color="positive" />
-          <div class="stat-value">{{ formatCount(totals.cron_fires) }}</div>
-          <div class="stat-label">Cron fires</div>
-        </div>
+      <div class="stat">
+        <div class="stat__label">Cron fires</div>
+        <div class="stat__value">{{ formatCount(totals.cron_fires) }}</div>
       </div>
     </div>
 
-    <MetricsChart
-      :option="messagesOption"
-      :loading="loading"
-      :error="!loading && error"
-      :empty="!loading && !error && isEmpty"
-      :aria-label="chartAriaLabel"
-    />
-
-    <p class="text-caption text-grey-6 q-mt-md">
-      Estimated from sampled metrics — not an exact bill.
-    </p>
+    <section class="card card__body section">
+      <h2 class="card__title q-mb-md">Messages</h2>
+      <MetricsChart
+        :option="messagesOption"
+        :loading="loading"
+        :error="!loading && error"
+        :empty="!loading && !error && isEmpty"
+        :aria-label="chartAriaLabel"
+      />
+    </section>
   </div>
 </template>
 
@@ -136,7 +118,7 @@ const fetchMetrics = async () => {
     console.error('Error fetching device metrics:', err);
     error.value = true;
     const message = err instanceof Error ? err.message : 'Failed to load metrics';
-    $q.notify({ type: 'negative', message, position: 'top' });
+    $q.notify({ type: 'negative', message });
   } finally {
     if (fetchController === controller) {
       loading.value = false;
@@ -159,3 +141,4 @@ onUnmounted(() => {
   fetchController?.abort();
 });
 </script>
+

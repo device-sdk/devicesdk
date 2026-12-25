@@ -23,7 +23,7 @@ test.describe("Tokens page", () => {
       .click();
 
     await expect(page.getByText("Create API Token")).toBeVisible();
-    await expect(page.getByText("What are API tokens?")).toBeVisible();
+    await expect(page.getByText("API tokens authenticate API requests")).toBeVisible();
 
     // Scopes default to read + write; hardware/admin are opt-in.
     await expect(page.locator('input[data-scope="read"]')).toBeChecked();

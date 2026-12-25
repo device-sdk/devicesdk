@@ -7,10 +7,10 @@ import { indentWithTab } from '@codemirror/commands';
 import { javascript } from '@codemirror/lang-javascript';
 import { lintGutter, linter, type Diagnostic } from '@codemirror/lint';
 import { Compartment, EditorState } from '@codemirror/state';
-import { oneDark } from '@codemirror/theme-one-dark';
 import { EditorView, keymap, placeholder } from '@codemirror/view';
 import { basicSetup } from 'codemirror';
 import { onBeforeUnmount, onMounted, useTemplateRef, watch } from 'vue';
+import { editorTheme } from '@/lib/editorTheme';
 import type { ScriptProblem } from '@/services/api.service';
 
 const props = defineProps<{
@@ -62,7 +62,7 @@ onMounted(() => {
         basicSetup,
         keymap.of([indentWithTab]),
         javascript({ typescript: true }),
-        oneDark,
+        editorTheme,
         placeholder('// Enter your device script here...'),
         EditorView.contentAttributes.of({ 'aria-label': 'Device script' }),
         editable.of(editableExtension(props.readonly)),
@@ -90,20 +90,10 @@ watch(
 onBeforeUnmount(() => view?.destroy());
 </script>
 
-<style scoped lang="scss">
+<style scoped>
 .code-editor {
   height: 100%;
   overflow: hidden;
-  border-radius: var(--radius);
-
-  :deep(.cm-editor) {
-    height: 100%;
-    font-size: 0.8125rem;
-  }
-
-  :deep(.cm-scroller) {
-    font-family: ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace;
-    line-height: 1.6;
-  }
+  border-radius: inherit;
 }
 </style>

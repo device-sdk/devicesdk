@@ -1,21 +1,28 @@
 <template>
   <div class="device-alerts-panel">
-    <p class="text-body2 text-grey-7 q-mb-md">
-      Get an alert when a value crosses a limit, and another when it is back to normal. The value is
-      what the script sends with <span class="font-mono">DEVICE.emitState()</span>.
-    </p>
+    <header class="page-header">
+      <div>
+        <h1 class="page-title">Alerts</h1>
+        <p class="page-subtitle">
+          Get an alert when a value crosses a limit, and another when it is back to normal. The value
+          is what the script sends with <code>DEVICE.emitState()</code>.
+        </p>
+      </div>
+    </header>
 
-    <q-banner v-if="!delivery" dense rounded class="bg-orange-1 text-orange-10 q-mb-md">
-      The server has no webhook or ntfy target yet, so alerts only show here.
-      <a href="https://docs.devicesdk.com/guides/alerts/" target="_blank" rel="noopener">Set one up</a>
-    </q-banner>
+    <div v-if="!delivery" class="note note--amber q-mb-md">
+      <q-icon name="warning" />
+      <div class="fill">
+        The server has no webhook or ntfy target yet, so alerts only show here.
+        <a href="https://docs.devicesdk.com/guides/alerts/" target="_blank" rel="noopener">Set one up</a>
+      </div>
+    </div>
 
-    <q-form class="row q-col-gutter-sm items-center q-mb-lg" @submit="add">
-      <div class="col-12 col-sm-3">
+    <q-form class="card q-mb-lg" @submit="add">
+      <div class="card__body form-line">
         <q-input
           v-model.trim="form.entity"
           outlined
-          dense
           label="Value"
           placeholder="temperature"
           list="alert-entities"
@@ -25,26 +32,11 @@
         <datalist id="alert-entities">
           <option v-for="entity in entities" :key="entity" :value="entity" />
         </datalist>
-      </div>
-      <div class="col-6 col-sm-2">
-        <q-select
-          v-model="form.condition"
-          :options="CONDITIONS"
-          emit-value
-          map-options
-          outlined
-          dense
-          label="Is"
-        />
-      </div>
-      <div class="col-6 col-sm-2">
-        <q-input v-model="form.limit" outlined dense label="Limit" data-testid="alert-limit" />
-      </div>
-      <div class="col-6 col-sm-2">
+        <q-select v-model="form.condition" :options="CONDITIONS" emit-value map-options outlined label="Is" />
+        <q-input v-model="form.limit" outlined label="Limit" placeholder="30" data-testid="alert-limit" />
         <q-input
           v-model.number="form.minutes"
           outlined
-          dense
           type="number"
           min="0"
           max="1440"
@@ -52,7 +44,7 @@
           label="For (minutes)"
         />
       </div>
-      <div class="col-auto">
+      <div class="card__footer">
         <q-btn
           unelevated
           color="primary"
@@ -64,38 +56,38 @@
       </div>
     </q-form>
 
-    <q-banner v-if="error" dense rounded class="bg-red-1 text-negative q-mb-md">
-      {{ error }}
-    </q-banner>
+    <ErrorNote v-if="error" class="q-mb-md">{{ error }}</ErrorNote>
 
-    <q-list v-if="rules.length" separator bordered class="rounded-borders">
-      <q-item v-for="rule in rules" :key="rule.id">
-        <q-item-section>
-          <q-item-label>{{ describe(rule) }}</q-item-label>
-          <q-item-label caption>
-            {{ rule.firing ? `Since ${formatDate(rule.fired_at ?? 0, { withTime: true })}` : 'Normal' }}
-          </q-item-label>
-        </q-item-section>
-        <q-item-section v-if="rule.firing" side>
-          <q-badge color="negative" label="Alerting" />
-        </q-item-section>
-        <q-item-section side>
-          <q-btn
-            flat
-            round
-            dense
-            icon="delete"
-            :aria-label="`Delete alert ${describe(rule)}`"
-            @click="remove(rule)"
-          />
-        </q-item-section>
-      </q-item>
-    </q-list>
-    <div v-else-if="!loading && !error" class="text-center q-pa-lg text-grey-6">No alerts yet.</div>
+    <div v-if="rules.length" class="rows">
+      <div v-for="rule in rules" :key="rule.id" class="row-item">
+        <div class="fill">
+          <div class="row-item__title">{{ describe(rule) }}</div>
+          <div v-if="rule.firing" class="row-item__text">
+            Since {{ formatDate(rule.fired_at ?? 0, { withTime: true }) }}
+          </div>
+        </div>
+        <span class="badge" :class="rule.firing ? 'badge--red' : 'badge--green'">
+          {{ rule.firing ? 'Alerting' : 'Normal' }}
+        </span>
+        <q-btn
+          flat
+          round
+          dense
+          icon="delete"
+          :aria-label="`Delete alert ${describe(rule)}`"
+          @click="remove(rule)"
+        />
+      </div>
+    </div>
+    <div v-else-if="!loading && !error" class="card">
+      <EmptyState icon="notifications" title="No alerts yet" />
+    </div>
   </div>
 </template>
 
 <script setup lang="ts">
+import EmptyState from '@/components/EmptyState.vue';
+import ErrorNote from '@/components/ErrorNote.vue';
 import { computed, onMounted, ref } from 'vue';
 import { formatDate } from '@/lib/time';
 import { parseValue } from '@/lib/parseValue';
@@ -189,3 +181,4 @@ onMounted(async () => {
   entities.value = states.map((state) => state.entity_id);
 });
 </script>
+

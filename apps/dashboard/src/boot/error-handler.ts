@@ -16,7 +16,6 @@ function notifyError(message: string, caption?: string) {
     type: 'negative',
     message,
     timeout: 5000,
-    position: 'top',
     ...(caption ? { caption } : {}),
   });
 }

@@ -1,3 +1,5 @@
+import { formatVersion } from '@/lib/firmwareState';
+
 /**
  * Builds the human-readable firmware label for a device.
  *
@@ -9,7 +11,7 @@ export function formatFirmwareLabel(
   firmwareVersion: string | null | undefined,
   deviceType: string | null | undefined,
 ): string {
-  const version = firmwareVersion ?? null;
+  const version = firmwareVersion ? formatVersion(firmwareVersion) : null;
   const type = deviceType ?? null;
   if (version && type) return `${version} · ${type}`;
   if (version) return version;

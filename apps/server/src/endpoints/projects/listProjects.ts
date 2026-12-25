@@ -3,6 +3,11 @@ import { z } from "zod";
 import { BaseRoute } from "../../foundation/baseRoute";
 import type { AppContext, tableProjects } from "../../types";
 
+type ProjectRow = Pick<
+	tableProjects,
+	"id" | "project_slug" | "name" | "description" | "created_at"
+> & { device_count: number };
+
 export class ListProjects extends BaseRoute {
 	public schema = {
 		tags: ["Projects"],
@@ -25,6 +30,9 @@ export class ListProjects extends BaseRoute {
 								z.object({
 									id: z.string(),
 									project_slug: z.string(),
+									name: z.string().nullable(),
+									description: z.string().nullable(),
+									device_count: z.number().int(),
 									created_at: z.number(),
 								}),
 							),
@@ -44,9 +52,17 @@ export class ListProjects extends BaseRoute {
 		const data = await this.getValidatedData<typeof this.schema>();
 		const { page, per_page } = data.query;
 
-		const { results: projects } = await qb
-			.fetchAll<tableProjects>({
+		const { results: projects = [] } = await qb
+			.fetchAll<ProjectRow>({
 				tableName: "projects",
+				fields: [
+					"id",
+					"project_slug",
+					"name",
+					"description",
+					"created_at",
+					"(SELECT COUNT(*) FROM devices WHERE devices.project_id = projects.id) AS device_count",
+				],
 				where: {
 					conditions: ["user_id = ?1"],
 					params: [user.id],
@@ -57,16 +73,6 @@ export class ListProjects extends BaseRoute {
 			})
 			.execute();
 
-		if (!projects) {
-			return c.json(
-				{
-					success: true,
-					result: { items: [], page, per_page, has_more: false },
-				},
-				200,
-			);
-		}
-
 		const has_more = projects.length > per_page;
 		if (has_more) projects.pop();
 
@@ -74,11 +80,7 @@ export class ListProjects extends BaseRoute {
 			{
 				success: true,
 				result: {
-					items: projects.map((p: tableProjects) => ({
-						id: p.id,
-						project_slug: p.project_slug,
-						created_at: p.created_at,
-					})),
+					items: projects,
 					page,
 					per_page,
 					has_more,

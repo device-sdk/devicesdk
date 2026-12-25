@@ -4,104 +4,53 @@
     :persistent="!!newToken && !copied"
     @update:model-value="$emit('update:modelValue', $event)"
   >
-    <q-card class="dialog-card" style="min-width: 600px; max-width: 700px">
-      <q-card-section class="dialog-header row items-center q-pb-md">
-        <div>
-          <div class="text-h5 text-weight-bold">Create API Token</div>
-          <div class="text-caption text-grey-7 q-mt-xs">
-            {{ newToken ? "Save this token securely — it won't be shown again" : 'Generate a new API token for programmatic access' }}
-          </div>
-        </div>
-        <q-space />
-        <q-btn
-          icon="close"
-          flat
-          round
-          dense
-          class="close-btn"
-          aria-label="Close"
-          @click="attemptClose"
-        />
-      </q-card-section>
+    <q-card>
+      <DialogHead :title="newToken ? 'Token Created Successfully!' : 'Create API Token'">
+        {{
+          newToken
+            ? "Copy this token now. It won't be shown again."
+            : 'API tokens authenticate API requests without your password.'
+        }}
+        <template #close>
+          <q-btn icon="close" flat round dense aria-label="Close" @click="attemptClose" />
+        </template>
+      </DialogHead>
 
-      <q-separator />
-
-      <q-form v-if="!newToken" @submit="createToken" class="q-pa-lg">
-        <div class="info-banner q-mb-lg">
-          <q-icon name="info" size="24px" color="primary" class="q-mr-md" />
-          <div>
-            <div class="text-weight-medium">What are API tokens?</div>
-            <div class="text-caption text-grey-7">API tokens allow you to authenticate API requests without using your password.</div>
-          </div>
-        </div>
-
-        <div class="q-gutter-md q-mb-md">
+      <q-form v-if="!newToken" @submit="createToken">
+        <q-card-section class="stack">
           <q-input
             v-model="description"
             label="Description"
             placeholder="Describe what this token is used for"
             autofocus
-            autogrow
             outlined
-            dense
             maxlength="200"
           />
 
-          <div class="scope-field">
-            <div class="text-subtitle2 text-weight-medium q-mb-xs">Token scopes</div>
-            <div class="text-caption text-grey-7 q-mb-sm">
-              Choose what this token can do. Read + write are selected by default;
-              hardware and admin are more powerful.
-            </div>
-            <label
-              v-for="option in scopeOptions"
-              :key="option.value"
-              class="scope-option"
-              :class="{ 'scope-option--danger': option.danger }"
-            >
+          <fieldset class="scopes">
+            <legend>Token scopes</legend>
+            <label v-for="option in scopeOptions" :key="option.value" class="scope">
               <input
                 v-model="selectedScopes"
                 type="checkbox"
-                class="scope-checkbox"
                 :value="option.value"
                 :data-scope="option.value"
               />
-              <span class="scope-text">
+              <span>
                 <span class="text-weight-medium font-mono">{{ option.label }}</span>
-                <span class="text-caption text-grey-7"> - {{ option.description }}</span>
-                <span v-if="option.warning" class="scope-warning">
-                  <q-icon name="warning" size="14px" class="q-mr-xs" />{{ option.warning }}
-                </span>
+                <span v-if="option.warning" class="badge badge--amber q-ml-sm">{{ option.warning }}</span>
+                <span class="scope__text">{{ option.description }}</span>
               </span>
             </label>
-            <div v-if="selectedScopes.length === 0" class="text-caption text-negative">
-              Select at least one scope.
-            </div>
-          </div>
+          </fieldset>
+          <div v-if="selectedScopes.length === 0" class="text-negative">Select at least one scope.</div>
 
-          <q-toggle
-            v-model="managed"
-            label="Managed token"
-            color="primary"
-            dense
-            keep-color
-            :false-value="false"
-            :true-value="true"
-          >
+          <q-checkbox v-model="managed" dense label="Managed token">
             <q-tooltip>Mark as managed if provisioned by the platform or automation</q-tooltip>
-          </q-toggle>
-        </div>
-
-        <q-separator class="q-mb-md" />
-
-        <q-card-actions align="right" class="q-px-none">
-          <q-btn
-            outline
-            label="Cancel"
-            color="grey-7"
-            v-close-popup
-            style="min-width: 120px"
-          />
+          </q-checkbox>
+        </q-card-section>
+        <q-card-actions>
+          <q-btn v-close-popup flat label="Cancel" />
           <q-btn
             unelevated
             label="Generate Token"
@@ -109,87 +58,54 @@
             type="submit"
             :loading="creating"
             :disable="selectedScopes.length === 0"
-            icon-right="vpn_key"
-            class="create-btn"
-            style="min-width: 150px"
           />
         </q-card-actions>
       </q-form>
 
-      <div v-else class="q-pa-lg">
-        <div class="success-banner q-mb-lg">
-          <q-icon name="check_circle" size="32px" color="positive" />
-          <div class="q-ml-md">
-            <div class="text-h6 text-weight-bold">Token Created Successfully!</div>
-            <div class="text-caption text-grey-7">Make sure to copy it now — you won't see it again</div>
+      <template v-else>
+        <q-card-section class="stack">
+          <div>
+            <div class="form-line no-wrap">
+              <q-input :model-value="newToken" readonly outlined label="Your API Token" input-class="font-mono" />
+              <q-btn
+                unelevated
+                color="primary"
+                :label="copied ? 'Copied' : 'Copy'"
+                aria-label="Copy token to clipboard"
+                @click="copyToClipboard(newToken, 'token')"
+              />
+            </div>
+            <div v-if="!copied" class="note note--amber q-mt-md">
+              <q-icon name="warning" />
+              Copy this token before closing. It can't be retrieved later.
+            </div>
           </div>
-        </div>
 
-        <div class="token-section q-mb-lg">
-          <div class="text-subtitle2 text-weight-medium q-mb-sm">
-            <q-icon name="vpn_key" class="q-mr-xs" /> Your API Token
+          <div>
+            <div class="row items-center justify-between q-mb-xs">
+              <span class="text-weight-medium">Example Usage</span>
+              <q-btn
+                flat
+                round
+                dense
+                icon="content_copy"
+                aria-label="Copy code snippet"
+                @click="copyToClipboard(codeSnippet, 'snippet')"
+              />
+            </div>
+            <pre class="code-box">{{ codeSnippet }}</pre>
           </div>
-          <div class="token-display">
-            <q-input
-              :model-value="newToken"
-              readonly
-              outlined
-              dense
-              class="font-mono"
-            />
-            <q-btn
-              unelevated
-              color="primary"
-              icon="content_copy"
-              label="Copy"
-              aria-label="Copy token to clipboard"
-              @click="copyToClipboard(newToken, 'token')"
-            />
-          </div>
-          <div v-if="!copied" class="text-caption text-warning q-mt-sm">
-            <q-icon name="warning" size="14px" class="q-mr-xs" />
-            Copy this token before closing — it can't be retrieved later.
-          </div>
-        </div>
-
-        <div class="code-section q-mb-lg">
-          <div class="text-subtitle2 text-weight-medium q-mb-sm">
-            <q-icon name="code" class="q-mr-xs" /> Example Usage
-          </div>
-          <div class="code-block">
-            <pre class="code-content font-mono">{{ codeSnippet }}</pre>
-            <q-btn
-              flat
-              color="primary"
-              icon="content_copy"
-              size="sm"
-              class="copy-code-btn"
-              aria-label="Copy code snippet"
-              @click="copyToClipboard(codeSnippet, 'snippet')"
-            >
-              <q-tooltip>Copy code</q-tooltip>
-            </q-btn>
-          </div>
-        </div>
-
-        <q-separator class="q-mb-md" />
-
-        <q-card-actions align="right" class="q-px-none">
-          <q-btn
-            unelevated
-            label="Done"
-            color="primary"
-            class="create-btn"
-            style="min-width: 150px"
-            @click="attemptClose"
-          />
+        </q-card-section>
+        <q-card-actions>
+          <q-btn unelevated label="Done" color="primary" @click="attemptClose" />
         </q-card-actions>
-      </div>
+      </template>
     </q-card>
   </q-dialog>
 </template>
 
 <script setup lang="ts">
+import DialogHead from '@/components/DialogHead.vue';
 import { ref, computed, watch } from 'vue';
 import { useQuasar } from 'quasar';
 import {
@@ -230,7 +146,6 @@ const createToken = async () => {
     $q.notify({
       type: 'negative',
       message: 'Select at least one scope for the token.',
-      position: 'top',
     });
     return;
   }
@@ -253,7 +168,6 @@ const createToken = async () => {
     $q.notify({
       type: 'negative',
       message,
-      position: 'top',
     });
   } finally {
     creating.value = false;
@@ -267,7 +181,6 @@ const copyToClipboard = async (text: string, type: string) => {
     $q.notify({
       type: 'positive',
       message: `${type === 'token' ? 'Token' : 'Snippet'} copied to clipboard`,
-      position: 'top',
     });
   } catch {
     // Keep the token visible and the warning in place so the user can select
@@ -278,7 +191,6 @@ const copyToClipboard = async (text: string, type: string) => {
         type === 'token'
           ? 'Failed to copy the token. Select it in the field and copy manually.'
           : 'Failed to copy the snippet.',
-      position: 'top',
     });
   }
 };
@@ -316,128 +228,47 @@ watch(
 );
 </script>
 
+
 <style scoped lang="scss">
-.dialog-card {
-  border-radius: var(--radius-lg);
-  overflow: hidden;
+.scopes {
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+
+  legend {
+    float: left;
+    width: 100%;
+    padding: 10px 14px;
+    font-size: 13px;
+    font-weight: 500;
+  }
 }
 
-.dialog-header {
-  padding: 1.25rem 1.5rem;
-  border-bottom: 1px solid var(--border);
-}
-
-.close-btn {
-  color: var(--foreground-muted);
+.scope {
+  display: flex;
+  clear: both;
+  gap: 12px;
+  padding: 10px 14px;
+  border-top: 1px solid var(--border);
+  cursor: pointer;
 
   &:hover {
-    color: var(--foreground);
-    background: var(--accent);
+    background: var(--bg-page);
   }
-}
 
-.info-banner {
-  display: flex;
-  align-items: center;
-  background: var(--background-secondary);
-  border: 1px solid var(--border);
-  border-left: 3px solid var(--primary);
-  padding: 1rem;
-  border-radius: var(--radius);
-}
-
-.scope-field {
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  padding: 0.75rem 1rem;
-}
-
-.scope-option {
-  display: flex;
-  align-items: flex-start;
-  gap: 0.5rem;
-  padding: 0.35rem 0;
-  cursor: pointer;
-  font-size: 0.875rem;
-}
-
-.scope-option--danger .scope-text > .text-weight-medium {
-  color: var(--warning, #f59e0b);
-}
-
-.scope-checkbox {
-  margin-top: 0.25rem;
-  accent-color: var(--primary);
-  width: 16px;
-  height: 16px;
-}
-
-.scope-text {
-  display: flex;
-  flex-direction: column;
-  gap: 0.15rem;
-}
-
-.scope-warning {
-  color: var(--warning, #b45309);
-  font-size: 0.75rem;
-}
-
-.success-banner {
-  display: flex;
-  align-items: center;
-  background: var(--background-secondary);
-  border: 1px solid var(--border);
-  border-left: 3px solid var(--success);
-  padding: 1.25rem;
-  border-radius: var(--radius);
-}
-
-.token-section,
-.code-section {
-  background: var(--background-secondary);
-  padding: 1.25rem;
-  border-radius: var(--radius);
-  border: 1px solid var(--border);
-}
-
-.token-display {
-  display: flex;
-  gap: 0.5rem;
-
-  :deep(.q-input) {
-    flex: 1;
+  input {
+    flex: none;
+    width: 16px;
+    height: 16px;
+    margin: 3px 0 0;
+    accent-color: var(--solid);
   }
-}
 
-.code-block {
-  position: relative;
-  background: hsl(240, 10%, 10%);
-  border-radius: var(--radius);
-  padding: 1rem;
-  overflow-x: auto;
-}
-
-.code-content {
-  color: hsl(0, 0%, 85%);
-  margin: 0;
-  font-size: 0.875rem;
-  line-height: 1.6;
-  white-space: pre;
-}
-
-.copy-code-btn {
-  position: absolute;
-  top: 0.5rem;
-  right: 0.5rem;
-}
-
-.font-mono {
-  font-family: ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace;
-  font-size: 0.875rem;
-}
-
-.create-btn {
-  font-weight: 500;
+  &__text {
+    display: block;
+    color: var(--text-muted);
+    font-size: 13px;
+  }
 }
 </style>

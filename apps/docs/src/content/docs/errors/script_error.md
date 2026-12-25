@@ -14,7 +14,7 @@ as JSON, such as a function, with the code `result_not_serializable`.
 
 ## How to fix it
 
-- Read the message, and the **Logs** tab of the device for the line of the error.
+- Read the message, and the **Logs** page of the device for the line of the error.
 - A method that sends a command fails when the device is offline. Catch the error
   in the script if that is expected.
 - Return plain values: strings, numbers, booleans, arrays and objects.

@@ -1,4 +1,4 @@
-import { expect, test } from "./fixtures";
+import { expect, openSection, test } from "./fixtures";
 
 test.describe("CRUD operations", () => {
   test.describe("Create device", () => {
@@ -52,7 +52,7 @@ test.describe("CRUD operations", () => {
         page.getByRole("heading", { name: "Weather Station" }),
       ).toBeVisible({ timeout: 10000 });
 
-      await page.getByRole("tab", { name: /settings/i }).click();
+      await openSection(page, "Settings");
 
       await expect(page.getByText("Project Details")).toBeVisible();
 
@@ -72,7 +72,8 @@ test.describe("CRUD operations", () => {
         timeout: 10000,
       });
 
-      // Heading should update
+      // The overview has the new name
+      await openSection(page, "Overview");
       await expect(
         page.getByRole("heading", { name: "Weather Station Updated" }),
       ).toBeVisible();
@@ -86,7 +87,7 @@ test.describe("CRUD operations", () => {
         page.getByRole("heading", { name: "LED Controller" }),
       ).toBeVisible({ timeout: 10000 });
 
-      await page.getByRole("tab", { name: /settings/i }).click();
+      await openSection(page, "Settings");
 
       // Update name
       await page.getByLabel("Device Name").clear();
@@ -231,14 +232,14 @@ test.describe("CRUD operations", () => {
         page.getByRole("heading", { name: "Deletable Device" }),
       ).toBeVisible({ timeout: 10000 });
 
-      await page.getByRole("tab", { name: /settings/i }).click();
+      await openSection(page, "Settings");
 
       // Click Delete Device in danger zone
       await page.getByRole("button", { name: "Delete Device" }).click();
 
       // Confirmation dialog
       await expect(
-        page.locator(".q-dialog").getByText("Delete Device"),
+        page.locator(".q-dialog").getByRole("heading", { name: "Delete Device" }),
       ).toBeVisible();
       await expect(
         page.getByText("Are you sure you want to delete"),
@@ -272,14 +273,14 @@ test.describe("CRUD operations", () => {
         page.getByRole("heading", { name: "Deletable Project" }),
       ).toBeVisible({ timeout: 10000 });
 
-      await page.getByRole("tab", { name: /settings/i }).click();
+      await openSection(page, "Settings");
 
       // Click Delete Project
       await page.getByRole("button", { name: "Delete Project" }).click();
 
       // Dialog with slug confirmation
       await expect(
-        page.locator(".q-dialog").getByText("Delete Project"),
+        page.locator(".q-dialog").getByRole("heading", { name: "Delete Project" }),
       ).toBeVisible();
 
       // Delete button should be disabled initially

@@ -327,6 +327,16 @@ describe("deploy_batch", () => {
 		device = await srv.connectDevice(owner.token, "catalog", "dev");
 		device.startAutoAck();
 		device.sendConnected();
+		// The plan holds the state of the device: let the handshake finish first.
+		for (let i = 0; i < 100; i++) {
+			const { body } = await srv.get(
+				"/v1/projects/catalog/devices/dev/status",
+				{ token: owner.token },
+			);
+			const seen = (body as { result: Record<string, unknown> }).result;
+			if (seen.connected && seen.protocol != null) break;
+			await Bun.sleep(20);
+		}
 
 		const plan = await expectOk("devicesdk_deploy_batch", {
 			projectId: "catalog",

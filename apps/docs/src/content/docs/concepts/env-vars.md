@@ -136,9 +136,9 @@ curl -X PUT "$HOST/v1/projects/my-project/env" \
 applies to MCP, CLI `--json` output coming from the server, and server logs.
 CLI `env list` shows a `SECRET` column with `yes`/`no`.
 
-The dashboard's project **Settings** tab has an Environment Variables panel to
-create, update and delete keys; it transmits values write-only and never
-renders them.
+The **Environment Variables** page of a project in the dashboard creates,
+updates and deletes keys; it transmits values write-only and never renders
+them.
 
 Secret values are encrypted with an HKDF-SHA256 key derived from the server's
 `API_TOKEN_SECRET` (persisted in `DATA_DIR/.api-token-secret`), with the

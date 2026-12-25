@@ -77,7 +77,7 @@ describe('state frame handling', () => {
     ).toBeNull();
   });
 
-  it('treats replay frames exactly like live frames', () => {
+  it('marks replay frames, whose value may be old', () => {
     const live = applyStateFrame(
       new Map(),
       frame({ entity_id: 'temperature', value: 21, source: 'user' }),
@@ -92,7 +92,11 @@ describe('state frame handling', () => {
       },
       1_000,
     );
-    expect(replay).toEqual(live);
+    expect(live?.get('temperature')).not.toHaveProperty('replay');
+    expect(replay?.get('temperature')).toEqual({
+      ...live?.get('temperature'),
+      replay: true,
+    });
   });
 
   it('validates the payload shape with the exported guard', () => {

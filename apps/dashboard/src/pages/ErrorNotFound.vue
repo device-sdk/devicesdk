@@ -1,29 +1,11 @@
 <template>
-  <div class="not-found">
-    <div class="not-found-inner">
-      <div class="code">404</div>
-      <h1 class="title">Page not found</h1>
-      <p class="subtitle">
-        The page you're looking for doesn't exist or may have moved.
-      </p>
-      <div class="actions">
-        <q-btn
-          unelevated
-          color="primary"
-          label="Back to Projects"
-          icon="folder_open"
-          no-caps
-          @click="goBackToApp"
-        />
-        <q-btn
-          flat
-          no-caps
-          label="Go to sign in"
-          to="/login"
-        />
-      </div>
+  <main class="not-found">
+    <div class="not-found__text">
+      <h1>404</h1>
+      <h2>This page could not be found.</h2>
     </div>
-  </div>
+    <q-btn outline label="Back to Projects" @click="goBackToApp" />
+  </main>
 </template>
 
 <script setup lang="ts">
@@ -39,47 +21,39 @@ function goBackToApp() {
 }
 </script>
 
+
 <style scoped lang="scss">
 .not-found {
-  min-height: 100vh;
   display: flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
-  background: var(--background);
-  color: var(--foreground);
-  padding: 1.5rem;
-  text-align: center;
-}
+  gap: 32px;
+  min-height: 100vh;
+  padding: 24px;
+  background: var(--bg);
 
-.not-found-inner {
-  max-width: 420px;
-}
+  &__text {
+    display: flex;
+    align-items: center;
+  }
 
-.code {
-  font-size: 5rem;
-  font-weight: 700;
-  letter-spacing: -0.05em;
-  color: var(--foreground-muted);
-  line-height: 1;
-}
+  h1 {
+    margin: 0 20px 0 0;
+    padding-right: 23px;
+    border-right: 1px solid var(--border-strong);
+    font-size: 24px;
+    font-weight: 500;
+    line-height: 49px;
+    letter-spacing: 0;
+  }
 
-.title {
-  font-size: 1.5rem;
-  font-weight: 600;
-  letter-spacing: -0.025em;
-  margin: 1rem 0 0.5rem;
-}
-
-.subtitle {
-  color: var(--foreground-muted);
-  font-size: 0.9375rem;
-  margin: 0 0 1.5rem;
-}
-
-.actions {
-  display: flex;
-  gap: 0.5rem;
-  justify-content: center;
-  flex-wrap: wrap;
+  h2 {
+    margin: 0;
+    font-size: 14px;
+    font-weight: 400;
+    line-height: 28px;
+    letter-spacing: 0;
+  }
 }
 </style>

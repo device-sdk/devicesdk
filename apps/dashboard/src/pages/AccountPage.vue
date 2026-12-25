@@ -1,221 +1,132 @@
 <template>
-  <q-page class="account-page q-pa-lg">
-    <div class="q-mb-md">
-      <h1 class="page-title">Account</h1>
-      <p class="page-subtitle">Manage your profile and settings</p>
-    </div>
+  <q-page class="page page--narrow">
+    <header class="page-header"><h1 class="page-title">Settings</h1></header>
 
-    <div class="row q-col-gutter-lg">
-      <div class="col-12 col-md-6">
-        <q-card class="modern-card" flat bordered>
-          <q-card-section>
-            <div class="text-subtitle1 text-weight-bold q-mb-md">Profile</div>
-            
-            <div class="row items-center q-mb-lg">
-              <q-avatar size="80px" class="q-mr-lg">
-                <img v-if="user?.picture" :src="user.picture" alt="Profile picture" />
-                <q-icon v-else name="person" size="40px" />
-              </q-avatar>
-              <div>
-                <div class="text-h6 text-weight-medium">{{ user?.name || 'User' }}</div>
-                <div class="text-body2 text-grey-7">{{ user?.email }}</div>
-              </div>
-            </div>
+    <div class="stack">
+      <section v-if="user" class="card">
+        <div class="card__body profile">
+          <UserAvatar :user="user" :size="56" />
+          <div class="fill">
+            <h2 class="card__title">{{ user.name || 'User' }}</h2>
+            <p class="card__text">{{ user.email }}</p>
+          </div>
+          <span class="badge" :class="user.verified_email ? 'badge--green' : 'badge--amber'">
+            {{ user.verified_email ? 'Verified' : 'Not Verified' }}
+          </span>
+        </div>
+        <div class="card__footer">Member since {{ formatDate(user.created_at) }}</div>
+      </section>
 
-            <q-separator class="q-my-md" />
+      <section class="card card__body appearance">
+        <div class="fill">
+          <h2 class="card__title">Appearance</h2>
+          <p class="card__text">Saved in this browser.</p>
+        </div>
+        <ThemeSwitch labels />
+      </section>
 
-            <div class="info-row">
-              <span class="info-label">Email</span>
-              <span class="info-value">{{ user?.email }}</span>
-            </div>
-            <div class="info-row">
-              <span class="info-label">Email Verified</span>
-              <q-chip
-                :color="user?.verified_email ? 'positive' : 'warning'"
-                text-color="white"
-                size="sm"
-              >
-                {{ user?.verified_email ? 'Verified' : 'Not Verified' }}
-              </q-chip>
-            </div>
-            <div class="info-row">
-              <span class="info-label">Member Since</span>
-              <span class="info-value">{{ user?.created_at ? formatDate(user.created_at) : '—' }}</span>
-            </div>
-          </q-card-section>
-        </q-card>
-      </div>
+      <section v-if="user" class="card">
+        <div class="card__body">
+          <h2 class="card__title">Usage and limits</h2>
+        </div>
+        <div v-for="item in usage" :key="item.label" class="usage">
+          <span class="fill">{{ item.label }}</span>
+          <q-linear-progress
+            v-if="item.used !== undefined"
+            :value="item.max > 0 ? item.used / item.max : 0"
+            rounded
+            size="6px"
+            class="usage__bar"
+            :class="{ 'text-negative': item.used >= item.max }"
+          />
+          <span class="usage__value">
+            <template v-if="item.used !== undefined">{{ item.used }} / </template>{{ item.max }}
+          </span>
+        </div>
+      </section>
 
-      <div class="col-12" v-if="user">
-        <q-card class="modern-card" flat bordered>
-          <q-card-section>
-            <div class="row items-center q-mb-md">
-              <div class="text-subtitle1 text-weight-bold q-mr-md">Usage & Limits</div>
-            </div>
+      <ServerBackupsCard />
 
-            <div class="row q-col-gutter-lg">
-              <div class="col-12 col-md-6">
-                <div class="text-body2 text-weight-medium q-mb-xs">
-                  Projects
-                  <span class="text-grey-6 q-ml-xs">{{ user.usage.projects }} / {{ user.limits.max_projects }}</span>
-                </div>
-                <q-linear-progress
-                  :value="user.limits.max_projects > 0 ? user.usage.projects / user.limits.max_projects : 0"
-                  :color="usageColor(user.usage.projects, user.limits.max_projects)"
-                  track-color="grey-3"
-                  rounded
-                  size="8px"
-                  class="q-mb-md"
-                />
+      <q-form class="card" @submit.prevent="changePassword">
+        <div class="card__body stack">
+          <h2 class="card__title">Change Password</h2>
+          <q-input
+            v-model="currentPassword"
+            type="password"
+            outlined
+            label="Current password"
+            autocomplete="current-password"
+            hide-bottom-space
+            :rules="[(v: string) => !!v || 'Current password is required']"
+          />
+          <q-input
+            v-model="newPassword"
+            type="password"
+            outlined
+            label="New password"
+            autocomplete="new-password"
+            hint="At least 8 characters"
+            hide-bottom-space
+            :rules="[(v: string) => v.length >= 8 || 'Use at least 8 characters']"
+          />
+          <q-input
+            v-model="confirmPassword"
+            type="password"
+            outlined
+            label="Confirm new password"
+            autocomplete="new-password"
+            hide-bottom-space
+            :rules="[(v: string) => v === newPassword || 'Passwords do not match']"
+          />
+        </div>
+        <div class="card__footer">
+          <span>Other sessions are signed out. API and CLI tokens stay valid.</span>
+          <q-btn
+            type="submit"
+            color="primary"
+            label="Update Password"
+            :loading="changingPassword"
+            :disable="!canChangePassword"
+            unelevated
+          />
+        </div>
+      </q-form>
 
-                <div class="text-body2 text-weight-medium q-mb-xs">
-                  API Tokens
-                  <span class="text-grey-6 q-ml-xs">{{ user.usage.api_tokens }} / {{ user.limits.max_api_tokens }}</span>
-                </div>
-                <q-linear-progress
-                  :value="user.limits.max_api_tokens > 0 ? user.usage.api_tokens / user.limits.max_api_tokens : 0"
-                  :color="usageColor(user.usage.api_tokens, user.limits.max_api_tokens)"
-                  track-color="grey-3"
-                  rounded
-                  size="8px"
-                />
-              </div>
-
-              <div class="col-12 col-md-6">
-                <div class="text-body2 text-weight-medium q-mb-sm">Server Limits</div>
-                <div
-                  v-for="item in tierLimits"
-                  :key="item.label"
-                  class="info-row"
-                >
-                  <span class="info-label">{{ item.label }}</span>
-                  <span class="info-value">{{ item.value }}</span>
-                </div>
-              </div>
-            </div>
-
-          </q-card-section>
-        </q-card>
-      </div>
-
-      <div class="col-12 col-md-6">
-        <q-card class="modern-card" flat bordered>
-          <q-card-section>
-            <div class="text-subtitle1 text-weight-bold q-mb-md">Preferences</div>
-            
-            <div class="text-center q-pa-lg">
-              <q-icon name="tune" size="48px" color="grey-4" class="q-mb-md" />
-              <div class="text-body2 text-grey-6">
-                Preferences will be available in a future update
-              </div>
-            </div>
-          </q-card-section>
-        </q-card>
-
-        <q-card class="modern-card q-mt-lg" flat bordered>
-          <q-card-section>
-            <div class="text-subtitle1 text-weight-bold q-mb-md">Change Password</div>
-
-            <q-form @submit.prevent="changePassword">
-              <q-input
-                v-model="currentPassword"
-                type="password"
-                outlined
-                dense
-                class="q-mb-md"
-                label="Current password"
-                autocomplete="current-password"
-                :rules="[(v: string) => !!v || 'Current password is required']"
-              />
-              <q-input
-                v-model="newPassword"
-                type="password"
-                outlined
-                dense
-                class="q-mb-md"
-                label="New password"
-                autocomplete="new-password"
-                hint="At least 8 characters"
-                :rules="[(v: string) => v.length >= 8 || 'Use at least 8 characters']"
-              />
-              <q-input
-                v-model="confirmPassword"
-                type="password"
-                outlined
-                dense
-                class="q-mb-md"
-                label="Confirm new password"
-                autocomplete="new-password"
-                :rules="[(v: string) => v === newPassword || 'Passwords do not match']"
-              />
-              <q-btn
-                type="submit"
-                color="primary"
-                label="Update Password"
-                :loading="changingPassword"
-                :disable="!canChangePassword"
-                unelevated
-              />
-            </q-form>
-          </q-card-section>
-        </q-card>
-
-        <q-card class="modern-card q-mt-lg" flat bordered>
-          <q-card-section>
-            <div class="text-subtitle1 text-weight-bold text-negative q-mb-md">Danger Zone</div>
-            
-            <q-card flat bordered class="bg-red-1">
-              <q-card-section>
-                <div class="row items-center justify-between">
-                  <div>
-                    <div class="text-weight-medium">Delete Account</div>
-                    <div class="text-caption text-grey-7">
-                      Permanently delete your account and all data
-                    </div>
-                  </div>
-                  <q-btn
-                    outline
-                    color="negative"
-                    label="Delete Account"
-                    @click="showDeleteDialog = true"
-                  />
-                </div>
-              </q-card-section>
-            </q-card>
-          </q-card-section>
-        </q-card>
-      </div>
+      <section class="card card--danger">
+        <div class="card__body">
+          <h2 class="card__title">Delete Account</h2>
+          <p class="card__text">
+            Permanently delete your account and all data. This action cannot be undone.
+          </p>
+        </div>
+        <div class="card__footer">
+          <q-btn unelevated color="negative" label="Delete Account" @click="showDeleteDialog = true" />
+        </div>
+      </section>
     </div>
 
     <q-dialog v-model="showDeleteDialog">
-      <q-card style="min-width: 400px">
-        <q-card-section class="row items-center">
-          <q-icon name="warning" color="negative" size="32px" class="q-mr-md" />
-          <span class="text-h6">Delete Account</span>
-        </q-card-section>
-        <q-card-section>
-          <p>Are you sure you want to delete your account?</p>
-          <p class="text-caption text-negative q-mb-md">
-            This will permanently delete your account and all your projects,
-            devices, and data immediately. This action cannot be undone.
-          </p>
-          <p>Type <strong>DELETE</strong> to confirm:</p>
-          <q-input v-model="deleteConfirmation" outlined dense placeholder="DELETE" />
+      <q-card>
+        <q-card-section><h2 class="dialog-title">Delete Account</h2></q-card-section>
+        <q-card-section class="stack">
+          <div>
+            Are you sure you want to delete your account? All your projects, devices, and data are
+            deleted immediately. This action cannot be undone.
+          </div>
+          <q-input v-model="deleteConfirmation" outlined label="Type DELETE to confirm" placeholder="DELETE" />
           <q-input
             v-model="deletePassword"
             type="password"
             outlined
-            dense
-            class="q-mt-md"
             label="Password"
             placeholder="Enter your password"
             autocomplete="current-password"
           />
         </q-card-section>
-        <q-card-actions align="right">
-          <q-btn flat label="Cancel" v-close-popup />
+        <q-card-actions>
+          <q-btn v-close-popup flat label="Cancel" />
           <q-btn
-            flat
+            unelevated
             color="negative"
             label="Delete Account"
             :disable="deleteConfirmation !== 'DELETE' || !deletePassword"
@@ -229,6 +140,9 @@
 </template>
 
 <script setup lang="ts">
+import ServerBackupsCard from '@/components/ServerBackupsCard.vue';
+import ThemeSwitch from '@/components/ThemeSwitch.vue';
+import UserAvatar from '@/components/UserAvatar.vue';
 import { ref, computed } from 'vue';
 import { useQuasar } from 'quasar';
 import { useAuth } from '@/composables/useAuth';
@@ -281,7 +195,6 @@ const changePassword = async () => {
       type: 'positive',
       message:
         'Password updated. Other sessions were signed out; API and CLI tokens remain valid - review them on the Tokens page.',
-      position: 'top',
       timeout: 8000,
     });
   } catch (error) {
@@ -292,27 +205,21 @@ const changePassword = async () => {
     $q.notify({
       type: 'negative',
       message,
-      position: 'top',
     });
   } finally {
     changingPassword.value = false;
   }
 };
 
-function usageColor(used: number, max: number): string {
-  const ratio = max > 0 ? used / max : 0;
-  if (ratio >= 1) return 'negative';
-  if (ratio >= 0.8) return 'warning';
-  return 'positive';
-}
-
-const tierLimits = computed(() => {
-  const limits = user?.limits;
-  if (!limits) return [];
+const usage = computed(() => {
+  if (!user) return [];
+  const { limits, usage: used } = user;
   return [
-    { label: 'Max devices per project', value: limits.max_devices_per_project },
-    { label: 'Max script versions per device', value: limits.max_script_versions_per_device },
-    { label: 'Max env vars per project', value: limits.max_env_vars_per_project },
+    { label: 'Projects', used: used.projects, max: limits.max_projects },
+    { label: 'API Tokens', used: used.api_tokens, max: limits.max_api_tokens },
+    { label: 'Devices per project', max: limits.max_devices_per_project },
+    { label: 'Script versions per device', max: limits.max_script_versions_per_device },
+    { label: 'Environment variables per project', max: limits.max_env_vars_per_project },
   ];
 });
 
@@ -323,7 +230,6 @@ const deleteAccount = async () => {
     $q.notify({
       type: 'warning',
       message: 'Account and all its data deleted.',
-      position: 'top',
       timeout: 5000,
     });
     showDeleteDialog.value = false;
@@ -338,7 +244,6 @@ const deleteAccount = async () => {
     $q.notify({
       type: 'negative',
       message,
-      position: 'top',
     });
   } finally {
     deleting.value = false;
@@ -346,23 +251,36 @@ const deleteAccount = async () => {
 };
 </script>
 
+
 <style scoped lang="scss">
-.account-page {
-  background: var(--background-secondary);
-  min-height: 100vh;
+.profile,
+.appearance {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 16px;
 }
 
-.page-title {
-  font-size: 1.5rem;
-  font-weight: 600;
-  letter-spacing: -0.025em;
-  color: var(--foreground);
-  margin: 0;
+.appearance .fill {
+  min-width: 160px;
 }
 
-.page-subtitle {
-  font-size: 0.875rem;
-  color: var(--foreground-muted);
-  margin: 0.25rem 0 0;
+.usage {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 12px 24px;
+  border-top: 1px solid var(--border);
+
+  &__bar {
+    width: 120px;
+  }
+
+  &__value {
+    min-width: 72px;
+    color: var(--text-muted);
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+  }
 }
 </style>

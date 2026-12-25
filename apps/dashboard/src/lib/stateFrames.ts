@@ -13,6 +13,8 @@ export interface StateFrameData {
   source: string;
   /** Epoch ms the dashboard received/applied the value (server frames have no timestamp). */
   received_at: number;
+  /** Sent again on connect: the device may have reported it long ago. */
+  replay?: true;
 }
 
 const MAX_ENTITY_ID_LENGTH = 128;
@@ -52,6 +54,7 @@ export function applyStateFrame(
     value: frame.data.value,
     source: frame.data.source,
     received_at: receivedAt,
+    ...(frame.replay ? { replay: true } : {}),
   });
   return next;
 }

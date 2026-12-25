@@ -5,37 +5,29 @@
     @update:model-value="$emit('update:modelValue', $event)"
     @show="reset"
   >
-    <q-card class="flash-card">
-      <q-card-section class="row items-center">
-        <div class="text-h6">Flash firmware</div>
-        <q-space />
-        <q-btn v-close-popup icon="close" flat round dense aria-label="Close" :disable="busy" />
-      </q-card-section>
-      <q-separator />
+    <q-card>
+      <DialogHead title="Flash firmware" :disable="busy" />
 
       <q-card-section v-if="!hasScript">
         This device has no script yet, so it couldn't connect. Upload a script first, then come back to flash it.
       </q-card-section>
 
       <q-card-section v-else-if="phase === 'form'">
-        <q-banner v-if="error" dense rounded class="bg-red-1 text-negative q-mb-md">{{ error }}</q-banner>
-        <q-form class="q-gutter-y-md" @submit="submit">
+        <ErrorNote v-if="error" class="q-mb-md">{{ error }}</ErrorNote>
+        <q-form class="stack" @submit="submit">
           <q-btn-toggle
             v-model="board"
             :options="boards"
             spread
-            no-caps
             unelevated
-            toggle-color="primary"
-            color="grey-3"
-            text-color="grey-9"
+            class="board-choice"
           />
 
           <div v-if="isEsp32 && !canUseSerial">
             <p>
               This browser can't write to the board. Open this page in Chrome or Edge on a computer, over HTTPS, or run:
             </p>
-            <code class="command">npx @devicesdk/cli flash {{ deviceId }}</code>
+            <CommandBlock :command="`npx @devicesdk/cli flash ${deviceId}`" />
           </div>
           <template v-else>
             <q-input
@@ -76,7 +68,7 @@
               lazy-rules
               :rules="[required('Enter the server address'), maxBytes(32), reachable]"
             />
-            <p class="text-caption text-grey-7">
+            <p class="text-muted q-mb-none">
               The device gets a new access token. A board already running as this device stops connecting.
             </p>
             <q-btn
@@ -84,7 +76,6 @@
               color="primary"
               type="submit"
               :loading="busy"
-              :icon="isEsp32 ? 'usb' : 'download'"
               :label="isEsp32 ? 'Connect and flash' : 'Download firmware'"
             />
           </template>
@@ -92,14 +83,14 @@
       </q-card-section>
 
       <q-card-section v-else-if="phase === 'flashing'">
-        <div class="q-mb-sm" role="status">{{ stageText }}</div>
+        <div class="q-mb-sm text-weight-medium" role="status">{{ stageText }}</div>
         <q-linear-progress
           rounded
-          size="8px"
+          size="6px"
           :indeterminate="stage !== 'writing'"
           :value="percent / 100"
         />
-        <p class="text-caption text-grey-7 q-mt-md">Keep the board plugged in and this page open.</p>
+        <p class="text-muted q-mt-md q-mb-none">Keep the board plugged in and this page open.</p>
       </q-card-section>
 
       <q-card-section v-else>
@@ -109,7 +100,7 @@
           <li>Copy <strong>{{ PICO_FILE }}</strong> to it. The board restarts by itself.</li>
         </ol>
         <div v-if="connection === 'online'" class="row items-center text-positive" role="status">
-          <q-icon name="check_circle" size="24px" class="q-mr-sm" /> The device is online.
+          <q-icon name="check_circle" size="20px" class="q-mr-sm" /> The device is online.
         </div>
         <WifiSetupSteps
           v-else-if="isEsp32 && !ssid && setup"
@@ -117,25 +108,28 @@
           v-bind="setup"
         />
         <div v-else-if="connection === 'waiting'" class="row items-center" role="status">
-          <q-spinner color="primary" size="24px" class="q-mr-sm" /> Waiting for the device to connect...
+          <q-spinner size="20px" class="q-mr-sm" /> Waiting for the device to connect...
         </div>
         <div v-else>
           <p>The device hasn't connected yet. Check that:</p>
           <ul class="steps">
             <li>the Wi-Fi name and password are right, and the network is 2.4 GHz;</li>
-            <li>the device can reach <span class="font-mono">{{ host }}</span> from that network.</li>
+            <li>the device can reach <code>{{ host }}</code> from that network.</li>
           </ul>
           <template v-if="setup">
             <p>To change the Wi-Fi without a cable:</p>
             <WifiSetupSteps intro="The device opens its own network when it can't join the Wi-Fi." v-bind="setup" class="q-mb-md" />
           </template>
-          <q-btn outline color="primary" label="Try again" @click="phase = 'form'" />
+          <q-btn outline label="Try again" @click="phase = 'form'" />
         </div>
       </q-card-section>
 
-      <q-expansion-item v-if="log" dense label="Details" header-class="text-grey-7">
-        <pre class="log font-mono">{{ log }}</pre>
-      </q-expansion-item>
+      <q-card-section v-if="log">
+        <details>
+          <summary class="text-muted cursor-pointer">Details</summary>
+          <pre class="code-box q-mt-sm" style="max-height: 200px">{{ log }}</pre>
+        </details>
+      </q-card-section>
     </q-card>
   </q-dialog>
 </template>
@@ -147,6 +141,9 @@ import {
   firmwareService,
   type FlashDeviceType,
 } from '@/services/api.service';
+import CommandBlock from '@/components/CommandBlock.vue';
+import DialogHead from '@/components/DialogHead.vue';
+import ErrorNote from '@/components/ErrorNote.vue';
 import WifiSetupSteps from '@/components/WifiSetupSteps.vue';
 import { flashEsp32, requestSerialPort, webSerialSupported, type FlashStage } from '@/lib/webFlash';
 
@@ -295,27 +292,7 @@ onUnmounted(() => clearTimeout(timer));
 </script>
 
 <style scoped>
-.flash-card {
-  width: 520px;
-  max-width: 92vw;
-}
-.command {
-  display: block;
-  padding: 12px;
-  border-radius: 8px;
-  background: var(--background-secondary);
-  overflow-x: auto;
-}
-.steps {
-  padding-left: 20px;
-  line-height: 1.8;
-}
-.log {
-  max-height: 200px;
-  overflow: auto;
-  margin: 0;
-  padding: 12px 16px;
-  font-size: 12px;
-  white-space: pre-wrap;
+.board-choice {
+  display: flex;
 }
 </style>

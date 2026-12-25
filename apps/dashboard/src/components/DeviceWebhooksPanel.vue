@@ -1,88 +1,86 @@
 <template>
   <section>
-    <div class="text-subtitle1 text-weight-bold q-mb-sm">Webhooks</div>
-    <p class="text-body2 text-grey-7 q-mb-md">
+    <h2 class="section-title">Webhooks</h2>
+    <p class="section-text">
       A URL that lets another service run one method. It
-      <a
-        href="https://docs.devicesdk.com/guides/actions/#signing-requests"
-        target="_blank"
-        rel="noopener"
+      <a href="https://docs.devicesdk.com/guides/actions/#signing-requests" target="_blank" rel="noopener"
         >signs each request</a
       >
       with the secret of the webhook.
     </p>
 
-    <q-form class="row q-col-gutter-sm items-center q-mb-md" @submit="create">
-      <div class="col-12 col-sm-4">
-        <q-select v-model="method" :options="methods" outlined dense label="Method" />
-      </div>
-      <div class="col-auto">
-        <q-btn
-          unelevated
-          color="primary"
-          label="Create webhook"
-          type="submit"
-          :loading="saving"
-          :disable="!method"
-        />
-      </div>
+    <q-form class="form-line q-mb-md" @submit="create">
+      <q-select
+        v-model="method"
+        :options="methods"
+        :display-value="method || 'Choose a method'"
+        outlined
+        aria-label="Method"
+        style="max-width: 280px"
+      />
+      <q-btn
+        unelevated
+        color="primary"
+        label="Create webhook"
+        type="submit"
+        :loading="saving"
+        :disable="!method"
+      />
     </q-form>
 
-    <q-banner v-if="error" dense rounded class="bg-red-1 text-negative q-mb-md">{{ error }}</q-banner>
+    <ErrorNote v-if="error" class="q-mb-md">{{ error }}</ErrorNote>
 
-    <q-banner v-if="created" rounded class="bg-green-1 text-green-10 q-mb-md">
-      Copy the secret now, it is not shown again.
-      <div class="font-mono webhook-secret">URL: {{ urlOf(created.path) }}</div>
-      <div class="font-mono webhook-secret">Secret: {{ created.secret }}</div>
-      <template #action>
-        <q-btn flat label="Copy secret" @click="copy(created.secret)" />
-        <q-btn flat label="Done" @click="created = null" />
-      </template>
-    </q-banner>
+    <div v-if="created" class="note note--green q-mb-md">
+      <div class="fill">
+        Copy the secret now, it is not shown again.
+        <div class="font-mono break-all">URL: {{ urlOf(created.path) }}</div>
+        <div class="font-mono break-all">Secret: {{ created.secret }}</div>
+      </div>
+      <q-btn flat dense label="Copy secret" @click="copy(created.secret)" />
+      <q-btn flat dense label="Done" @click="created = null" />
+    </div>
 
-    <q-list v-if="webhooks.length" separator bordered class="rounded-borders">
-      <q-item v-for="webhook in webhooks" :key="webhook.id">
-        <q-item-section>
-          <q-item-label class="font-mono">{{ webhook.method }}</q-item-label>
-          <q-item-label caption class="webhook-secret">
-            {{ urlOf(webhook.path) }} -
-            {{
-              webhook.last_used_at
-                ? `last used ${formatDate(webhook.last_used_at, { withTime: true })}`
-                : 'never used'
-            }}
-          </q-item-label>
-        </q-item-section>
-        <q-item-section side>
-          <div class="row no-wrap">
-            <q-btn
-              flat
-              round
-              dense
-              icon="content_copy"
-              :aria-label="`Copy the URL of ${webhook.method}`"
-              @click="copy(urlOf(webhook.path))"
-            />
-            <q-btn
-              flat
-              round
-              dense
-              icon="delete"
-              :aria-label="`Delete the webhook of ${webhook.method}`"
-              @click="confirmDelete(webhook)"
-            />
-          </div>
-        </q-item-section>
-      </q-item>
-    </q-list>
-    <div v-else-if="!loading && !error" class="text-center q-pa-lg text-grey-6">No webhooks yet.</div>
+    <div v-if="webhooks.length" class="rows">
+      <div v-for="webhook in webhooks" :key="webhook.id" class="row-item">
+        <div class="fill">
+          <div class="row-item__title font-mono">{{ webhook.method }}</div>
+          <div class="row-item__text break-all">{{ urlOf(webhook.path) }}</div>
+        </div>
+        <span class="text-muted">
+          {{ webhook.last_used_at ? `last used ${relativeTime(webhook.last_used_at)}` : 'never used' }}
+        </span>
+        <div class="row no-wrap">
+          <q-btn
+            flat
+            round
+            dense
+            icon="content_copy"
+            :aria-label="`Copy the URL of ${webhook.method}`"
+            @click="copy(urlOf(webhook.path))"
+          />
+          <q-btn
+            flat
+            round
+            dense
+            icon="delete"
+            :aria-label="`Delete the webhook of ${webhook.method}`"
+            @click="confirmDelete(webhook)"
+          />
+        </div>
+      </div>
+    </div>
+    <div v-else-if="!loading && !error" class="card">
+      <EmptyState icon="webhook" title="No webhooks yet" />
+    </div>
   </section>
 </template>
 
 <script setup lang="ts">
+import EmptyState from '@/components/EmptyState.vue';
+import ErrorNote from '@/components/ErrorNote.vue';
 import { onMounted, ref } from 'vue';
 import { copyToClipboard, useQuasar } from 'quasar';
-import { formatDate } from '@/lib/time';
+import { relativeTime } from '@/lib/time';
 import { webhookService, type DeviceWebhook } from '@/services/api.service';
 
 const props = defineProps<{ projectId: string; deviceId: string; methods: string[] }>();
@@ -138,7 +136,7 @@ const confirmDelete = (webhook: DeviceWebhook) => {
 
 const copy = async (text: string) => {
   await copyToClipboard(text);
-  $q.notify({ type: 'positive', message: 'Copied', position: 'top' });
+  $q.notify({ type: 'positive', message: 'Copied' });
 };
 
 onMounted(async () => {
@@ -147,8 +145,3 @@ onMounted(async () => {
 });
 </script>
 
-<style scoped lang="scss">
-.webhook-secret {
-  word-break: break-all;
-}
-</style>

@@ -1,360 +1,1210 @@
-// app global css in SCSS form
-// Design System: shadcn-inspired minimal design
+// Design system of the dashboard, in the style of Vercel's: neutral greys, thin
+// borders, Geist, and colour only where it says something.
+//
+// 1. Tokens  2. Base  3. Our components  4. Quasar components
 
 // ============================================================================
-// CSS Variables - Design Tokens
+// 1. Tokens
 // ============================================================================
 :root {
-  // Background colors
-  --background: hsl(0, 0%, 100%);
-  --background-secondary: hsl(240, 5%, 96%);
-  --background-muted: hsl(240, 5%, 96%);
-
-  // Foreground colors
-  --foreground: hsl(240, 10%, 4%);
-  --foreground-muted: hsl(240, 4%, 46%);
-
-  // Border colors
-  --border: hsl(240, 6%, 90%);
-  --border-muted: hsl(240, 6%, 94%);
-  --border-hover: hsl(240, 6%, 70%);
-
-  // Primary colors
-  --primary: hsl(240, 6%, 10%);
-  --primary-foreground: hsl(0, 0%, 98%);
-
-  // Accent colors
-  --accent: hsl(240, 5%, 96%);
-  --accent-foreground: hsl(240, 6%, 10%);
-
-  // Destructive
-  --destructive: hsl(0, 84%, 60%);
-  --destructive-foreground: hsl(0, 0%, 98%);
-
-  // Success
-  --success: hsl(142, 71%, 45%);
-  --success-foreground: hsl(0, 0%, 98%);
-
-  // Radius
-  --radius: 0.5rem;
-  --radius-sm: 0.375rem;
-  --radius-lg: 0.75rem;
-
-  // Shadows
-  --shadow-sm: 0 1px 2px 0 rgb(0 0 0 / 0.05);
-  --shadow: 0 1px 3px 0 rgb(0 0 0 / 0.1), 0 1px 2px -1px rgb(0 0 0 / 0.1);
+  --font-sans: 'Geist Variable', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --font-mono: 'Geist Mono Variable', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --radius: 6px;
+  --radius-lg: 12px;
+  --sidebar-width: 240px;
 }
 
-// ============================================================================
-// Dark mode — re-declare the same tokens with dark values. Activated by the OS
-// colour scheme; Quasar's own components flip to dark in tandem via
-// `framework.config.dark: 'auto'`. Quasar also adds `.body--dark` to <body>,
-// which we match so the switch is consistent whichever signal fires first.
-// ============================================================================
-@mixin dark-tokens {
-  --background: hsl(240, 10%, 6%);
-  --background-secondary: hsl(240, 6%, 10%);
-  --background-muted: hsl(240, 6%, 12%);
+body.body--light {
+  --bg: #ffffff;
+  --bg-page: #fafafa;
+  --bg-hover: #f2f2f2;
+  --bg-active: #ebebeb;
+  --border: #eaeaea;
+  --border-strong: #d4d4d4;
+  --text: #171717;
+  --text-muted: #666666;
+  --text-faint: #8f8f8f;
+  --solid: #171717;
+  --solid-hover: #383838;
+  --on-solid: #ffffff;
 
-  --foreground: hsl(0, 0%, 95%);
-  --foreground-muted: hsl(240, 5%, 65%);
+  --blue: #006bff;
+  --blue-text: #005ff2;
+  --blue-bg: #f0f7ff;
+  --blue-border: #cae7ff;
+  --green: #28a948;
+  --green-text: #107d32;
+  --green-bg: #ecfdec;
+  --green-border: #b9f5bc;
+  --amber: #ffae00;
+  --amber-text: #aa4d00;
+  --amber-bg: #fff6de;
+  --amber-border: #ffdc73;
+  --red: #ea001d;
+  --red-hover: #ae292f;
+  --red-text: #d8001b;
+  --red-bg: #ffeeef;
+  --red-border: #ffd7d6;
+  --purple-text: #7d00cc;
+  --purple-bg: #faf0ff;
+  --pink-text: #c41562;
 
-  --border: hsl(240, 5%, 18%);
-  --border-muted: hsl(240, 5%, 15%);
-  --border-hover: hsl(240, 5%, 32%);
+  --ring: 0 0 0 2px var(--bg), 0 0 0 4px var(--blue);
+  --shadow-menu: 0 0 0 1px rgb(0 0 0 / 0.08), 0 1px 1px rgb(0 0 0 / 0.02),
+    0 4px 8px -4px rgb(0 0 0 / 0.04), 0 16px 24px -8px rgb(0 0 0 / 0.06);
+  --shadow-modal: 0 0 0 1px rgb(0 0 0 / 0.08), 0 1px 1px rgb(0 0 0 / 0.02),
+    0 8px 16px -4px rgb(0 0 0 / 0.04), 0 24px 32px -8px rgb(0 0 0 / 0.06);
 
-  --primary: hsl(0, 0%, 95%);
-  --primary-foreground: hsl(240, 6%, 10%);
-
-  --accent: hsl(240, 5%, 16%);
-  --accent-foreground: hsl(0, 0%, 95%);
-
-  --destructive: hsl(0, 72%, 55%);
-  --destructive-foreground: hsl(0, 0%, 98%);
-
-  --success: hsl(142, 60%, 45%);
-  --success-foreground: hsl(0, 0%, 98%);
-
-  --shadow-sm: 0 1px 2px 0 rgb(0 0 0 / 0.4);
-  --shadow: 0 1px 3px 0 rgb(0 0 0 / 0.5), 0 1px 2px -1px rgb(0 0 0 / 0.5);
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    @include dark-tokens;
-  }
+  // The names Quasar reads.
+  --q-primary: #171717;
+  --q-secondary: #006bff;
+  --q-positive: #107d32;
+  --q-negative: #d8001b;
+  --q-warning: #aa4d00;
 }
 
 body.body--dark {
-  @include dark-tokens;
+  --bg: #0a0a0a;
+  --bg-page: #000000;
+  --bg-hover: #1a1a1a;
+  --bg-active: #242424;
+  --border: #242424;
+  --border-strong: #3d3d3d;
+  --text: #ededed;
+  --text-muted: #a1a1a1;
+  --text-faint: #7d7d7d;
+  --solid: #ededed;
+  --solid-hover: #cccccc;
+  --on-solid: #0a0a0a;
+
+  --blue: #006efe;
+  --blue-text: #47a8ff;
+  --blue-bg: #06193a;
+  --blue-border: #003674;
+  --green: #00ac3a;
+  --green-text: #00ca50;
+  --green-bg: #002608;
+  --green-border: #00480f;
+  --amber: #ffae00;
+  --amber-text: #ff9300;
+  --amber-bg: #2a1700;
+  --amber-border: #572800;
+  --red: #e2162a;
+  --red-hover: #ff565f;
+  --red-text: #ff565f;
+  --red-bg: #330a11;
+  --red-border: #6f101b;
+  --purple-text: #c472fb;
+  --purple-bg: #290c33;
+  --pink-text: #ff4d8d;
+
+  --shadow-menu: 0 0 0 1px rgb(255 255 255 / 0.14), 0 16px 24px -8px rgb(0 0 0 / 0.6);
+  --shadow-modal: 0 0 0 1px rgb(255 255 255 / 0.14), 0 24px 32px -8px rgb(0 0 0 / 0.7);
+  --ring: 0 0 0 2px var(--bg), 0 0 0 4px var(--blue-text);
+
+  --q-primary: #ededed;
+  --q-secondary: #006efe;
+  --q-positive: #00ca50;
+  --q-negative: #ff565f;
+  --q-warning: #ff9300;
+
+  color-scheme: dark;
 }
 
 // ============================================================================
-// Base Styles
+// 2. Base
 // ============================================================================
-body {
-  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+body.body--light,
+body.body--dark {
+  background: var(--bg-page);
+  color: var(--text);
+  font-family: var(--font-sans);
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
 }
 
-// ============================================================================
-// Typography
-// ============================================================================
+::selection {
+  background: var(--text);
+  color: var(--bg);
+}
+
+:where(p) {
+  margin: 0 0 12px;
+}
+
+// Without specificity, so that the spacing classes of Quasar still win.
+:where(h1, h2, h3, .facts) {
+  margin: 0;
+}
+
+:where(.toolbar) {
+  margin-bottom: 16px;
+}
+
+:where(.code-box) {
+  margin: 0;
+}
+
+a {
+  color: var(--blue-text);
+  text-decoration: none;
+}
+
+a:not([class]):hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+// Text fields have tabindex too, but show the focus on their box.
+:is(a, button, [tabindex='0'], summary):not(input, textarea):focus-visible {
+  outline: none;
+  border-radius: var(--radius);
+  box-shadow: var(--ring);
+}
+
+.font-mono,
+code,
+pre {
+  font-family: var(--font-mono);
+}
+
+.font-mono,
+code {
+  font-size: 0.93em;
+}
+
+code:not(pre code) {
+  padding: 2px 5px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--bg-page);
+}
+
 .text-muted {
-  color: var(--foreground-muted) !important;
+  color: var(--text-muted) !important;
 }
 
-.font-mono {
-  font-family: ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace;
-  font-size: 0.875em;
+.break-all {
+  word-break: break-all;
+}
+
+.fill {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
 }
 
 // ============================================================================
-// Card Styles
+// 3. Our components
 // ============================================================================
-.modern-card {
-  background: var(--background);
+
+// Pages ----------------------------------------------------------------------
+.page {
+  width: 100%;
+  max-width: 1200px;
+  margin: 0 auto;
+  padding: 32px 24px 64px;
+
+  @media (max-width: 599px) {
+    padding: 24px 16px 48px;
+  }
+
+  &--narrow {
+    max-width: 900px;
+  }
+}
+
+.page-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 16px;
+  margin-bottom: 24px;
+}
+
+.page-title {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 24px;
+  font-weight: 600;
+  line-height: 32px;
+  letter-spacing: -0.04em;
+}
+
+.page-subtitle {
+  margin: 4px 0 0;
+  color: var(--text-muted);
+  font-size: 14px;
+  line-height: 20px;
+}
+
+.page-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.section {
+  margin-top: 32px;
+}
+
+.section-title {
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 24px;
+  letter-spacing: -0.02em;
+}
+
+.section-text {
+  margin: 4px 0 16px;
+  color: var(--text-muted);
+}
+
+.toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+// Boxes ----------------------------------------------------------------------
+.card {
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
-  overflow: hidden;
+  background: var(--bg);
 
-  // Override Quasar card shadows
-  &.q-card {
-    box-shadow: none;
+  &__body {
+    padding: 24px;
+
+    @media (max-width: 599px) {
+      padding: 16px;
+    }
+  }
+
+  &__title {
+    font-size: 16px;
+    font-weight: 600;
+    line-height: 24px;
+    letter-spacing: -0.02em;
+  }
+
+  &__text {
+    margin: 4px 0 0;
+    color: var(--text-muted);
+  }
+
+  // Closes a form: a hint on the left, the button on the right.
+  &__footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 12px;
+    min-height: 56px;
+    padding: 12px 24px;
+    border-top: 1px solid var(--border);
+    border-radius: 0 0 var(--radius-lg) var(--radius-lg);
+    background: var(--bg-page);
+    color: var(--text-muted);
+    font-size: 13px;
+
+    > .q-btn:only-child {
+      margin-left: auto;
+    }
+
+    @media (max-width: 599px) {
+      padding: 12px 16px;
+    }
+  }
+
+  &--danger {
+    border-color: var(--red-border);
+
+    .card__footer {
+      border-color: var(--red-border);
+      background: var(--red-bg);
+    }
   }
 }
 
-// ============================================================================
-// Info Display Components
-// ============================================================================
-.info-section {
-  background: var(--background-secondary);
-  padding: 1.25rem;
-  border-radius: var(--radius);
-  border: 1px solid var(--border-muted);
-}
-
-.info-row {
+.stack {
   display: flex;
-  justify-content: space-between;
-  align-items: center;
-  padding: 0.625rem 0;
-  border-bottom: 1px solid var(--border-muted);
-  font-size: 0.875rem;
+  flex-direction: column;
+  gap: 24px;
+}
 
-  &:last-child {
-    border-bottom: none;
+.columns {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 24px;
+  align-items: start;
+
+  @media (max-width: 1023px) {
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 
-.info-label {
-  color: var(--foreground-muted);
-  font-weight: 500;
-}
-
-.info-value {
-  color: var(--foreground);
-}
-
-// ============================================================================
-// Stat Cards
-// ============================================================================
-.stat-card {
-  background: var(--background);
-  padding: 1.25rem;
-  border-radius: var(--radius);
+// Numbers side by side, split by thin lines.
+.stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 1px;
+  overflow: hidden;
   border: 1px solid var(--border);
-  text-align: center;
-  transition: border-color 0.2s ease;
+  border-radius: var(--radius-lg);
+  background: var(--border);
+}
 
-  &:hover {
-    border-color: var(--border-hover);
+.stat {
+  padding: 16px 20px;
+  background: var(--bg);
+
+  &__label {
+    color: var(--text-muted);
+    font-size: 13px;
+    line-height: 20px;
+  }
+
+  &__value {
+    margin-top: 4px;
+    overflow: hidden;
+    font-size: 24px;
+    font-weight: 600;
+    line-height: 32px;
+    letter-spacing: -0.04em;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+  }
+
+  &__note {
+    color: var(--text-faint);
+    font-size: 12px;
+    line-height: 16px;
   }
 }
 
-.stat-value {
-  font-size: 1.75rem;
+// Label and value pairs.
+.facts {
+  > div {
+    display: flex;
+    justify-content: space-between;
+    gap: 24px;
+    padding: 12px 0;
+    border-top: 1px solid var(--border);
+
+    &:last-child {
+      padding-bottom: 0;
+    }
+  }
+
+  dt {
+    flex: none;
+    color: var(--text-muted);
+  }
+
+  dd {
+    min-width: 0;
+    margin: 0;
+    overflow-wrap: anywhere;
+    text-align: right;
+  }
+}
+
+// Rows in a box.
+.rows {
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--bg);
+}
+
+.row-item {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 12px 16px;
+
+  + .row-item {
+    border-top: 1px solid var(--border);
+  }
+
+  &__title {
+    font-weight: 500;
+  }
+
+  &__text {
+    color: var(--text-muted);
+    font-size: 13px;
+  }
+}
+
+.icon-tile {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--text-muted);
+  font-size: 16px;
+}
+
+.avatar {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: linear-gradient(135deg, #47a8ff, #8e4ec6);
+  color: #ffffff;
+  font-size: 11px;
   font-weight: 600;
-  color: var(--foreground);
-  margin: 0.375rem 0;
-  letter-spacing: -0.025em;
+
+  img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
 }
 
-.stat-label {
-  color: var(--foreground-muted);
-  font-size: 0.75rem;
+.loading {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 64px 16px;
+  color: var(--text-muted);
+}
+
+// Words that carry a state ---------------------------------------------------
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 9px;
+  border-radius: 99px;
+  background: var(--bg-active);
+  color: var(--text);
+  font-size: 12px;
   font-weight: 500;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
+  white-space: nowrap;
+
+  &--blue {
+    background: var(--blue-bg);
+    color: var(--blue-text);
+  }
+
+  &--green {
+    background: var(--green-bg);
+    color: var(--green-text);
+  }
+
+  &--amber {
+    background: var(--amber-bg);
+    color: var(--amber-text);
+  }
+
+  &--red {
+    background: var(--red-bg);
+    color: var(--red-text);
+  }
+
+  &--purple {
+    background: var(--purple-bg);
+    color: var(--purple-text);
+  }
+}
+
+.note {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 14px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--text-muted);
+  line-height: 20px;
+
+  > .q-icon {
+    flex: none;
+    font-size: 16px;
+  }
+
+  a {
+    color: inherit;
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+
+  &--blue {
+    border-color: var(--blue-border);
+    background: var(--blue-bg);
+    color: var(--blue-text);
+  }
+
+  &--green {
+    border-color: var(--green-border);
+    background: var(--green-bg);
+    color: var(--green-text);
+  }
+
+  &--amber {
+    border-color: var(--amber-border);
+    background: var(--amber-bg);
+    color: var(--amber-text);
+  }
+
+  &--red {
+    border-color: var(--red-border);
+    background: var(--red-bg);
+    color: var(--red-text);
+  }
+}
+
+.steps {
+  margin: 0;
+  padding-left: 20px;
+  line-height: 1.8;
+}
+
+.code-box {
+  max-height: 60vh;
+  padding: 12px 16px;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-page);
+  font-size: 13px;
+  line-height: 20px;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
 }
 
 // ============================================================================
-// Buttons & Interactive
-// ============================================================================
-.back-btn {
-  transition: opacity 0.2s ease;
-
-  &:hover {
-    opacity: 0.8;
-  }
-}
-
-.cursor-pointer {
-  cursor: pointer;
-  transition: background-color 0.15s ease;
-
-  &:hover {
-    background: var(--accent);
-  }
-}
-
-// ============================================================================
-// Page Layout
-// ============================================================================
-.page-container {
-  background: var(--background-secondary);
-  min-height: 100vh;
-  padding: 1.5rem;
-}
-
-// ============================================================================
-// Danger Zone
-// ============================================================================
-.danger-zone {
-  .text-negative {
-    color: var(--destructive);
-  }
-}
-
-// ============================================================================
-// Quasar Component Overrides
+// 4. Quasar components
 // ============================================================================
 
-// Tables
-.q-table {
-  .q-table__top,
-  .q-table__bottom {
-    border-color: var(--border);
-  }
-
-  thead tr th {
-    font-size: 0.75rem;
-    font-weight: 500;
-    text-transform: uppercase;
-    letter-spacing: 0.05em;
-    color: var(--foreground-muted);
-    border-bottom: 1px solid var(--border);
-  }
-
-  tbody tr {
-    transition: background-color 0.15s ease;
-
-    &:hover {
-      background: var(--accent);
-    }
-
-    td {
-      border-bottom: 1px solid var(--border-muted);
-      font-size: 0.875rem;
-    }
-  }
-}
-
-// Tabs
-.q-tabs {
-  .q-tab {
-    text-transform: none;
-    font-weight: 500;
-    font-size: 0.875rem;
-    letter-spacing: 0;
-    min-height: 44px;
-  }
-}
-
-.q-tab-panels {
-  background: transparent;
-}
-
-// Inputs
-.q-field {
-  .q-field__control {
-    border-radius: var(--radius);
-
-    &::before {
-      border-color: var(--border);
-    }
-  }
-
-  &.q-field--outlined .q-field__control:hover::before {
-    border-color: var(--border-hover);
-  }
-
-  &.q-field--focused .q-field__control::after {
-    border-color: var(--primary);
-    border-width: 1px;
-  }
-}
-
-// Buttons
+// Buttons: unelevated is the main action, outline the normal one, flat has no
+// box. The colour only matters for `negative`.
 .q-btn {
-  text-transform: none;
+  min-height: 36px;
   font-weight: 500;
   letter-spacing: 0;
-  border-radius: var(--radius);
+  text-transform: none;
 
-  &.q-btn--unelevated {
-    box-shadow: none;
+  .q-focus-helper {
+    display: none;
   }
 
-  &.q-btn--outline {
-    border-color: var(--border);
+  .q-icon {
+    font-size: 16px;
+  }
 
-    &:hover {
-      background: var(--accent);
+  .on-left {
+    margin-right: 8px;
+  }
+
+  .on-right {
+    margin-left: 8px;
+  }
+
+  &:focus-visible {
+    box-shadow: var(--ring);
+  }
+
+  &.q-btn.disabled {
+    background: var(--bg-hover) !important;
+    color: var(--text-faint) !important;
+    opacity: 1 !important;
+
+    &.q-btn--flat {
+      background: none !important;
+      opacity: 0.6 !important;
     }
   }
 }
 
-// Chips
-.q-chip {
-  font-size: 0.75rem;
-  font-weight: 500;
-  border-radius: 9999px;
+.q-btn--dense {
+  min-height: 32px;
+  padding: 0 8px;
 }
 
-// Dialogs
-.q-dialog__inner > .q-card {
-  border-radius: var(--radius-lg);
-  box-shadow: var(--shadow);
-  border: 1px solid var(--border);
+.q-btn--round {
+  width: 32px;
+  min-width: 32px;
+  height: 32px;
+  min-height: 32px;
+  padding: 0;
+  border-radius: var(--radius);
 }
 
-// Stepper
-.q-stepper {
-  box-shadow: none;
-  border: none;
+.q-btn--unelevated.bg-primary {
+  background: var(--solid) !important;
+  color: var(--on-solid) !important;
+  transition: background-color 0.15s;
 
-  .q-stepper__header {
-    border-bottom: 1px solid var(--border);
+  &:hover {
+    background: var(--solid-hover) !important;
   }
 }
 
-// Drawer
-.q-drawer {
-  border-right: 1px solid var(--border) !important;
+.q-btn--unelevated.bg-negative {
+  background: var(--red) !important;
+  color: #ffffff !important;
+  transition: background-color 0.15s;
+
+  &:hover {
+    background: var(--red-hover) !important;
+  }
 }
 
-// Separator
+.q-btn--outline,
+.q-card__actions .q-btn--flat {
+  background: var(--bg) !important;
+  color: var(--text) !important;
+  transition: background-color 0.15s;
+
+  &::before {
+    border: 1px solid var(--border-strong);
+  }
+
+  &:hover {
+    background: var(--bg-hover) !important;
+  }
+
+  &.text-negative {
+    color: var(--red-text) !important;
+  }
+}
+
+body.body--light .q-btn--outline::before,
+body.body--light .q-card__actions .q-btn--flat::before {
+  border-color: #dedede;
+}
+
+.q-btn--flat {
+  color: var(--text-muted);
+  transition:
+    background-color 0.15s,
+    color 0.15s;
+
+  &:hover {
+    background: var(--bg-hover);
+    color: var(--text) !important;
+  }
+
+  &.text-negative:hover {
+    color: var(--red-text) !important;
+  }
+}
+
+.q-btn-toggle {
+  padding: 3px;
+  gap: 2px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+
+  .q-btn.q-btn-item {
+    min-height: 28px;
+    padding: 0 12px;
+    border-radius: 5px !important;
+    background: transparent !important;
+    color: var(--text-muted) !important;
+    font-size: 13px;
+
+    &:hover {
+      color: var(--text) !important;
+    }
+
+    &[aria-pressed='true'] {
+      background: var(--bg-active) !important;
+      color: var(--text) !important;
+    }
+  }
+}
+
+// Fields: the label sits above the box instead of floating inside it.
+.q-field--outlined {
+  font-size: 14px;
+
+  .q-field__control {
+    min-height: 40px;
+    height: auto;
+    padding: 0 12px;
+    border-radius: var(--radius);
+    background: var(--bg);
+    color: var(--text);
+
+    &::before,
+    &:hover::before {
+      border: 1px solid var(--border-strong);
+    }
+
+    &::after {
+      border-width: 1px;
+      transition: none;
+    }
+  }
+
+  .q-field__marginal {
+    height: 40px;
+    color: var(--text-faint);
+    font-size: 16px;
+  }
+
+  .q-field__native,
+  .q-field__input {
+    min-height: 40px;
+    color: var(--text);
+    line-height: 20px;
+
+    &::placeholder {
+      color: var(--text-faint) !important;
+      opacity: 1 !important;
+    }
+  }
+
+  &.q-field--highlighted:not(.q-field--readonly) .q-field__control {
+    box-shadow:
+      0 0 0 1px var(--text-faint),
+      0 0 0 4px var(--bg-active);
+
+    &::after {
+      border-color: transparent;
+    }
+  }
+
+  &.q-field--error .q-field__control::after {
+    border-color: var(--red-text);
+  }
+
+  &.q-field--labeled {
+    padding-top: 26px;
+
+    .q-field__control-container {
+      padding-top: 0;
+    }
+
+    .q-field__native {
+      padding: 0;
+    }
+
+    .q-field__label,
+    &.q-field--float .q-field__label {
+      top: -26px;
+      left: -12px;
+      max-width: none;
+      color: var(--text) !important;
+      font-size: 13px;
+      font-weight: 500;
+      line-height: 20px;
+      transform: none;
+      transition: none;
+      animation: none;
+    }
+  }
+
+  &.q-textarea .q-field__native {
+    min-height: 40px;
+    padding: 10px 0 !important;
+  }
+
+  .q-field__bottom {
+    min-height: 20px;
+    padding: 6px 0 0;
+    color: var(--text-muted);
+    font-size: 13px;
+    line-height: 18px;
+  }
+
+  &.q-field--error .q-field__bottom {
+    color: var(--red-text);
+  }
+}
+
+body.body--light .q-field--outlined .q-field__control::before,
+body.body--light .q-field--outlined .q-field__control:hover::before {
+  border-color: #dedede;
+}
+
+body.body--light .q-field--outlined .q-field__control:hover::before {
+  border-color: #c9c9c9;
+}
+
+// A form in one line keeps its button level with the boxes.
+.form-line {
+  display: flex;
+  align-items: flex-end;
+  flex-wrap: wrap;
+  gap: 12px;
+
+  > .q-field {
+    flex: 1 1 160px;
+  }
+
+  > .q-btn {
+    min-height: 40px;
+  }
+
+  > .q-checkbox {
+    min-height: 40px;
+  }
+}
+
+// Switches and checkboxes
+.q-toggle .q-toggle__inner {
+  width: 52px;
+  min-width: 52px;
+  height: 36px;
+  padding: 8px 8px;
+  font-size: 20px;
+  color: var(--text);
+
+  .q-toggle__track {
+    height: 20px;
+    border-radius: 99px;
+    background: var(--border-strong);
+    opacity: 1;
+    transition: background-color 0.15s;
+  }
+
+  .q-toggle__thumb {
+    top: 10px;
+    left: 10px;
+    width: 16px;
+    height: 16px;
+
+    &::before {
+      display: none;
+    }
+
+    &::after {
+      background: #ffffff;
+      box-shadow: 0 1px 2px rgb(0 0 0 / 0.2);
+    }
+  }
+
+  &.q-toggle__inner--truthy {
+    .q-toggle__track {
+      background: var(--blue);
+      opacity: 1;
+    }
+
+    .q-toggle__thumb {
+      left: 26px;
+    }
+  }
+}
+
+.q-checkbox__bg {
+  border: 1px solid var(--border-strong);
+  border-radius: 4px;
+}
+
+.q-checkbox__inner--truthy .q-checkbox__bg {
+  border-color: var(--solid);
+  background: var(--solid);
+}
+
+.q-checkbox__inner--truthy .q-checkbox__svg {
+  color: var(--on-solid);
+}
+
+// Tables
+.q-table__container {
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+}
+
+.q-table {
+  thead tr,
+  thead th {
+    height: 40px;
+    border-color: var(--border);
+    background: var(--bg-page);
+    color: var(--text-muted);
+    font-size: 13px;
+    font-weight: 500;
+  }
+
+  tbody td {
+    height: 52px;
+    border-color: var(--border);
+    font-size: 14px;
+
+    &::before,
+    &::after {
+      display: none;
+    }
+  }
+
+  tbody tr.clickable {
+    cursor: pointer;
+
+    &:hover {
+      background: var(--bg-page);
+    }
+
+    &:focus-visible {
+      outline: 2px solid var(--blue);
+      outline-offset: -2px;
+      box-shadow: none;
+    }
+  }
+
+  .q-table__progress th {
+    height: 0;
+  }
+}
+
+body.body--dark .q-table tbody tr.clickable:hover {
+  background: var(--bg-hover);
+}
+
+.q-table__bottom {
+  min-height: 44px;
+  border-color: var(--border) !important;
+  color: var(--text-muted);
+  font-size: 13px;
+}
+
+.q-table__bottom--nodata {
+  padding: 0;
+}
+
+// Menus
+.q-menu {
+  padding: 4px;
+  border-radius: 10px;
+  background: var(--bg);
+  box-shadow: var(--shadow-menu);
+  color: var(--text);
+
+  .q-item {
+    min-height: 36px;
+    padding: 6px 10px;
+    border-radius: var(--radius);
+    color: inherit;
+    font-size: 14px;
+
+    &:hover,
+    &.q-manual-focusable--focused {
+      background: var(--bg-hover);
+    }
+
+    &.text-negative:hover {
+      background: var(--red-bg);
+    }
+
+    .q-focus-helper {
+      display: none;
+    }
+  }
+
+  .q-item__section--avatar {
+    min-width: 28px;
+    padding-right: 0;
+    font-size: 16px;
+
+    .q-icon {
+      font-size: 16px;
+    }
+  }
+
+  .q-item--active {
+    color: var(--text);
+    font-weight: 500;
+  }
+
+  .q-separator {
+    margin: 4px -4px;
+  }
+}
+
+.q-tooltip {
+  padding: 6px 10px;
+  border-radius: var(--radius);
+  background: var(--solid);
+  color: var(--on-solid);
+  font-size: 13px;
+}
+
+// Dialogs: title, body, and a footer with cancel on the left.
+.q-dialog__backdrop {
+  background: rgb(0 0 0 / 0.4);
+}
+
+body.body--dark .q-dialog__backdrop {
+  background: rgb(0 0 0 / 0.7);
+}
+
+.q-dialog__inner > .q-card {
+  width: 540px;
+  max-width: calc(100vw - 32px);
+  border-radius: var(--radius-lg);
+  background: var(--bg);
+  box-shadow: var(--shadow-modal);
+  color: var(--text);
+}
+
+.q-dialog__inner--maximized > .q-card {
+  width: 100%;
+  max-width: none;
+  border-radius: 0;
+}
+
+.q-dialog__title,
+.dialog-title {
+  font-size: 20px;
+  font-weight: 600;
+  line-height: 28px;
+  letter-spacing: -0.03em;
+}
+
+.q-dialog .q-card__section--vert {
+  padding: 24px;
+
+  + .q-card__section--vert {
+    padding-top: 0;
+  }
+}
+
+.q-dialog .q-card__actions {
+  justify-content: space-between;
+  padding: 16px 24px;
+  border-top: 1px solid var(--border);
+  background: var(--bg-page);
+
+  .q-btn {
+    margin: 0;
+  }
+
+  > .q-btn:only-child {
+    margin-left: auto;
+  }
+}
+
+.dialog-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+
+  .section-text {
+    margin-bottom: 0;
+  }
+
+  .q-btn {
+    margin: -2px -6px 0 0;
+  }
+}
+
+.q-notification {
+  min-height: 0;
+  padding: 12px 16px;
+  border-radius: 10px;
+  background: var(--bg) !important;
+  box-shadow: var(--shadow-menu);
+  color: var(--text) !important;
+
+  .q-notification__icon {
+    padding-right: 10px;
+    font-size: 18px;
+  }
+
+  &.bg-positive .q-notification__icon {
+    color: var(--green-text);
+  }
+
+  &.bg-negative .q-notification__icon {
+    color: var(--red-text);
+  }
+
+  &.bg-warning .q-notification__icon {
+    color: var(--amber-text);
+  }
+}
+
+// Small parts
 .q-separator {
   background: var(--border);
 }
 
-// Breadcrumbs
+.q-linear-progress {
+  color: var(--blue);
+}
+
+.q-linear-progress__track {
+  background: var(--bg-active);
+  opacity: 1 !important;
+}
+
+.q-spinner {
+  color: var(--text-faint);
+}
+
+// Quasar gives them another colour in dark mode.
+.q-layout__section--marginal,
+.q-drawer {
+  border-color: var(--border) !important;
+}
+
+.q-layout,
+.q-page-container {
+  background: transparent;
+}
+
+.q-drawer {
+  background: var(--bg-page);
+  color: var(--text);
+}
+
 .q-breadcrumbs {
-  font-size: 0.875rem;
+  color: var(--text-faint);
+
+  .q-breadcrumbs__el {
+    color: var(--text-muted);
+
+    &.q-link:hover {
+      color: var(--text);
+    }
+  }
+
+  > div {
+    margin: 0;
+
+    > * {
+      margin: 0 8px 0 0 !important;
+    }
+  }
 
   .q-breadcrumbs__separator {
-    color: var(--foreground-muted);
+    color: var(--text-faint);
+  }
+
+  .q-breadcrumbs--last .q-breadcrumbs__el {
+    color: var(--text);
+    font-weight: 500;
   }
 }

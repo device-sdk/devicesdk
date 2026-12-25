@@ -99,7 +99,7 @@ after the first minute.
 The version that failed stays in the history. If the reason was the hardware, for example a sensor
 that was not connected, deploy it again.
 
-To turn it off for a device, use the switch in its Settings tab, or:
+To turn it off for a device, use the switch in its Settings page, or:
 
 ```bash
 curl -X PUT https://devicesdk.local:8080/v1/projects/home/devices/shed \

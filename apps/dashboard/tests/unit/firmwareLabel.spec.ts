@@ -6,6 +6,10 @@ describe('formatFirmwareLabel', () => {
     expect(formatFirmwareLabel('0.2.0', 'esp32c3')).toBe('0.2.0 · esp32c3');
   });
 
+  it('shows the build number without the padding', () => {
+    expect(formatFirmwareLabel('1.4.0+0000000022', null)).toBe('1.4.0 (build 22)');
+  });
+
   it('shows the version when the type is unknown', () => {
     expect(formatFirmwareLabel('0.2.0', null)).toBe('0.2.0');
     expect(formatFirmwareLabel('0.2.0', undefined)).toBe('0.2.0');

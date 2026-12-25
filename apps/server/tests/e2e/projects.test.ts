@@ -157,9 +157,40 @@ describe("projects API", () => {
 		expect(items.length).toBe(2);
 		const slugs = items.map((p) => p.project_slug).sort();
 		expect(slugs).toEqual(["one", "two"]);
-		// list items expose id/project_slug/created_at only
 		expect(items[0]).toHaveProperty("id");
 		expect(items[0]).toHaveProperty("created_at");
+	});
+
+	test("list has what a card of the project shows", async () => {
+		const auth = await registerUser("cards@example.com");
+		const { token } = auth;
+		await srv.post("/v1/projects", {
+			token,
+			body: { project_slug: "home", name: "Home", description: "Lights" },
+		});
+		for (const device_id of ["lamp", "door"]) {
+			await srv.post("/v1/projects/home/devices", {
+				token,
+				body: { device_id },
+			});
+		}
+		await srv.post("/v1/projects", { token, body: { project_slug: "empty" } });
+
+		const { body } = await srv.get("/v1/projects", { token });
+		const { items } = (body as { result: { items: unknown[] } }).result;
+		expect(items).toEqual([
+			expect.objectContaining({
+				project_slug: "empty",
+				name: null,
+				device_count: 0,
+			}),
+			expect.objectContaining({
+				project_slug: "home",
+				name: "Home",
+				description: "Lights",
+				device_count: 2,
+			}),
+		]);
 	});
 
 	test("list pagination sets has_more and respects per_page", async () => {

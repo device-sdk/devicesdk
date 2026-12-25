@@ -1,18 +1,12 @@
 <template>
-  <div class="terms-container">
-    <div class="terms-card">
-      <div class="terms-header">
-        <a class="back-link" href="#" @click.prevent="goBack">
-          <q-icon name="arrow_back" size="18px" />
-          {{ auth.isAuthenticated ? 'Back to Dashboard' : 'Back to Login' }}
-        </a>
-        <div class="logo">
-          <span class="logo-icon">&#9670;</span>
-          <span class="logo-text">DeviceSDK</span>
-        </div>
-      </div>
+  <div class="terms">
+    <div class="terms__box">
+      <a class="terms__back" href="#" @click.prevent="goBack">
+        <q-icon name="arrow_back" size="16px" />
+        {{ auth.isAuthenticated ? 'Back to Dashboard' : 'Back to Login' }}
+      </a>
 
-      <div class="terms-content">
+      <div class="terms__content">
         <h1>Terms of Service</h1>
         <p class="last-updated">Last updated: {{ LAST_UPDATED }}</p>
 
@@ -137,7 +131,7 @@ import { useAuth } from '@/composables/useAuth';
 const router = useRouter();
 const auth = useAuth();
 
-// Single maintained constant — bump this whenever the terms text changes.
+// Single maintained constant: bump this whenever the terms text changes.
 const LAST_UPDATED = 'June 2026';
 
 // Context-aware: signed-in users return to their dashboard instead of being
@@ -148,129 +142,59 @@ function goBack() {
 </script>
 
 <style scoped lang="scss">
-.terms-container {
+.terms {
   min-height: 100vh;
-  background: var(--background-secondary);
-  padding: 2rem 1rem;
-}
+  padding: 48px 24px 96px;
+  background: var(--bg);
 
-.terms-card {
-  max-width: 720px;
-  margin: 0 auto;
-  background: var(--background);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  overflow: hidden;
-}
+  &__box {
+    max-width: 680px;
+    margin: 0 auto;
+  }
 
-.terms-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 1rem 1.5rem;
-  border-bottom: 1px solid var(--border);
-}
+  &__back {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    margin-bottom: 40px;
+    color: var(--text-muted);
 
-.back-link {
-  display: flex;
-  align-items: center;
-  gap: 0.375rem;
-  color: var(--foreground-muted);
-  text-decoration: none;
-  font-size: 0.875rem;
-  font-weight: 500;
-  transition: color 0.15s ease;
-
-  &:hover {
-    color: var(--foreground);
+    &:hover {
+      color: var(--text);
+    }
   }
 }
 
-.logo {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-}
-
-.logo-icon {
-  font-size: 1.25rem;
-  color: var(--foreground);
-}
-
-.logo-text {
-  font-size: 1rem;
-  font-weight: 600;
-  color: var(--foreground);
-  letter-spacing: -0.025em;
-}
-
-.terms-content {
-  padding: 2rem;
+.terms__content {
+  color: var(--text-muted);
+  font-size: 15px;
+  line-height: 26px;
 
   h1 {
-    font-size: 1.75rem;
+    margin: 0;
+    color: var(--text);
+    font-size: 40px;
     font-weight: 600;
-    color: var(--foreground);
-    margin: 0 0 0.5rem;
-    letter-spacing: -0.025em;
+    line-height: 48px;
+    letter-spacing: -0.05em;
   }
 
   .last-updated {
-    font-size: 0.875rem;
-    color: var(--foreground-muted);
-    margin: 0 0 2rem;
-  }
-
-  section {
-    margin-bottom: 1.5rem;
-
-    &:last-child {
-      margin-bottom: 0;
-    }
+    margin: 8px 0 40px;
   }
 
   h2 {
-    font-size: 1rem;
+    margin: 32px 0 8px;
+    color: var(--text);
+    font-size: 18px;
     font-weight: 600;
-    color: var(--foreground);
-    margin: 0 0 0.75rem;
-  }
-
-  p {
-    font-size: 0.875rem;
-    color: var(--foreground-muted);
-    line-height: 1.6;
-    margin: 0 0 0.75rem;
-
-    &:last-child {
-      margin-bottom: 0;
-    }
+    line-height: 28px;
+    letter-spacing: -0.02em;
   }
 
   ul {
-    margin: 0.5rem 0 0;
-    padding-left: 1.25rem;
-
-    li {
-      font-size: 0.875rem;
-      color: var(--foreground-muted);
-      line-height: 1.6;
-      margin-bottom: 0.375rem;
-
-      &:last-child {
-        margin-bottom: 0;
-      }
-    }
-  }
-
-  a {
-    color: var(--foreground);
-    text-decoration: underline;
-    text-underline-offset: 2px;
-
-    &:hover {
-      color: var(--foreground-muted);
-    }
+    margin: 0;
+    padding-left: 20px;
   }
 }
 </style>

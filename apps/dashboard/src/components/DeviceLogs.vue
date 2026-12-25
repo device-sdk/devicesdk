@@ -1,77 +1,46 @@
 <template>
-  <div>
-    <div class="row items-center q-mb-md q-gutter-sm">
-      <q-select
-        v-model="levelFilter"
-        :options="levelOptions"
-        label="Level"
-        outlined
-        dense
-        emit-value
-        map-options
-        style="min-width: 150px"
-      />
-      <q-space />
-      <q-chip
-        v-if="reconnecting"
-        color="orange"
-        text-color="white"
-        size="sm"
-        icon="sync"
-      >
-        Reconnecting…
-      </q-chip>
-      <q-chip
-        :color="deviceStatus.connected ? 'green' : 'grey-6'"
-        text-color="white"
-        size="sm"
-        icon="circle"
-      >
-        {{ deviceStatus.connected ? 'Online' : deviceStatus.sleepingUntil ? 'Asleep' : 'Offline' }}
-      </q-chip>
-      <q-btn flat icon="delete_sweep" aria-label="Clear logs" @click="clearLogs">
-        <q-tooltip>Clear logs</q-tooltip>
-      </q-btn>
-    </div>
+  <div class="device-logs">
+    <header class="page-header items-center">
+      <div class="toolbar q-mb-none">
+        <h1 class="page-title">Logs</h1>
+        <StatusBadge :status="status" />
+        <span v-if="reconnecting" class="badge badge--amber">Reconnecting...</span>
+      </div>
+      <div class="page-actions">
+        <q-select
+          v-model="levelFilter"
+          :options="levelOptions"
+          aria-label="Level"
+          outlined
+          emit-value
+          map-options
+          style="min-width: 140px"
+        />
+        <q-btn outline label="Clear" aria-label="Clear logs" style="min-height: 40px" @click="clearLogs" />
+      </div>
+    </header>
 
-    <div v-if="!historyLoaded" class="text-center q-pa-xl">
-      <q-spinner-dots color="primary" size="40px" />
-      <div class="text-caption text-grey-6 q-mt-sm">Loading recent logs…</div>
-    </div>
+    <div v-if="!historyLoaded" class="loading"><q-spinner size="24px" /> Loading recent logs...</div>
 
-    <div v-else-if="filteredLogs.length === 0" class="text-center q-pa-xl">
-      <q-icon name="article" size="64px" color="grey-4" class="q-mb-md" />
-      <div class="text-h6 text-grey-6 q-mb-sm">No logs yet</div>
-      <p class="text-body2 text-grey-5">
+    <div v-else-if="filteredLogs.length === 0" class="card">
+      <EmptyState icon="article" title="No logs yet">
         Logs from console.log, console.warn, etc. in your device script will appear here in real time.
-      </p>
+      </EmptyState>
     </div>
 
-    <div v-else class="logs-container">
-      <div
-        v-for="log in renderedLogs"
-        :key="log.id"
-        class="log-entry row items-start q-py-xs q-px-sm"
-      >
-        <q-chip
-          :color="levelColor(log.level)"
-          text-color="white"
-          size="xs"
-          dense
-          class="log-level-chip q-mr-sm"
-        >
-          {{ log.level }}
-        </q-chip>
-        <span class="text-grey-6 text-caption q-mr-sm log-timestamp">
-          {{ log.time }}
-        </span>
-        <span class="font-mono log-message">{{ log.display }}</span>
+    <div v-else class="logs" tabindex="0" role="log" aria-label="Device logs">
+      <div v-for="log in renderedLogs" :key="log.id" class="log" :class="`log--${log.level}`">
+        <span class="log__time">{{ log.time }}</span>
+        <span class="log__level">{{ log.level }}</span>
+        <span class="log__message">{{ log.display }}</span>
       </div>
     </div>
   </div>
 </template>
 
 <script setup lang="ts">
+import EmptyState from '@/components/EmptyState.vue';
+import StatusBadge from '@/components/StatusBadge.vue';
 import { ref, computed, onMounted, onUnmounted, toRef } from 'vue';
 import { useQuasar } from 'quasar';
 import { useDeviceStream } from '@/composables/useDeviceStream';
@@ -105,6 +74,11 @@ const {
   backfillLimit: 100,
 });
 
+const status = computed(() => {
+  if (deviceStatus.value.connected) return 'online';
+  return deviceStatus.value.sleepingUntil ? 'asleep' : 'offline';
+});
+
 const filteredLogs = computed(() => {
   if (!levelFilter.value) return streamedLogs.value;
   return streamedLogs.value.filter((log) => log.level === levelFilter.value);
@@ -129,17 +103,6 @@ const levelOptions = [
   { label: 'Warn', value: 'warn' },
   { label: 'Error', value: 'error' },
 ];
-
-const levelColor = (level: string): string => {
-  switch (level) {
-    case 'debug': return 'grey-7';
-    case 'info': return 'blue';
-    case 'log': return 'green';
-    case 'warn': return 'orange';
-    case 'error': return 'red';
-    default: return 'grey';
-  }
-};
 
 const formatTimestamp = (ts: number): string => {
   const date = new Date(ts);
@@ -194,39 +157,72 @@ onUnmounted(() => {
 });
 </script>
 
+
 <style lang="scss" scoped>
-.logs-container {
-  background: hsl(240, 10%, 8%);
-  border-radius: 8px;
-  padding: 0.5rem;
-  max-height: 600px;
+.logs {
+  height: calc(100vh - 220px);
+  min-height: 320px;
   overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--bg);
+  font: 13px/20px var(--font-mono);
 }
 
-.log-entry {
-  border-bottom: 1px solid hsl(240, 5%, 15%);
-  min-height: 32px;
-  align-items: center;
+.log {
+  display: flex;
+  gap: 16px;
+  padding: 5px 16px;
 
-  &:last-child {
-    border-bottom: none;
+  &:hover {
+    background: var(--bg-hover);
   }
-}
 
-.log-level-chip {
-  min-width: 48px;
-  text-align: center;
-}
+  &__time {
+    flex: none;
+    color: var(--text-faint);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
 
-.log-timestamp {
-  white-space: nowrap;
-  font-size: 0.75rem;
-}
+  &__level {
+    flex: none;
+    width: 40px;
+    color: var(--text-muted);
+  }
 
-.log-message {
-  font-size: 0.8125rem;
-  line-height: 1.5;
-  color: hsl(0, 0%, 85%);
-  word-break: break-all;
+  &__message {
+    min-width: 0;
+    overflow-wrap: anywhere;
+    white-space: pre-wrap;
+  }
+
+  &--info &__level {
+    color: var(--blue-text);
+  }
+
+  &--warn {
+    background: var(--amber-bg);
+    color: var(--amber-text);
+  }
+
+  &--error {
+    background: var(--red-bg);
+    color: var(--red-text);
+  }
+
+  &--warn &__level,
+  &--error &__level {
+    color: inherit;
+  }
+
+  @media (max-width: 599px) {
+    flex-wrap: wrap;
+    gap: 0 12px;
+
+    &__message {
+      width: 100%;
+    }
+  }
 }
 </style>

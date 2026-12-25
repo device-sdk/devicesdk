@@ -21,7 +21,7 @@ describe("CreateTokenDialog", () => {
   it("renders the dialog with form", () => {
     const wrapper = mountDialog();
     expect(wrapper.text()).toContain("Create API Token");
-    expect(wrapper.text()).toContain("What are API tokens?");
+    expect(wrapper.text()).toContain("authenticate API requests");
   });
 
   it("shows Generate Token button", () => {

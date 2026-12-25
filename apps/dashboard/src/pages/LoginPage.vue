@@ -1,102 +1,79 @@
 <template>
-  <div class="login-container">
-    <div class="login-card">
-      <div class="logo-section">
-        <div class="logo">
-          <img src="/favicon.svg" alt="DeviceSDK" class="logo-icon" />
-          <span class="logo-text">DeviceSDK</span>
-        </div>
-        <p class="tagline">Self-Hosted IoT Platform</p>
+  <div class="login">
+    <main class="login__box">
+      <img src="/favicon.svg" alt="" width="36" height="36" class="login__logo" />
+      <h1 class="login__title">{{ isRegisterMode ? 'Create your account' : 'Sign in to DeviceSDK' }}</h1>
+      <p v-if="isRegisterMode" class="login__text">
+        {{ firstRun ? 'Set up the first account for this server' : 'Register a new account on this server' }}
+      </p>
+
+      <div v-if="sessionExpired" class="note note--amber q-mb-lg">
+        <q-icon name="info" />
+        Your session has expired. Please sign in again.
       </div>
 
-      <div class="login-content">
-        <q-banner v-if="sessionExpired" class="session-expired-banner q-mb-md" rounded>
-          <template v-slot:avatar>
-            <q-icon name="info" color="warning" />
+      <q-form class="login__form" @submit.prevent="handleSubmit">
+        <q-input v-if="isRegisterMode" v-model="name" label="Name" outlined autocomplete="name" />
+        <q-input
+          v-model="email"
+          label="Email"
+          type="email"
+          outlined
+          autofocus
+          autocomplete="email"
+          hide-bottom-space
+          :rules="[(v) => !!v || 'Email is required']"
+        />
+        <q-input
+          v-model="password"
+          label="Password"
+          :type="showPassword ? 'text' : 'password'"
+          outlined
+          hide-bottom-space
+          :autocomplete="isRegisterMode ? 'new-password' : 'current-password'"
+          :rules="[
+            (v) => !!v || 'Password is required',
+            (v) => !isRegisterMode || v.length >= 8 || 'At least 8 characters',
+          ]"
+        >
+          <template #append>
+            <q-btn
+              flat
+              round
+              dense
+              :icon="showPassword ? 'visibility_off' : 'visibility'"
+              :aria-label="showPassword ? 'Hide password' : 'Show password'"
+              @click="showPassword = !showPassword"
+            />
           </template>
-          Your session has expired. Please sign in again.
-        </q-banner>
+        </q-input>
 
-        <h1 class="welcome-title">{{ isRegisterMode ? 'Create your account' : 'Welcome back' }}</h1>
-        <p class="welcome-subtitle">
-          {{
-            isRegisterMode
-              ? firstRun
-                ? 'Set up the first account for this server'
-                : 'Register a new account on this server'
-              : 'Sign in to your account to continue'
-          }}
-        </p>
+        <q-btn
+          unelevated
+          type="submit"
+          color="primary"
+          class="full-width"
+          style="min-height: 44px"
+          :loading="loading"
+          :label="isRegisterMode ? 'Create account' : 'Sign in'"
+        />
+      </q-form>
 
-        <q-form @submit.prevent="handleSubmit">
-          <q-input
-            v-if="isRegisterMode"
-            v-model="name"
-            label="Name"
-            outlined
-            dense
-            class="q-mb-sm"
-            autocomplete="name"
-          />
-          <q-input
-            v-model="email"
-            label="Email"
-            type="email"
-            outlined
-            dense
-            class="q-mb-sm"
-            autocomplete="email"
-            :rules="[(v) => !!v || 'Email is required']"
-          />
-          <q-input
-            v-model="password"
-            label="Password"
-            :type="showPassword ? 'text' : 'password'"
-            outlined
-            dense
-            class="q-mb-md"
-            :autocomplete="isRegisterMode ? 'new-password' : 'current-password'"
-            :rules="[
-              (v) => !!v || 'Password is required',
-              (v) => !isRegisterMode || v.length >= 8 || 'At least 8 characters',
-            ]"
-          >
-            <template v-slot:append>
-              <q-icon
-                :name="showPassword ? 'visibility_off' : 'visibility'"
-                class="cursor-pointer"
-                @click="showPassword = !showPassword"
-              />
-            </template>
-          </q-input>
-
-          <q-btn
-            unelevated
-            type="submit"
-            color="primary"
-            class="full-width submit-btn"
-            :loading="loading"
-            :label="isRegisterMode ? 'Create account' : 'Sign in'"
-          />
-        </q-form>
-
-        <p v-if="registrationEnabled || isRegisterMode" class="toggle-text">
-          <template v-if="isRegisterMode">
-            Already have an account?
-            <a href="#" class="toggle-link" @click.prevent="isRegisterMode = false">Sign in</a>
-          </template>
-          <template v-else>
-            New to this server?
-            <a href="#" class="toggle-link" @click.prevent="isRegisterMode = true">Create an account</a>
-          </template>
-        </p>
-      </div>
-
-      <div class="login-footer">
-        <q-icon name="home" size="14px" />
-        <span>Self-hosted on your own hardware</span>
-      </div>
-    </div>
+      <p v-if="registrationEnabled || isRegisterMode" class="login__switch">
+        <template v-if="isRegisterMode">
+          Already have an account?
+          <a href="#" @click.prevent="isRegisterMode = false">Sign in</a>
+        </template>
+        <template v-else>
+          New to this server?
+          <a href="#" @click.prevent="isRegisterMode = true">Create an account</a>
+        </template>
+      </p>
+    </main>
+    <footer class="login__foot">
+      <router-link to="/terms">Terms</router-link>
+      <a href="https://docs.devicesdk.com" target="_blank" rel="noopener">Docs</a>
+    </footer>
   </div>
 </template>
 
@@ -163,124 +140,72 @@ const handleSubmit = async () => {
   } catch (error) {
     const message =
       error instanceof Error ? error.message : 'Sign-in failed. Please try again.';
-    $q.notify({ type: 'negative', message, position: 'top' });
+    $q.notify({ type: 'negative', message });
   } finally {
     loading.value = false;
   }
 };
 </script>
 
+
 <style scoped lang="scss">
-.login-container {
+.login {
   display: flex;
+  flex-direction: column;
   align-items: center;
-  justify-content: center;
   min-height: 100vh;
-  background: var(--background-secondary);
-  padding: 1rem;
-}
+  padding: 24px;
+  background: var(--bg);
 
-.login-card {
-  width: 100%;
-  max-width: 400px;
-  background: var(--background);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  overflow: hidden;
-}
-
-.logo-section {
-  padding: 2rem 2rem 1.5rem;
-  text-align: center;
-  border-bottom: 1px solid var(--border);
-}
-
-.logo {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 0.5rem;
-  margin-bottom: 0.5rem;
-}
-
-.logo-icon {
-  width: 28px;
-  height: 28px;
-  border-radius: 4px;
-}
-
-.logo-text {
-  font-size: 1.25rem;
-  font-weight: 600;
-  color: var(--foreground);
-  letter-spacing: -0.025em;
-}
-
-.tagline {
-  font-size: 0.75rem;
-  color: var(--foreground-muted);
-  text-transform: uppercase;
-  letter-spacing: 0.1em;
-  margin: 0;
-}
-
-.login-content {
-  padding: 2rem;
-}
-
-.welcome-title {
-  font-size: 1.5rem;
-  font-weight: 600;
-  color: var(--foreground);
-  margin: 0 0 0.5rem;
-  letter-spacing: -0.025em;
-}
-
-.welcome-subtitle {
-  font-size: 0.875rem;
-  color: var(--foreground-muted);
-  margin: 0 0 1.5rem;
-}
-
-.submit-btn {
-  font-weight: 500;
-  padding: 0.625rem 1rem;
-  font-size: 0.875rem;
-}
-
-.toggle-text {
-  font-size: 0.8125rem;
-  color: var(--foreground-muted);
-  text-align: center;
-  margin: 1.25rem 0 0;
-}
-
-.toggle-link {
-  color: var(--foreground);
-  text-decoration: underline;
-  text-underline-offset: 2px;
-
-  &:hover {
-    color: var(--foreground-muted);
+  &__box {
+    width: 100%;
+    max-width: 340px;
+    margin: auto;
   }
-}
 
-.session-expired-banner {
-  background: var(--background-secondary);
-  border: 1px solid var(--border);
-  font-size: 0.875rem;
-  color: var(--foreground);
-}
+  &__logo {
+    display: block;
+    margin: 0 auto 24px;
+    border-radius: 8px;
+  }
 
-.login-footer {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 0.375rem;
-  padding: 1rem;
-  background: var(--background-secondary);
-  border-top: 1px solid var(--border);
-  font-size: 0.75rem;
-  color: var(--foreground-muted);
+  &__title {
+    margin: 0 0 32px;
+    font-size: 28px;
+    font-weight: 600;
+    line-height: 36px;
+    letter-spacing: -0.04em;
+    text-align: center;
+  }
+
+  &__text {
+    margin: -24px 0 32px;
+    color: var(--text-muted);
+    text-align: center;
+  }
+
+  &__form {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }
+
+  &__switch {
+    margin: 32px 0 0;
+    padding-top: 24px;
+    border-top: 1px solid var(--border);
+    color: var(--text-muted);
+    text-align: center;
+  }
+
+  &__foot {
+    display: flex;
+    gap: 24px;
+
+    a {
+      color: var(--text-muted);
+      font-size: 13px;
+    }
+  }
 }
 </style>

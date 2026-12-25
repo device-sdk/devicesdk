@@ -4,16 +4,11 @@
     @update:model-value="$emit('update:modelValue', $event)"
     @before-show="load"
   >
-    <q-card class="wifi-card">
-      <q-card-section class="row items-center">
-        <div class="text-h6">Change the Wi-Fi</div>
-        <q-space />
-        <q-btn v-close-popup icon="close" flat round dense aria-label="Close" />
-      </q-card-section>
-      <q-separator />
+    <q-card>
+      <DialogHead title="Change the Wi-Fi" />
       <q-card-section>
-        <div v-if="loading" class="text-center"><q-spinner color="primary" size="32px" /></div>
-        <p v-else-if="error">{{ error }}</p>
+        <div v-if="loading" class="text-center"><q-spinner size="24px" /></div>
+        <div v-else-if="error">{{ error }}</div>
         <WifiSetupSteps
           v-else-if="setup"
           intro="Restart the device. If it can't join its Wi-Fi, it opens its own network after about a minute."
@@ -25,6 +20,7 @@
 </template>
 
 <script setup lang="ts">
+import DialogHead from '@/components/DialogHead.vue';
 import { ref } from 'vue';
 import { deviceService } from '@/services/api.service';
 import WifiSetupSteps from '@/components/WifiSetupSteps.vue';
@@ -49,9 +45,3 @@ async function load() {
 }
 </script>
 
-<style scoped>
-.wifi-card {
-  width: 480px;
-  max-width: 92vw;
-}
-</style>

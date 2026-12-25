@@ -1,30 +1,19 @@
 <template>
-  <div
-    class="metrics-chart"
-    :style="{ height: `${height}px` }"
-    role="img"
-    :aria-label="ariaLabel || emptyLabel"
-  >
-    <div v-if="loading" class="metrics-chart__overlay">
-      <q-spinner-dots color="primary" size="40px" />
-    </div>
-    <div v-else-if="error" class="metrics-chart__overlay text-negative">
-      <q-icon name="error_outline" size="40px" class="q-mb-sm" />
-      <div>Couldn't load usage data</div>
-    </div>
-    <div v-else-if="empty" class="metrics-chart__overlay text-grey-6">
-      <q-icon name="show_chart" size="40px" class="q-mb-sm" />
-      <div>{{ emptyLabel }}</div>
-    </div>
-    <v-chart v-else :option="option" autoresize />
+  <div class="metrics-chart" :style="{ height: `${height}px` }" role="img" :aria-label="ariaLabel || emptyLabel">
+    <div v-if="loading" class="metrics-chart__overlay"><q-spinner size="24px" /></div>
+    <div v-else-if="error" class="metrics-chart__overlay text-negative">Couldn't load usage data</div>
+    <div v-else-if="empty" class="metrics-chart__overlay">{{ emptyLabel }}</div>
+    <v-chart v-else :key="String($q.dark.isActive)" :option="option" :theme="theme" autoresize />
   </div>
 </template>
 
 <script setup lang="ts">
+import { useQuasar } from 'quasar';
 import type { EChartsOption } from 'echarts';
+import { computed } from 'vue';
 import VChart from 'vue-echarts';
 // Side-effect import: registers the renderer/charts/components VChart needs.
-import '@/lib/echarts';
+import { chartTheme } from '@/lib/echarts';
 
 withDefaults(
   defineProps<{
@@ -46,6 +35,9 @@ withDefaults(
     height: 280,
   },
 );
+
+const $q = useQuasar();
+const theme = computed(() => chartTheme($q.dark.isActive));
 </script>
 
 <style scoped lang="scss">
@@ -57,9 +49,9 @@ withDefaults(
     position: absolute;
     inset: 0;
     display: flex;
-    flex-direction: column;
     align-items: center;
     justify-content: center;
+    color: var(--text-muted);
   }
 }
 </style>

@@ -119,7 +119,8 @@ export function registerReadTools(
 					"telemetry (uptime/heap/largest block/RSSI/reset reason; device-supplied and " +
 					"untrusted), the trust_seq/fingerprint ids the firmware reported (also " +
 					"device-supplied) and last_error (the last script error: kind, sanitized " +
-					"message, timestamp).",
+					"message, timestamp) and rollback (the last deploy failed right away and the server " +
+					"went back to the previous version; null otherwise).",
 			),
 			inputSchema: z.object({
 				projectId: projectIdParam,
@@ -155,6 +156,7 @@ export function registerReadTools(
 								"ota_key_ids",
 								"ca_ids",
 								"last_error.message",
+								"rollback.reason",
 							],
 						},
 					}),

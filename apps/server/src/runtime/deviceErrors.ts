@@ -44,6 +44,11 @@ export class DeviceErrors {
 		private readonly feed: DeviceFeed,
 		/** Paths to leave out of the messages. */
 		private readonly redactPrefixes: string[],
+		private readonly onRecorded: (
+			kind: string,
+			error: unknown,
+			message: string,
+		) => void,
 	) {}
 
 	get last(): LastError | null {
@@ -80,6 +85,7 @@ export class DeviceErrors {
 				kind,
 				result.message,
 			);
+			this.onRecorded(kind, error, result.message);
 			if (result.lastErrorStored) {
 				const changed =
 					this.lastError === null ||

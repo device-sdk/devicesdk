@@ -143,7 +143,7 @@ export class DeployVersion extends BaseRoute {
 			.execute();
 
 		// A new deploy replaces the script that failed (F3.6).
-		c.env.DEVICE.get(project.id, device.id).clearLastError();
+		c.env.DEVICE.get(project.id, device.id).scriptDeployed();
 
 		// Trigger device reboot so it loads the deployed script version
 		const rebootResult = await triggerDeviceReboot(

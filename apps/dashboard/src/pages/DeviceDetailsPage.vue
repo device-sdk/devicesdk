@@ -46,6 +46,13 @@
         <p class="page-subtitle font-mono">{{ device.device_id }}</p>
       </div>
 
+      <q-banner v-if="rollback" rounded class="bg-warning text-dark q-mb-md">
+        <template #avatar><q-icon name="undo" /></template>
+        Version {{ rollback.from_version_id.slice(0, 8) }} failed right after its deploy, so this
+        device is back on version {{ rollback.to_version_id.slice(0, 8) }}.
+        <div class="font-mono text-caption">{{ rollback.reason }}</div>
+      </q-banner>
+
       <q-card class="modern-card" flat bordered>
         <q-tabs
           v-model="activeTab"
@@ -337,6 +344,11 @@
                   label="Mute offline and script-error alerts"
                   class="q-mb-md block"
                 />
+                <q-toggle
+                  v-model="editForm.autoRollback"
+                  label="Go back to the previous version when a deploy fails"
+                  class="q-mb-md block"
+                />
                 <q-btn
                   unelevated
                   color="primary"
@@ -496,7 +508,7 @@ import { useScriptEditor } from '@/composables/useScriptEditor';
 import { scriptTemplates } from '@/lib/scriptTemplates';
 import { formatDate } from '@/lib/time';
 import { formatFirmwareLabel } from '@/lib/firmwareLabel';
-import { deviceService, type Device } from '@/services/api.service';
+import { deviceService, type Device, type ScriptRollback } from '@/services/api.service';
 
 // CodeMirror is large, so only the Script tab and the version dialog load it.
 const CodeEditor = defineAsyncComponent(() => import('@/components/CodeEditor.vue'));
@@ -512,6 +524,7 @@ const loading = ref(true);
 const loadError = ref<string | null>(null);
 const connected = ref(false);
 const liveFirmwareVersion = ref<string | null>(null);
+const rollback = ref<ScriptRollback | null>(null);
 const liveDeviceType = ref<string | null>(null);
 const activeTab = ref('overview');
 const saving = ref(false);
@@ -526,6 +539,7 @@ const editForm = ref({
   name: '',
   description: '',
   alertsMuted: false,
+  autoRollback: true,
 });
 
 // Authoritative live connection state from the device's Durable Object (same
@@ -588,6 +602,7 @@ const fetchDevice = async () => {
       name: device.value.name || '',
       description: device.value.description || '',
       alertsMuted: device.value.alerts_muted ?? false,
+      autoRollback: device.value.auto_rollback ?? true,
     };
     void refreshStatus(controller.signal);
   } catch (error) {
@@ -608,6 +623,7 @@ const refreshStatus = async (signal?: AbortSignal) => {
     connected.value = status.connected;
     liveFirmwareVersion.value = status.firmware_version;
     liveDeviceType.value = status.device_type;
+    rollback.value = status.rollback ?? null;
   } catch (error) {
     if (error instanceof DOMException && error.name === 'AbortError') return;
     // Status is best-effort; fall back to offline rather than blocking the page.
@@ -616,6 +632,7 @@ const refreshStatus = async (signal?: AbortSignal) => {
     connected.value = false;
     liveFirmwareVersion.value = null;
     liveDeviceType.value = null;
+    rollback.value = null;
   }
 };
 
@@ -636,6 +653,7 @@ const updateDevice = async () => {
       name: editForm.value.name || undefined,
       description: editForm.value.description || undefined,
       alerts_muted: editForm.value.alertsMuted,
+      auto_rollback: editForm.value.autoRollback,
     });
     $q.notify({ type: 'positive', message: 'Device updated', position: 'top' });
     showEditDialog.value = false;
@@ -687,7 +705,7 @@ watch(() => route.params, (newParams) => {
     // device. fetchDevice repopulates editForm on success.
     showEditDialog.value = false;
     showDeleteDialog.value = false;
-    editForm.value = { name: '', description: '', alertsMuted: false };
+    editForm.value = { name: '', description: '', alertsMuted: false, autoRollback: true };
     void fetchDevice();
     void fetchCurrentScript();
     void fetchVersions();

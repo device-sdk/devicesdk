@@ -41,6 +41,7 @@ import { EngineHost } from "./engineHost";
 import { RecentIds } from "./recentIds";
 import { describeScriptError } from "./scriptErrors";
 import { ScriptCrashedError } from "./scriptRunner";
+import { type ScriptRollback, ScriptTrial } from "./scriptTrial";
 import type { DeviceMeta, RuntimeSocket } from "./types";
 import { UsageMeter } from "./usageMeter";
 
@@ -73,6 +74,8 @@ export interface SessionDeps {
 	usageTickMs?: number;
 	/** How long a script may block its thread before it is stopped. */
 	scriptBlockTimeoutMs?: number;
+	/** How long a new version is on trial; overridable for tests. */
+	scriptTrialMs?: number;
 }
 
 /**
@@ -119,6 +122,7 @@ export class DeviceSession {
 	private readonly context: DeviceContext;
 	private readonly feed: DeviceFeed;
 	private readonly errors: DeviceErrors;
+	private readonly trial: ScriptTrial;
 	private readonly firmware: DeviceFirmware;
 	private readonly usage: UsageMeter;
 	private readonly direct: DirectCommands;
@@ -138,9 +142,25 @@ export class DeviceSession {
 			isDisposed: () => this.disposed,
 		};
 		this.feed = new DeviceFeed(this.context, () => this.buildStatusEvent());
-		this.errors = new DeviceErrors(this.context, this.feed, [
-			deps.scripts.rootDir(),
-		]);
+		this.trial = new ScriptTrial(this.context, {
+			scripts: deps.scripts,
+			trialMs: deps.scriptTrialMs,
+			isConnected: () => this.deviceWs !== null,
+			reboot: () => this.commands.rebootForDeploy(),
+			notify: (rollback) => {
+				this.persistLog(
+					"warn",
+					`Version ${rollback.from_version_id.slice(0, 8)} failed right after its deploy. Back to version ${rollback.to_version_id.slice(0, 8)}. ${rollback.reason}`,
+				);
+				this.feed.publishStatus();
+			},
+		});
+		this.errors = new DeviceErrors(
+			this.context,
+			this.feed,
+			[deps.scripts.rootDir()],
+			(kind, error, message) => this.trial.onError(kind, error, message),
+		);
 		this.firmware = new DeviceFirmware(this.context);
 		this.usage = new UsageMeter(this.context, projectId, deps.usageTickMs);
 		this.direct = new DirectCommands((frame) => {
@@ -194,7 +214,8 @@ export class DeviceSession {
 			const row = deps.db
 				.query(
 					`SELECT protocol, capabilities, limits, firmware_version, device_type,
-					        last_error_message, last_error_kind, last_error_at
+					        last_error_message, last_error_kind, last_error_at,
+					        current_version_id, rollback_from, rollback_reason, rollback_at
 					 FROM devices WHERE id = ?1`,
 				)
 				.get(deviceId) as
@@ -202,6 +223,10 @@ export class DeviceSession {
 						last_error_message?: string | null;
 						last_error_kind?: string | null;
 						last_error_at?: number | null;
+						current_version_id?: string | null;
+						rollback_from?: string | null;
+						rollback_reason?: string | null;
+						rollback_at?: number | null;
 				  })
 				| null;
 			this.firmware.restore(row);
@@ -210,6 +235,14 @@ export class DeviceSession {
 					message: row.last_error_message,
 					kind: row.last_error_kind ?? "error",
 					at: row.last_error_at,
+				});
+			}
+			if (row?.rollback_from && row.rollback_at) {
+				this.trial.restore({
+					from_version_id: row.rollback_from,
+					to_version_id: row.current_version_id ?? "",
+					reason: row.rollback_reason ?? "",
+					at: row.rollback_at,
 				});
 			}
 		} catch (err) {
@@ -231,13 +264,11 @@ export class DeviceSession {
 			},
 			scriptCrashed: (error) => {
 				if (this.disposed) return;
-				this.deps.alerts?.scriptError(
-					this.deviceId,
-					"async",
-					describeScriptError(error, {
-						redactPrefixes: [this.deps.scripts.rootDir()],
-					}),
-				);
+				const message = describeScriptError(error, {
+					redactPrefixes: [this.deps.scripts.rootDir()],
+				});
+				this.deps.alerts?.scriptError(this.deviceId, "async", message);
+				this.trial.onError("async", error, message);
 			},
 		};
 	}
@@ -395,12 +426,14 @@ export class DeviceSession {
 		capabilities: string[];
 		limits: FirmwareLimits | null;
 		lastError: { message: string; kind: string; at: number } | null;
+		rollback: ScriptRollback | null;
 	} {
 		return {
 			connected: this.deviceWs !== null,
 			connectedSince: this.connectedSince,
 			...this.firmware.status(this.deviceWs !== null),
 			lastError: this.errors.last,
+			rollback: this.trial.last,
 		};
 	}
 
@@ -498,7 +531,7 @@ export class DeviceSession {
 		payload: unknown,
 	): void {
 		if (!this.applyDeviceConnectedPayload(ws, payload)) return;
-		this.clearLastError();
+		this.errors.clear();
 		if (this.firmware.capabilities?.telemetry?.failsafe_applied === true) {
 			this.persistLog(
 				"warn",
@@ -514,6 +547,7 @@ export class DeviceSession {
 			);
 			return;
 		}
+		this.trial.begin(meta);
 		this.host.connect(meta, (error) => {
 			if (
 				(error as { code?: string } | null)?.code === "engine_connect_timeout"
@@ -576,6 +610,7 @@ export class DeviceSession {
 		this.deviceWs = null;
 		this.connectedSince = null;
 		this.cron.clear();
+		this.trial.stop();
 
 		this.feed.publishStatus();
 
@@ -605,8 +640,9 @@ export class DeviceSession {
 		}
 	}
 
-	/** Clears the last script error, e.g. after a new deploy. */
-	clearLastError(): void {
+	/** The user deployed a version: what the previous one did is history. */
+	scriptDeployed(): void {
+		this.trial.deployed();
 		this.errors.clear();
 	}
 
@@ -726,6 +762,7 @@ export class DeviceSession {
 		this.cron.clear();
 		this.usage.cancel();
 		this.errors.dispose();
+		this.trial.stop();
 		this.host.dispose("Device deleted");
 		this.direct.rejectAll("Device deleted");
 		try {

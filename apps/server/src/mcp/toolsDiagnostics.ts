@@ -63,6 +63,8 @@ export function registerDiagnosticsTools(
 					"10 most recent warning lines and usage metrics for the window (default 1h). " +
 					"`last_error` is the last script error (kind + sanitized message) recorded for " +
 					"the device, even if it is older than the recent_lines window. " +
+					"`rollback` says that the last deploy failed right away and which version the server " +
+					"went back to. " +
 					"`telemetry` (heap/largest free block/RSSI/uptime/reset reason) comes from the " +
 					"device handshake, is untrusted and may be null; queue_depth is not collected. " +
 					"It aggregates 5 REST reads, so it spends 1 read unit for " +
@@ -253,11 +255,13 @@ export function registerDiagnosticsTools(
 						recent_errors: errors?.logs ?? [],
 						recent_warnings: warnings_?.logs ?? [],
 						last_error: status.last_error ?? null,
+						rollback: status.rollback ?? null,
 						content_trust: "untrusted",
 						untrusted_fields: [
 							"recent_errors[].message",
 							"recent_warnings[].message",
 							"last_error.message",
+							"rollback.reason",
 							"telemetry",
 							"trust_store",
 						],

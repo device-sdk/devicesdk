@@ -26,11 +26,15 @@ const proc = Bun.spawnSync(
 // everything so CI logs read exactly like a normal `bun test --coverage`.
 const stdout = proc.stdout.toString();
 const stderr = proc.stderr.toString();
-process.stdout.write(stdout);
-process.stderr.write(stderr);
+// Awaited: process.exit() below would cut what a pipe has not taken yet.
+await Bun.write(Bun.stdout, stdout);
+await Bun.write(Bun.stderr, stderr);
 
 // A failing test run already failed - don't mask it behind a coverage check.
 if (proc.exitCode !== 0) {
+	for (const line of stderr.split("\n")) {
+		if (line.startsWith("(fail)")) console.error(line);
+	}
 	console.error(
 		`\n✖ Tests failed (exit ${proc.exitCode}); skipping coverage gate.`,
 	);
@@ -70,3 +74,5 @@ if (failures.length > 0) {
 console.log(
 	`\n✔ Coverage gate passed: functions ${funcs}%, lines ${lines}% (minimum ${MIN_PERCENT}%).`,
 );
+
+export {};

@@ -84,6 +84,13 @@ export interface DeviceStatus {
 		kind: string;
 		at: number;
 	} | null;
+	/** The last deploy failed and the server went back to this version. */
+	rollback?: {
+		from_version_id: string;
+		to_version_id: string;
+		reason: string;
+		at: number;
+	} | null;
 }
 
 export async function getDeviceStatus(

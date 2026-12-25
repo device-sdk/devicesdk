@@ -95,7 +95,10 @@ async function connectReady(
 			`/v1/projects/${project}/devices/${device}/status`,
 			{ token },
 		);
-		if ((status.body as { result?: { connected?: boolean } }).result?.connected)
+		if (
+			(status.body as { result?: { capabilities?: string[] | null } }).result
+				?.capabilities?.length
+		)
 			break;
 		await Bun.sleep(25);
 	}

@@ -26,3 +26,16 @@ CONFIG_ESPTOOLPY_FLASHSIZE_4MB=y
 CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions-4mb-factory.csv"
 # Secure boot and flash encryption are deliberately out of scope; the CI
 # guard (scripts/check-sdkconfig.py) fails the build if either gets enabled.
+
+# --- Free memory -----------------------------------------------------------
+# The TLS buffers (16 KB in, 4 KB out) exist only while a record is read or
+# written, instead of for the whole connection.
+CONFIG_MBEDTLS_DYNAMIC_BUFFER=y
+CONFIG_COMPILER_OPTIMIZATION_SIZE=y
+# Wi-Fi speed is irrelevant here: messages have a few hundred bytes. These
+# buffers are allocated at boot (1.7 KB each) and used at full speed only.
+CONFIG_ESP_WIFI_STATIC_RX_BUFFER_NUM=6
+CONFIG_ESP_WIFI_DYNAMIC_RX_BUFFER_NUM=16
+CONFIG_ESP_WIFI_DYNAMIC_TX_BUFFER_NUM=16
+# The firmware only knows networks with a password (no 802.1X).
+# CONFIG_ESP_WIFI_ENTERPRISE_SUPPORT is not set

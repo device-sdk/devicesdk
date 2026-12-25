@@ -35,8 +35,8 @@ export interface DeviceHandle {
 		command: Omit<DeviceCommand, "id">,
 	): Promise<{ status: number; body: string }>;
 	triggerRebootForDeploy(): Promise<{ rebooted: boolean; reason: string }>;
-	/** Clears the stored last script error (new deploy / successful handshake). */
-	clearLastError(): void;
+	/** Forgets the last error and rollback: the user deployed a version. */
+	scriptDeployed(): void;
 }
 
 export interface DeviceHubDeps {
@@ -51,6 +51,8 @@ export interface DeviceHubDeps {
 	usageTickMs?: number;
 	/** How long a script may block its thread before it is stopped. */
 	scriptBlockTimeoutMs?: number;
+	/** How long a new version is on trial; overridable for tests. */
+	scriptTrialMs?: number;
 }
 
 /**
@@ -85,6 +87,7 @@ export class DeviceHub {
 				alerts: this.deps.alerts,
 				usageTickMs: this.deps.usageTickMs,
 				scriptBlockTimeoutMs: this.deps.scriptBlockTimeoutMs,
+				scriptTrialMs: this.deps.scriptTrialMs,
 				makeBridge: (meta) =>
 					makeBridge(
 						{

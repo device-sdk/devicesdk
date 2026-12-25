@@ -399,6 +399,8 @@ export class TestServer {
 		// Test-only knob: shrinks the connected_seconds accrual interval so
 		// usage tests observe ticks without waiting 60 s. Not part of loadConfig.
 		const usageTickMs = Number(envOverrides.USAGE_TICK_MS);
+		// Test-only knob: a new script version is on trial for a minute.
+		const scriptTrialMs = Number(envOverrides.SCRIPT_TRIAL_MS) || undefined;
 		const alerts = new AlertService({
 			db,
 			config: config.alerts,
@@ -413,6 +415,7 @@ export class TestServer {
 			apiTokenSecret: config.apiTokenSecret,
 			alerts,
 			scriptBlockTimeoutMs: config.scriptBlockTimeoutMs,
+			scriptTrialMs,
 			...(Number.isInteger(usageTickMs) && usageTickMs > 0
 				? { usageTickMs }
 				: {}),

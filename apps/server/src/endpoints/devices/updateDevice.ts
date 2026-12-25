@@ -19,6 +19,12 @@ export class UpdateDevice extends BaseRoute {
 					name: z.string().max(100).optional(),
 					description: z.string().max(500).optional(),
 					alerts_muted: z.boolean().optional(),
+					auto_rollback: z
+						.boolean()
+						.optional()
+						.describe(
+							"Go back to the previous version when a new one fails right after its deploy (default true).",
+						),
 				}),
 			),
 		},
@@ -34,6 +40,7 @@ export class UpdateDevice extends BaseRoute {
 							name: z.string().nullable(),
 							description: z.string().nullable(),
 							alerts_muted: z.boolean(),
+							auto_rollback: z.boolean(),
 							updated_at: z.number(),
 						}),
 					}),
@@ -53,6 +60,7 @@ export class UpdateDevice extends BaseRoute {
 			name?: string;
 			description?: string;
 			alerts_muted?: boolean;
+			auto_rollback?: boolean;
 		} = data.body;
 		const { projectId, deviceId } = params;
 
@@ -79,6 +87,10 @@ export class UpdateDevice extends BaseRoute {
 			updateData.alerts_muted = body.alerts_muted ? 1 : 0;
 		}
 
+		if (body.auto_rollback !== undefined) {
+			updateData.auto_rollback = body.auto_rollback ? 1 : 0;
+		}
+
 		await qb
 			.update({
 				tableName: "devices",
@@ -101,6 +113,7 @@ export class UpdateDevice extends BaseRoute {
 						? body.description || null
 						: device.description,
 				alerts_muted: body.alerts_muted ?? Boolean(device.alerts_muted),
+				auto_rollback: body.auto_rollback ?? Boolean(device.auto_rollback),
 				updated_at: now,
 			},
 		});

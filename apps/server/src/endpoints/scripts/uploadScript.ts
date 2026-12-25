@@ -226,7 +226,7 @@ export class UploadScript extends BaseRoute {
 
 		// A new deploy replaces the script that failed: the stored last_error
 		// no longer describes the live code (F3.6).
-		c.env.DEVICE.get(project.id, device.id).clearLastError();
+		c.env.DEVICE.get(project.id, device.id).scriptDeployed();
 
 		// Trigger device reboot so it loads the new script
 		const rebootResult = await triggerDeviceReboot(

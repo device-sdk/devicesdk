@@ -30,6 +30,9 @@ export class ListVersions extends BaseRoute {
 								version_id: z.string(),
 								message: z.string().nullable(),
 								is_current: z.boolean(),
+								verified: z
+									.boolean()
+									.describe("It ran for a minute without failing."),
 								created_at: z.number(),
 							}),
 						),
@@ -99,6 +102,7 @@ export class ListVersions extends BaseRoute {
 				version_id: v.version_id,
 				message: v.message || null,
 				is_current: v.version_id === device.current_version_id,
+				verified: Boolean(v.verified_at),
 				created_at: v.created_at,
 			})),
 		});

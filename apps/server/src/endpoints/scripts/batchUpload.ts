@@ -351,7 +351,7 @@ export class BatchUploadScripts extends BaseRoute {
 					.execute();
 
 				// New script: the previous load/handler error is stale (F3.6).
-				c.env.DEVICE.get(project.id, device.id).clearLastError();
+				c.env.DEVICE.get(project.id, device.id).scriptDeployed();
 
 				// Trigger device reboot so it loads the new script
 				const rebootResult = await triggerDeviceReboot(

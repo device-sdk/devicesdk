@@ -43,6 +43,8 @@ curl -X POST https://devicesdk.local:8080/v1/admin/alerts/test \
 - **Script error**: a failing handler, cron, load or timer callback. Further
   errors of that device are dropped until the cooldown ends; all of them are
   still in the device logs.
+- **Rollback**: a new script version failed right after its deploy and the server went back to the
+  [previous one](/concepts/versioning/#automatic).
 - **Backup failed**: the [daily backup](/guides/self-hosting/#daily-backup) or one of its copies
   failed. At most once a day while it keeps failing.
 
@@ -79,6 +81,7 @@ curl -X PUT https://devicesdk.local:8080/v1/projects/home/devices/shed \
 | `device.offline` | `offline_since` |
 | `device.online` | `offline_since`, `offline_seconds` |
 | `device.script_error` | `kind` (`onMessage`, `onCron`, `load`, `async`, ...), `error` |
+| `device.script_rolled_back` | `from_version_id`, `to_version_id`, `reason` |
 | `server.backup_failed` | `error`; `project` and `device` are `null` |
 | `test` | empty; `project` and `device` are `null` |
 

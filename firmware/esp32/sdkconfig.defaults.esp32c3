@@ -1,3 +1,9 @@
 CONFIG_IDF_TARGET="esp32c3"
 CONFIG_DEVICESDK_LED_PIN=8
 CONFIG_PARTITION_TABLE_CUSTOM=y
+# Code and data share one RAM on this chip: what runs from flash is free heap.
+# CONFIG_ESP_WIFI_IRAM_OPT is not set
+# CONFIG_ESP_WIFI_RX_IRAM_OPT is not set
+# CONFIG_ESP_WIFI_EXTRA_IRAM_OPT is not set
+# CONFIG_ESP_WIFI_SLP_IRAM_OPT is not set
+# CONFIG_ESP_PHY_IRAM_OPT is not set

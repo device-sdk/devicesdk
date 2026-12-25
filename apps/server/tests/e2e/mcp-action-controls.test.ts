@@ -132,9 +132,11 @@ describe("send_command confirmation and dry_run", () => {
 			const status = await srv.get("/v1/projects/actions/devices/dev/status", {
 				token: owner.token,
 			});
-			const result = (status.body as { result?: { connected?: boolean } })
-				.result;
-			if (result?.connected) break;
+			const result = (
+				status.body as { result?: { capabilities?: string[] | null } }
+			).result;
+			// Commands need the handshake, which comes after `connected`.
+			if (result?.capabilities?.length) break;
 			await Bun.sleep(25);
 		}
 

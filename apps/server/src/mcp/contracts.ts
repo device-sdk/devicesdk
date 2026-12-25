@@ -225,6 +225,15 @@ export const TOOL_OUTPUT_SCHEMAS = {
 					.optional(),
 				content_trust: str.optional(),
 				untrusted_fields: z.array(z.string()).optional(),
+				rollback: z
+					.object({
+						from_version_id: z.string().optional(),
+						to_version_id: z.string().optional(),
+						reason: z.string().optional(),
+						at: z.number().optional(),
+					})
+					.nullable()
+					.optional(),
 				last_error: z
 					.object({
 						message: z.string().optional(),
@@ -436,6 +445,15 @@ export const TOOL_OUTPUT_SCHEMAS = {
 							})
 							.passthrough(),
 					)
+					.optional(),
+				rollback: z
+					.object({
+						from_version_id: z.string().optional(),
+						to_version_id: z.string().optional(),
+						reason: z.string().optional(),
+						at: z.number().optional(),
+					})
+					.nullable()
 					.optional(),
 				last_error: z
 					.object({

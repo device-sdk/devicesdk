@@ -96,11 +96,22 @@ export interface Device {
   last_connected_at?: number | null;
   /** Offline/error alerts silenced for this device. */
   alerts_muted?: boolean;
+  /** Go back to the previous version when a new one fails after its deploy. */
+  auto_rollback?: boolean;
   created_at: number;
   updated_at: number;
 }
 
+export interface ScriptRollback {
+  from_version_id: string;
+  to_version_id: string;
+  reason: string;
+  at: number;
+}
+
 export interface DeviceLiveStatus {
+  /** The last deploy failed and the server went back to the previous version. */
+  rollback?: ScriptRollback | null;
   connected: boolean;
   connected_since: number | null;
   last_connected_at: number | null;
@@ -400,6 +411,7 @@ export interface UpdateDeviceInput {
   name?: string | undefined;
   description?: string | undefined;
   alerts_muted?: boolean | undefined;
+  auto_rollback?: boolean | undefined;
 }
 
 // ============================================================================

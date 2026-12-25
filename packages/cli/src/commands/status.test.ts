@@ -226,6 +226,26 @@ describe("status command", () => {
 		}
 	});
 
+	it("says that a failed deploy was replaced", async () => {
+		apiMocks.listDevices.mockResolvedValue([makeDevice("sensor-1")]);
+		apiMocks.getDeviceStatus.mockResolvedValue(
+			makeStatus({
+				rollback: {
+					from_version_id: "bad00000-1",
+					to_version_id: "good0000-1",
+					reason: "[load] Error: boom",
+					at: Date.now() - 60_000,
+				},
+			}),
+		);
+		await status({});
+		const output = consoleSpy.mock.calls
+			.map((call) => String(call[0]))
+			.join("\n");
+		expect(output).toContain("is back on version good0000: version bad00000");
+		expect(output).toContain("[load] Error: boom");
+	});
+
 	it("includes lastError in JSON output and prints it in human mode", async () => {
 		const stdoutSpy = vi
 			.spyOn(process.stdout, "write")

@@ -32,6 +32,10 @@ describe("DeviceSession close logging", () => {
 				last_error_message TEXT,
 				last_error_kind TEXT,
 				last_error_at INTEGER,
+				current_version_id TEXT,
+				rollback_from TEXT,
+				rollback_reason TEXT,
+				rollback_at INTEGER,
 				connected INTEGER,
 				last_connected_at INTEGER
 			)`,

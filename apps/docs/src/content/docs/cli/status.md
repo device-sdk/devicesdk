@@ -34,6 +34,10 @@ how long ago it happened and the sanitized message with up to five stack frames.
 The same value is available as `last_error` from `GET /status` and in the
 `--json` output (`devices[].lastError`).
 
+When a deploy failed right away and the server
+went back to the previous version, the output says so (`devices[].rollback` in `--json`), see
+[Automatic rollback](/concepts/versioning/#automatic).
+
 Device status is read in real time from your server - there is no caching.
 
 ## Examples

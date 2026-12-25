@@ -5,6 +5,7 @@ export type AlertEvent =
 	| "device.offline"
 	| "device.online"
 	| "device.script_error"
+	| "device.script_rolled_back"
 	| "server.backup_failed"
 	| "test";
 
@@ -44,6 +45,11 @@ const NTFY_STYLE: Record<
 		title: "Device script error",
 		priority: 4,
 		tags: ["rotating_light"],
+	},
+	"device.script_rolled_back": {
+		title: "Script went back to the previous version",
+		priority: 4,
+		tags: ["leftwards_arrow_with_hook"],
 	},
 	"server.backup_failed": {
 		title: "Backup failed",

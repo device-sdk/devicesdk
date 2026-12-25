@@ -81,7 +81,8 @@ describe("end-to-end device lifecycle", () => {
 		await watcher.waitFor(
 			(e) =>
 				e.event === "status" &&
-				(e.data as { connected: boolean }).connected === true,
+				// Commands need the handshake, which comes after `connected`.
+				(e.data as { capabilities: string[] }).capabilities.length > 0,
 		);
 
 		// status endpoint now reports connected

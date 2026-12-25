@@ -566,10 +566,8 @@ void ws_link_task(void *pvParameters) {
         // PING traffic also keeps NAT mappings warm, avoiding the idle drop in
         // the first place. TCP keep-alive is a second, lower-layer backstop.
         // This task runs websocket_event_handler, including cJSON and the
-        // command parser. More stack would come out of the heap that TLS
-        // needs, so keep large buffers out of that path instead. Measured on
-        // the ESP32-C61 with a 12-segment display_update.
-        .task_stack = 6 * 1024,
+        // command parser. Keep large buffers out of that path.
+        .task_stack = 8 * 1024,
         .ping_interval_sec = 20,
         .pingpong_timeout_sec = 10,
         .keep_alive_enable = true,

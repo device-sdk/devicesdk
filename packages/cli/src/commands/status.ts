@@ -154,6 +154,7 @@ export default async function status(
 					firmwareVersion: statuses[i].firmware_version,
 					deviceType: statuses[i].device_type,
 					lastError: statuses[i].last_error ?? null,
+					rollback: statuses[i].rollback ?? null,
 					statusError: statusErrors[i] || undefined,
 				})),
 			});
@@ -212,6 +213,15 @@ export default async function status(
 			console.log(
 				`  ${device.device_id.padEnd(maxDeviceLen)}  ${dot}  ${version}  ${firmware}  ${lastSeen}`,
 			);
+		}
+
+		for (let i = 0; i < devicesToShow.length; i++) {
+			const rollback = statuses[i].rollback;
+			if (!rollback) continue;
+			console.log(
+				`\n  ${devicesToShow[i].device_id} is back on version ${formatVersion(rollback.to_version_id)}: version ${formatVersion(rollback.from_version_id)} failed right after its deploy (${formatRelativeTime(rollback.at)}).`,
+			);
+			console.log(`    ${rollback.reason}`);
 		}
 
 		// Surface the last script error for each device that has one. The

@@ -62,6 +62,17 @@ export class GetDeviceStatus extends BaseRoute {
 									at: z.number(),
 								})
 								.nullable(),
+							rollback: z
+								.object({
+									from_version_id: z.string(),
+									to_version_id: z.string(),
+									reason: z.string(),
+									at: z.number(),
+								})
+								.nullable()
+								.describe(
+									"The deploy that failed and was replaced by the previous version. Null after a new deploy.",
+								),
 						}),
 					}),
 				),
@@ -164,6 +175,15 @@ export class GetDeviceStatus extends BaseRoute {
 				ota_key_ids: liveStatus.otaKeyIds ?? [],
 				ca_ids: liveStatus.caIds ?? [],
 				last_error: lastError,
+				rollback:
+					device.rollback_from && device.rollback_at
+						? {
+								from_version_id: device.rollback_from,
+								to_version_id: device.current_version_id ?? "",
+								reason: device.rollback_reason ?? "",
+								at: device.rollback_at,
+							}
+						: null,
 			},
 		});
 	}

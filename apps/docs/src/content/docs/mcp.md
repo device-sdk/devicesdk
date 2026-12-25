@@ -255,7 +255,7 @@ reverse proxy. There is no environment variable to force OAuth over insecure HTT
 | `devicesdk_update_project` | Rename/re-describe a project, or delete it with `action: "delete"` (admin + `confirm` + `plan_token`). |
 | `devicesdk_list_devices` | List devices in a project. |
 | `devicesdk_create_device` | Create a device; the result carries the `flash` instructions for its bound firmware image. |
-| `devicesdk_update_device` | Rename/re-describe a device, mute its alerts (`alertsMuted`), or delete it with `action: "delete"` (admin + `confirm` + `plan_token`). |
+| `devicesdk_update_device` | Rename/re-describe a device, mute its alerts (`alertsMuted`), choose if a failed deploy goes back by itself (`autoRollback`), or delete it with `action: "delete"` (admin + `confirm` + `plan_token`). |
 | `devicesdk_device_status` | Live connection status for a device (connected, connected_since, current script version). |
 | `devicesdk_device_logs` | Point-in-time page of persisted device logs, newest first, with cursor pagination and level filtering. For live tailing, use the dashboard's log view instead. |
 | `devicesdk_metrics` | Usage metrics for one device (`deviceId`) or the whole project (omit it), over `1h`/`12h`/`7d`. |

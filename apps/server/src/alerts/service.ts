@@ -1,6 +1,7 @@
 import type { Database } from "bun:sqlite";
 import type { ServerLogger } from "../foundation/logger";
 import { runOutsideScriptContext } from "../runtime/consoleCapture";
+import type { ScriptRollback } from "../runtime/scriptTrial";
 import { type AlertsConfig, alertsEnabled } from "./config";
 import {
 	type AlertPayload,
@@ -14,6 +15,7 @@ export interface AlertSink {
 	deviceOnline(deviceId: string): void;
 	deviceOffline(deviceId: string): void;
 	scriptError(deviceId: string, kind: string, message: string): void;
+	scriptRolledBack(deviceId: string, rollback: ScriptRollback): void;
 }
 
 interface AlertDeviceRow {
@@ -161,6 +163,23 @@ export class AlertService implements AlertSink {
 					kind,
 					error: message,
 				}),
+			);
+		});
+	}
+
+	scriptRolledBack(deviceId: string, rollback: ScriptRollback): void {
+		if (!this.enabled || this.stopped) return;
+		this.guard("scriptRolledBack", () => {
+			const row = this.loadDevice(deviceId);
+			if (!row || row.alerts_muted) return;
+			this.send(
+				this.payload(
+					"device.script_rolled_back",
+					row,
+					rollback.at,
+					`went back to the previous version: ${rollback.reason}`,
+					{ ...rollback, at: undefined },
+				),
 			);
 		});
 	}

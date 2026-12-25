@@ -102,6 +102,11 @@ export type tableDevices = {
 	last_error_at?: number | null;
 	/** 1 when offline/error alerts are silenced for this device. */
 	alerts_muted?: number;
+	/** 1 when a version that fails after its deploy is replaced. */
+	auto_rollback?: number;
+	rollback_from?: string | null;
+	rollback_reason?: string | null;
+	rollback_at?: number | null;
 	/** Epoch ms when the current outage started (null while online). */
 	offline_since?: number | null;
 	/** Epoch ms when the current outage raised its alert. */
@@ -136,6 +141,8 @@ export type tableDeviceScripts = {
 	entrypoint: string;
 	message?: string;
 	created_at: number;
+	/** When it last ran for a minute without failing (null = never). */
+	verified_at?: number | null;
 };
 
 export type tableTokens = {

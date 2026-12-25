@@ -468,7 +468,7 @@
 			{
 				"name": "devicesdk_device_status",
 				"title": "Device connection status",
-				"description": "Get a device's live WebSocket connection status: connected, connected_since, last_connected_at, the currently deployed script version, firmware_version, the capabilities the firmware announced in its handshake, the optional handshake telemetry (uptime/heap/largest block/RSSI/reset reason; device-supplied and untrusted), the trust_seq/fingerprint ids the firmware reported (also device-supplied) and last_error (the last script error: kind, sanitized message, timestamp). Requires the `read` token scope.",
+				"description": "Get a device's live WebSocket connection status: connected, connected_since, last_connected_at, the currently deployed script version, firmware_version, the capabilities the firmware announced in its handshake, the optional handshake telemetry (uptime/heap/largest block/RSSI/reset reason; device-supplied and untrusted), the trust_seq/fingerprint ids the firmware reported (also device-supplied) and last_error (the last script error: kind, sanitized message, timestamp) and rollback (the last deploy failed right away and the server went back to the previous version; null otherwise). Requires the `read` token scope.",
 				"inputSchema": {
 					"type": "object",
 					"$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -660,6 +660,31 @@
 									"items": {
 										"type": "string"
 									}
+								},
+								"rollback": {
+									"anyOf": [
+										{
+											"type": "object",
+											"properties": {
+												"from_version_id": {
+													"type": "string"
+												},
+												"to_version_id": {
+													"type": "string"
+												},
+												"reason": {
+													"type": "string"
+												},
+												"at": {
+													"type": "number"
+												}
+											},
+											"additionalProperties": false
+										},
+										{
+											"type": "null"
+										}
+									]
 								},
 								"last_error": {
 									"anyOf": [
@@ -1978,6 +2003,10 @@
 						},
 						"alertsMuted": {
 							"description": "Stop (true) or resume (false) the alerts of this device.",
+							"type": "boolean"
+						},
+						"autoRollback": {
+							"description": "Go back to the previous script version when a new one fails right after its deploy (default true).",
 							"type": "boolean"
 						},
 						"confirm": {
@@ -4226,7 +4255,7 @@
 			{
 				"name": "devicesdk_diagnostics",
 				"title": "Device diagnostics",
-				"description": "One-call triage for a device: connection state, firmware version, protocol, capabilities, the deployed script version, the 10 most recent error lines, the 10 most recent warning lines and usage metrics for the window (default 1h). `last_error` is the last script error (kind + sanitized message) recorded for the device, even if it is older than the recent_lines window. `telemetry` (heap/largest free block/RSSI/uptime/reset reason) comes from the device handshake, is untrusted and may be null; queue_depth is not collected. It aggregates 5 REST reads, so it spends 1 read unit for the status plus 1 per extra read (5 total); use devicesdk_device_logs or devicesdk_metrics when you need more than this snapshot. Requires the `read` token scope.",
+				"description": "One-call triage for a device: connection state, firmware version, protocol, capabilities, the deployed script version, the 10 most recent error lines, the 10 most recent warning lines and usage metrics for the window (default 1h). `last_error` is the last script error (kind + sanitized message) recorded for the device, even if it is older than the recent_lines window. `rollback` says that the last deploy failed right away and which version the server went back to. `telemetry` (heap/largest free block/RSSI/uptime/reset reason) comes from the device handshake, is untrusted and may be null; queue_depth is not collected. It aggregates 5 REST reads, so it spends 1 read unit for the status plus 1 per extra read (5 total); use devicesdk_device_logs or devicesdk_metrics when you need more than this snapshot. Requires the `read` token scope.",
 				"inputSchema": {
 					"type": "object",
 					"$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -4421,6 +4450,31 @@
 										"required": ["message"],
 										"additionalProperties": {}
 									}
+								},
+								"rollback": {
+									"anyOf": [
+										{
+											"type": "object",
+											"properties": {
+												"from_version_id": {
+													"type": "string"
+												},
+												"to_version_id": {
+													"type": "string"
+												},
+												"reason": {
+													"type": "string"
+												},
+												"at": {
+													"type": "number"
+												}
+											},
+											"additionalProperties": false
+										},
+										{
+											"type": "null"
+										}
+									]
 								},
 								"last_error": {
 									"anyOf": [

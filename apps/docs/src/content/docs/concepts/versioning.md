@@ -82,6 +82,32 @@ devicesdk rollback sensor-1 --version <version-id>
 
 Devices reconnect and receive the previous version.
 
+### Automatic
+
+The server goes back by itself when a new version fails right after its deploy. A version is on
+trial for its first minute on the device, and it fails when:
+
+- it does not load, or it blocks its thread;
+- its `onDeviceConnect` throws;
+- its other handlers and timers throw three times.
+
+The server activates the last version that ran for a minute without failing and restarts the
+device. The device log, `devicesdk status` and the dashboard say which version failed and why, and
+you get an [alert](/guides/alerts/). There is no rollback when no earlier version worked, and none
+after the first minute.
+
+The version that failed stays in the history. If the reason was the hardware, for example a sensor
+that was not connected, deploy it again.
+
+To turn it off for a device, use the switch in its Settings tab, or:
+
+```bash
+curl -X PUT https://devicesdk.local:8080/v1/projects/home/devices/shed \
+  -H "Authorization: Bearer $DEVICESDK_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"auto_rollback": false}'
+```
+
 Script rollback is separate from firmware updates: `devicesdk rollback` changes
 only the deployed script version on the current firmware. Signed OTA firmware
 (8 MB ESP32 boards) has its own automatic rollback: a new image that is not

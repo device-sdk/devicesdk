@@ -317,6 +317,12 @@ export function registerProjectTools(
 					.boolean()
 					.optional()
 					.describe("Stop (true) or resume (false) the alerts of this device."),
+				autoRollback: z
+					.boolean()
+					.optional()
+					.describe(
+						"Go back to the previous script version when a new one fails right after its deploy (default true).",
+					),
 				confirm: z
 					.boolean()
 					.optional()
@@ -337,6 +343,7 @@ export function registerProjectTools(
 				name,
 				description,
 				alertsMuted,
+				autoRollback,
 				confirm,
 				plan_token,
 			}: {
@@ -346,6 +353,7 @@ export function registerProjectTools(
 				name?: string;
 				description?: string;
 				alertsMuted?: boolean;
+				autoRollback?: boolean;
 				confirm?: boolean;
 				plan_token?: string;
 			}) => {
@@ -413,7 +421,14 @@ export function registerProjectTools(
 					"devicesdk_update_device",
 					"PUT",
 					["v1", "projects", projectId, "devices", deviceId],
-					{ body: { name, description, alerts_muted: alertsMuted } },
+					{
+						body: {
+							name,
+							description,
+							alerts_muted: alertsMuted,
+							auto_rollback: autoRollback,
+						},
+					},
 				);
 			},
 		),

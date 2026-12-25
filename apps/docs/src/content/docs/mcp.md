@@ -263,7 +263,7 @@ reverse proxy. There is no environment variable to force OAuth over insecure HTT
 | `devicesdk_get_script_version` | Read a version's code and metadata, or the currently deployed script when `versionId` is omitted (null when nothing is deployed). Script source is capped at 64,000 characters per call; page with `offset`. |
 | `devicesdk_get_entities` | Read the Home Assistant entity declarations a device published. |
 | `devicesdk_device_state` | Read persisted entity state: last-known value per entity, or one entity's history (`since`, `until`, `limit`, `cursor`, `downsample`; newest rows unless `since` is set). |
-| `devicesdk_device_kv` | Read persisted `DEVICE.kv` entries (read-only): list keys with `prefix`/`limit`/`cursor` (above 4096 bytes truncated and flagged), or read one `key`. Internal `__internal:` keys are never returned; values are untrusted device data. |
+| `devicesdk_device_kv` | Read persisted `DEVICE.kv` entries: list keys with `prefix`/`limit`/`cursor` (above 4096 bytes truncated and flagged), or read one `key`. Internal `__internal:` keys are never returned; values are untrusted device data. |
 | `devicesdk_diagnostics` | One-call triage: connection, capabilities, deployed version, the 10 latest error lines, the 10 latest warning lines, metrics and handshake telemetry (5 REST reads, 5 read units). |
 | `devicesdk_env_list` | List env var keys for a project with their `secret` flag. The API never returns values, so neither does this tool. |
 | `devicesdk_env_set` | Set one or more env vars on a project; optional `secret` flag (boolean, key list or per-key map) encrypts them at rest and masks them everywhere. |
@@ -288,6 +288,9 @@ reverse proxy. There is no environment variable to force OAuth over insecure HTT
 | `devicesdk_check_script` | Check a script for syntax, import and class errors, with their lines, without running or storing it. |
 | `devicesdk_set_entities` | Replace the Home Assistant entity declarations of a device. The next `devicesdk deploy` overwrites them. |
 | `devicesdk_wifi_setup` | Name and password of the network an ESP32 opens to change its Wi-Fi (hardware). |
+| `devicesdk_list_methods` | List the methods of the deployed script that can be called, with their parameters. |
+| `devicesdk_kv_set` | Write one `DEVICE.kv` entry. |
+| `devicesdk_kv_delete` | Delete one `DEVICE.kv` entry. |
 | `devicesdk_list_alerts` | List the [alerts by value](/guides/alerts/#alerts-by-value) of a device and which ones are firing. |
 | `devicesdk_create_alert` | Alert when a value crosses a limit, e.g. temperature above 30 for 5 minutes. |
 | `devicesdk_delete_alert` | Delete an alert by value. |
@@ -801,11 +804,11 @@ descriptions:
 | Tool | readOnly | destructive | idempotent | openWorld |
 | --- | --- | --- | --- | --- |
 | reads (`whoami`, lists, status, logs, metrics, env list, versions, docs, `ota_keys`, `ota_releases`, `ota_trust`, `device_ota_status`, `tls_status`, `backup_list`) | yes | no | yes | no |
-| `check_script`, `list_alerts`, `list_webhooks`, `project_ota_status`, `wifi_setup`, `list_tokens` | yes | no | yes | no |
+| `check_script`, `list_methods`, `list_alerts`, `list_webhooks`, `project_ota_status`, `wifi_setup`, `list_tokens` | yes | no | yes | no |
 | `call_method` | no | **yes** (runs your script) | no | **yes** (physical hardware) |
 | `test_alert` | no | no | no | **yes** (sends a message) |
 | `create_alert`, `create_webhook`, `create_token` | no | no | no | no |
-| `set_entities`, `delete_alert`, `delete_webhook`, `revoke_token`, `device_token_revoke`, `project_ota` | no | **yes** | yes | no |
+| `set_entities`, `kv_set`, `kv_delete`, `delete_alert`, `delete_webhook`, `revoke_token`, `device_token_revoke`, `project_ota` | no | **yes** | yes | no |
 | `env_set` | no | no | yes | no |
 | `env_delete` | no | **yes** | yes | no |
 | `send_command` | no | **yes** (reboot is in the enum) | no | **yes** (physical hardware) |

@@ -415,7 +415,7 @@ export interface UpdateDeviceInput {
 }
 
 // ============================================================================
-// Device KV Inspector (read-only)
+// Device KV
 // ============================================================================
 
 export interface KvEntry {
@@ -474,6 +474,92 @@ export const kvService = {
       throw new Error('Failed to fetch KV entry');
     }
     return data.result.entry;
+  },
+
+  async set(projectId: string, deviceId: string, key: string, value: unknown): Promise<void> {
+    await api.call(
+      `/v1/projects/${projectId}/devices/${deviceId}/kv/${encodeURIComponent(key)}`,
+      { method: 'PUT', body: JSON.stringify({ value }) },
+    );
+  },
+
+  async delete(projectId: string, deviceId: string, key: string): Promise<void> {
+    await api.call(
+      `/v1/projects/${projectId}/devices/${deviceId}/kv/${encodeURIComponent(key)}`,
+      { method: 'DELETE' },
+    );
+  },
+};
+
+export interface DeviceMethod {
+  name: string;
+  /** The parameters as written in the script. */
+  params: string;
+}
+
+/** Public methods of the deployed script. */
+export const methodService = {
+  async list(
+    projectId: string,
+    deviceId: string,
+  ): Promise<{ available: boolean; methods: DeviceMethod[] }> {
+    const data = await api.call<ApiResponse<{ available: boolean; methods: DeviceMethod[] }>>(
+      `/v1/projects/${projectId}/devices/${deviceId}/methods`,
+    );
+    if (!data || !data.success) throw new Error('Failed to fetch the methods');
+    return data.result;
+  },
+
+  async call(
+    projectId: string,
+    deviceId: string,
+    method: string,
+    args: unknown[],
+  ): Promise<unknown> {
+    const data = await api.call<ApiResponse<{ value: unknown }>>(
+      `/v1/projects/${projectId}/devices/${deviceId}/call/${method}`,
+      { method: 'POST', body: JSON.stringify({ args }) },
+    );
+    if (!data || !data.success) throw new Error('The call failed');
+    return data.result.value;
+  },
+};
+
+export interface DeviceWebhook {
+  id: string;
+  method: string;
+  path: string;
+  created_at: number;
+  last_used_at: number | null;
+}
+
+export const webhookService = {
+  async list(projectId: string, deviceId: string): Promise<DeviceWebhook[]> {
+    const data = await api.call<ApiResponse<{ webhooks: DeviceWebhook[] }>>(
+      `/v1/projects/${projectId}/devices/${deviceId}/webhooks`,
+    );
+    if (!data || !data.success) throw new Error('Failed to fetch webhooks');
+    return data.result.webhooks;
+  },
+
+  /** The secret is only in this response. */
+  async create(
+    projectId: string,
+    deviceId: string,
+    method: string,
+  ): Promise<DeviceWebhook & { secret: string }> {
+    const data = await api.call<ApiResponse<DeviceWebhook & { secret: string }>>(
+      `/v1/projects/${projectId}/devices/${deviceId}/webhooks`,
+      { method: 'POST', body: JSON.stringify({ method }) },
+    );
+    if (!data || !data.success) throw new Error('Failed to create the webhook');
+    return data.result;
+  },
+
+  async delete(projectId: string, deviceId: string, id: string): Promise<void> {
+    await api.call(`/v1/projects/${projectId}/devices/${deviceId}/webhooks/${id}`, {
+      method: 'DELETE',
+    });
   },
 };
 

@@ -4,9 +4,9 @@
       <template #avatar>
         <q-icon name="warning" color="orange-9" />
       </template>
-      Read-only view of <span class="font-mono">DEVICE.kv</span>. Scripts can store any
-      JSON, including sensitive values - treat this data as untrusted. Values larger than
-      {{ maxValueBytes }} bytes are truncated by the server.
+      What the script keeps with <span class="font-mono">DEVICE.kv</span>. It can contain
+      sensitive values - treat this data as untrusted. Values larger than
+      {{ maxValueBytes }} bytes are truncated here and cannot be edited.
     </q-banner>
 
     <q-form class="row q-col-gutter-sm items-center q-mb-md" @submit="applyPrefix">
@@ -35,6 +35,10 @@
           :loading="loading"
           @click="loadFirst"
         />
+      </div>
+      <q-space />
+      <div class="col-auto">
+        <q-btn outline color="primary" label="Add key" icon="add" @click="openEditor()" />
       </div>
     </q-form>
 
@@ -83,6 +87,21 @@
               :aria-label="`View KV value for ${props.row.key}`"
               @click="openValue(props.row)"
             />
+            <q-btn
+              flat
+              dense
+              icon="edit"
+              :disable="props.row.truncated"
+              :aria-label="`Edit KV value of ${props.row.key}`"
+              @click="openEditor(props.row)"
+            />
+            <q-btn
+              flat
+              dense
+              icon="delete"
+              :aria-label="`Delete KV key ${props.row.key}`"
+              @click="confirmDelete(props.row.key)"
+            />
           </q-td>
         </q-tr>
       </template>
@@ -111,6 +130,45 @@
       />
     </div>
 
+    <q-dialog v-model="showEditor">
+      <q-card style="min-width: min(560px, 90vw)">
+        <q-form data-testid="kv-editor" @submit="save">
+          <q-card-section class="text-h6">{{ editing.isNew ? 'Add key' : 'Edit value' }}</q-card-section>
+          <q-card-section class="q-gutter-md">
+            <q-input
+              v-model="editing.key"
+              outlined
+              label="Key"
+              maxlength="128"
+              :readonly="!editing.isNew"
+              autocomplete="off"
+            />
+            <q-input
+              v-model="editing.value"
+              outlined
+              autogrow
+              type="textarea"
+              label="Value (JSON)"
+              hint="Text needs quotes: &quot;on&quot;"
+              input-class="font-mono"
+            />
+            <div v-if="editError" class="text-negative">{{ editError }}</div>
+          </q-card-section>
+          <q-card-actions align="right">
+            <q-btn v-close-popup flat label="Cancel" />
+            <q-btn
+              unelevated
+              color="primary"
+              label="Save"
+              type="submit"
+              :loading="saving"
+              :disable="!editing.key"
+            />
+          </q-card-actions>
+        </q-form>
+      </q-card>
+    </q-dialog>
+
     <q-dialog v-model="showValueDialog">
       <q-card style="min-width: min(680px, 90vw)">
         <q-card-section class="row items-center">
@@ -135,11 +193,13 @@
 
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref, watch } from 'vue';
+import { useQuasar } from 'quasar';
 import { kvService, type KvEntry } from '@/services/api.service';
 import { formatDate } from '@/lib/time';
 import { formatKvValue, kvPreview } from '@/lib/formatKvValue';
 
 const props = defineProps<{ projectId: string; deviceId: string }>();
+const $q = useQuasar();
 
 const entries = ref<KvEntry[]>([]);
 const loading = ref(false);
@@ -151,6 +211,10 @@ const nextCursor = ref<string | null>(null);
 const maxValueBytes = ref(4096);
 const viewing = ref<KvEntry | null>(null);
 const showValueDialog = ref(false);
+const showEditor = ref(false);
+const editing = ref({ key: '', value: '', isNew: true });
+const editError = ref<string | null>(null);
+const saving = ref(false);
 
 const columns = [
   { name: 'key', label: 'Key', field: 'key', align: 'left' as const },
@@ -208,6 +272,50 @@ const clearPrefix = () => {
 const openValue = (entry: KvEntry) => {
   viewing.value = entry;
   showValueDialog.value = true;
+};
+
+const openEditor = (entry?: KvEntry) => {
+  editing.value = entry
+    ? { key: entry.key, value: formatKvValue(entry.value), isNew: false }
+    : { key: '', value: '', isNew: true };
+  editError.value = null;
+  showEditor.value = true;
+};
+const save = async () => {
+  const { key, value } = editing.value;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(value);
+  } catch {
+    editError.value = 'This is not valid JSON. Put text in quotes.';
+    return;
+  }
+  saving.value = true;
+  try {
+    await kvService.set(props.projectId, props.deviceId, key, parsed);
+    showEditor.value = false;
+    await loadFirst();
+  } catch (err) {
+    editError.value = err instanceof Error ? err.message : 'Request failed';
+  } finally {
+    saving.value = false;
+  }
+};
+const remove = async (key: string) => {
+  try {
+    await kvService.delete(props.projectId, props.deviceId, key);
+    await loadFirst();
+  } catch (err) {
+    error.value = err instanceof Error ? err.message : 'Request failed';
+  }
+};
+const confirmDelete = (key: string) => {
+  $q.dialog({
+    title: 'Delete key?',
+    message: `The script loses the value of ${key}.`,
+    cancel: true,
+    ok: { label: 'Delete', color: 'negative', unelevated: true },
+  }).onOk(() => void remove(key));
 };
 
 watch(

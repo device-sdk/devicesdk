@@ -5,3 +5,12 @@ export function parseValue(raw: string): number | string | boolean {
   if (text === 'false') return false;
   return text !== '' && Number.isFinite(Number(text)) ? Number(text) : text;
 }
+
+/** `0.5, "on", {"r": 255}`; text without quotes is accepted too. */
+export function parseArguments(raw: string): unknown[] {
+  try {
+    return JSON.parse(`[${raw}]`) as unknown[];
+  } catch {
+    return raw.split(',').map(parseValue);
+  }
+}

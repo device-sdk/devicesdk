@@ -15,6 +15,9 @@ export class Lamp {
 	async slow() { await new Promise((r) => setTimeout(r, 300)); }
 	async light() { await this.env.DEVICE.setGpioState(2, "high"); return "on"; }
 	async hook(event) { return event; }
+	async dim(level, { time = max(1, 2), on } = {}) {}
+	get secret() { throw new Error("getter"); }
+	#hidden() {}
 }
 `;
 
@@ -52,6 +55,29 @@ describe("POST /call/:method", () => {
 			body: { script: SCRIPT, entrypoint: "Lamp" },
 		});
 		expect(deploy.status).toBe(201);
+	});
+
+	test("lists what can be called", async () => {
+		const res = await srv.get(`${DEVICE}/methods`, { token });
+		const { result } = res.body as {
+			result: { available: boolean; methods: { name: string }[] };
+		};
+		expect(result.available).toBe(true);
+		expect(result.methods.map(({ name }) => name)).toEqual([
+			"add",
+			"nothing",
+			"big",
+			"boom",
+			"slow",
+			"light",
+			"hook",
+			"dim",
+		]);
+		expect(result.methods[0]).toEqual({ name: "add", params: "a, b" });
+		expect(result.methods[7]).toEqual({
+			name: "dim",
+			params: "level, { time = max(1, 2), on } = {}",
+		});
 	});
 
 	test("returns the value, also while the device is offline", async () => {

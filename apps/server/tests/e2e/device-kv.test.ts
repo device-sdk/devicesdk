@@ -100,7 +100,7 @@ beforeAll(async () => {
 });
 afterAll(() => srv.stop());
 
-describe("GET device kv (read-only inspector)", () => {
+describe("device kv", () => {
 	test("returns an empty page on a fresh device", async () => {
 		const fresh = await srv.scaffold({
 			projectSlug: "kv-empty",
@@ -301,23 +301,35 @@ describe("GET device kv (read-only inspector)", () => {
 		expect(internalRow).not.toBeNull();
 	});
 
-	test("never mutates KV (only GET routes exist)", async () => {
-		const before = srv.db
-			.query("SELECT COUNT(*) AS n FROM device_kv")
-			.get() as { n: number };
-		for (const method of ["post", "put", "delete"] as const) {
-			const res = await srv[method](kvPath(), {
-				token: owner.token,
-				body: method === "delete" ? undefined : { key: "alpha", value: "1" },
-			});
-			// Undeclared routes fail closed with 403 in the scope middleware, or
-			// 404/405 at the router; either way no write route exists.
-			expect([403, 404, 405]).toContain(res.status);
+	test("writes and deletes one key, which the script then sees", async () => {
+		const at = (key: string) => `${kvPath()}/${encodeURIComponent(key)}`;
+		const put = (key: string, body: unknown, token = owner.token) =>
+			srv.put(at(key), { token, body });
+		expect((await put("a/b c", { value: { on: true } })).status).toBe(200);
+		expect(
+			(await srv.get(at("a/b c"), { token: owner.token })).body,
+		).toMatchObject({ result: { entry: { value: '{"on":true}' } } });
+		expect((await put("empty", { value: null })).status).toBe(200);
+		expect((await put("empty", {})).status).toBe(400);
+		expect((await put("__internal:cron_schedules", { value: 1 })).status).toBe(
+			400,
+		);
+		expect((await put("big", { value: "x".repeat(65_536) })).status).toBe(400);
+		expect((await put("k".repeat(129), { value: 1 })).status).toBe(400);
+		for (const status of [200, 404]) {
+			const res = await srv.delete(at("a/b c"), { token: owner.token });
+			expect(res.status).toBe(status);
 		}
-		const after = srv.db.query("SELECT COUNT(*) AS n FROM device_kv").get() as {
-			n: number;
-		};
-		expect(after.n).toBe(before.n);
+		expect(
+			(
+				await srv.delete(at("__internal:cron_schedules"), {
+					token: owner.token,
+				})
+			).status,
+		).toBe(404);
+		expect((await srv.delete(at("empty"), { token: owner.token })).status).toBe(
+			200,
+		);
 	});
 
 	test("requires read scope and enforces strict owner/device isolation", async () => {
@@ -394,7 +406,7 @@ describe("GET device kv (read-only inspector)", () => {
 		});
 	});
 
-	test("MCP devicesdk_device_kv is read-only, paginated and marks values untrusted", async () => {
+	test("MCP devicesdk_device_kv is paginated and marks values untrusted", async () => {
 		const list = await mcpCall("devicesdk_device_kv", {
 			projectId: projectSlug,
 			deviceId: deviceSlug,
@@ -436,5 +448,13 @@ describe("GET device kv (read-only inspector)", () => {
 		});
 		expect(missing.isError).toBe(true);
 		expect(missing.text).not.toContain("alpha");
+
+		const target = { projectId: projectSlug, deviceId: deviceSlug, key: "mcp" };
+		const wrote = await mcpCall("devicesdk_kv_set", { ...target, value: [1] });
+		expect(wrote.isError).toBe(false);
+		const read = await mcpCall("devicesdk_device_kv", target);
+		expect(read.text).toContain("[1]");
+		const deleted = await mcpCall("devicesdk_kv_delete", target);
+		expect(deleted.structured).toMatchObject({ result: { deleted: true } });
 	});
 });

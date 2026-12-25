@@ -4,11 +4,13 @@ import DeviceKvPanel from "@/components/DeviceKvPanel.vue";
 
 const listMock = vi.fn();
 const getMock = vi.fn();
+const setMock = vi.fn();
 
 vi.mock("@/services/api.service", () => ({
   kvService: {
     list: (...args: unknown[]) => listMock(...args),
     get: (...args: unknown[]) => getMock(...args),
+    set: (...args: unknown[]) => setMock(...args),
   },
 }));
 
@@ -25,8 +27,8 @@ const quasarStubs = {
       '<input :value="modelValue" @input="$emit(\'update:modelValue\', $event.target.value)" />',
   },
   "q-btn": {
-    props: ["label"],
-    template: "<button>{{ label }}<slot /></button>",
+    props: ["label", "disable"],
+    template: "<button :disabled=\"disable\">{{ label }}<slot /></button>",
   },
   "q-icon": { template: "<span />" },
   "q-table": {
@@ -59,7 +61,7 @@ describe("DeviceKvPanel", () => {
     getMock.mockReset();
   });
 
-  it("renders a read-only warning, formatted values and truncation flag", async () => {
+  it("renders a warning, formatted values and truncation flag", async () => {
     listMock.mockResolvedValue({
       entries: [
         {
@@ -83,11 +85,24 @@ describe("DeviceKvPanel", () => {
     const wrapper = mountPanel();
     await flushPromises();
 
-    expect(wrapper.text()).toContain("Read-only view");
     expect(wrapper.text()).toContain("sensitive values");
     expect(wrapper.text()).toContain("config");
     expect(wrapper.text()).toContain("Truncated (9000 bytes)");
-    expect(wrapper.text()).not.toMatch(/delete|edit/i);
+    // The rest of a truncated value would be lost.
+    expect(wrapper.get('[aria-label="Edit KV value of big"]').attributes("disabled")).toBeDefined();
+
+    await wrapper.get('[aria-label="Edit KV value of config"]').trigger("click");
+    const editor = wrapper.get('[data-testid="kv-editor"]');
+    const value = editor.findAll("input")[1]!;
+    await value.setValue("{oops");
+    await editor.trigger("submit");
+    expect(setMock).not.toHaveBeenCalled();
+    expect(editor.text()).toContain("not valid JSON");
+    await value.setValue('{"mode":"manual"}');
+    await editor.trigger("submit");
+    await flushPromises();
+    expect(setMock).toHaveBeenCalledWith("demo", "dev", "config", { mode: "manual" });
+    expect(wrapper.find('[data-testid="kv-editor"]').exists()).toBe(false);
   });
 
   it("loads the next page with the cursor and filters with prefix", async () => {

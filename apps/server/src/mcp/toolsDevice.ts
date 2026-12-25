@@ -90,6 +90,75 @@ export function registerDeviceTools(
 	);
 
 	server.registerTool(
+		"devicesdk_list_methods",
+		{
+			title: TOOL_ANNOTATIONS.devicesdk_list_methods.title,
+			description: scopedDescription(
+				"devicesdk_list_methods",
+				"List the methods of the deployed script that devicesdk_call_method can call, " +
+					"with their parameters. `available: false` means that the script does not load.",
+			),
+			inputSchema: z.object(deviceParams),
+			outputSchema: TOOL_OUTPUT_SCHEMAS.devicesdk_list_methods,
+			annotations: TOOL_ANNOTATIONS.devicesdk_list_methods,
+		},
+		guarded("devicesdk_list_methods", async (args: DeviceArgs) =>
+			call("devicesdk_list_methods", "GET", [...devicePath(args), "methods"]),
+		),
+	);
+
+	server.registerTool(
+		"devicesdk_kv_set",
+		{
+			title: TOOL_ANNOTATIONS.devicesdk_kv_set.title,
+			description: scopedDescription(
+				"devicesdk_kv_set",
+				"Write one persisted DEVICE.kv entry of a device and replace what it had. The " +
+					"script sees it the next time it reads the key; a copy that it keeps in a " +
+					"variable does not change. Read the current value first with devicesdk_device_kv.",
+			),
+			inputSchema: z.object({
+				...deviceParams,
+				key: z.string().min(1).max(128),
+				value: z.unknown().describe("Any JSON value, up to 64 KB."),
+			}),
+			outputSchema: TOOL_OUTPUT_SCHEMAS.devicesdk_kv_set,
+			annotations: TOOL_ANNOTATIONS.devicesdk_kv_set,
+		},
+		guarded(
+			"devicesdk_kv_set",
+			async (args: DeviceArgs & { key: string; value?: unknown }) =>
+				call("devicesdk_kv_set", "PUT", [...devicePath(args), "kv", args.key], {
+					body: { value: args.value },
+				}),
+		),
+	);
+
+	server.registerTool(
+		"devicesdk_kv_delete",
+		{
+			title: TOOL_ANNOTATIONS.devicesdk_kv_delete.title,
+			description: scopedDescription(
+				"devicesdk_kv_delete",
+				"Delete one persisted DEVICE.kv entry of a device. It cannot be restored.",
+			),
+			inputSchema: z.object({
+				...deviceParams,
+				key: z.string().min(1).max(512),
+			}),
+			outputSchema: TOOL_OUTPUT_SCHEMAS.devicesdk_kv_delete,
+			annotations: TOOL_ANNOTATIONS.devicesdk_kv_delete,
+		},
+		guarded("devicesdk_kv_delete", async (args: DeviceArgs & { key: string }) =>
+			call("devicesdk_kv_delete", "DELETE", [
+				...devicePath(args),
+				"kv",
+				args.key,
+			]),
+		),
+	);
+
+	server.registerTool(
 		"devicesdk_check_script",
 		{
 			title: TOOL_ANNOTATIONS.devicesdk_check_script.title,

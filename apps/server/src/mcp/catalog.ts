@@ -38,6 +38,9 @@ export const TOOL_SCOPES = {
 	devicesdk_get_entities: "read",
 	devicesdk_device_state: "read",
 	devicesdk_device_kv: "read",
+	devicesdk_kv_set: "write",
+	devicesdk_kv_delete: "write",
+	devicesdk_list_methods: "read",
 	devicesdk_diagnostics: "read",
 	devicesdk_env_list: "read",
 	devicesdk_env_set: "write",
@@ -240,6 +243,18 @@ export const TOOL_ROUTES = {
 	devicesdk_set_entities: {
 		method: "PUT",
 		path: "/v1/projects/:projectId/devices/:deviceId/entities",
+	},
+	devicesdk_kv_set: {
+		method: "PUT",
+		path: "/v1/projects/:projectId/devices/:deviceId/kv/:key",
+	},
+	devicesdk_kv_delete: {
+		method: "DELETE",
+		path: "/v1/projects/:projectId/devices/:deviceId/kv/:key",
+	},
+	devicesdk_list_methods: {
+		method: "GET",
+		path: "/v1/projects/:projectId/devices/:deviceId/methods",
 	},
 	devicesdk_wifi_setup: {
 		method: "GET",

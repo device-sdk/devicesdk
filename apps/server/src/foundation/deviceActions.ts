@@ -1,11 +1,16 @@
-import { JS_IDENTIFIER_REGEX } from "@devicesdk/core/engine";
+import {
+	type CallableMethod,
+	JS_IDENTIFIER_REGEX,
+} from "@devicesdk/core/engine";
 import { z } from "zod";
 import { describeScriptError } from "../runtime/scriptErrors";
+import type { DeviceMeta } from "../runtime/types";
 import type { Env } from "../types";
 
 /** Largest accepted `/call` or webhook body. */
 export const ACTION_MAX_BODY_BYTES = 64 * 1024;
 export const ACTION_TIMEOUT_MS = 30_000;
+const LIST_TIMEOUT_MS = 5_000;
 
 export const methodNameSchema = z
 	.string()
@@ -52,6 +57,49 @@ async function withTimeout<T>(work: Promise<T>, ms: number): Promise<T> {
 	}
 }
 
+/** The version that a call runs, or null when nothing is deployed. */
+function deployedScript(env: Env, target: ActionTarget): DeviceMeta | null {
+	const script = env.qb.db
+		.query(
+			`SELECT ds.version_id, ds.entrypoint
+			 FROM devices d JOIN device_scripts ds ON ds.version_id = d.current_version_id
+			 WHERE d.id = ?1`,
+		)
+		.get(target.deviceId) as { version_id: string; entrypoint: string } | null;
+	return (
+		script && {
+			userId: target.userId,
+			projectId: target.projectId,
+			projectSlug: target.projectSlug,
+			deviceId: target.deviceId,
+			deviceSlug: target.deviceSlug,
+			versionId: script.version_id,
+			entrypointName: script.entrypoint,
+		}
+	);
+}
+
+/**
+ * The methods of the deployed script that can be called. Null when the script
+ * does not load, or does not answer because one of its handlers blocks it.
+ */
+export async function listDeviceMethods(
+	env: Env,
+	target: ActionTarget,
+	timeoutMs = LIST_TIMEOUT_MS,
+): Promise<CallableMethod[] | null> {
+	const script = deployedScript(env, target);
+	if (!script) return [];
+	try {
+		return await withTimeout(
+			env.DEVICE.get(target.projectId, target.deviceId).listMethods(script),
+			timeoutMs,
+		);
+	} catch {
+		return null;
+	}
+}
+
 /**
  * Runs one public method of a device's deployed script for an HTTP caller,
  * with the same rules as inter-device RPC (own class methods only, lifecycle
@@ -65,13 +113,7 @@ export async function callDeviceMethod(
 	args: unknown[],
 	timeoutMs = ACTION_TIMEOUT_MS,
 ): Promise<ActionOutcome> {
-	const script = env.qb.db
-		.query(
-			`SELECT ds.version_id, ds.entrypoint
-			 FROM devices d JOIN device_scripts ds ON ds.version_id = d.current_version_id
-			 WHERE d.id = ?1`,
-		)
-		.get(target.deviceId) as { version_id: string; entrypoint: string } | null;
+	const script = deployedScript(env, target);
 	if (!script) {
 		return failure(
 			409,
@@ -89,15 +131,7 @@ export async function callDeviceMethod(
 				args,
 				// Counts as the first hop, like a call from another device.
 				callDepth: 1,
-				scriptMeta: {
-					userId: target.userId,
-					projectId: target.projectId,
-					projectSlug: target.projectSlug,
-					deviceId: target.deviceId,
-					deviceSlug: target.deviceSlug,
-					versionId: script.version_id,
-					entrypointName: script.entrypoint,
-				},
+				scriptMeta: script,
 			}),
 			timeoutMs,
 		);

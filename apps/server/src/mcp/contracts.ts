@@ -733,6 +733,20 @@ export const TOOL_OUTPUT_SCHEMAS = {
 			.passthrough(),
 	),
 	devicesdk_set_entities: ok(z.object({ count: num }).passthrough()),
+	devicesdk_kv_set: ok(z.object({ key: z.string() }).passthrough()),
+	devicesdk_kv_delete: ok(
+		z.object({ deleted: z.boolean(), key: z.string() }).passthrough(),
+	),
+	devicesdk_list_methods: ok(
+		z
+			.object({
+				available: z.boolean(),
+				methods: z.array(
+					z.object({ name: z.string(), params: z.string() }).passthrough(),
+				),
+			})
+			.passthrough(),
+	),
 	devicesdk_wifi_setup: ok(
 		z.object({ network: z.string(), password: z.string() }).passthrough(),
 	),
@@ -982,6 +996,9 @@ export const TOOL_ANNOTATIONS = {
 	devicesdk_check_script: readTool("Check a device script"),
 	// DEST: replaces the whole list.
 	devicesdk_set_entities: writeTool("Set device entities", true),
+	devicesdk_kv_set: writeTool("Write device KV", true),
+	devicesdk_kv_delete: writeTool("Delete device KV", true),
+	devicesdk_list_methods: readTool("List script methods"),
 	devicesdk_wifi_setup: readTool("Wi-Fi setup network"),
 	devicesdk_list_alerts: readTool("List alerts by value"),
 	devicesdk_create_alert: writeTool("Create an alert by value", false, false),

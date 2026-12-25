@@ -30,6 +30,7 @@ import type {
 } from "./ports.js";
 import { realClock } from "./ports.js";
 import {
+	type CallableMethod,
 	createWorker,
 	type EngineEntrypoint,
 	type EngineWorker,
@@ -402,6 +403,11 @@ export class DeviceEngine implements SenderHost {
 		return await this.withCapture(() =>
 			this.worker.callMethod(method, args, callDepth),
 		);
+	}
+
+	/** The methods that `call` and `invokeRemote` accept. */
+	methods(): CallableMethod[] {
+		return this.worker.methods();
 	}
 
 	/** Awaitable view of the FIFO chain. */

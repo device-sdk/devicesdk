@@ -135,7 +135,7 @@ function loaded(): DeviceEngine {
 	return engine;
 }
 
-function run(call: Extract<ToWorker, { type: "call" }>): Promise<unknown> {
+function run(call: Extract<ToWorker, { type: "call" }>): unknown {
 	switch (call.method) {
 		case "load":
 			return load(...call.args);
@@ -149,6 +149,8 @@ function run(call: Extract<ToWorker, { type: "call" }>): Promise<unknown> {
 			return loaded().nextCronFireAt();
 		case "invokeRemote":
 			return loaded().invokeRemote(...call.args);
+		case "methods":
+			return loaded().methods();
 		case "flush":
 			return loaded().flush();
 	}

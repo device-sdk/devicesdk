@@ -444,7 +444,7 @@ Tokens page, or restart the OAuth flow and grant it on the consent screen
 | \`devicesdk_get_script_version\` | read | One version, or the current script |
 | \`devicesdk_get_entities\` | read | Home Assistant entities declared by a device |
 | \`devicesdk_device_state\` | read | Last-known entity values, or one entity's history |
-| \`devicesdk_device_kv\` | read | Read persisted DEVICE.kv entries (read-only; values may be truncated) |
+| \`devicesdk_device_kv\` | read | Read persisted DEVICE.kv entries (values may be truncated) |
 | \`devicesdk_diagnostics\` | read | One-call triage: status + logs + metrics + versions |
 | \`devicesdk_env_list\` | read | Env var keys and secret flags (values are never returned) |
 | \`devicesdk_env_set\` | write | Set one or more env vars (optional \`secret\` flag) |
@@ -469,6 +469,9 @@ Tokens page, or restart the OAuth flow and grant it on the consent screen
 | \`devicesdk_check_script\` | read | Check a script for errors without deploying it |
 | \`devicesdk_set_entities\` | write | Replace a device's Home Assistant entities |
 | \`devicesdk_wifi_setup\` | hardware | Network an ESP32 opens to change its Wi-Fi |
+| \`devicesdk_list_methods\` | read | Methods that devicesdk_call_method can call |
+| \`devicesdk_kv_set\` | write | Write one DEVICE.kv entry |
+| \`devicesdk_kv_delete\` | write | Delete one DEVICE.kv entry |
 | \`devicesdk_list_alerts\` | read | Alerts by value of a device, and which are firing |
 | \`devicesdk_create_alert\` | write | Alert when a value crosses a limit (needs no script change) |
 | \`devicesdk_delete_alert\` | write | Delete an alert by value |

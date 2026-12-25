@@ -1,7 +1,11 @@
 import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import type { DeviceCommand, DeviceResponse } from "@devicesdk/core";
-import type { EngineBridge, EngineStorage } from "@devicesdk/core/engine";
+import type {
+	CallableMethod,
+	EngineBridge,
+	EngineStorage,
+} from "@devicesdk/core/engine";
 import type { FirmwareCapabilityMatrix } from "../foundation/firmwareCapabilities";
 import type { ServerLogger } from "../foundation/logger";
 import type { ServerEngineSink } from "./consoleCapture";
@@ -133,6 +137,10 @@ export class ScriptRunner {
 		callDepth: number,
 	): Promise<unknown> {
 		return this.call("invokeRemote", method, args, callDepth);
+	}
+
+	methods(): Promise<CallableMethod[]> {
+		return this.call("methods");
 	}
 
 	/** Resolves once the events delivered so far were handled or lost. */

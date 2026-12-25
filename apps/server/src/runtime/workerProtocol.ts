@@ -1,4 +1,5 @@
 import type { DeviceCommand, DeviceResponse } from "@devicesdk/core";
+import type { CallableMethod } from "@devicesdk/core/engine";
 import type { FirmwareCapabilityMatrix } from "../foundation/firmwareCapabilities";
 
 /** Calls the server makes on a script worker; each one gets a `result`. */
@@ -23,6 +24,7 @@ export interface WorkerCalls {
 		args: [method: string, args: unknown[], callDepth: number];
 		result: unknown;
 	};
+	methods: { args: []; result: CallableMethod[] };
 	flush: { args: []; result: undefined };
 }
 

@@ -62,6 +62,7 @@
           align="left"
         >
           <q-tab name="overview" label="Overview" icon="info" />
+          <q-tab name="control" label="Control" icon="tune" />
           <q-tab name="metrics" label="Metrics" icon="bar_chart" />
           <q-tab name="state" label="State" icon="sensors" />
           <q-tab name="alerts" label="Alerts" icon="notifications" />
@@ -167,6 +168,21 @@
                   />
                 </div>
               </div>
+            </div>
+          </q-tab-panel>
+
+          <q-tab-panel name="control" class="q-pa-lg">
+            <div :key="`${projectId}/${deviceId}`">
+              <DeviceMethodsPanel
+                :project-id="projectId"
+                :device-id="deviceId"
+                @loaded="methodNames = $event"
+              />
+              <DeviceWebhooksPanel
+                :project-id="projectId"
+                :device-id="deviceId"
+                :methods="methodNames"
+              />
             </div>
           </q-tab-panel>
 
@@ -513,6 +529,8 @@ import FlashDeviceDialog from '@/components/FlashDeviceDialog.vue';
 import WifiSetupDialog from '@/components/WifiSetupDialog.vue';
 import DeviceAlertsPanel from '@/components/DeviceAlertsPanel.vue';
 import DeviceKvPanel from '@/components/DeviceKvPanel.vue';
+import DeviceMethodsPanel from '@/components/DeviceMethodsPanel.vue';
+import DeviceWebhooksPanel from '@/components/DeviceWebhooksPanel.vue';
 import DeviceMetricsPanel from '@/components/metrics/DeviceMetricsPanel.vue';
 import { useScriptEditor } from '@/composables/useScriptEditor';
 import { scriptTemplates } from '@/lib/scriptTemplates';
@@ -537,6 +555,7 @@ const liveFirmwareVersion = ref<string | null>(null);
 const rollback = ref<ScriptRollback | null>(null);
 const liveDeviceType = ref<string | null>(null);
 const activeTab = ref('overview');
+const methodNames = ref<string[]>([]);
 const saving = ref(false);
 const deleting = ref(false);
 

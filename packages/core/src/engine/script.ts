@@ -93,6 +93,7 @@ export interface EngineWorker {
 		args: unknown[],
 		callDepth?: number,
 	): Promise<unknown>;
+	methods(): CallableMethod[];
 }
 
 /**
@@ -148,6 +149,7 @@ export function createWorker(
 		onMessage: (message: DeviceResponse) => invoke("onMessage", message),
 		getCrons: async () => (target.crons as Record<string, string>) ?? {},
 		onCron: (name: string) => invoke("onCron", name),
+		methods: () => callableMethods(Object.getPrototypeOf(target)),
 		callMethod: async (name, args, callDepth) => {
 			if (blocked.has(name)) {
 				throw methodNotFound(`Cannot call "${name}" remotely`);
@@ -165,6 +167,43 @@ export function createWorker(
 			);
 		},
 	};
+}
+
+/** A method that callers can reach, with its parameters as written. */
+export interface CallableMethod {
+	name: string;
+	params: string;
+}
+
+/** The parameter list in the source of a method: `level, time = 10`. */
+function parameterList(fn: () => unknown): string {
+	const source = Function.prototype.toString.call(fn);
+	const start = source.indexOf("(");
+	let depth = 0;
+	for (let i = start; i >= 0 && i < source.length; i++) {
+		if ("([{".includes(source[i] as string)) depth++;
+		else if (")]}".includes(source[i] as string) && --depth === 0) {
+			return source
+				.slice(start + 1, i)
+				.replace(/\s+/g, " ")
+				.trim()
+				.slice(0, 200);
+		}
+	}
+	return "";
+}
+
+/** What `callMethod` accepts, in the order of the class. */
+export function callableMethods(prototype: object): CallableMethod[] {
+	const blocked = new Set<string>(BLOCKED_METHODS);
+	const methods: CallableMethod[] = [];
+	for (const name of Object.getOwnPropertyNames(prototype)) {
+		// The descriptor, so that a getter of the script does not run.
+		const { value } = Object.getOwnPropertyDescriptor(prototype, name) ?? {};
+		if (blocked.has(name) || typeof value !== "function") continue;
+		methods.push({ name, params: parameterList(value) });
+	}
+	return methods;
 }
 
 export type ScriptLoader = (

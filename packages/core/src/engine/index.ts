@@ -52,6 +52,7 @@ export {
 } from "./ports.js";
 export {
 	assertRpcCallDepth,
+	type CallableMethod,
 	type EngineEntrypoint,
 	type EngineWorker,
 	JS_IDENTIFIER_REGEX,

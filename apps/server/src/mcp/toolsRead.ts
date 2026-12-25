@@ -336,8 +336,8 @@ export function registerReadTools(
 			title: TOOL_ANNOTATIONS.devicesdk_device_kv.title,
 			description: scopedDescription(
 				"devicesdk_device_kv",
-				"Read persisted DEVICE.kv entries for a device (read-only; this tool never " +
-					"writes). Without `key` it lists keys (optionally filtered by `prefix`) in " +
+				"Read persisted DEVICE.kv entries for a device (devicesdk_kv_set " +
+					"writes them). Without `key` it lists keys (optionally filtered by `prefix`) in " +
 					"ascending order, paginated with `limit` (default 50, max 100) and an opaque " +
 					"`cursor` from `next_cursor`. With `key` it reads that single entry. Values " +
 					"are raw JSON text supplied by the device script, may contain sensitive " +

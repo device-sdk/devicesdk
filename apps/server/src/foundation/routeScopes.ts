@@ -152,6 +152,21 @@ export const ROUTE_SCOPES: readonly RouteScopeRule[] = [
 	},
 	{
 		method: "PUT",
+		path: "/v1/projects/:projectId/devices/:deviceId/kv/:key",
+		policy: "write",
+	},
+	{
+		method: "DELETE",
+		path: "/v1/projects/:projectId/devices/:deviceId/kv/:key",
+		policy: "write",
+	},
+	{
+		method: "GET",
+		path: "/v1/projects/:projectId/devices/:deviceId/methods",
+		policy: "read",
+	},
+	{
+		method: "PUT",
 		path: "/v1/projects/:projectId/devices/:deviceId/entities",
 		policy: "write",
 	},

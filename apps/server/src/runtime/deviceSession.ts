@@ -8,6 +8,7 @@ import {
 } from "@devicesdk/core";
 import {
 	assertUserKey,
+	type CallableMethod,
 	DEFAULT_MAX_PENDING_COMMANDS,
 	type EngineBridge,
 	type EngineStorage,
@@ -740,6 +741,12 @@ export class DeviceSession {
 			this.errors.record(code === "script_load_failed" ? "load" : "rpc", error);
 			throw error;
 		}
+	}
+
+	/** The methods that `handleRemoteCall` accepts. */
+	async listMethods(scriptMeta: DeviceMeta): Promise<CallableMethod[]> {
+		const meta = (this.deviceWs ? this.meta : null) ?? scriptMeta;
+		return (await this.host.get(meta)).methods();
 	}
 
 	// ------------------------------------------------------------- watcher WS

@@ -33,6 +33,14 @@ export interface HaEntityDeclaration {
 	pin?: number;
 	/** For binary_sensor entities derived from GPIO: map digital states to HA on/off. */
 	state_map?: { high: string; low: string };
+	/** For number entities: the method of the script that gets the new value. */
+	method?: string;
+	/** For number entities: lowest value. Default 0. */
+	min?: number;
+	/** For number entities: highest value. Default 100. */
+	max?: number;
+	/** For number entities: smallest change. Default 1, or less for a small range. */
+	step?: number;
 	/** For light entities: which light driver this entity controls. */
 	light_type?: "pwm" | "ws2812";
 	/** For PWM lights: PWM frequency in Hz. */

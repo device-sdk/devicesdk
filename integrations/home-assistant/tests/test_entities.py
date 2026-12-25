@@ -55,6 +55,18 @@ STRIP = {
     "num_leds": 2,
 }
 
+TARGET = {
+    "entity_id": "target",
+    "type": "number",
+    "name": "Target",
+    "source": "user",
+    "method": "setTarget",
+    "min": 5,
+    "max": 30,
+    "step": 0.5,
+    "unit": "°C",
+}
+
 
 def sensor(**fields: Any) -> dict[str, Any]:
     """Declare a sensor fed by the script."""
@@ -312,3 +324,41 @@ async def test_diagnostics_hide_the_token(setup: Setup) -> None:
     data = await async_get_config_entry_diagnostics(setup.hass, setup.entry)
     assert "test-token" not in str(data)
     assert data["devices"][0]["connected"] is True
+
+
+async def test_number(setup: Setup) -> None:
+    """The value goes to the script, which has the last word about it."""
+    await setup.start(
+        TARGET, {**TARGET, "entity_id": "old", "name": "Old", "method": None}
+    )
+    entity = "number.desk_target"
+    assert setup.state(entity) == "unknown"
+    attributes = setup.hass.states.get(entity).attributes
+    assert (attributes["min"], attributes["max"], attributes["step"]) == (5, 30, 0.5)
+
+    await setup.call("number.set_value", entity, value=21.5)
+    assert setup.server.calls == [("setTarget", [21.5])]
+    assert setup.state(entity) == "21.5"
+    await setup.emit("target", 20)
+    assert setup.state(entity) == "20.0"
+    await setup.emit("target", "n/a")
+    assert setup.state(entity) == "unknown"
+
+    with pytest.raises(ServiceValidationError):
+        await setup.call("number.set_value", entity, value=31)
+    with pytest.raises(HomeAssistantError, match="Add 'method'"):
+        await setup.call("number.set_value", "number.desk_old", value=6)
+    setup.server.error = DeviceSDKError("The method threw")
+    with pytest.raises(HomeAssistantError, match="desk: The method threw"):
+        await setup.call("number.set_value", entity, value=6)
+
+
+async def test_type_change(setup: Setup) -> None:
+    """A sensor that becomes a number does not stay behind."""
+    await setup.start({**TARGET, "type": "sensor"})
+    assert setup.state("sensor.desk_target") == "unknown"
+    setup.server.entities = [TARGET]
+    await setup.hass.config_entries.async_reload(setup.entry.entry_id)
+    await setup.send(CONNECTED)
+    assert setup.state("sensor.desk_target") is None
+    assert setup.state("number.desk_target") == "unknown"

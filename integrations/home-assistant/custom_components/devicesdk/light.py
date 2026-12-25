@@ -52,13 +52,13 @@ class DeclaredLight(ControllableEntity, LightEntity):
         self._last_rgb: tuple[int, int, int] = WHITE
 
     def _field(self, name: str) -> Any:
-        value = self.value
+        value = self.last_value
         return value.get(name) if isinstance(value, dict) else None
 
     @property
     def is_on(self) -> bool | None:
         """Return the state, None before the first command."""
-        value = self.value
+        value = self.last_value
         return to_bool(value.get("on") if isinstance(value, dict) else value)
 
     @property

@@ -74,7 +74,7 @@ class DeclaredBinarySensor(DeclaredEntity, BinarySensorEntity):
     @property
     def is_on(self) -> bool | None:
         """Return the state, through `state_map` when the pin is inverted."""
-        value = self.value
+        value = self.last_value
         state_map = self.declaration.get("state_map")
         if state_map and isinstance(value, str):
             value = state_map.get(value, value)

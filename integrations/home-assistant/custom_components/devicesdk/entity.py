@@ -87,7 +87,7 @@ class DeclaredEntity(DeviceSDKEntity):
         self._attr_name = declaration["name"]
 
     @property
-    def value(self) -> Any:
+    def last_value(self) -> Any:
         """Last value emitted by the device, None before the first one."""
         return self.device.states.get(self._stream) if self._stream else None
 
@@ -96,19 +96,22 @@ class ControllableEntity(DeclaredEntity):
     """An entity that drives an output of the device."""
 
     @property
-    def value(self) -> Any:
+    def last_value(self) -> Any:
         """Last value set from Home Assistant or emitted by the device."""
         commanded = self.device.commanded.get(self.declaration["entity_id"])
-        return super().value if commanded is None else commanded
+        return super().last_value if commanded is None else commanded
 
     @property
     def assumed_state(self) -> bool:
         """The device reports the output only if its script emits a value."""
-        return super().value is None
+        return super().last_value is None
 
     async def _command(self, value: Any, command: str, payload: dict[str, Any]) -> None:
         """Send a command; remember `value` once the device confirms it."""
         await self._send(command, payload)
+        self._confirm(value)
+
+    def _confirm(self, value: Any) -> None:
         self.device.commanded[self.declaration["entity_id"]] = value
         self.async_write_ha_state()
 

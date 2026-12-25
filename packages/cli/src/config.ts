@@ -20,36 +20,53 @@ const deviceTypeSchema: z.ZodType<DeviceType> = z.enum(DEVICE_TYPES);
 // Zod schema must stay in the CLI (core has no runtime deps). The type assertion
 // below ensures this schema shape matches `HaEntityDeclaration` from core - if
 // the two drift, `z.ZodType<HaEntityDeclaration>` will fail to typecheck.
-const HaEntityDeclarationSchema: z.ZodType<HaEntityDeclaration> = z.object({
-	entity_id: z
-		.string()
-		.min(1)
-		.max(64)
-		.regex(
-			/^[a-z][a-z0-9_]*$/,
-			"entity_id must be lowercase letters, digits, and underscores, starting with a letter",
-		),
-	type: z.enum(["binary_sensor", "sensor", "switch", "light", "number"]),
-	name: z.string().min(1).max(128),
-	device_class: z.string().max(64).optional(),
-	unit: z.string().max(32).optional(),
-	source: z.enum([
-		"gpio_state_changed",
-		"pin_state_update",
-		"temperature_result",
-		"user",
-	]),
-	pin: z.number().int().min(0).max(255).optional(),
-	state_map: z
-		.object({
-			high: z.string().max(32),
-			low: z.string().max(32),
-		})
-		.optional(),
-	light_type: z.enum(["pwm", "ws2812"]).optional(),
-	pwm_frequency: z.number().int().positive().optional(),
-	num_leds: z.number().int().positive().max(1024).optional(),
-});
+const HaEntityDeclarationSchema: z.ZodType<HaEntityDeclaration> = z
+	.object({
+		entity_id: z
+			.string()
+			.min(1)
+			.max(64)
+			.regex(
+				/^[a-z][a-z0-9_]*$/,
+				"entity_id must be lowercase letters, digits, and underscores, starting with a letter",
+			),
+		type: z.enum(["binary_sensor", "sensor", "switch", "light", "number"]),
+		name: z.string().min(1).max(128),
+		device_class: z.string().max(64).optional(),
+		unit: z.string().max(32).optional(),
+		source: z.enum([
+			"gpio_state_changed",
+			"pin_state_update",
+			"temperature_result",
+			"user",
+		]),
+		pin: z.number().int().min(0).max(255).optional(),
+		state_map: z
+			.object({
+				high: z.string().max(32),
+				low: z.string().max(32),
+			})
+			.optional(),
+		method: z
+			.string()
+			.max(64)
+			.regex(/^[A-Za-z_$][A-Za-z0-9_$]*$/, "must be a method name")
+			.optional(),
+		min: z.number().optional(),
+		max: z.number().optional(),
+		step: z.number().positive().optional(),
+		light_type: z.enum(["pwm", "ws2812"]).optional(),
+		pwm_frequency: z.number().int().positive().optional(),
+		num_leds: z.number().int().positive().max(1024).optional(),
+	})
+	.refine(({ min = 0, max = 100 }) => min < max, {
+		message: "min must be lower than max (0 and 100 when omitted)",
+		path: ["max"],
+	})
+	.refine(({ type, method }) => type !== "number" || method !== undefined, {
+		message: "a number needs the method of the script that gets its value",
+		path: ["method"],
+	});
 
 function createConfigSchemas(allowScaffoldWifi: boolean) {
 	const wifiField = (

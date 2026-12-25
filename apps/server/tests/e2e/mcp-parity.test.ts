@@ -180,6 +180,26 @@ describe("device tools", () => {
 		expect(set.result.count).toBe(1);
 		const read = await tool("devicesdk_get_entities", DEVICE);
 		expect(read.result.entities).toMatchObject([entity]);
+
+		const number = {
+			...entity,
+			type: "number",
+			method: "setTarget",
+			min: -5,
+			max: 30,
+			step: 0.5,
+		};
+		await tool("devicesdk_set_entities", { ...DEVICE, entities: [number] });
+		const numbers = await tool("devicesdk_get_entities", DEVICE);
+		expect(numbers.result.entities).toEqual([number]);
+		const refused = await rpc("tools/call", {
+			name: "devicesdk_set_entities",
+			arguments: {
+				...DEVICE,
+				entities: [{ ...number, min: 200, max: undefined }],
+			},
+		});
+		expect(JSON.stringify(refused)).toContain("min must be lower than max");
 	});
 
 	test("webhooks: create, use, list and delete", async () => {

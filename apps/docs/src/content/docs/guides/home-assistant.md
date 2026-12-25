@@ -6,7 +6,7 @@ sidebar:
 ---
 
 
-The DeviceSDK integration shows your devices in Home Assistant: a GPIO input as a `binary_sensor`, a reading as a `sensor`, a GPIO output as a `switch`, an LED strip as a `light`. You can then use them in dashboards, automations and voice assistants.
+The DeviceSDK integration shows your devices in Home Assistant: a GPIO input as a `binary_sensor`, a reading as a `sensor`, a GPIO output as a `switch`, a setting as a `number`, an LED strip as a `light`. You can then use them in dashboards, automations and voice assistants.
 
 Home Assistant connects to your DeviceSDK server over your network. Changes arrive at once, without polling and without an MQTT broker.
 
@@ -109,9 +109,8 @@ Home Assistant picks up the entities within a minute of a deploy, and removes th
 | Custom telemetry | `sensor`, `binary_sensor` | `user` | Fed by `this.env.DEVICE.emitState(entity_id, value)`. |
 | GPIO digital output | `switch` | `user` | Needs `pin`. |
 | PWM output | `light` | `user` | `light_type: "pwm"`; needs `pin` and `pwm_frequency`. |
+| Any setting of the script | `number` | `user` | Needs `method`; `min`, `max`, `step` and `unit` are optional. See [below](#numbers). |
 | WS2812 LED strip | `light` (RGB) | `user` | `light_type: "ws2812"`; needs `pin` and `num_leds`. The whole strip has one color. |
-
-The `number` type is not supported yet. Use [the `call_method` action](#run-your-own-code-from-home-assistant) to send a value to a script.
 
 ### State of switches and lights
 
@@ -123,6 +122,33 @@ If your script also changes the output, tell Home Assistant with `emitState` and
 await this.env.DEVICE.emitState('relay', true);
 await this.env.DEVICE.emitState('living_room_leds', { on: true, brightness: 128, rgb: [255, 120, 0] });
 ```
+
+### Numbers
+
+A `number` is a slider or a box that sends a value to a method of your script, for example the target of a thermostat:
+
+```typescript
+{
+  entity_id: 'target',
+  type: 'number',
+  name: 'Target temperature',
+  source: 'user',
+  method: 'setTarget',
+  min: 5,
+  max: 30,
+  step: 0.5,
+  unit: '°C',
+}
+```
+
+```typescript
+async setTarget(value: number) {
+  await this.env.DEVICE.kv.put('target', value);
+  await this.env.DEVICE.emitState('target', value);
+}
+```
+
+`emitState` with the `entity_id` tells Home Assistant the value that the script uses, also after Home Assistant restarts and when the script changes it by itself. Without a range, it goes from 0 to 100. The token needs the `write` scope.
 
 ## Run your own code from Home Assistant
 
@@ -142,7 +168,7 @@ The value that the method returns is in `result.value`. See [Actions](/guides/ac
 
 ## Troubleshooting
 
-**An entity is missing.** Check that `devicesdk deploy` printed the number of entities it uploaded, then wait a minute. Entities of the type `number` are not created.
+**An entity is missing.** Check that `devicesdk deploy` printed the number of entities it uploaded, then wait a minute.
 
 **A device is unavailable.** It is not connected to the DeviceSDK server; its connectivity sensor is off. If that sensor is unavailable too, Home Assistant can't reach the server. It reconnects by itself.
 

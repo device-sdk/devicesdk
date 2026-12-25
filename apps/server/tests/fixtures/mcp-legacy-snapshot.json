@@ -4962,6 +4962,21 @@
 										},
 										"required": ["high", "low"]
 									},
+									"method": {
+										"type": "string",
+										"maxLength": 64,
+										"pattern": "^[A-Za-z_$][A-Za-z0-9_$]*$"
+									},
+									"min": {
+										"type": "number"
+									},
+									"max": {
+										"type": "number"
+									},
+									"step": {
+										"type": "number",
+										"exclusiveMinimum": 0
+									},
 									"light_type": {
 										"type": "string",
 										"enum": ["pwm", "ws2812"]

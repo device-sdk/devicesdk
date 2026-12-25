@@ -41,6 +41,39 @@ describe("DeviceSDKConfigSchema", () => {
 		expect(result.success).toBe(true);
 	});
 
+	it("needs a method and a valid range for a Home Assistant number", () => {
+		const parse = (fields: Record<string, unknown>) =>
+			DeviceSDKConfigSchema.safeParse({
+				projectId: "my-project",
+				devices: {
+					heater: {
+						className: "Heater",
+						main: "./heater.ts",
+						deviceType: "pico-w",
+						wifi: { ssid: "ssid", password: "pass" },
+						ha: {
+							entities: [
+								{
+									entity_id: "target",
+									type: "number",
+									name: "Target",
+									source: "user",
+									...fields,
+								},
+							],
+						},
+					},
+				},
+			});
+		expect(parse({ method: "setTarget", min: 5, max: 30 }).success).toBe(true);
+		expect(JSON.stringify(parse({}).error?.issues)).toContain(
+			"needs the method",
+		);
+		expect(
+			JSON.stringify(parse({ method: "setTarget", min: 100 }).error?.issues),
+		).toContain("min must be lower than max");
+	});
+
 	it("should validate config with esp32 device type", () => {
 		const config = {
 			projectId: "my-project",

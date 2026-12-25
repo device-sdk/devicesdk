@@ -46,7 +46,7 @@ class DeclaredSwitch(ControllableEntity, SwitchEntity):
     @property
     def is_on(self) -> bool | None:
         """Return the state, None before the first command."""
-        return to_bool(self.value)
+        return to_bool(self.last_value)
 
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Set the pin high."""

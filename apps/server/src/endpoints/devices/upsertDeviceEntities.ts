@@ -1,41 +1,51 @@
 import { contentJson } from "chanfana";
 import { z } from "zod";
 import { BaseRoute } from "../../foundation/baseRoute";
+import { methodNameSchema } from "../../foundation/deviceActions";
 import type { AppContext, tableDevices, tableProjects } from "../../types";
 
 // Validation schema mirrors `HaEntityDeclaration` from @devicesdk/core.
 // Kept in this file to avoid importing runtime code from a pure-type package.
 // Exported so getDeviceEntities.ts can re-validate stored JSON on read.
-export const HaEntityDeclarationSchema = z.object({
-	entity_id: z
-		.string()
-		.min(1)
-		.max(64)
-		.regex(
-			/^[a-z][a-z0-9_]*$/,
-			"entity_id must be lowercase letters, digits, and underscores, starting with a letter",
-		),
-	type: z.enum(["binary_sensor", "sensor", "switch", "light", "number"]),
-	name: z.string().min(1).max(128),
-	device_class: z.string().max(64).optional(),
-	unit: z.string().max(32).optional(),
-	source: z.enum([
-		"gpio_state_changed",
-		"pin_state_update",
-		"temperature_result",
-		"user",
-	]),
-	pin: z.number().int().min(0).max(255).optional(),
-	state_map: z
-		.object({
-			high: z.string().max(32),
-			low: z.string().max(32),
-		})
-		.optional(),
-	light_type: z.enum(["pwm", "ws2812"]).optional(),
-	pwm_frequency: z.number().int().positive().optional(),
-	num_leds: z.number().int().positive().max(1024).optional(),
-});
+export const HaEntityDeclarationSchema = z
+	.object({
+		entity_id: z
+			.string()
+			.min(1)
+			.max(64)
+			.regex(
+				/^[a-z][a-z0-9_]*$/,
+				"entity_id must be lowercase letters, digits, and underscores, starting with a letter",
+			),
+		type: z.enum(["binary_sensor", "sensor", "switch", "light", "number"]),
+		name: z.string().min(1).max(128),
+		device_class: z.string().max(64).optional(),
+		unit: z.string().max(32).optional(),
+		source: z.enum([
+			"gpio_state_changed",
+			"pin_state_update",
+			"temperature_result",
+			"user",
+		]),
+		pin: z.number().int().min(0).max(255).optional(),
+		state_map: z
+			.object({
+				high: z.string().max(32),
+				low: z.string().max(32),
+			})
+			.optional(),
+		method: methodNameSchema.optional(),
+		min: z.number().optional(),
+		max: z.number().optional(),
+		step: z.number().positive().optional(),
+		light_type: z.enum(["pwm", "ws2812"]).optional(),
+		pwm_frequency: z.number().int().positive().optional(),
+		num_leds: z.number().int().positive().max(1024).optional(),
+	})
+	.refine(({ min = 0, max = 100 }) => min < max, {
+		message: "min must be lower than max (0 and 100 when omitted)",
+		path: ["max"],
+	});
 
 const MAX_ENTITIES_PER_DEVICE = 50;
 

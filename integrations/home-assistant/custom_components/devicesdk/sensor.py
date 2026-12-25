@@ -71,7 +71,7 @@ class DeclaredSensor(DeclaredEntity, SensorEntity):
     @property
     def native_value(self) -> str | int | float | None:
         """Return the last value, or None if a numeric sensor got text."""
-        value = self.value
+        value = self.last_value
         if value is None:
             return None
         if self._numeric:

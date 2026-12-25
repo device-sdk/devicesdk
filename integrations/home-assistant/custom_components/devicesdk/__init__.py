@@ -18,7 +18,13 @@ from .coordinator import DeviceSDKConfigEntry, DeviceSDKCoordinator
 from .entity import device_identifier
 from .services import async_setup_services
 
-PLATFORMS = [Platform.BINARY_SENSOR, Platform.LIGHT, Platform.SENSOR, Platform.SWITCH]
+PLATFORMS = [
+    Platform.BINARY_SENSOR,
+    Platform.LIGHT,
+    Platform.NUMBER,
+    Platform.SENSOR,
+    Platform.SWITCH,
+]
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
@@ -56,17 +62,21 @@ async def async_unload_entry(hass: HomeAssistant, entry: DeviceSDKConfigEntry) -
 
 def _remove_stale(hass: HomeAssistant, entry: DeviceSDKConfigEntry) -> None:
     """Forget devices and entities that are no longer on the server."""
-    unique_ids: set[str] = set()
+    # With the platform: a declaration can change its type.
+    known_entities: set[tuple[str, str]] = set()
     identifiers: set[tuple[str, str]] = set()
     for device in entry.runtime_data.data.values():
         identifier = device_identifier(entry.entry_id, device)
         identifiers.add((DOMAIN, identifier))
-        unique_ids.add(f"{identifier}__connectivity")
-        unique_ids |= {f"{identifier}_{item['entity_id']}" for item in device.entities}
+        known_entities.add((Platform.BINARY_SENSOR, f"{identifier}__connectivity"))
+        known_entities |= {
+            (item["type"], f"{identifier}_{item['entity_id']}")
+            for item in device.entities
+        }
 
     entities = er.async_get(hass)
     for entity in er.async_entries_for_config_entry(entities, entry.entry_id):
-        if entity.unique_id not in unique_ids:
+        if (entity.domain, entity.unique_id) not in known_entities:
             entities.async_remove(entity.entity_id)
     devices = dr.async_get(hass)
     for known in dr.async_entries_for_config_entry(devices, entry.entry_id):

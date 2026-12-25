@@ -2,6 +2,7 @@
 title: "Error: plan_token_invalid"
 description: The MCP plan_token is unknown, tampered, or was issued to another user, credential or tool.
 sidebar:
+  label: plan_token_invalid
   order: 999
 ---
 

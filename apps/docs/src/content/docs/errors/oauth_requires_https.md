@@ -2,6 +2,7 @@
 title: "Error: oauth_requires_https"
 description: OAuth and MCP discovery are disabled over plain HTTP on a non-loopback host.
 sidebar:
+  label: oauth_requires_https
   order: 999
 ---
 

@@ -2,6 +2,7 @@
 title: "Error: docs_index_missing"
 description: The server has no docs search index to answer devicesdk_docs_search or devicesdk_docs_read.
 sidebar:
+  label: docs_index_missing
   order: 999
 ---
 

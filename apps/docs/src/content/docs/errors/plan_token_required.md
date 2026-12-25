@@ -2,6 +2,7 @@
 title: "Error: plan_token_required"
 description: "MCP confirm: true was sent without the plan_token from a plan."
 sidebar:
+  label: plan_token_required
   order: 999
 ---
 

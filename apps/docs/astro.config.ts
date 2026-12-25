@@ -2,6 +2,7 @@ import { defineConfig } from "astro/config";
 import icon from "astro-icon";
 import tailwindcss from "@tailwindcss/vite";
 import nimbus, { defineConfig as defineNimbusConfig } from "@cloudflare/nimbus-docs";
+import { codeTheme } from "./src/lib/code-theme";
 import { tableScroll } from "@cloudflare/nimbus-docs/markdown";
 
 const nimbusConfig = defineNimbusConfig({
@@ -14,6 +15,8 @@ const nimbusConfig = defineNimbusConfig({
   editPattern: "https://github.com/device-sdk/devicesdk/edit/main/apps/docs/{path}",
   socialImageAlt: "DeviceSDK documentation preview",
   sidebar: {
+    defaultCollapsed: true,
+    overviewLabel: true,
     items: [
       "index",
       "quickstart",
@@ -23,17 +26,18 @@ const nimbusConfig = defineNimbusConfig({
       { label: "Guides", autogenerate: { directory: "guides" } },
       { label: "Recipes", autogenerate: { directory: "recipes" } },
       { label: "Hardware", autogenerate: { directory: "hardware" } },
-      "mcp",
-      "claude-code-plugin",
-      "agent-setup",
+      { label: "AI agents", items: ["mcp", "claude-code-plugin", "agent-setup"] },
       { label: "Errors", autogenerate: { directory: "errors" } },
-      "changelog",
       { label: "Resources", autogenerate: { directory: "resources" } },
+      "changelog",
     ],
   },
 });
 
 export default defineConfig({
+  markdown: {
+    shikiConfig: { theme: codeTheme },
+  },
   output: "static",
   vite: {
     plugins: [tailwindcss()],

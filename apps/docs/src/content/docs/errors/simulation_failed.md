@@ -2,6 +2,7 @@
 title: "Error: simulation_failed"
 description: The isolated simulation process could not produce a report.
 sidebar:
+  label: simulation_failed
   order: 999
 ---
 

@@ -2,6 +2,7 @@
 title: "Error: command_not_supported"
 description: The connected firmware did not announce this command in its handshake.
 sidebar:
+  label: command_not_supported
   order: 999
 ---
 

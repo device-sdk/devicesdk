@@ -2,6 +2,7 @@
 title: "Error: missing_query"
 description: devicesdk_docs_search was called without a non-empty query.
 sidebar:
+  label: missing_query
   order: 999
 ---
 

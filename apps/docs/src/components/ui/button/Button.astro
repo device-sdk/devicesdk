@@ -3,9 +3,9 @@
  * Button — primary action trigger.
  *
  *   <Button variant="primary">Save</Button>
- *   <Button variant="secondary" icon="ph:plus">Create</Button>
+ *   <Button variant="secondary" icon="lucide:plus">Create</Button>
  *   <Button variant="ghost" loading>Saving…</Button>
- *   <Button variant="outline" shape="square" icon="ph:gear" aria-label="Settings" />
+ *   <Button variant="outline" shape="square" icon="lucide:settings" aria-label="Settings" />
  *
  * Variants: primary · secondary (default) · ghost · destructive ·
  * secondary-destructive · outline.
@@ -33,7 +33,7 @@ interface Props extends Omit<HTMLAttributes<"button">, "size"> {
   variant?: ButtonVariant;
   size?: ButtonSize;
   shape?: ButtonShape;
-  /** Iconify name rendered before the label, e.g. "ph:plus". */
+  /** Iconify name rendered before the label, e.g. "lucide:plus". */
   icon?: string;
   /** Show a spinner and disable interaction. */
   loading?: boolean;
@@ -60,7 +60,7 @@ const {
 >
   {
     loading ? (
-      <Icon name="ph:circle-notch" class={cn("animate-spin", buttonIconSize[size])} />
+      <Icon name="lucide:loader-circle" class={cn("animate-spin", buttonIconSize[size])} />
     ) : (
       icon && <Icon name={icon} class={buttonIconSize[size]} />
     )

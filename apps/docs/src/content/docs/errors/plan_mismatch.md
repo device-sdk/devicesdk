@@ -2,6 +2,7 @@
 title: "Error: plan_mismatch"
 description: The confirmed tool or arguments differ from the approved MCP plan.
 sidebar:
+  label: plan_mismatch
   order: 999
 ---
 

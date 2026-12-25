@@ -2,6 +2,7 @@
 title: "Error: invalid_cli_token"
 description: A `dsdk_*` CLI token is missing, expired, or revoked.
 sidebar:
+  label: invalid_cli_token
   order: 999
 ---
 

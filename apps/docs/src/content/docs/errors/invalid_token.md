@@ -2,6 +2,7 @@
 title: "Error: invalid_token"
 description: The token on the request does not match any active session, API token, or legacy token.
 sidebar:
+  label: invalid_token
   order: 999
 ---
 

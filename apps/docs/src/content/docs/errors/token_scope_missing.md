@@ -2,6 +2,7 @@
 title: "Error: token_scope_missing"
 description: The token has no recorded scopes and is rejected instead of defaulting to admin.
 sidebar:
+  label: token_scope_missing
   order: 999
 ---
 

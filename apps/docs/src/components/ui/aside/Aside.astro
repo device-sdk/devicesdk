@@ -30,13 +30,13 @@ const displayTitle = title ?? c.label;
   {...attrs}
 >
   <span class="shrink-0 flex items-center h-[1.375em]" aria-hidden="true">
-    {type === "note" && <Icon name="ph:info" class="w-[1em] h-[1em]" />}
-    {type === "tip" && <Icon name="ph:lightbulb" class="w-[1em] h-[1em]" />}
-    {type === "caution" && <Icon name="ph:warning" class="w-[1em] h-[1em]" />}
-    {type === "danger" && <Icon name="ph:warning-circle" class="w-[1em] h-[1em]" />}
+    {type === "note" && <Icon name="lucide:info" class="w-[1em] h-[1em]" />}
+    {type === "tip" && <Icon name="lucide:lightbulb" class="w-[1em] h-[1em]" />}
+    {type === "caution" && <Icon name="lucide:triangle-alert" class="w-[1em] h-[1em]" />}
+    {type === "danger" && <Icon name="lucide:circle-alert" class="w-[1em] h-[1em]" />}
   </span>
   <div class="flex min-w-0 flex-1 flex-col gap-0.5">
-    <p class="m-0 text-base font-semibold leading-snug">{displayTitle}</p>
+    <p class="m-0 text-sm font-medium leading-normal">{displayTitle}</p>
     <div class="aside-card-body text-sm leading-normal">
       <slot />
     </div>

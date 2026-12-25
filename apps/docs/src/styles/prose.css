@@ -1,9 +1,9 @@
 /* Docs markdown styling scoped to docs content containers only. */
 
 .docs-content {
-  font-size: 0.9375rem;
-  line-height: 1.75;
-  color: var(--nb-foreground);
+  font-size: 1rem;
+  line-height: 1.625rem;
+  color: var(--nb-prose);
   /* Break a long unbroken token (URL, hash, no-space string) so it wraps within
      the content column instead of leaking past the page width. Inherited, so it
      covers headings, paragraphs, list items, and inline code; `pre` code blocks
@@ -11,6 +11,19 @@
      via `pre.astro-code { overflow-x: auto }`), and wide tables keep their own
      `.nb-table-scroll` handling. */
   overflow-wrap: break-word;
+}
+
+/* Titles and what stands out from the running text. */
+.docs-content :where(h1, h2, h3, h4, h5, h6, strong, th, dt, summary) {
+  color: var(--nb-foreground);
+}
+
+.docs-content :where(strong) {
+  font-weight: 600;
+}
+
+.docs-content :where(li:not([class]))::marker {
+  color: var(--nb-muted-foreground);
 }
 
 /* Vertical rhythm — every direct child gets spacing by default.
@@ -39,14 +52,21 @@
 }
 
 .docs-content :where(li:not([class])) {
-  margin: 0.25rem 0;
+  margin: 0.5rem 0;
 }
 
 .docs-content :where(blockquote:not([class])) {
-  margin: 1.25rem 0;
-  padding-left: 1rem;
-  border-left: 2px solid var(--nb-border);
-  color: var(--nb-muted-foreground);
+  margin: 1.5rem 0;
+  padding: 0.75rem 1rem;
+  border: 1px solid var(--nb-border);
+  border-radius: 0.5rem;
+  background: var(--nb-muted);
+  font-size: 0.875rem;
+  line-height: 1.375rem;
+}
+
+.docs-content :where(blockquote:not([class]) p + p) {
+  margin-top: 0.5rem;
 }
 
 .docs-content :where(hr:not([class])) {
@@ -74,14 +94,16 @@
   font-size: var(--nb-h2-size);
   font-weight: var(--nb-h2-weight);
   letter-spacing: var(--nb-h2-tracking);
-  margin-top: 2.5rem;
+  margin-top: 3rem;
+  line-height: 2rem;
 }
 
 .docs-content :where(h3:not([class])) {
   font-size: var(--nb-h3-size);
   font-weight: var(--nb-h3-weight);
   letter-spacing: var(--nb-h3-tracking);
-  margin-top: 2rem;
+  margin-top: 2.25rem;
+  line-height: 1.75rem;
 }
 
 .docs-content :where(h4:not([class]), h5:not([class]), h6:not([class])) {
@@ -89,7 +111,7 @@
 }
 
 .docs-content :where(h1:not([class]), h2:not([class]), h3:not([class]), h4:not([class])) {
-  scroll-margin-top: 5rem;
+  scroll-margin-top: 0;
 }
 
 /* Typographic wrapping — balance multi-line headings (no orphan words),
@@ -128,12 +150,11 @@
   font-family: var(--nb-font-mono);
   direction: ltr;
   unicode-bidi: isolate;
-  background: var(--nb-muted);
-  border: 1px solid var(--nb-border);
-  border-radius: 0.375rem;
-  padding: 0.125rem 0.375rem;
-  font-size: 0.8125em;
-  font-weight: 450;
+  color: var(--nb-foreground);
+  background: var(--nb-accent);
+  border-radius: 0.25rem;
+  padding: 0.125rem 0.3125rem;
+  font-size: 0.875em;
 }
 
 .docs-content :where(code:not([class])):not(:where(pre *))::before,
@@ -173,9 +194,11 @@
   text-align: left;
   border-collapse: separate;
   border-spacing: 0;
-  border-radius: 0.75rem;
+  border-radius: 0.5rem;
   border: 1px solid var(--nb-border);
   table-layout: auto;
+  font-size: 0.875rem;
+  line-height: 1.375rem;
 }
 
 /* Wide tables scroll within this box at all widths instead of overflowing the
@@ -198,7 +221,8 @@
 
 .docs-content :where(th:not([class])) {
   background: var(--nb-muted);
-  font-weight: 600;
+  color: var(--nb-muted-foreground);
+  font-weight: 500;
   font-size: 0.8125rem;
   white-space: nowrap;
 }
@@ -212,30 +236,32 @@
    thead fill in particular) that would otherwise poke past the rounded
    table border. */
 .docs-content :where(thead:not([class]) tr:not([class]):first-child th:not([class]):first-child) {
-  border-top-left-radius: 0.75rem;
+  border-top-left-radius: 0.5rem;
 }
 .docs-content :where(thead:not([class]) tr:not([class]):first-child th:not([class]):last-child) {
-  border-top-right-radius: 0.75rem;
+  border-top-right-radius: 0.5rem;
 }
 .docs-content :where(tbody:not([class]) tr:not([class]):last-child td:not([class]):first-child) {
-  border-bottom-left-radius: 0.75rem;
+  border-bottom-left-radius: 0.5rem;
 }
 .docs-content :where(tbody:not([class]) tr:not([class]):last-child td:not([class]):last-child) {
-  border-bottom-right-radius: 0.75rem;
+  border-bottom-right-radius: 0.5rem;
 }
 
 .docs-content :where(a:not([class])) {
-  color: var(--nb-foreground);
-  text-decoration-line: underline;
-  text-decoration-color: var(--nb-border-strong);
-  text-underline-offset: 3px;
+  color: var(--nb-link);
+  text-decoration-line: none;
+  text-underline-offset: 0.25rem;
   text-decoration-thickness: 1px;
-  font-weight: 500;
-  transition: text-decoration-color 0.15s;
+}
+
+/* What is inside a link keeps the colour of the link. */
+.docs-content :where(a:not([class]) :is(code, strong)) {
+  color: inherit;
 }
 
 .docs-content :where(a:not([class]):hover) {
-  text-decoration-color: var(--nb-foreground);
+  text-decoration-line: underline;
 }
 
 /* ---- Long-tail prose vocabulary ----
@@ -328,4 +354,49 @@
 .docs-content :where(dd:not([class])) {
   margin-left: 1rem;
   color: var(--nb-muted-foreground);
+}
+
+/* ---- Home page ----
+   Lists whose items start with a bold link are cards: the whole card is the
+   link, and the text after it is the description. */
+.docs-content :where(ul:not([class])):has(> li > strong:first-child > a) {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr));
+  gap: 0.75rem;
+  padding: 0;
+  list-style: none;
+}
+
+.docs-content :where(ul:not([class])) > li:has(> strong:first-child > a) {
+  position: relative;
+  margin: 0;
+  padding: 1rem 1.25rem;
+  border: 1px solid var(--nb-border);
+  border-radius: 0.5rem;
+  background: var(--nb-card);
+  font-size: 0.875rem;
+  line-height: 1.375rem;
+  transition: border-color 0.15s;
+
+  &:hover {
+    border-color: var(--nb-border-strong);
+  }
+
+  > strong:first-child {
+    display: block;
+    margin-bottom: 0.125rem;
+    font-size: 1rem;
+    line-height: 1.5rem;
+
+    > a {
+      color: var(--nb-foreground);
+      text-decoration: none;
+
+      &::after {
+        content: "";
+        position: absolute;
+        inset: 0;
+      }
+    }
+  }
 }

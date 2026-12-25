@@ -543,3 +543,10 @@ uint8_t com_pins = (height == 32) ? 0x02 : 0x12;
 **Root Cause**: All LEDC timers share one clock source. With `LEDC_AUTO_CLK` the first timer chooses it, and 50 Hz chooses a slow one.
 **Solution**: Always use the 80 MHz clock and change the resolution instead (`ledc_resolution_for` in `hal.c`).
 **Rule**: Never use `LEDC_AUTO_CLK` with more than one timer.
+
+### `pnpm add` for one package rewrites unrelated versions in `pnpm-lock.yaml`
+**Date**: 2026-12-25
+**Question/Problem**: After `pnpm add` in `apps/docs`, the lockfile lost the `tsx`, `wrangler`, `tailwind4` and `zod4` catalogs, and `wrangler` of the website moved from 4.87 to 4.114.
+**Root Cause**: pnpm 9 drops the catalog entries that it did not use in the filtered install, and then resolves again what depended on them.
+**Solution**: Take the lockfile of `HEAD`, change only the entries of the new packages, and check with `pnpm install --frozen-lockfile`.
+**Rule**: Read the lockfile diff before the commit: only the packages that you changed may be there.

@@ -2,6 +2,7 @@
 title: "Error: simulation_disabled"
 description: The operator turned off devicesdk_simulate.
 sidebar:
+  label: simulation_disabled
   order: 999
 ---
 

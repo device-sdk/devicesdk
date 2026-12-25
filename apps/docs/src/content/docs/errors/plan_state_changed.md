@@ -2,6 +2,7 @@
 title: "Error: plan_state_changed"
 description: The target state changed between the MCP plan and confirm.
 sidebar:
+  label: plan_state_changed
   order: 999
 ---
 

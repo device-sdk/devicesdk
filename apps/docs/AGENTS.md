@@ -51,6 +51,17 @@ pnpm --filter @devicesdk/docs lint         # nimbus-docs lint (mdx only today)
 pnpm --filter @devicesdk/docs deploy       # wrangler deploy (requires CF credentials)
 ```
 
+## Look
+
+The site has the same look as the dashboard, in Vercel's style. Colours, sizes and
+fonts are the `--nb-*` variables of `src/styles/globals.css` (light and dark); keep
+them equal to `apps/dashboard/src/css/app.scss`. `src/styles/prose.css` styles the
+Markdown, `src/lib/code-theme.ts` the code blocks. Icons are `lucide:*`.
+
+A list whose items start with a bold link (`- **[Title](/path/)** Description.`)
+renders as a grid of cards; the home page uses it. Use a `>` quote for a note:
+`:::` blocks do not work in `.md` files.
+
 ## Adding / editing docs
 
 - Pages are Markdown files under `src/content/docs/`. The filesystem is the URL.

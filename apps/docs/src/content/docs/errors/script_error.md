@@ -2,6 +2,7 @@
 title: "Error: script_error"
 description: The method of the device script failed or returned a value that is not JSON.
 sidebar:
+  label: script_error
   order: 999
 ---
 

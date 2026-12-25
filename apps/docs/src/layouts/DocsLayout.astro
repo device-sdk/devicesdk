@@ -86,7 +86,7 @@ const hasPagination = Astro.slots.has("pagination");
       <div class="flex-1 mx-auto w-full">
         <div class="flex">
           {showSidebar && (
-            <aside id="desktop-sidebar" data-nb-desktop-sidebar class="hidden lg:flex w-(--nb-sidebar-width) shrink-0 border-r border-border bg-background sticky top-14 h-[calc(100vh-3.5rem)] flex-col overflow-y-auto overscroll-contain relative">
+            <aside id="desktop-sidebar" data-nb-desktop-sidebar class="hidden lg:flex w-(--nb-sidebar-width) shrink-0 border-r border-border bg-background sticky top-(--nb-header-height) h-[calc(100vh-var(--nb-header-height))] flex-col overflow-y-auto overscroll-contain relative">
               {hasSidebar ? (
                 <slot name="sidebar" />
               ) : (
@@ -95,7 +95,7 @@ const hasPagination = Astro.slots.has("pagination");
                   <Sidebar items={sidebar} persist />
                 </nav>
               )}
-              <div class="pointer-events-none sticky bottom-0 h-8 bg-gradient-to-t from-base to-transparent" />
+              <div class="pointer-events-none sticky bottom-0 h-8 bg-gradient-to-t from-background to-transparent" />
             </aside>
           )}
 
@@ -163,7 +163,7 @@ const hasPagination = Astro.slots.has("pagination");
           )}
 
           <main id="main-content" class="flex-1 min-w-0">
-            <div class="mx-auto max-w-(--nb-content-max) px-4 lg:px-6 pt-6 pb-12">
+            <div class="mx-auto max-w-(--nb-content-max) px-4 lg:px-6 pt-8 pb-16">
               {versionStatus?.isDeprecated && (
                 <Banner
                   variant="caution"
@@ -182,15 +182,15 @@ const hasPagination = Astro.slots.has("pagination");
                 ) : (
                   <Fragment>
                     <div class="flex items-center gap-3 flex-wrap mt-6">
-                      <h1 class="text-foreground mb-0 leading-tight [text-wrap:balance]" style={`font-size:var(--nb-h1-size);font-weight:var(--nb-h1-weight);letter-spacing:var(--nb-h1-tracking)`}>{title}</h1>
+                      <h1 class="text-foreground mb-0 leading-[1.15] [text-wrap:balance]" style={`font-size:var(--nb-h1-size);font-weight:var(--nb-h1-weight);letter-spacing:var(--nb-h1-tracking)`}>{title}</h1>
                       {draft && <Badge text="Draft" variant="warning" size="medium" />}
                     </div>
                     {description && (
-                      <p class="text-[0.9375rem] sm:text-[1.0625rem] text-muted-foreground leading-relaxed mt-2 mb-2 [text-wrap:pretty]">{description}</p>
+                      <p class="text-lg text-muted-foreground leading-7 mt-3 mb-4 [text-wrap:pretty]">{description}</p>
                     )}
                     <PageActions markdownUrl={markdownUrl} lastUpdated={lastUpdated} class={description ? undefined : "mt-3"} />
                     {headings !== false && headings.length > 0 && (
-                      <div class="border-border bg-background/95 supports-[backdrop-filter]:bg-background/80 sticky top-14 z-20 -mx-4 mt-3 border-y px-4 py-2 backdrop-blur lg:-mx-6 lg:px-6 xl:hidden">
+                      <div class="border-border bg-background/95 supports-[backdrop-filter]:bg-background/80 sticky top-(--nb-header-height) z-20 -mx-4 mt-3 border-y px-4 py-2 backdrop-blur lg:-mx-6 lg:px-6 xl:hidden">
                         <MobileTOC headings={headings} />
                       </div>
                     )}
@@ -202,7 +202,7 @@ const hasPagination = Astro.slots.has("pagination");
                           <div class="h-px flex-1 bg-border"></div>
                         </div>
                       ) : (
-                        <div class="mt-3 mb-6 h-px w-full bg-border" role="none" />
+                        <div class={`mt-4 mb-8 h-px w-full bg-border ${headings !== false && headings.length > 0 ? "max-xl:invisible" : ""}`} role="none" />
                       )
                     )}
                     {!description && !markdownUrl && audience !== "human" && <div class="mb-4" />}
@@ -214,9 +214,9 @@ const hasPagination = Astro.slots.has("pagination");
                 {hasContentFooter ? (
                   <slot name="content-footer" />
                 ) : editUrl && (
-                  <div class="mt-8 mb-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
+                  <div class="mt-12 flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-muted-foreground">
                     <a href={editUrl} class="inline-flex items-center gap-1 text-muted-foreground hover:text-foreground transition-colors no-underline" target="_blank" rel="noopener">
-                      <Icon name="ph:pencil-simple" class="w-3.5 h-3.5" />
+                      <Icon name="lucide:pencil" class="w-3.5 h-3.5" />
                       Edit this page
                     </a>
                   </div>
@@ -227,8 +227,8 @@ const hasPagination = Astro.slots.has("pagination");
           </main>
 
           {headings !== false && (hasToc || headings.length > 0) && (
-            <aside data-nb-toc-scroll-host class="hidden xl:block w-(--nb-toc-width) shrink-0 sticky top-14 h-[calc(100vh-3.5rem)] overflow-y-auto">
-              <div class="pt-6 pb-8 pl-8 pr-6">
+            <aside data-nb-toc-scroll-host class="hidden xl:block w-(--nb-toc-width) shrink-0 sticky top-(--nb-header-height) h-[calc(100vh-var(--nb-header-height))] overflow-y-auto">
+              <div class="pt-10 pb-8 pl-6 pr-6">
                 {hasToc ? <slot name="toc" /> : <TOC headings={headings} />}
               </div>
             </aside>
@@ -251,7 +251,7 @@ const hasPagination = Astro.slots.has("pagination");
         <div class="sticky top-0 z-[1] flex items-center justify-between border-b border-border bg-card px-4 py-3">
           <span class="font-semibold text-sm text-foreground">Navigation</span>
           <button data-close-sidebar class="flex items-center justify-center w-8 h-8 rounded-md text-muted-foreground hover:bg-accent hover:text-foreground transition-colors" aria-label="Close sidebar">
-            <Icon name="ph:x" class="w-5 h-5" />
+            <Icon name="lucide:x" class="w-5 h-5" />
           </button>
         </div>
         <nav class="px-4 pb-8 pt-5">

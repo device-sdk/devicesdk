@@ -2,6 +2,7 @@
 title: "Error: anchor_not_found"
 description: The requested heading anchor does not exist on that docs page.
 sidebar:
+  label: anchor_not_found
   order: 999
 ---
 

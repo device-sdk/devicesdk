@@ -2,6 +2,7 @@
 title: "Error: simulation_inline_disabled"
 description: This server cannot sandbox an inline script, so it only simulates the deployed version.
 sidebar:
+  label: simulation_inline_disabled
   order: 999
 ---
 

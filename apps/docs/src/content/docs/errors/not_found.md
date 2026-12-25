@@ -2,6 +2,7 @@
 title: "Error: not_found"
 description: The project, device, version or env key does not exist for this account.
 sidebar:
+  label: not_found
   order: 999
 ---
 

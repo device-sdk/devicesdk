@@ -2,6 +2,7 @@
 title: "Error: action_timeout"
 description: The method of the device script did not finish within 30 seconds.
 sidebar:
+  label: action_timeout
   order: 999
 ---
 

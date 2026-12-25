@@ -2,6 +2,7 @@
 title: "Error: internal_error"
 description: The server failed while handling a request that passed validation.
 sidebar:
+  label: internal_error
   order: 999
 ---
 

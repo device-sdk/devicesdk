@@ -2,6 +2,7 @@
 title: "Error: firmware_too_old"
 description: The device firmware predates the protocol/capabilities handshake.
 sidebar:
+  label: firmware_too_old
   order: 999
 ---
 

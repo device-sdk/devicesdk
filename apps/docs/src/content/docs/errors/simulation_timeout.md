@@ -2,6 +2,7 @@
 title: "Error: simulation_timeout"
 description: The isolated simulation hit its hard wall-clock limit and was killed.
 sidebar:
+  label: simulation_timeout
   order: 999
 ---
 

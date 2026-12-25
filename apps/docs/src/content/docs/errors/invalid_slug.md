@@ -2,6 +2,7 @@
 title: "Error: invalid_slug"
 description: A projectId/deviceId looked like an internal UUID instead of a slug.
 sidebar:
+  label: invalid_slug
   order: 999
 ---
 

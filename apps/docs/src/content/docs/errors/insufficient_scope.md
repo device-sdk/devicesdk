@@ -2,6 +2,7 @@
 title: "Error: insufficient_scope"
 description: The token authenticated but lacks the scope the route requires.
 sidebar:
+  label: insufficient_scope
   order: 999
 ---
 

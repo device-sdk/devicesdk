@@ -2,6 +2,7 @@
 title: "Error: device_timeout"
 description: The command was delivered but the device did not answer in time.
 sidebar:
+  label: device_timeout
   order: 999
 ---
 

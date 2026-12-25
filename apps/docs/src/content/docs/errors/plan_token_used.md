@@ -2,6 +2,7 @@
 title: "Error: plan_token_used"
 description: The MCP plan_token was already consumed.
 sidebar:
+  label: plan_token_used
   order: 999
 ---
 

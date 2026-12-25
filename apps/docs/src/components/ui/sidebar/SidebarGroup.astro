@@ -66,14 +66,14 @@ const isOpen = Boolean(hasActive || collapsed === false || collapsed === undefin
 // Shared classes for the row that holds the label + caret in both
 // rendering modes (landing-as-link vs. label-as-trigger).
 const rowClass = cn(
-  "group/expander flex min-h-[2rem] items-center rounded-lg px-3 py-1 text-[0.8125rem] no-underline transition-colors duration-150 focus-visible:outline-offset-[-2px]",
+  "group/expander flex min-h-[2rem] items-center rounded-md px-3 py-1 text-sm leading-5 no-underline transition-colors duration-150 focus-visible:outline-offset-[-2px]",
   "hover:bg-accent hover:text-foreground",
-  hasActive ? "font-semibold text-foreground" : "font-medium text-muted-foreground",
+  hasActive ? "font-medium text-foreground" : "text-muted-foreground",
 );
 // Chevron icon classes. Rotation is driven by an explicit CSS rule in
 // `<style is:global>` at the bottom of this file.
 const caretClass =
-  "ml-auto -mr-px shrink-0 w-5 h-5 text-muted-foreground opacity-50 transition-[rotate,color] duration-[250ms] ease-[cubic-bezier(0.87,0,0.13,1)] group-hover/expander:text-foreground";
+  "ml-auto -mr-px shrink-0 w-3.5 h-3.5 text-muted-foreground transition-[rotate,color] duration-150 group-hover/expander:text-foreground";
 ---
 
 <Collapsible
@@ -89,7 +89,7 @@ const caretClass =
         "p-0",
         // Active state covers the WHOLE row (label-link + chevron),
         // not just the link half.
-        indexIsCurrent ? "bg-accent text-foreground font-semibold" : "",
+        indexIsCurrent ? "bg-selected text-foreground font-medium" : "",
       )}
       data-nb-state={isOpen ? "open" : "closed"}
       data-nb-sidebar-group-label
@@ -100,7 +100,7 @@ const caretClass =
         target={indexIsExternal ? "_blank" : undefined}
         rel={indexIsExternal ? "noopener" : undefined}
         class={cn(
-          "flex flex-1 min-w-0 items-center min-h-[2rem] px-3 py-1 rounded-l-lg focus-visible:outline-offset-[-2px]",
+          "flex flex-1 min-w-0 items-center min-h-[2rem] px-3 py-1 rounded-l-md focus-visible:outline-offset-[-2px]",
         )}
       >
         <span class="flex items-center gap-2 flex-1 min-w-0">
@@ -119,7 +119,7 @@ const caretClass =
           // `w-auto` overrides CollapsibleTrigger's default `w-full`,
           // which would otherwise compete with the label-link's
           // `flex-1` and starve the label's width.
-          "w-auto flex items-center shrink-0 min-h-[2rem] px-1.5 py-1 rounded-r-lg",
+          "w-auto flex items-center shrink-0 min-h-[2rem] px-2 py-1 rounded-r-md cursor-pointer",
           "hover:bg-accent hover:text-foreground focus-visible:outline-offset-[-2px]",
           // The chevron icon uses `group-data-[nb-state=open]/expander:rotate-90`
           // to rotate on toggle. That variant resolves to the nearest
@@ -135,7 +135,7 @@ const caretClass =
         aria-expanded={isOpen ? "true" : "false"}
         aria-label={`Toggle ${label} section`}
       >
-        <Icon name="ph:caret-right" class={caretClass} data-nb-caret is:inline />
+        <Icon name="lucide:chevron-right" class={caretClass} data-nb-caret is:inline />
       </CollapsibleTrigger>
     </div>
   ) : (
@@ -155,12 +155,12 @@ const caretClass =
             <Badge text={badge.text} variant={badge.variant} />
           ))}
       </span>
-      <Icon name="ph:caret-right" class={caretClass} data-nb-caret is:inline />
+      <Icon name="lucide:chevron-right" class={caretClass} data-nb-caret is:inline />
     </CollapsibleTrigger>
   )}
 
   <CollapsibleContent data-nb-state={isOpen ? "open" : "closed"}>
-    <ul class="mt-0.5 ml-3 list-none border-l border-border p-0 pl-2 flex flex-col gap-px">
+    <ul class="mt-0.5 mb-1 ml-4 list-none border-l border-border p-0 pl-2 flex flex-col gap-px">
       {items.map((item) => (
         <li class="break-words">
           {item.type === "group" ? (

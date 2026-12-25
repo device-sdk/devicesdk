@@ -43,7 +43,7 @@ function initToc(root: HTMLElement): () => void {
     const m = Array.from(links).map((link) => {
       const r = link.getBoundingClientRect();
       return {
-        x: r.left - navRect.left + 1,
+        x: r.left - navRect.left + 0.5,
         yTop: r.top - navRect.top,
         yBot: r.top - navRect.top + r.height,
       };

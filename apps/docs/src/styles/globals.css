@@ -18,84 +18,108 @@
  *     `shadow-lg`, etc. as color names — they collide with built-ins)
  * ============================================================ */
 
-/* ---- Light mode (default) ---- */
+/* ---- Light mode (default) ----
+ * The same greys and accents as the dashboard (apps/dashboard/src/css/app.scss),
+ * in the style of Vercel's: thin borders, Geist, and colour only where it says
+ * something.
+ */
 :root {
 	color-scheme: light;
 
 	/* Surfaces (paired with foregrounds for contrast) */
-	--nb-background: oklch(0.99 0 0);
-	--nb-foreground: oklch(0.21 0 0);
+	--nb-background: #ffffff;
+	--nb-foreground: #171717;
+	/* Running text; headings and bold text use the foreground. */
+	--nb-prose: #4d4d4d;
 
-	--nb-card: oklch(1 0 0);
+	--nb-card: #ffffff;
 	--nb-card-foreground: var(--nb-foreground);
 
-	--nb-muted: oklch(0.967 0 0);
-	--nb-muted-foreground: oklch(0.556 0 0);
+	--nb-muted: #fafafa;
+	--nb-muted-foreground: #666666;
 
-	--nb-accent: oklch(0.967 0 0);
+	--nb-accent: #f2f2f2;
 	--nb-accent-foreground: var(--nb-foreground);
 
 	/* Primary action / brand */
-	--nb-primary: oklch(0.145 0 0);
-	--nb-primary-foreground: oklch(0.97 0 0);
-	--nb-primary-hover: oklch(0.371 0 0);
+	--nb-primary: #171717;
+	--nb-primary-foreground: #ffffff;
+	--nb-primary-hover: #383838;
+	--nb-link: #005ff2;
 
 	/* Borders / focus */
-	--nb-border: oklch(0.935 0 0);
-	--nb-border-strong: oklch(0.87 0 0);
-	--nb-selected: oklch(0.89 0 0);
-	--nb-ring: oklch(0.145 0 0 / 0.35);
+	--nb-border: #eaeaea;
+	--nb-border-strong: #d4d4d4;
+	--nb-selected: #ebebeb;
+	--nb-ring: #006bff;
 
 	/* Status colors — paired (saturated for text/border + muted for bg) */
-	--nb-info: oklch(0.45 0.18 255);
-	--nb-info-foreground: oklch(0.45 0.18 255);
-	--nb-info-muted: oklch(0.965 0.015 255);
+	--nb-info: #005ff2;
+	--nb-info-foreground: #005ff2;
+	--nb-info-muted: #f0f7ff;
 
-	--nb-success: oklch(0.42 0.14 152);
-	--nb-success-foreground: oklch(0.42 0.14 152);
-	--nb-success-muted: oklch(0.965 0.015 152);
+	--nb-success: #107d32;
+	--nb-success-foreground: #107d32;
+	--nb-success-muted: #ecfdec;
 
-	--nb-warning: oklch(0.48 0.15 65);
-	--nb-warning-foreground: oklch(0.48 0.15 65);
-	--nb-warning-muted: oklch(0.97 0.02 70);
+	--nb-warning: #aa4d00;
+	--nb-warning-foreground: #aa4d00;
+	--nb-warning-muted: #fff6de;
 
-	--nb-danger: oklch(0.47 0.18 25);
-	--nb-danger-foreground: oklch(0.47 0.18 25);
-	--nb-danger-muted: oklch(0.965 0.015 25);
+	--nb-danger: #d8001b;
+	--nb-danger-foreground: #d8001b;
+	--nb-danger-muted: #ffeeef;
+
+	/* Code blocks, see src/lib/code-theme.ts */
+	--nb-code-bg: #fafafa;
+	--nb-code-text: #171717;
+	--nb-code-comment: #707070;
+	--nb-code-keyword: #c41562;
+	--nb-code-string: #107d32;
+	--nb-code-constant: #005ff2;
+	--nb-code-function: #7d00cc;
 
 	/* Layout */
-	--nb-sidebar-width: 18.75rem;
-	--nb-toc-width: 18rem;
-	--nb-content-max: 43.5rem;
+	--nb-header-height: 4rem;
+	--nb-sidebar-width: 17.5rem;
+	--nb-toc-width: 16rem;
+	--nb-content-max: 46rem;
 
 	/* Typography — self-hosted via @fontsource-variable in BaseLayout.astro */
 	--nb-font-sans:
-		"Inter Variable", "Inter", system-ui, -apple-system, "Segoe UI", Roboto,
-		sans-serif;
+		"Geist Variable", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
 	--nb-font-mono:
-		"JetBrains Mono Variable", "JetBrains Mono", ui-monospace, "Cascadia Code",
-		"Source Code Pro", Menlo, Consolas, monospace;
-	--nb-h1-size: 2.1875rem;
+		"Geist Mono Variable", ui-monospace, SFMono-Regular, Menlo, Consolas,
+		monospace;
+	--nb-h1-size: 2.5rem;
 	--nb-h1-weight: 600;
-	--nb-h1-tracking: -0.025em;
-	--nb-h2-size: 1.3rem;
-	--nb-h2-weight: 650;
-	--nb-h2-tracking: -0.015em;
-	--nb-h3-size: 1.1rem;
+	--nb-h1-tracking: -0.05em;
+	--nb-h2-size: 1.5rem;
+	--nb-h2-weight: 600;
+	--nb-h2-tracking: -0.04em;
+	--nb-h3-size: 1.25rem;
 	--nb-h3-weight: 600;
-	--nb-h3-tracking: -0.01em;
+	--nb-h3-tracking: -0.02em;
 	--nb-h4-weight: 600;
 
 	/* Shadows */
-	--nb-shadow-sm: 0 1px 2px oklch(0 0 0 / 0.04);
-	--nb-shadow: 0 1px 3px oklch(0 0 0 / 0.06), 0 1px 2px oklch(0 0 0 / 0.04);
-	--nb-shadow-lg: 0 4px 12px oklch(0 0 0 / 0.08), 0 2px 4px oklch(0 0 0 / 0.04);
+	--nb-shadow-sm: 0 1px 2px rgb(0 0 0 / 0.04);
+	--nb-shadow: 0 2px 2px rgb(0 0 0 / 0.04);
+	--nb-shadow-lg:
+		0 1px 1px rgb(0 0 0 / 0.02), 0 8px 16px -4px rgb(0 0 0 / 0.04),
+		0 24px 32px -8px rgb(0 0 0 / 0.06);
 }
 
-/* Wider content area on large displays (e.g. MacBook Pro 16″) */
-@media (min-width: 1536px) {
+/* The "On this page" menu stays under the header on narrow screens. */
+@media (max-width: 80rem) {
+	html {
+		scroll-padding-top: calc(var(--nb-header-height) + 5rem) !important;
+	}
+}
+
+@media (max-width: 40rem) {
 	:root {
-		--nb-content-max: 52rem;
+		--nb-h1-size: 2rem;
 	}
 }
 
@@ -103,46 +127,56 @@
 [data-mode="dark"] {
 	color-scheme: dark;
 
-	--nb-background: oklch(0.085 0 0);
-	--nb-foreground: oklch(0.97 0 0);
+	--nb-background: #000000;
+	--nb-foreground: #ededed;
+	--nb-prose: #a1a1a1;
 
-	--nb-card: #0F0F0F;
+	--nb-card: #0a0a0a;
 	--nb-card-foreground: var(--nb-foreground);
 
-	--nb-muted: #060606;
-	--nb-muted-foreground: oklch(0.556 0 0);
+	--nb-muted: #0a0a0a;
+	--nb-muted-foreground: #a1a1a1;
 
-	--nb-accent: oklch(0.269 0 0);
+	--nb-accent: #1a1a1a;
 	--nb-accent-foreground: var(--nb-foreground);
 
-	--nb-primary: oklch(0.9 0 0);
-	--nb-primary-foreground: oklch(0.085 0 0);
-	--nb-primary-hover: oklch(0.7 0 0);
+	--nb-primary: #ededed;
+	--nb-primary-foreground: #0a0a0a;
+	--nb-primary-hover: #cccccc;
+	--nb-link: #47a8ff;
 
-	--nb-border: oklch(0.269 0 0);
-	--nb-border-strong: oklch(0.371 0 0);
-	--nb-selected: oklch(0.371 0 0);
-	--nb-ring: oklch(0.9 0 0 / 0.35);
+	--nb-border: #242424;
+	--nb-border-strong: #3d3d3d;
+	--nb-selected: #242424;
+	--nb-ring: #47a8ff;
 
-	--nb-info: oklch(0.75 0.12 255);
-	--nb-info-foreground: oklch(0.75 0.12 255);
-	--nb-info-muted: oklch(0.17 0.03 260);
+	--nb-info: #47a8ff;
+	--nb-info-foreground: #47a8ff;
+	--nb-info-muted: #06193a;
 
-	--nb-success: oklch(0.72 0.12 150);
-	--nb-success-foreground: oklch(0.72 0.12 150);
-	--nb-success-muted: oklch(0.17 0.025 153);
+	--nb-success: #00ca50;
+	--nb-success-foreground: #00ca50;
+	--nb-success-muted: #002608;
 
-	--nb-warning: oklch(0.78 0.11 80);
-	--nb-warning-foreground: oklch(0.78 0.11 80);
-	--nb-warning-muted: oklch(0.19 0.03 70);
+	--nb-warning: #ff9300;
+	--nb-warning-foreground: #ff9300;
+	--nb-warning-muted: #2a1700;
 
-	--nb-danger: oklch(0.72 0.14 25);
-	--nb-danger-foreground: oklch(0.72 0.14 25);
-	--nb-danger-muted: oklch(0.17 0.03 25);
+	--nb-danger: #ff565f;
+	--nb-danger-foreground: #ff565f;
+	--nb-danger-muted: #330a11;
 
-	--nb-shadow-sm: 0 1px 2px oklch(0 0 0 / 0.2);
-	--nb-shadow: 0 1px 3px oklch(0 0 0 / 0.3), 0 1px 2px oklch(0 0 0 / 0.2);
-	--nb-shadow-lg: 0 4px 12px oklch(0 0 0 / 0.4), 0 2px 4px oklch(0 0 0 / 0.2);
+	--nb-code-bg: #0a0a0a;
+	--nb-code-text: #ededed;
+	--nb-code-comment: #8f8f8f;
+	--nb-code-keyword: #ff4d8d;
+	--nb-code-string: #00ca50;
+	--nb-code-constant: #47a8ff;
+	--nb-code-function: #c472fb;
+
+	--nb-shadow-sm: 0 1px 2px rgb(0 0 0 / 0.4);
+	--nb-shadow: 0 2px 2px rgb(0 0 0 / 0.4);
+	--nb-shadow-lg: 0 24px 32px -8px rgb(0 0 0 / 0.7);
 }
 
 /* ---- Tailwind theme mapping ----
@@ -165,6 +199,8 @@
 	--color-primary: var(--nb-primary);
 	--color-primary-foreground: var(--nb-primary-foreground);
 	--color-primary-hover: var(--nb-primary-hover);
+
+	--color-link: var(--nb-link);
 
 	--color-border: var(--nb-border);
 	--color-border-strong: var(--nb-border-strong);
@@ -198,7 +234,9 @@
 /* ---- Minimal overrides the plugin doesn't cover ---- */
 html {
 	font-family: var(--nb-font-sans);
-	font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+	-webkit-font-smoothing: antialiased;
+	-moz-osx-font-smoothing: grayscale;
+	scroll-padding-top: calc(var(--nb-header-height) + 1.5rem);
 }
 
 body {
@@ -212,8 +250,8 @@ body {
 }
 
 ::selection {
-	background: color-mix(in oklch, var(--nb-primary) 10%, transparent);
-	color: var(--nb-foreground);
+	background: var(--nb-foreground);
+	color: var(--nb-background);
 }
 
 /* ---- Focus indicators ---- */
@@ -262,25 +300,17 @@ body {
 pre.astro-code {
 	position: relative;
 	margin: 1rem 0;
-	padding: 0.75rem 1rem;
+	padding: 1rem;
 	border-radius: 0.5rem;
 	border: 1px solid var(--nb-border);
-	background-color: var(--nb-card);
+	background-color: var(--nb-code-bg);
 	overflow-x: auto;
 	font-family: var(--nb-font-mono);
-	font-size: 0.875rem;
-	line-height: 1.625;
+	font-size: 0.8125rem;
+	line-height: 1.25rem;
 }
 pre.astro-code > code {
 	background: transparent;
-}
-
-/* Classed Shiki tokens set --shiki-light/--shiki-dark once in _nimbus/shiki.css. */
-pre.astro-code span {
-	color: var(--shiki-light, inherit);
-}
-[data-mode="dark"] pre.astro-code span {
-	color: var(--shiki-dark, inherit);
 }
 
 /* Copy button injected by initCodeCopy. */
@@ -291,8 +321,8 @@ pre.astro-code span {
 	display: inline-flex;
 	align-items: center;
 	justify-content: center;
-	width: 1.75rem;
-	height: 1.75rem;
+	width: 2rem;
+	height: 2rem;
 	margin: 0;
 	padding: 0;
 	border: 1px solid var(--nb-border);
@@ -326,7 +356,7 @@ pre.astro-code span {
 /* ---- Premium code chrome ---- */
 
 /* Every Shiki block is wrapped in a .nb-code-figure (titled or not).
-   Chrome lives on the figure so the language badge + copy button can sit
+   Chrome lives on the figure so the copy button can sit
    on a non-scrolling ancestor — iOS Safari slides absolutely-positioned
    children of overflow:auto containers. */
 .nb-code-figure {
@@ -334,7 +364,7 @@ pre.astro-code span {
 	margin: 1rem 0;
 	border: 1px solid var(--nb-border);
 	border-radius: 0.5rem;
-	background-color: var(--nb-card);
+	background-color: var(--nb-code-bg);
 	overflow: hidden;
 }
 .nb-code-figure > pre.astro-code {
@@ -350,7 +380,7 @@ pre.astro-code span {
 	gap: 0.75rem;
 	padding: 0.5rem 0.875rem;
 	border-bottom: 1px solid var(--nb-border);
-	background: color-mix(in oklch, var(--nb-muted) 50%, transparent);
+	background: var(--nb-background);
 	font-family: var(--nb-font-mono);
 	font-size: 0.75rem;
 	line-height: 1.4;
@@ -364,45 +394,8 @@ pre.astro-code span {
 }
 .nb-code-title-lang {
 	flex-shrink: 0;
-	padding: 0.0625rem 0.375rem;
-	border-radius: 0.25rem;
-	background: var(--nb-muted);
 	color: var(--nb-muted-foreground);
-	font-size: 0.6875rem;
-	letter-spacing: 0.02em;
-	text-transform: uppercase;
-}
-
-/* Language badge — pinned to the figure (which doesn't scroll), so it
-   stays at top-right even when the pre overflows horizontally. Hidden
-   when a figcaption is already showing the language (titled blocks). */
-.nb-code-figure[data-nb-lang]:not(.nb-code-figure-titled)::before {
-	content: attr(data-nb-lang);
-	position: absolute;
-	top: 0.5rem;
-	right: 0.625rem;
-	padding: 0.0625rem 0.375rem;
-	border-radius: 0.25rem;
-	background: var(--nb-muted);
-	color: var(--nb-muted-foreground);
-	font-family: var(--nb-font-mono);
-	font-size: 0.6875rem;
-	letter-spacing: 0.02em;
-	text-transform: uppercase;
-	pointer-events: none;
-	opacity: 0.75;
-	transition: opacity 0.15s ease;
-	z-index: 1;
-}
-.nb-code-figure:hover::before {
-	opacity: 0;
-}
-/* Hide plaintext/text "language" — it's noise. */
-.nb-code-figure[data-nb-lang="text"]::before,
-.nb-code-figure[data-nb-lang="plaintext"]::before,
-.nb-code-figure[data-nb-lang="plain"]::before,
-.nb-code-figure[data-nb-lang="txt"]::before {
-	display: none;
+	font-size: 0.75rem;
 }
 
 /* Block-level lines so tints + gutters paint across the full row. */
@@ -488,4 +481,11 @@ pre.astro-code .highlighted-word {
 /* Hide hamburger on pages without a sidebar dialog. */
 body:not(:has([data-mobile-sidebar])) [data-menu-btn] {
 	display: none;
+}
+
+/* ---- Search results: the words that match ---- */
+[data-search-results] mark {
+	border-radius: 0.125rem;
+	background: var(--nb-info-muted);
+	color: var(--nb-info);
 }

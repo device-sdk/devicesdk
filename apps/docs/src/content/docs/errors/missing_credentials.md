@@ -2,6 +2,7 @@
 title: "Error: missing_credentials"
 description: The request had no Bearer token, session cookie, or CLI token.
 sidebar:
+  label: missing_credentials
   order: 999
 ---
 

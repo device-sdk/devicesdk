@@ -19,20 +19,20 @@ export type ButtonVariant =
 export type ButtonSize = "xs" | "sm" | "base" | "lg";
 export type ButtonShape = "base" | "square" | "circle";
 
-// `rounded-lg` is the default radius for every button; `circle` overrides
+// `rounded-md` is the default radius for every button; `circle` overrides
 // it to `rounded-full` (see `buttonVariants`), `square` keeps it.
 export const buttonBase =
-  "group inline-flex w-max shrink-0 items-center justify-center rounded-lg font-medium whitespace-nowrap no-underline transition-all cursor-pointer select-none focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2 disabled:cursor-not-allowed disabled:opacity-50";
+  "group inline-flex w-max shrink-0 items-center justify-center rounded-md font-medium whitespace-nowrap no-underline transition-all cursor-pointer select-none focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2 disabled:cursor-not-allowed disabled:opacity-50";
 
 export const buttonVariantClasses: Record<ButtonVariant, string> = {
   primary:
-    "bg-primary text-primary-foreground shadow-sm hover:bg-primary-hover hover:shadow",
+    "bg-primary text-primary-foreground hover:bg-primary-hover",
   secondary:
-    "bg-card text-foreground ring ring-border shadow-sm hover:bg-accent hover:ring-border-strong",
+    "bg-card text-foreground ring ring-border hover:bg-accent hover:ring-border-strong",
   ghost: "bg-transparent text-foreground shadow-none hover:bg-accent",
-  destructive: "bg-danger text-white shadow-sm hover:bg-danger/90",
+  destructive: "bg-danger text-white hover:bg-danger/90",
   "secondary-destructive":
-    "bg-card text-danger ring ring-border shadow-sm hover:bg-accent hover:ring-danger/40",
+    "bg-card text-danger ring ring-border hover:bg-accent hover:ring-danger/40",
   outline:
     "bg-transparent text-foreground ring ring-border hover:ring-border-strong",
 };
@@ -72,7 +72,7 @@ export function buttonVariants({
   size = "base",
   shape = "base",
 }: ButtonVariantsOptions = {}): string {
-  // base + square inherit `rounded-lg` from buttonBase; circle overrides it
+  // base + square inherit `rounded-md` from buttonBase; circle overrides it
   // to a full pill.
   const dims =
     shape === "base"

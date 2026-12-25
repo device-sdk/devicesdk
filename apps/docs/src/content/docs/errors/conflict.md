@@ -2,6 +2,7 @@
 title: "Error: conflict"
 description: The resource changed while the request was running; retry after re-reading.
 sidebar:
+  label: conflict
   order: 999
 ---
 

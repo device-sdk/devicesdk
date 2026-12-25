@@ -2,6 +2,7 @@
 title: "Error: plan_token_expired"
 description: The MCP plan_token is older than 5 minutes.
 sidebar:
+  label: plan_token_expired
   order: 999
 ---
 

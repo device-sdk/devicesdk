@@ -2,6 +2,7 @@
 title: "Error: rate_limited"
 description: This token exceeded its per-class request budget for the MCP server.
 sidebar:
+  label: rate_limited
   order: 999
 ---
 

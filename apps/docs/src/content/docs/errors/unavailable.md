@@ -2,6 +2,7 @@
 title: "Error: unavailable"
 description: The server could not complete the request because a backend or the device service failed.
 sidebar:
+  label: unavailable
   order: 999
 ---
 

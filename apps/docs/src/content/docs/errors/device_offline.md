@@ -2,6 +2,7 @@
 title: "Error: device_offline"
 description: The device is not connected, so the command was not delivered.
 sidebar:
+  label: device_offline
   order: 999
 ---
 

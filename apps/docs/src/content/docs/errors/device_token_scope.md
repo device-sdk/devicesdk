@@ -2,6 +2,7 @@
 title: "Error: device_token_scope"
 description: A firmware credential was used outside the one device WebSocket it is bound to.
 sidebar:
+  label: device_token_scope
   order: 999
 ---
 

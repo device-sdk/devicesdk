@@ -132,15 +132,13 @@ if (response.type === "uart_read_result") {
 
 ## Touch Events - Not Yet Supported
 
-:::caution
-Touch events are **not yet supported**. Receiving them requires an
-event-driven UART receive path on the firmware (a `uart_monitor` command that
-pushes incoming bytes as `uart_data` events into `onMessage`) - this is
-planned Phase 2 work; the design lives in
-[docs/designs/nextion-dev-experience.md](https://github.com/device-sdk/devicesdk/blob/main/docs/designs/nextion-dev-experience.md).
-Until it lands, scripts that need touch input must poll `DEVICE.uartRead`
-from a cron.
-:::
+> Touch events are **not yet supported**. Receiving them requires an
+> event-driven UART receive path on the firmware (a `uart_monitor` command that
+> pushes incoming bytes as `uart_data` events into `onMessage`) - this is
+> planned Phase 2 work; the design lives in
+> [docs/designs/nextion-dev-experience.md](https://github.com/device-sdk/devicesdk/blob/main/docs/designs/nextion-dev-experience.md).
+> Until it lands, scripts that need touch input must poll `DEVICE.uartRead`
+> from a cron.
 
 The `devicesdk dev` simulator's UART panel can inject raw bytes into a port's
 receive buffer (with a touch-frame preset), which lets you exercise

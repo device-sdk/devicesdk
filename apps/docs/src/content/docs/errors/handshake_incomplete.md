@@ -2,6 +2,7 @@
 title: "Error: handshake_incomplete"
 description: The device WebSocket opened but the firmware never announced its capabilities.
 sidebar:
+  label: handshake_incomplete
   order: 999
 ---
 

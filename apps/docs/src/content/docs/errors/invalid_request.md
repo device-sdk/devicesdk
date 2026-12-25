@@ -2,6 +2,7 @@
 title: "Error: invalid_request"
 description: The request body or query was rejected before anything changed.
 sidebar:
+  label: invalid_request
   order: 999
 ---
 

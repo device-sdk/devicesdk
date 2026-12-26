@@ -1,5 +1,21 @@
 # @devicesdk/firmware-pico
 
+## 1.1.0
+
+### Minor Changes
+
+- 5ea42fe: Pulse counters and servos. `configureCounter` and `readCounter` count pulses on the board (flow and energy meters, rain gauges) or follow a quadrature encoder, without losing any while the script is busy or the server is away. `setServo` moves a servo to an angle.
+
+  PWM pins of an ESP32 can now have up to four different frequencies at the same time: before, changing one changed them all. On the Pico, PWM below 2 kHz now has the right frequency.
+
+- c9d6a53: Fail-safe outputs: `this.env.DEVICE.configureFailsafe(30_000, { 4: "low" })` makes the board set those pins by itself after that long without the server, instead of keeping a relay on. It works on ESP32 and Pico, needs the new firmware, and the device log says when it was used. `devicesdk inspect` has a `failsafe` command.
+
+  ESP32 fixes: PWM reaches the pin again (since 1.0.0 the pin stayed low), also after `setGpioState` on the same pin, and the board no longer restarts when the server is down for more than about 30 seconds.
+
+### Patch Changes
+
+- 7bd8ce6: UART ports use the `parity` of the script. ESP32-C61: SPI works, in place of the onboard LED. Pico: turning input monitoring off stops the events of the pin.
+
 ## 1.0.0
 
 ### Major Changes

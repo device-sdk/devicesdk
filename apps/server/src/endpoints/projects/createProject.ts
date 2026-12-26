@@ -5,7 +5,7 @@ import { RESOURCE_LIMITS } from "../../foundation/consts";
 import { enforceResourceLimit } from "../../foundation/limits";
 import type { AppContext, tableProjects } from "../../types";
 
-const projectSlugRegex = /^[a-z][a-z0-9-]{0,35}$/;
+const projectSlugRegex = /^[a-z][a-z0-9-]{0,31}$/;
 
 export class CreateProject extends BaseRoute {
 	public schema = {
@@ -15,7 +15,7 @@ export class CreateProject extends BaseRoute {
 		request: {
 			body: contentJson(
 				z.object({
-					project_slug: z.string().min(1).max(36),
+					project_slug: z.string().min(1).max(32),
 					name: z.string().max(100).optional(),
 					description: z.string().max(500).optional(),
 				}),

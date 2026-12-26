@@ -82,13 +82,13 @@ Common ESP32 DevKit wiring: UART2 with TX=GPIO17, RX=GPIO16.
 | `connect()` | `uart_configure` for the port/pins/baud |
 | `setPage(page)` | `page <n>` |
 | `setText(component, value)` | `<comp>.txt="<value>"` - quotes/control chars stripped, `\\` and `\r` escapes encoded |
-| `setNumber(component, value)` | `<comp>.val=<value>` |
+| `setNumber(component, value)` | `<comp>.val=<value>` (integers only) |
 | `setVisible(component, visible)` | `vis <comp>,<0/1>` |
-| `setTextColor(component, color)` | `pco <comp>,<color>` (16-bit 565 RGB) |
-| `setBackgroundColor(component, color)` | `bco <comp>,<color>` (16-bit 565 RGB) |
+| `setTextColor(component, color)` | `<comp>.pco=<color>` (16-bit 565 RGB) |
+| `setBackgroundColor(component, color)` | `<comp>.bco=<color>` (16-bit 565 RGB) |
 | `refresh(component)` | `ref <comp>` |
-| `get(component, attribute?)` | `get <comp>.<attr>` (defaults to `.val`) - resolves with the reply, terminator stripped |
-| `getNumber(component)` | `get <comp>.val` parsed as a number (decimal or hex) |
+| `get(component, attribute?)` | `get <comp>.<attr>` (defaults to `.val`) - resolves with the value as text |
+| `getNumber(component)` | `get <comp>.val` as a number |
 | `sendRaw(instruction)` | raw instruction + terminator, for anything not covered |
 
 ### Static helpers
@@ -107,44 +107,21 @@ const title = await this.display.get('tTitle', 'txt'); // get tTitle.txt
 const temp = await this.display.getNumber('nTemp');  // parsed: 25
 ```
 
-`get` is request/response: the panel answers with the value plus the
-`0xFF 0xFF 0xFF` terminator, which the driver strips (any `bkcmd` ack bytes
-after the terminator are ignored). The driver reads in short chunks until it
-sees the terminator, bounded by `getTimeoutMs` (default 500 ms) and
-`getBufferSize` (default 64 bytes).
+The panel answers with a binary frame: `0x70` and the text, or `0x71` and a
+32-bit number. The driver decodes both and drops other messages that arrive
+first, such as touches. It waits up to `getTimeoutMs` (default 500 ms).
 
 `get` **throws** instead of guessing when something is wrong:
 
-- **No reply** (wrong component name, wiring, or baud rate) - the panel sent
-  nothing within the timeout budget.
-- **Truncated reply** - more than `getBufferSize` bytes without a terminator;
-  raise `getBufferSize` for long `.txt` values.
-- **Panel error** - the panel answered with its `0x00` error byte.
-
-`getNumber` parses both the decimal replies most firmware versions send and
-the hex replies (`0x19`) some panels send for numeric `.val` attributes.
-
-## Reading raw responses (pull model)
-
-The driver's `get` uses `DEVICE.uartRead`, which is pull-based. For data the
-panel pushes on its own (boot strings, `get` replies, touch events), read
-from the port directly:
-
-```typescript
-const response = await this.env.DEVICE.uartRead(2, 64, 500);
-if (response.type === 'uart_read_result') {
-  const text = NextionDisplay.bytesToAscii(response.payload.data);
-  console.log(`panel says: ${text}`);
-}
-```
+- **No reply** (wiring or baud rate).
+- **Panel error** - for example `0x1A`, a component that does not exist.
+- **Too long** - more than `getBufferSize` bytes (default 64); raise it for long
+  `.txt` values.
 
 ## Touch events
 
-**Touch events are not yet supported.** Receiving them requires an
-event-driven UART receive path on the firmware (a `uart_monitor` command that
-pushes incoming bytes as `uart_data` events). That is planned as Phase 2 - see
-`docs/designs/nextion-dev-experience.md` in the repo root. Until it lands,
-scripts that need touch input must poll `DEVICE.uartRead` on a cron.
+**Touch events do not reach the script by themselves.** Let the design change a
+number when a button is pressed, and read that number on a cron with `getNumber`.
 
 The `devicesdk dev` simulator can inject raw bytes into a port's receive
 buffer, which lets you exercise request/response logic (including `get`)

@@ -846,14 +846,14 @@ export default async function init(
 	const configPath = path.join(projectDir, "devicesdk.ts");
 
 	// Validate the project id against the config schema's slug shape before
-	// creating anything: the server accepts 1-36 chars, but the CLI's own
+	// creating anything: the server accepts 1-32 chars, but the CLI's own
 	// devicesdk.ts schema rejects ids with uppercase/spaces/underscores, so an
 	// invalid id would scaffold a project the CLI then refuses to load.
 	if (projectIdArg && !ID_SLUG_REGEX.test(projectIdArg)) {
 		if (json) {
 			emitJsonError(`Invalid project id "${projectIdArg}".`, {
 				code: "invalid_project_id",
-				hint: "Use lowercase letters, digits, and hyphens, starting with a letter (max 36 chars).",
+				hint: "Use lowercase letters, digits, and hyphens, starting with a letter (max 32 chars).",
 				docs: INIT_DOCS,
 			});
 		} else {
@@ -861,7 +861,7 @@ export default async function init(
 			console.error(
 				"  Project ids must start with a lowercase letter and contain only",
 			);
-			console.error("  lowercase letters, digits, and hyphens (max 36 chars).");
+			console.error("  lowercase letters, digits, and hyphens (max 32 chars).");
 		}
 		process.exit(EXIT.CONFIG_INVALID);
 	}

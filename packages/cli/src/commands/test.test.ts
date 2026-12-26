@@ -284,6 +284,22 @@ export class EngineSemantics {
 		]);
 	});
 
+	it("reports commands and logs without a scenario too", async () => {
+		const outcome = await runDeviceIsolated({
+			harnessUrl: harnessModuleUrl(),
+			bundleUrl: `data:text/javascript,${encodeURIComponent(
+				"export class Smoke { constructor(_c, env) { this.env = env; } async onDeviceConnect() { console.log('up'); await this.env.DEVICE.setGpioState(4, 'high'); } }",
+			)}`,
+			className: "Smoke",
+			vars: {},
+		});
+		if (!outcome.ok) throw new Error("the script did not run");
+		expect(outcome.report.commands?.map((c) => c.type)).toEqual([
+			"set_gpio_state",
+		]);
+		expect(outcome.report.logs?.[0]?.message).toContain("up");
+	});
+
 	it("runs a scenario delivered as JSON in the child and reports results", async () => {
 		const outcome = await runDeviceIsolated({
 			harnessUrl: harnessModuleUrl(),

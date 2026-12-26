@@ -102,6 +102,9 @@ export class DeviceSession {
 	private meta: DeviceMeta | null = null;
 
 	/**
+	 * Why the last handshake was refused, or null when it was accepted. */
+	private firmwareRefusal: string | null = null;
+	/**
 	 * Last time a "firmware too old" line was written to device_logs. A device
 	 * that keeps reconnecting with old firmware would otherwise flood the log;
 	 * one line per device per minute is enough to be actionable.
@@ -227,6 +230,7 @@ export class DeviceSession {
 			isOpen: () => this.deviceWs !== null,
 			isReady: () => this.handshakeDone,
 			sleepingUntil: () => this.sleep.until,
+			firmwareRefusal: () => this.firmwareRefusal,
 			firmware: this.firmware,
 			host: this.host,
 			direct: this.direct,
@@ -370,6 +374,7 @@ export class DeviceSession {
 		payload: unknown,
 	): boolean {
 		const result = parseDeviceHandshake(payload);
+		this.firmwareRefusal = result.ok ? null : result.message;
 		if (!result.ok) {
 			this.deps.logger.warn("Rejected device handshake", {
 				deviceId: this.deviceId,

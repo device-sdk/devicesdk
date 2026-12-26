@@ -223,11 +223,13 @@ static void process_worker_responses() {
                     payload["value"] = picojson::value((double)resp.data.gpio.analog_value);
                     break;
                 }
-                case CMD_GPIO_CONFIGURE_INPUT: {
+                case CMD_GPIO_CONFIGURE_INPUT:
+                case CMD_GPIO_DISABLE_MONITORING: {
                     response["type"] = picojson::value("command_ack");
                     payload["command"] = picojson::value("configure_gpio_input_monitoring");
                     payload["pin"] = picojson::value((double)resp.data.gpio.pin);
-                    payload["status"] = picojson::value("monitoring_enabled");
+                    payload["status"] = picojson::value(
+                        resp.original_cmd == CMD_GPIO_DISABLE_MONITORING ? "monitoring_disabled" : "monitoring_enabled");
                     break;
                 }
                 case CMD_PWM_SET: {

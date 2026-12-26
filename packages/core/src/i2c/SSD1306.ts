@@ -6,6 +6,11 @@ import type {
 import { type Font, font5x7, getCharData } from "./fonts/font5x7.js";
 import { I2cDevice, type I2cDeviceOptions } from "./I2cDevice.js";
 
+/** The firmware reads at most this many segments of one command. */
+const MAX_SEGMENTS = 16;
+/** A new segment costs more than sending this many bytes in between. */
+const SEGMENT_GAP = 16;
+
 export interface SSD1306Options extends I2cDeviceOptions {
 	width?: number;
 	height?: number;
@@ -32,6 +37,11 @@ export interface SSD1306Options extends I2cDeviceOptions {
  */
 export class SSD1306 extends I2cDevice {
 	private buffer: Uint8Array;
+	/**
+	 * Bytes that had a lit pixel in a command since the last full picture. The
+	 * board keeps what it got, so they are sent again also when they are now off.
+	 */
+	private lit: Uint8Array | null = null;
 	private _width: number;
 	private _height: number;
 	private controller: DisplayController;
@@ -376,19 +386,20 @@ export class SSD1306 extends I2cDevice {
 	}
 
 	/**
-	 * Generate a display update command with sparse encoding
-	 * Only sends non-zero segments to reduce payload size
-	 * @param options.init If true, firmware should run init sequence before displaying
-	 * @param options.compress If true (default), use sparse encoding; if false, send full buffer
+	 * Generate a display update command. The first one has the whole picture;
+	 * the next ones only the parts that have, or had, lit pixels.
+	 * @param options.init If true, the board sets the display up first. Also sends the whole picture
+	 * @param options.compress If false, always send the whole picture. Default: true
 	 */
 	toDisplayCommand(options?: {
 		init?: boolean;
 		compress?: boolean;
 	}): Omit<DisplayUpdateCommand, "id"> {
-		const compress = options?.compress ?? true;
-		const segments = compress
-			? this.sparseEncodeBuffer(this.buffer)
-			: [{ offset: 0, data: this.encodeBase64(this.buffer) }];
+		const full = options?.init || options?.compress === false || !this.lit;
+		const segments = (!full && this.changedSegments()) || [
+			{ offset: 0, data: this.encodeBase64(this.buffer) },
+		];
+		if (full) this.lit = this.buffer.slice();
 
 		return {
 			type: "display_update",
@@ -406,32 +417,23 @@ export class SSD1306 extends I2cDevice {
 		};
 	}
 
-	/**
-	 * Sparse encode a buffer, extracting only non-zero segments
-	 * Groups consecutive non-zero bytes into segments with offset and base64 data
-	 */
-	private sparseEncodeBuffer(buffer: Uint8Array): DisplaySegment[] {
-		const segments: DisplaySegment[] = [];
-		let segmentStart = -1;
-
-		for (let i = 0; i <= buffer.length; i++) {
-			const isNonZero = i < buffer.length && buffer[i] !== 0;
-
-			if (isNonZero && segmentStart === -1) {
-				// Start of a new segment
-				segmentStart = i;
-			} else if (!isNonZero && segmentStart !== -1) {
-				// End of current segment
-				const segmentData = buffer.slice(segmentStart, i);
-				segments.push({
-					offset: segmentStart,
-					data: this.encodeBase64(segmentData),
-				});
-				segmentStart = -1;
-			}
+	/** The parts that have or had lit pixels, or null when they are too many. */
+	private changedSegments(): DisplaySegment[] | null {
+		const lit = this.lit as Uint8Array;
+		const ranges: { start: number; end: number }[] = [];
+		for (let i = 0; i < this.buffer.length; i++) {
+			lit[i] |= this.buffer[i];
+			if (lit[i] === 0) continue;
+			const last = ranges.at(-1);
+			if (last && i - last.end <= SEGMENT_GAP) last.end = i + 1;
+			else ranges.push({ start: i, end: i + 1 });
 		}
-
-		return segments;
+		// Without segments the board would not know what to draw.
+		if (ranges.length === 0 || ranges.length > MAX_SEGMENTS) return null;
+		return ranges.map(({ start, end }) => ({
+			offset: start,
+			data: this.encodeBase64(this.buffer.slice(start, end)),
+		}));
 	}
 
 	/**

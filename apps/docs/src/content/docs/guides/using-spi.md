@@ -21,7 +21,7 @@ SPI is a fast bus with four wires, used by some sensors, displays and memory chi
 | Pico W, Pico 2 W | 0 and 1 | Fixed choices, see [SPI pins](/hardware/pico-w/#spi-pins) |
 | ESP32 | 0 or 1, one at a time | Any free GPIO. Common: CLK 18, MOSI 23, MISO 19, CS 5 |
 | ESP32-C3 | 0 | Any free GPIO |
-| ESP32-C61 | No | The onboard LED uses the [only SPI bus](/hardware/esp32-c61/#limits) |
+| ESP32-C61 | 0 | Any free GPIO. The onboard LED [stops working](/hardware/esp32-c61/#limits) |
 
 A bus has one CS pin, so it talks to one chip.
 

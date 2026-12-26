@@ -197,7 +197,7 @@ describe("DeviceSDKConfigSchema", () => {
 	});
 
 	it("should fail validation for an over-length device id", () => {
-		const longId = "a".repeat(37);
+		const longId = "a".repeat(33);
 		const config = {
 			projectId: "my-project",
 			devices: {

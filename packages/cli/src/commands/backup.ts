@@ -228,8 +228,14 @@ export async function backupDownload(
 			{ code: "invalid_backup_id" },
 		);
 	}
-	const token = await requireAuth();
 	const out = options.out ?? `${id}.tar.gz`;
+	if (out === "-" && isJsonMode(options)) {
+		fail("--json and --out - both write to standard output.", options, {
+			code: "invalid_options",
+			hint: "Download to a file with --out <file>, or leave out --json.",
+		});
+	}
+	const token = await requireAuth();
 	try {
 		const result = await downloadBackup(token, id, out);
 		if (isJsonMode(options)) {

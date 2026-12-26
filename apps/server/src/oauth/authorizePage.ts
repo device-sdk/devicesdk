@@ -320,7 +320,7 @@ function renderConsentPage(
       <p><strong>Permissions requested by this client</strong></p>
       ${raw(scopeCheckboxes)}
       <p style="margin-top: 8px;">Uncheck anything you do not want to grant. A token cannot
-      exceed what the client asked for, and the dashboard's Tokens page can revoke it at any
+      exceed what the client asked for, and the dashboard's API Tokens page can revoke it at any
       time. It expires automatically after 30 days.</p>
     </div>
 

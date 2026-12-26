@@ -83,7 +83,8 @@ export function stateFromMessage(
 	}
 	if (message.type === "pin_state_update") {
 		return {
-			entity_id: `gpio_pin_${pin}_analog`,
+			// A digital read is the same value as in gpio_state_changed.
+			entity_id: `gpio_pin_${pin}${typeof payload.value === "number" ? "_analog" : ""}`,
 			value: payload.value,
 			source: message.type,
 		};

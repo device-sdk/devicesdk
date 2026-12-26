@@ -10,10 +10,10 @@ import { z } from "zod";
 export type { DeviceType, HaEntityDeclaration } from "@devicesdk/core";
 
 // Slug shape shared by project IDs and device IDs: a lowercase letter, then
-// lowercase letters, digits, and hyphens, max 36 chars. Mirrors the server's
+// lowercase letters, digits, and hyphens, max 32 chars. Mirrors the server's
 // RESOURCE_LIMITS slug validation - the CLI rejects early so a bad config
 // never survives to deploy.
-export const ID_SLUG_REGEX = /^[a-z][a-z0-9-]{0,35}$/;
+export const ID_SLUG_REGEX = /^[a-z][a-z0-9-]{0,31}$/;
 
 const deviceTypeSchema: z.ZodType<DeviceType> = z.enum(DEVICE_TYPES);
 
@@ -117,7 +117,7 @@ function createConfigSchemas(allowScaffoldWifi: boolean) {
 
 	const deviceSDKConfigSchema = z
 		.object({
-			projectId: z.string().min(1).max(36).regex(ID_SLUG_REGEX),
+			projectId: z.string().min(1).max(32).regex(ID_SLUG_REGEX),
 			devices: z.record(z.string(), deviceConfigSchema),
 		})
 		.superRefine((config, ctx) => {
@@ -129,7 +129,7 @@ function createConfigSchemas(allowScaffoldWifi: boolean) {
 					ctx.addIssue({
 						code: z.ZodIssueCode.custom,
 						path: ["devices", deviceId],
-						message: `Device id "${deviceId}" is invalid - use lowercase letters, digits, and hyphens, starting with a letter (max 36 chars)`,
+						message: `Device id "${deviceId}" is invalid - use lowercase letters, digits, and hyphens, starting with a letter (max 32 chars)`,
 					});
 				}
 			}

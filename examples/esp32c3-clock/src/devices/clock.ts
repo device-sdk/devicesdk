@@ -184,7 +184,7 @@ export class ClockDevice extends DeviceEntrypoint {
 		console.info(`Clock → ${time}  ${date}  (${TIMEZONE})`);
 
 		await this.env.DEVICE.sendCommand(
-			this.display.toDisplayCommand({ init: true, compress: false }),
+			this.display.toDisplayCommand({ init: true }),
 		);
 	}
 }

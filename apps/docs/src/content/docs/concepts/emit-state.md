@@ -89,6 +89,7 @@ The server publishes these by itself when the board sends them:
 | Reading | Name | `source` in `devicesdk.ts` |
 |---|---|---|
 | An input that you [monitor](/concepts/device-api/#configuregpioinputmonitoring) changes | `gpio_pin_4` | `gpio_state_changed` |
+| `getPinState(4, "digital")` | `gpio_pin_4` | `pin_state_update` |
 | `getPinState(26, "analog")` | `gpio_pin_26_analog` | `pin_state_update` |
 | `getTemperature()` | `temperature` | `temperature_result` |
 

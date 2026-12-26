@@ -266,12 +266,11 @@ export interface DeviceSenderInterface {
 	getTemperature(): Promise<DeviceResponse>;
 
 	/**
-	 * Configure the hardware watchdog. Once enabled with `enable=true`, the
-	 * watchdog cannot be disabled until reboot - call {@link watchdogFeed}
-	 * within `timeoutMs` or the device hard-resets.
+	 * Configure the hardware watchdog. On an ESP32, call {@link watchdogFeed}
+	 * within `timeoutMs` or the board restarts. The Pico has its own watchdog that
+	 * the firmware feeds: there, this only changes the timeout.
 	 *
-	 * @param timeoutMs Watchdog timeout in milliseconds. Range varies by chip
-	 *   (Pico: up to 8388 ms; ESP32: up to ~30000 ms).
+	 * @param timeoutMs ESP32: 1000 to 30000. Pico: moved into 5000 to 8000.
 	 */
 	watchdogConfigure(timeoutMs: number, enable: boolean): Promise<void>;
 

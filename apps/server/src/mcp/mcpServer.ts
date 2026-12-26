@@ -23,7 +23,7 @@ Token scopes: read (list/status/logs/metrics/versions), write (env vars,
 upload/deploy scripts), hardware (send_command, OTA updates, Wi-Fi setup
 password), admin (deletes, tokens, webhooks, server). The tool result and the 403 body name the scope
 you need. To get more, create an API token with that scope on the dashboard's
-Tokens page, or restart the OAuth flow and grant it on the consent screen
+API Tokens page, or restart the OAuth flow and grant it on the consent screen
 (OAuth can never grant admin). Prefer a token scoped to the task over an
 admin token; write can run code on your devices.
 
@@ -94,7 +94,7 @@ https://docs.devicesdk.com/errors/ and the MCP guide at
 https://docs.devicesdk.com/mcp/.
 
 Rate limits: tool calls are budgeted per token and per class (read, write,
-hardware; defaults 120/30/20 per minute) plus 240 requests per minute for
+hardware, admin; defaults 120/30/20/10 per minute) plus 240 requests per minute for
 /mcp itself. Over budget the server answers rate_limited (retryable, with
 details.retry_after_seconds; the HTTP 429 also carries Retry-After). Wait that
 long or ask the operator to raise MCP_RATE_LIMIT_*_PER_MIN; do not retry in a

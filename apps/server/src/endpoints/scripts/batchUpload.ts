@@ -18,7 +18,7 @@ import type {
 	tableProjects,
 } from "../../types";
 
-const deviceSlugRegex = /^[a-z][a-z0-9-]{0,35}$/;
+const deviceSlugRegex = /^[a-z][a-z0-9-]{0,31}$/;
 
 export class BatchUploadScripts extends BaseRoute {
 	public schema = {

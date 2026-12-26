@@ -5,7 +5,7 @@ import { RESOURCE_LIMITS } from "../../foundation/consts";
 import { enforceResourceLimit } from "../../foundation/limits";
 import type { AppContext, tableDevices, tableProjects } from "../../types";
 
-const deviceSlugRegex = /^[a-z][a-z0-9-]{0,35}$/;
+const deviceSlugRegex = /^[a-z][a-z0-9-]{0,31}$/;
 
 export class CreateDevice extends BaseRoute {
 	public schema = {
@@ -18,7 +18,7 @@ export class CreateDevice extends BaseRoute {
 			}),
 			body: contentJson(
 				z.object({
-					device_id: z.string().min(1).max(36),
+					device_id: z.string().min(1).max(32),
 					name: z.string().max(100).optional(),
 					description: z.string().max(500).optional(),
 				}),

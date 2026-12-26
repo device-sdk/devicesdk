@@ -99,6 +99,7 @@ try {
 		commandTimeoutMs: scenario?.commandTimeoutMs,
 	});
 
+	const emitReport = (report) => emit({ report: { ...report, logs: harness.logs, commands: harness.commands, state: harness.state, kv: harness.kv } });
 	if (scenario) {
 		const result = await runHarnessScenario(harness, scenario);
 		if (harness.connected) {
@@ -106,7 +107,7 @@ try {
 				result.errors.push({ step: scenario.steps.length, description: "disconnect", message: error instanceof Error ? error.message : String(error) });
 			}
 		}
-		emit({ report: { errors: result.errors, logs: harness.logs, commands: harness.commands, state: harness.state, kv: harness.kv } });
+		emitReport({ errors: result.errors });
 	} else {
 		const report = { connect: { ok: false }, crons: [], errors: [] };
 		try {
@@ -137,7 +138,7 @@ try {
 		for (const entry of harness.errors) {
 			report.errors.push({ step: 0, description: entry.hook + (entry.name ? " " + entry.name : ""), message: entry.message });
 		}
-		emit({ report });
+		emitReport(report);
 	}
 } catch (error) {
 	const message = error instanceof Error ? error.message : String(error);

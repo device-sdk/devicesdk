@@ -190,6 +190,17 @@ describe("devicesdk backup", () => {
 		);
 	});
 
+	it("download refuses --out - with --json, before it downloads", async () => {
+		await expect(
+			backupDownload(metadata.id, { json: true, out: "-" }),
+		).rejects.toThrow();
+		expect(api.downloadBackup).not.toHaveBeenCalled();
+		expect(envelope()).toMatchObject({
+			ok: false,
+			error: { code: "invalid_options" },
+		});
+	});
+
 	it("verify accepts a real archive built by the server format", async () => {
 		const dir = mkdtempSync(join(tmpdir(), "dsdk-cli-verify-"));
 		const data = new TextEncoder().encode("console.log(1)");

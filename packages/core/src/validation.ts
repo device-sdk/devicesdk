@@ -323,7 +323,7 @@ export function validateDeviceCommandPayload(
 				fail(
 					"timeoutMs",
 					payload.timeout_ms,
-					"a number in 1..30000 ms (Pico clamps to 8388)",
+					"a number in 1..30000 ms (a Pico uses 5000 to 8000)",
 					DEVICE_DOCS,
 				);
 			}

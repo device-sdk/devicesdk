@@ -188,6 +188,12 @@ typedef struct {
     size_t length;
 } spi_read_payload_t;
 
+typedef enum {
+    WORKER_PARITY_NONE = 0,
+    WORKER_PARITY_ODD = 1,
+    WORKER_PARITY_EVEN = 2
+} worker_uart_parity_t;
+
 // UART configure payload
 typedef struct {
     uint8_t port;

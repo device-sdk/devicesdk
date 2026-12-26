@@ -807,3 +807,24 @@ TEST_F(WebSocketHandlerTest, ConfigureFailsafeRejectsBadPayloads) {
         EXPECT_EQ(test_get_last_queued_command(), nullptr) << payload;
     }
 }
+
+TEST_F(WebSocketHandlerTest, UartParityIsReadAsText) {
+    const struct { const char *json; int parity; } cases[] = {
+        {"", WORKER_PARITY_NONE},
+        {",\"parity\":\"none\"", WORKER_PARITY_NONE},
+        {",\"parity\":\"even\"", WORKER_PARITY_EVEN},
+        {",\"parity\":\"odd\"", WORKER_PARITY_ODD},
+    };
+    const std::string base =
+        "{\"type\":\"uart_configure\",\"payload\":{\"port\":1,\"tx_pin\":4,\"rx_pin\":5,\"baud_rate\":9600";
+    for (const auto &c : cases) {
+        test_reset_last_queued_command();
+        handle_websocket_message((base + c.json + "}}").c_str());
+        const worker_command_t *queued = test_get_last_queued_command();
+        ASSERT_NE(queued, nullptr) << c.json;
+        EXPECT_EQ(queued->payload.uart_configure.parity, c.parity) << c.json;
+    }
+    test_reset_last_queued_command();
+    handle_websocket_message((base + ",\"parity\":\"mark\"}}").c_str());
+    EXPECT_EQ(test_get_last_queued_command(), nullptr);
+}

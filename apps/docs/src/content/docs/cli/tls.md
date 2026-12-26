@@ -41,7 +41,7 @@ Save the private key of the standby CA in an encrypted file, to keep offline. Do
 devicesdk tls export-standby --passphrase-file ~/.tls-pass --out ./tls-standby.json
 ```
 
-The passphrase needs at least 12 characters. The CLI checks that it can decrypt the file and tells the server, which then deletes its copy. Your file is then the only one.
+The passphrase needs at least 12 characters. The CLI checks that it can decrypt the file and tells the server, which then deletes its copy. Your file is then the only one. With `--json`, `data` has `keyId` and `path`.
 
 ## `tls confirm-standby`
 
@@ -50,6 +50,8 @@ Finish an export that was interrupted after the file was written:
 ```bash
 devicesdk tls confirm-standby --file ./tls-standby.json --passphrase-file ~/.tls-pass
 ```
+
+With `--json`, `data` has `keyId` and `confirmed`.
 
 ## Related
 

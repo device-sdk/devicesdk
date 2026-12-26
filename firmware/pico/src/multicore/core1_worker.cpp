@@ -152,6 +152,12 @@ static void handle_gpio_configure_input(const worker_command_t* cmd, worker_resp
     resp->data.gpio.pin = pin;
 }
 
+static void handle_gpio_disable_monitoring(const worker_command_t* cmd, worker_response_t* resp) {
+    core1_remove_monitored_pin(cmd->payload.gpio.pin);
+    resp->status = RESPONSE_SUCCESS;
+    resp->data.gpio.pin = cmd->payload.gpio.pin;
+}
+
 static void handle_pwm_set(const worker_command_t* cmd, worker_response_t* resp) {
     uint8_t pin = cmd->payload.pwm.pin;
     uint32_t freq = cmd->payload.pwm.frequency;
@@ -668,6 +674,9 @@ static worker_response_t execute_command(const worker_command_t* cmd) {
             break;
         case CMD_GPIO_CONFIGURE_INPUT:
             handle_gpio_configure_input(cmd, &resp);
+            break;
+        case CMD_GPIO_DISABLE_MONITORING:
+            handle_gpio_disable_monitoring(cmd, &resp);
             break;
         case CMD_PWM_SET:
             handle_pwm_set(cmd, &resp);

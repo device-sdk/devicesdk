@@ -49,7 +49,7 @@ export function flashSizeFor(
 	return size === 4 || size === 8 ? size : null;
 }
 const LED_SEQUENCE =
-	"LED status sequence after reboot: 1 blink = booted, then 2 blinks = Wi-Fi connected, then 3 blinks = cloud connected.";
+	"LED status sequence after reboot: 1 blink = booted, then 2 blinks = Wi-Fi connected, then 3 blinks = connected to your server.";
 
 function fail(
 	json: boolean,

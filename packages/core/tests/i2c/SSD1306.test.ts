@@ -132,19 +132,39 @@ describe("SSD1306", () => {
 			expect(cmd.payload.segments[0].data.length).toBeGreaterThan(0);
 		});
 
-		it("sparse-encodes by default, emitting zero segments for an empty buffer", () => {
+		const offsets = (d: SSD1306) =>
+			d.toDisplayCommand().payload.segments.map((s) => s.offset);
+		const bytes = (d: SSD1306) =>
+			d
+				.toDisplayCommand()
+				.payload.segments.map((s) => [...Buffer.from(s.data, "base64")]);
+
+		it("sends the whole picture first, then only the parts with pixels", () => {
 			const d = new SSD1306({ address: "0x3C" });
-			const cmd = d.toDisplayCommand();
-			expect(cmd.payload.segments).toEqual([]);
+			d.setPixel(0, 0).setPixel(100, 0);
+			expect(bytes(d)[0]).toHaveLength(1024);
+			expect(offsets(d)).toEqual([0, 100]);
 		});
 
-		it("sparse-encodes a single non-zero run as one segment with the right offset", () => {
+		it("turns off pixels that were lit before", () => {
 			const d = new SSD1306({ address: "0x3C" });
-			// Pixel at (0, 0) sets buffer[0] bit 0 → byte 0 = 0x01
-			d.setPixel(0, 0);
-			const cmd = d.toDisplayCommand();
-			expect(cmd.payload.segments).toHaveLength(1);
-			expect(cmd.payload.segments[0].offset).toBe(0);
+			d.toDisplayCommand({ init: true });
+			d.setPixel(5, 0);
+			expect(bytes(d)).toEqual([[1]]);
+			d.clear().setPixel(5, 1);
+			expect(bytes(d)).toEqual([[2]]);
+			d.clear();
+			expect(offsets(d)).toEqual([5]);
+			expect(bytes(d)).toEqual([[0]]);
+		});
+
+		it("sends the whole picture when it has no parts or too many", () => {
+			const d = new SSD1306({ address: "0x3C" });
+			d.toDisplayCommand({ init: true });
+			expect(bytes(d)[0]).toHaveLength(1024);
+			for (let i = 0; i < 1024; i += 32) d.setPixel(i % 128, (i >> 7) * 8);
+			expect(offsets(d)).toEqual([0]);
+			expect(bytes(d)[0]).toHaveLength(1024);
 		});
 	});
 

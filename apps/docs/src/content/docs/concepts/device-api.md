@@ -202,7 +202,7 @@ spiRead(bus: number, bytesToRead: number): Promise<DeviceResponse>
 
 `frequency` is from 1 to 62,500,000 Hz. `spiTransfer` writes and reads at the same time and answers `spi_transfer_result`; `spiRead` answers `spi_read_result`. Both have `payload.data: string[]`. Read at most 256 bytes at a time.
 
-The ESP32-C3 has only bus `0`. On the ESP32-C61, SPI does not work: its onboard LED uses the only bus. See the [SPI guide](/guides/using-spi/).
+The ESP32-C3 and ESP32-C61 have only bus `0`. On the ESP32-C61, SPI takes that bus from the onboard LED or LED strip, which stops until the board restarts. See the [SPI guide](/guides/using-spi/).
 
 ## UART
 

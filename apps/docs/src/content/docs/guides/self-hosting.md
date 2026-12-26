@@ -93,7 +93,7 @@ Set them under `environment:` in `docker-compose.yml`, then run `docker compose 
 | `MDNS_HOSTNAME` | `devicesdk` | Name for mDNS, without `.local`. It is also in the certificate. |
 | `TLS_ENABLED` | `true` | HTTPS with the server's own certificate. `false` also needs `DEVICESDK_ALLOW_PLAINTEXT=true`. |
 | `DEVICESDK_ALLOW_PLAINTEXT` | `false` | Allows `TLS_ENABLED=false`. |
-| `SECURE_COOKIES` | `true` | Browsers only send the session cookie over HTTPS. Set `false` only for a [plain HTTP server](#plain-http-for-development). |
+| `SECURE_COOKIES` | `true`; `false` on a plain HTTP server without `TRUST_PROXY` | Browsers only send the session cookie over HTTPS. Set `false` only for a [plain HTTP server](#plain-http-for-development). |
 | `TLS_PINNED_CA_FILE` | - | Extra CA that devices trust. See [Devices through the proxy](#devices-through-the-proxy). |
 | `TLS_ROTATION_INTERVAL_MS` | `43200000` (12 h) | How often the server checks if its certificate needs to be renewed. |
 | `TRUST_PROXY` | `false` | Reads the client address and protocol from `X-Forwarded-For` and `X-Forwarded-Proto`. Only behind a [reverse proxy](#reverse-proxy-and-https). |
@@ -196,7 +196,6 @@ The server can run without TLS, for example to work on the dashboard:
 environment:
   TLS_ENABLED: "false"
   DEVICESDK_ALLOW_PLAINTEXT: "true"
-  SECURE_COOKIES: "false"
 ```
 
 Do not use this for a real installation. Passwords and tokens travel unencrypted, and the released firmware does not connect: it always uses TLS.
@@ -471,7 +470,7 @@ Start with `docker compose logs --tail 50 devicesdk`.
 | `devicesdk.local` is not found | The container does not use [host networking](#docker-without-host-networking), or the network blocks mDNS. Use the IP address or a DNS name. |
 | `tls_untrusted_ca` or a browser warning | [Trust the CA](#trust-the-ca-on-your-computers) on that computer. |
 | `tls_hostname_mismatch` | The certificate does not include the address that you use. `devicesdk tls status` with an address that works lists the ones it has. |
-| The login page comes back after you sign in | The server uses plain HTTP and `SECURE_COOKIES` is on. Use HTTPS. |
+| The login page comes back after you sign in | You use plain HTTP, but the server has `TRUST_PROXY` or `SECURE_COOKIES` on. Use HTTPS. |
 | A device does not connect after flashing | It cannot reach the address that it was flashed with, or the certificate does not include it. Flash it with one that `devicesdk tls status` lists. |
 | "Firmware is not currently published" when you flash | The server could not download the firmware from GitHub. Check its internet access and restart it. |
 

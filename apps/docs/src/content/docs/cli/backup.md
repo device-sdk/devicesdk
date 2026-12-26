@@ -51,7 +51,7 @@ devicesdk backup download backup-20261213T120000Z-0123456789ab --out /mnt/usb/de
 
 Downloads an archive by its id and checks its SHA-256. Without `-o, --out` it writes `<id>.tar.gz` in the current directory.
 
-`--out -` writes the archive to stdout. Don't combine it with `--json`:
+`--out -` writes the archive to stdout. It cannot be used with `--json`:
 
 ```bash
 devicesdk backup download backup-20261213T120000Z-0123456789ab --out - > archive.tar.gz

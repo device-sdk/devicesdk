@@ -383,9 +383,9 @@ void devicesdk_hal_blink_led(int count) {
         }
         vTaskDelay(100 / portTICK_PERIOD_MS);
 #else
-        devicesdk_hal_set_gpio(ONBOARD_LED_PIN, GPIO_STATE_HIGH);
+        devicesdk_hal_set_gpio(DEVICESDK_PIN_ONBOARD_LED, GPIO_STATE_HIGH);
         vTaskDelay(100 / portTICK_PERIOD_MS);
-        devicesdk_hal_set_gpio(ONBOARD_LED_PIN, GPIO_STATE_LOW);
+        devicesdk_hal_set_gpio(DEVICESDK_PIN_ONBOARD_LED, GPIO_STATE_LOW);
         vTaskDelay(100 / portTICK_PERIOD_MS);
 #endif
     }
@@ -487,10 +487,12 @@ bool devicesdk_hal_led_strip_update(const uint8_t *rgb, size_t num_pixels) {
 }
 
 void devicesdk_hal_set_gpio(uint8_t pin, gpio_state_t state) {
-    if (pin == DEVICESDK_PIN_ONBOARD_LED) pin = ONBOARD_LED_PIN;
+    bool onboard_led = pin == DEVICESDK_PIN_ONBOARD_LED;
+    if (onboard_led) pin = ONBOARD_LED_PIN;
 #ifdef CONFIG_DEVICESDK_LED_IS_ADDRESSABLE
     // An addressable LED needs the strip driver. After a configure on another
-    // pin, the onboard LED has no driver and stays as it is.
+    // pin or of the SPI bus, the onboard LED has no driver and stays as it is:
+    // its GPIO can belong to something else now.
     if (led_strip_lock()) {
         bool owns_pin = led_strip_handle && pin == led_strip_pin;
         if (owns_pin) {
@@ -505,6 +507,7 @@ void devicesdk_hal_set_gpio(uint8_t pin, gpio_state_t state) {
         }
         led_strip_unlock();
     }
+    if (onboard_led) return;
 #endif
     if (pin >= GPIO_NUM_MAX) {
         ESP_LOGE(TAG, "Invalid GPIO pin: %d", pin);
@@ -956,7 +959,7 @@ void devicesdk_hal_watchdog_feed(void) {
 bool devicesdk_hal_spi_configure(uint8_t bus, uint8_t clk_pin, uint8_t mosi_pin, uint8_t miso_pin, uint8_t cs_pin, uint32_t frequency, uint8_t mode) {
     // SPI3_HOST is preferred (SPI2 may be used by LED strip on SPI-backend chips),
     // but the RISC-V C-series only exposes SPI2 — on those we fall back to SPI2.
-    // On C61 this conflicts with an addressable LED; on C3 the LED uses RMT, so SPI2 is free.
+    // On the C61 the addressable LED uses SPI2 too, so the LED gives it up below.
 #if SOC_SPI_PERIPH_NUM >= 3
     spi_host_device_t host = SPI3_HOST;
 #else
@@ -986,6 +989,14 @@ bool devicesdk_hal_spi_configure(uint8_t bus, uint8_t clk_pin, uint8_t mosi_pin,
         // bus 1 would silently drive the same pins as bus 0.
         ESP_LOGE(TAG, "SPI bus 1 is not available on this target");
         return false;
+    }
+#endif
+
+#if defined(CONFIG_DEVICESDK_LED_IS_ADDRESSABLE) && !SOC_RMT_SUPPORTED
+    if (led_strip_lock()) {
+        if (led_strip_handle) ESP_LOGW(TAG, "SPI takes the bus of the LED: the LED stops until a restart");
+        led_strip_destroy();
+        led_strip_unlock();
     }
 #endif
 
@@ -1174,8 +1185,8 @@ bool devicesdk_hal_uart_configure(uint8_t port, uint8_t tx_pin, uint8_t rx_pin, 
 
     uart_parity_t par;
     switch (parity) {
-        case 1: par = UART_PARITY_ODD; break;
-        case 2: par = UART_PARITY_EVEN; break;
+        case WORKER_PARITY_ODD: par = UART_PARITY_ODD; break;
+        case WORKER_PARITY_EVEN: par = UART_PARITY_EVEN; break;
         default: par = UART_PARITY_DISABLE; break;
     }
 

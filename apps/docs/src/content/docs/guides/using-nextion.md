@@ -80,7 +80,7 @@ Use plain letters, digits and signs. Characters such as `°` and `é` can appear
 | `connect()` | Prepares the port |
 | `setPage(page)` | Shows a page, by its number |
 | `setText(component, text)` | Sets a text. Quotes are removed, because Nextion cannot show them this way |
-| `setNumber(component, value)` | Sets a number. Nextion numbers are integers |
+| `setNumber(component, value)` | Sets a whole number. For decimals, use `setText` |
 | `setVisible(component, visible)` | Shows or hides a component |
 | `setTextColor(component, color)`, `setBackgroundColor(component, color)` | Sets a color, as a 16-bit number (RGB565): `63488` is red, `31` is blue |
 | `refresh(component)` | Draws a component again |
@@ -88,27 +88,20 @@ Use plain letters, digits and signs. Characters such as `°` and `é` can appear
 | `getNumber(component)` | Reads `val` as a number |
 | `sendRaw(instruction)` | Sends any other Nextion instruction |
 
-If a color does not change, use the form of the Nextion manual: `sendRaw("tTime.pco=63488")` for the text and `sendRaw("tTime.bco=31")` for the background.
-
 ## Read a value from the panel
 
-`get` and `getNumber` expect an answer as text. According to the Nextion manual, a panel answers `get` with binary data, so these methods can fail with `cannot parse`. Then read the bytes yourself. This method, for the class above, reads a number component:
+`get` returns the text of an attribute, and `getNumber` a number:
 
 ```typescript
-async readNumber(component: string): Promise<number> {
-  await this.display.sendRaw(`get ${component}.val`);
-  const reply = await this.env.DEVICE.uartRead(2, 8, 500);
-  if (reply.type !== "uart_read_result") throw new Error("No answer");
-  const bytes = parseHexBytes(reply.payload.data); // from "@devicesdk/core"
-  // 0x71, four bytes with the lowest first, and three times 0xFF
-  if (bytes.length < 8 || bytes[0] !== 0x71) throw new Error("Unexpected answer");
-  return new DataView(bytes.buffer).getInt32(1, true);
-}
+const title = await this.display.get("tTitle", "txt");
+const target = await this.display.getNumber("nTarget");
 ```
+
+They throw when the panel does not answer, or reports an error because the component does not exist.
 
 ## Touch
 
-The board does not tell your script when the panel sends something. To react to a button on the screen, read the panel at intervals: let the design change a number when the button is pressed, and read that number.
+The board does not tell your script when the panel sends something. To react to a button on the screen, let the design change a number when the button is pressed, and read that number at intervals with `getNumber`.
 
 In [`devicesdk dev`](/cli/dev/), the UART panel of the simulator can send bytes to your script, including a touch, to test how it handles them.
 
@@ -117,7 +110,7 @@ In [`devicesdk dev`](/cli/dev/), the UART panel of the simulator can send bytes 
 - **Nothing changes on the panel.** Check that RX and TX are crossed, that GND is shared and that `baudRate` is the one of the design.
 - **One component does not change.** Its name must be the same as in the Nextion Editor, including capital letters, and its page must be on the screen.
 - **A text is cut.** Raise the maximum length of the component (`txt_maxl`) in the Nextion Editor.
-- **`get` fails with "no reply".** The same causes, or a component that does not exist.
+- **`get` fails with "no reply".** Check RX and TX, GND and `baudRate`.
 
 ## Next steps
 

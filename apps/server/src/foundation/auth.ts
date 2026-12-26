@@ -213,7 +213,7 @@ function missingScopesResponse() {
 				"Token has no scopes. Tokens issued before the scopes upgrade were invalidated.",
 			code: "token_scope_missing",
 			hint:
-				"Create a new API token on the dashboard's Tokens page (choose its scopes), " +
+				"Create a new API token on the dashboard's API Tokens page (choose its scopes), " +
 				"or run `devicesdk login` for a CLI token. OAuth clients must restart the " +
 				"authorization flow.",
 			docs: "https://docs.devicesdk.com/errors/token_scope_missing/",

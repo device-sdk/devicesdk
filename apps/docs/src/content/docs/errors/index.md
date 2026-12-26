@@ -74,7 +74,7 @@ The CLI login itself can also answer `authorization_expired` or
 | [`handshake_incomplete`](/errors/handshake_incomplete/) | 503 | The device is still connecting | Yes |
 | [`device_timeout`](/errors/device_timeout/) | 504 | No answer in 5 seconds | If a repeat is harmless |
 | [`command_not_supported`](/errors/command_not_supported/) | 400 | The firmware does not have this command | No |
-| [`firmware_too_old`](/errors/firmware_too_old/) | - | The server refuses the firmware. See the device log. Also `protocol_mismatch` and `invalid_handshake`. | No |
+| [`firmware_too_old`](/errors/firmware_too_old/) | 503 | The server refuses the firmware of the device. Also `protocol_mismatch` and `invalid_handshake`. | No |
 | [`script_error`](/errors/script_error/) | 500 | A script method failed | No |
 | [`result_not_serializable`](/errors/script_error/) | 500 | A script method returned something that is not JSON | No |
 | [`action_timeout`](/errors/action_timeout/) | 504 | A script method took more than 30 seconds | After you check |

@@ -171,7 +171,7 @@ The Wi-Fi password and the token are in the flash of the board, not encrypted. S
 { "ok": true, "command": "flash", "data": { "deviceId": "sensor-1", "deviceType": "esp32", "port": "/dev/ttyUSB0", "ledSequence": "..." } }
 ```
 
-A Pico has `mountpoint` in place of `port`. Between the events there are also lines of plain text: skip the lines that are not JSON. A flash that fails exits with code `6`.
+A Pico has `mountpoint` in place of `port`. A flash that fails exits with code `6`.
 
 ## Related
 

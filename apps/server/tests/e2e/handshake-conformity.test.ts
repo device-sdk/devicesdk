@@ -125,5 +125,15 @@ describe("device handshake conformance (server WS/HTTP)", () => {
 			await Bun.sleep(20);
 		}
 		expect(connected).toBe(false);
+
+		const command = await srv.post(
+			`/v1/projects/${PROJECT_SLUG}/devices/${deviceSlug}/command`,
+			{ token, body: { type: "get_temperature", payload: {} } },
+		);
+		expect(command.status).toBe(503);
+		expect(command.body).toMatchObject({
+			error: core.message,
+			code: "firmware_too_old",
+		});
 	});
 });

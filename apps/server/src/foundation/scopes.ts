@@ -122,9 +122,9 @@ export function scopeHint(required: Scope, granted: readonly Scope[]): string {
 			? "Only a firmware credential for this device can connect: download the device firmware again (or rotate its token) and reflash it."
 			: required === "admin"
 				? "Only the account owner can grant `admin`: use the dashboard (a browser session) " +
-					"or create an API token with the `admin` scope on the dashboard's Tokens page. " +
+					"or create an API token with the `admin` scope on the dashboard's API Tokens page. " +
 					"OAuth can never grant admin."
-				: `Create an API token with the \`${required}\` scope on the dashboard's Tokens page, ` +
+				: `Create an API token with the \`${required}\` scope on the dashboard's API Tokens page, ` +
 					`or, for MCP, restart the OAuth flow and grant \`${required}\` on the consent screen.`;
 	return (
 		`This token has the scopes [${have}] but this action needs \`${required}\`. ` +

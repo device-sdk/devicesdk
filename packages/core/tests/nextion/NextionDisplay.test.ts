@@ -2,9 +2,11 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { DeviceResponse, DeviceSenderInterface } from "../../src/index.js";
 import { NextionDisplay } from "../../src/nextion/NextionDisplay.js";
 
+type Call = { method: string; args: unknown[] };
+
 /** Captures every call made through the DEVICE bridge. */
 function makeDevice() {
-	const calls: Array<{ method: string; args: unknown[] }> = [];
+	const calls: Call[] = [];
 	const recorder = {
 		uartConfigure: vi.fn(async (...args: unknown[]) => {
 			calls.push({ method: "uartConfigure", args });
@@ -144,12 +146,12 @@ describe("NextionDisplay", () => {
 		});
 
 		it("encodes numbers, visibility, colors and refresh", async () => {
-			await display.setNumber("nTemp", 21.5);
+			await display.setNumber("nTemp", 215);
 			expect(
 				NextionDisplay.bytesToAscii(
 					(calls.at(-1)!.args[1] as string[]).slice(0, -3),
 				),
-			).toBe("nTemp.val=21.5");
+			).toBe("nTemp.val=215");
 
 			await display.setVisible("btn1", false);
 			expect(
@@ -163,14 +165,14 @@ describe("NextionDisplay", () => {
 				NextionDisplay.bytesToAscii(
 					(calls.at(-1)!.args[1] as string[]).slice(0, -3),
 				),
-			).toBe("pco tTemp,63488");
+			).toBe("tTemp.pco=63488");
 
 			await display.setBackgroundColor("tTemp", 1024);
 			expect(
 				NextionDisplay.bytesToAscii(
 					(calls.at(-1)!.args[1] as string[]).slice(0, -3),
 				),
-			).toBe("bco tTemp,1024");
+			).toBe("tTemp.bco=1024");
 
 			await display.refresh("tTemp");
 			expect(
@@ -187,13 +189,12 @@ describe("NextionDisplay", () => {
 			expect(data.slice(-3)).toEqual(["0xFF", "0xFF", "0xFF"]);
 		});
 
-		it("rejects non-finite numbers and invalid colors", async () => {
-			await expect(display.setNumber("nTemp", Number.NaN)).rejects.toThrow(
-				"finite",
-			);
-			await expect(
-				display.setNumber("nTemp", Number.POSITIVE_INFINITY),
-			).rejects.toThrow("finite");
+		it("rejects numbers with decimals and invalid colors", async () => {
+			for (const value of [Number.NaN, Number.POSITIVE_INFINITY, 21.5]) {
+				await expect(display.setNumber("nTemp", value)).rejects.toThrow(
+					"integer",
+				);
+			}
 			await expect(display.setTextColor("tTemp", 70000)).rejects.toThrow(
 				"color",
 			);
@@ -211,170 +212,89 @@ describe("NextionDisplay", () => {
 	});
 
 	describe("get", () => {
-		it("decodes a terminated reply and strips the terminator", async () => {
+		/** Bytes of a frame, as numbers, in the hex text of `uart_read`. */
+		const hex = (...bytes: number[]) =>
+			bytes.map((b) => `0x${b.toString(16).padStart(2, "0")}`);
+		const END = [0xff, 0xff, 0xff];
+
+		async function connected(
+			options: object,
+			...replies: string[][]
+		): Promise<{ display: NextionDisplay; calls: Call[] }> {
 			const { device, calls } = makeDevice();
-			queueReplies(device, {
-				data: ["0x32", "0x35", "0xFF", "0xFF", "0xFF"],
-			});
-			const display = new NextionDisplay(device, BASE);
+			queueReplies(device, ...replies.map((data) => ({ data })));
+			const display = new NextionDisplay(device, { ...BASE, ...options });
 			await display.connect();
+			return { display, calls };
+		}
 
-			await expect(display.get("nTemp")).resolves.toBe("25");
+		it("reads a text, also when it arrives in parts", async () => {
+			const { display, calls } = await connected(
+				{},
+				hex(0x70, 0x41),
+				hex(0x42, ...END),
+			);
+			await expect(display.get("tTitle", "txt")).resolves.toBe("AB");
+			const write = calls.find((c) => c.method === "uartWrite");
 			expect(
-				NextionDisplay.bytesToAscii(
-					(
-						calls.find((c) => c.method === "uartWrite")!.args[1] as string[]
-					).slice(0, -3),
-				),
-			).toBe("get nTemp.val");
-		});
-
-		it("sends the requested attribute path", async () => {
-			const { device, calls } = makeDevice();
-			queueReplies(device, {
-				data: ["0x41", "0xFF", "0xFF", "0xFF"],
-			});
-			const display = new NextionDisplay(device, BASE);
-			await display.connect();
-
-			await expect(display.get("tTitle", "txt")).resolves.toBe("A");
-			const write = calls.find((c) => c.method === "uartWrite")!;
-			expect(
-				NextionDisplay.bytesToAscii((write.args[1] as string[]).slice(0, -3)),
+				NextionDisplay.bytesToAscii((write?.args[1] as string[]).slice(0, -3)),
 			).toBe("get tTitle.txt");
 		});
 
-		it("ignores trailing traffic after the first terminator (bkcmd ack)", async () => {
-			const { device } = makeDevice();
-			queueReplies(device, {
-				data: [
-					"0x32",
-					"0x35",
-					"0xFF",
-					"0xFF",
-					"0xFF", // value 25
-					"0x01",
-					"0xFF",
-					"0xFF",
-					"0xFF", // ack
-				],
-			});
-			const display = new NextionDisplay(device, BASE);
-			await display.connect();
-
-			await expect(display.get("nTemp")).resolves.toBe("25");
-		});
-
-		it("reads multi-chunk replies until the terminator", async () => {
-			const { device } = makeDevice();
-			// 64-byte getBufferSize; first read returns half, second the rest.
-			queueReplies(
-				device,
-				{ data: ["0x31", "0x32", "0x33"] },
-				{ data: ["0x34", "0xFF", "0xFF", "0xFF"] },
+		it("reads numbers, also when they look like the end of a frame", async () => {
+			const { display } = await connected(
+				{},
+				hex(0x71, 0x01, 0x02, 0, 0, ...END),
+				hex(0x71, 0xff, 0xff, 0xff, 0xff, ...END),
+				hex(0x71, 0xff, 0xff, 0xff),
+				hex(0x00, ...END),
 			);
-			const display = new NextionDisplay(device, BASE);
-			await display.connect();
-
-			await expect(display.get("nTemp")).resolves.toBe("1234");
+			await expect(display.getNumber("nTemp")).resolves.toBe(513);
+			await expect(display.getNumber("nTemp")).resolves.toBe(-1);
+			await expect(display.get("nTemp")).resolves.toBe("16777215");
 		});
 
-		it("throws when the panel reports an error byte (0x00)", async () => {
-			const { device } = makeDevice();
-			queueReplies(device, { data: ["0x00", "0xFF", "0xFF", "0xFF"] });
-			const display = new NextionDisplay(device, BASE);
-			await display.connect();
-
-			await expect(display.get("nope")).rejects.toThrow(
-				"panel reported an error",
+		it("drops other messages of the panel before the answer", async () => {
+			const { display } = await connected(
+				{},
+				hex(0, 0, 0, ...END, 0x88, ...END, 0x01, ...END),
+				hex(0x65, 0, 0xff, 0xff, ...END, 0x71, 7, 0, 0, 0, ...END),
 			);
+			await expect(display.getNumber("nTemp")).resolves.toBe(7);
 		});
 
-		it("throws on no reply", async () => {
-			const { device } = makeDevice();
-			const display = new NextionDisplay(device, { ...BASE, getTimeoutMs: 50 });
-			await display.connect();
-
-			await expect(display.get("nTemp")).rejects.toThrow("no reply");
+		it("throws when the panel reports an error", async () => {
+			for (const code of [0x00, 0x1a]) {
+				const { display } = await connected({}, hex(code, ...END));
+				await expect(display.get("nope")).rejects.toThrow("reported error");
+			}
 		});
 
-		it("throws on an unterminated reply that fills the buffer", async () => {
-			const { device } = makeDevice();
-			queueReplies(device, {
-				data: Array.from({ length: 64 }, () => "0x41"),
-			});
-			const display = new NextionDisplay(device, {
-				...BASE,
-				getBufferSize: 64,
-			});
-			await display.connect();
-
-			await expect(display.get("nTemp")).rejects.toThrow("exceeded 64 bytes");
-		});
-
-		it("throws when the reply ends without a terminator", async () => {
-			const { device } = makeDevice();
-			// One short burst, then a quiet bus - the reply is complete but
-			// was never frame-terminated.
-			queueReplies(device, { data: ["0x32", "0x35"], bytes_read: 2 });
-			const display = new NextionDisplay(device, {
-				...BASE,
-				getTimeoutMs: 500,
-			});
-			await display.connect();
-
-			await expect(display.get("nTemp")).rejects.toThrow(
-				"ended without a terminator",
-			);
+		it("throws when the answer is missing, incomplete or too long", async () => {
+			const short = { getTimeoutMs: 50 };
+			const none = await connected(short);
+			await expect(none.display.get("n")).rejects.toThrow("no reply");
+			const cut = await connected(short, hex(0x71, 1));
+			await expect(cut.display.get("n")).rejects.toThrow("did not end");
+			const long = await connected({ getBufferSize: 4 }, hex(0x70, 65, 65, 65));
+			await expect(long.display.get("n")).rejects.toThrow("exceeded 4 bytes");
 		});
 
 		it("surfaces command errors", async () => {
 			const { device } = makeDevice();
-			const uartRead = device.uartRead as ReturnType<typeof vi.fn>;
-			uartRead.mockResolvedValueOnce({
+			(device.uartRead as ReturnType<typeof vi.fn>).mockResolvedValueOnce({
 				id: "reply",
 				type: "command_error",
 				payload: { command_type: "uart_read", error: "UART read failed" },
 			});
 			const display = new NextionDisplay(device, BASE);
 			await display.connect();
-
 			await expect(display.get("nTemp")).rejects.toThrow("UART read failed");
 		});
-	});
 
-	describe("getNumber", () => {
-		it("parses decimal replies", async () => {
-			const { device } = makeDevice();
-			queueReplies(device, {
-				data: ["0x32", "0x35", "0xFF", "0xFF", "0xFF"],
-			});
-			const display = new NextionDisplay(device, BASE);
-			await display.connect();
-
-			await expect(display.getNumber("nTemp")).resolves.toBe(25);
-		});
-
-		it("parses hex replies", async () => {
-			const { device } = makeDevice();
-			queueReplies(device, {
-				data: ["0x30", "0x78", "0x31", "0x39", "0xFF", "0xFF", "0xFF"],
-			});
-			const display = new NextionDisplay(device, BASE);
-			await display.connect();
-
-			await expect(display.getNumber("nTemp")).resolves.toBe(25);
-		});
-
-		it("throws on unparseable replies", async () => {
-			const { device } = makeDevice();
-			queueReplies(device, {
-				data: ["0x41", "0x42", "0xFF", "0xFF", "0xFF"],
-			});
-			const display = new NextionDisplay(device, BASE);
-			await display.connect();
-
-			await expect(display.getNumber("nTemp")).rejects.toThrow("cannot parse");
+		it("getNumber refuses a text", async () => {
+			const { display } = await connected({}, hex(0x70, 0x41, ...END));
+			await expect(display.getNumber("tTitle")).rejects.toThrow("not a number");
 		});
 	});
 });

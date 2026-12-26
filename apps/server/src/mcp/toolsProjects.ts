@@ -37,15 +37,15 @@ const DEVICE_DELETE_EFFECTS = [
  */
 const projectSlugParam = z
 	.string()
-	.regex(/^[a-z][a-z0-9-]{0,35}$/)
+	.regex(/^[a-z][a-z0-9-]{0,31}$/)
 	.describe(
-		"Project slug: lowercase letters, digits and dashes, starting with a letter (max 36).",
+		"Project slug: lowercase letters, digits and dashes, starting with a letter (max 32).",
 	);
 const deviceSlugParam = z
 	.string()
-	.regex(/^[a-z][a-z0-9-]{0,35}$/)
+	.regex(/^[a-z][a-z0-9-]{0,31}$/)
 	.describe(
-		"Device slug: lowercase letters, digits and dashes, starting with a letter (max 36).",
+		"Device slug: lowercase letters, digits and dashes, starting with a letter (max 32).",
 	);
 
 export function registerProjectTools(

@@ -401,3 +401,19 @@ describe("alerts config", () => {
 		expect(() => load({ ALERT_ERROR_COOLDOWN_SECONDS: "1.5" })).toThrow();
 	});
 });
+
+describe("loadConfig SECURE_COOKIES", () => {
+	const PLAIN = { TLS_ENABLED: "false", DEVICESDK_ALLOW_PLAINTEXT: "1" };
+
+	test("is on with TLS, or with a proxy in front of plain HTTP", () => {
+		expect(loadConfig({ TLS_ENABLED: "true" }).secureCookies).toBe(true);
+		expect(loadConfig({ ...PLAIN, TRUST_PROXY: "1" }).secureCookies).toBe(true);
+	});
+
+	test("is off on a plain HTTP server, where browsers would drop the cookie", () => {
+		expect(loadConfig(PLAIN).secureCookies).toBe(false);
+		expect(loadConfig({ ...PLAIN, SECURE_COOKIES: "true" }).secureCookies).toBe(
+			true,
+		);
+	});
+});

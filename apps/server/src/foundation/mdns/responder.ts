@@ -13,6 +13,7 @@
 import dgram from "node:dgram";
 import { networkInterfaces } from "node:os";
 import { logger } from "../logger";
+import { isVirtualInterface } from "../networkInterfaces";
 import { encodeAResponse, parseQuery, TYPE_A, TYPE_ANY } from "./dnsPacket";
 
 const MDNS_ADDRESS = "224.0.0.251";
@@ -34,11 +35,11 @@ export interface StartMdnsOptions {
 	getAddresses?: () => string[];
 }
 
-/** Non-internal IPv4 addresses across all interfaces, recomputed each call. */
+/** IPv4 addresses that other computers can reach, recomputed each call. */
 export function localIpv4Addresses(): string[] {
 	const out: string[] = [];
-	for (const addrs of Object.values(networkInterfaces())) {
-		if (!addrs) continue;
+	for (const [name, addrs] of Object.entries(networkInterfaces())) {
+		if (!addrs || isVirtualInterface(name)) continue;
 		for (const addr of addrs) {
 			// `family` is "IPv4" on Node 18+/Bun (older Node used the number 4).
 			const isV4 = addr.family === "IPv4" || (addr.family as unknown) === 4;

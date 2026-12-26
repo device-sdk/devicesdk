@@ -1,6 +1,7 @@
 import fs from "node:fs/promises";
 import os from "node:os";
 import { type ExecaError, execa } from "execa";
+import { isJsonMode, printHuman } from "../output.js";
 
 export interface ESP32FlashOptions {
 	firmwarePath: string;
@@ -26,7 +27,7 @@ const SERIAL_PERMISSION_GUIDANCE =
 function startSpinner(text: string): () => void {
 	// ANSI \r frames are meaningless when stdout is piped (CI, scripts) -
 	// gate the spinner on a TTY and leave a plain "Flashing..." line instead.
-	if (!process.stdout.isTTY) return () => {};
+	if (!process.stdout.isTTY || isJsonMode()) return () => {};
 	const frames = ["|", "/", "-", "\\"];
 	let idx = 0;
 	process.stdout.write(`${text} ${frames[idx]}`);
@@ -188,9 +189,9 @@ export async function flashESP32(
 	if (options.port) {
 		port = options.port;
 	} else {
-		console.log("\nWaiting for ESP32 serial port...");
+		printHuman("\nWaiting for ESP32 serial port...");
 		port = await waitForSerialPort(timeoutMs);
-		console.log(`\u2713 Serial port detected: ${port}`);
+		printHuman(`\u2713 Serial port detected: ${port}`);
 	}
 
 	try {
@@ -221,13 +222,13 @@ export async function flashESP32(
 		options.firmwarePath,
 	];
 
-	console.log("\nStarting flash...");
+	printHuman("\nStarting flash...");
 	const stopSpinner = startSpinner("Flashing");
 
 	try {
 		await execa(esptool, args, { stdio: "pipe" });
 		stopSpinner();
-		console.log("Flash complete. Device will automatically restart.");
+		printHuman("Flash complete. Device will automatically restart.");
 		return { port };
 	} catch (error) {
 		stopSpinner();

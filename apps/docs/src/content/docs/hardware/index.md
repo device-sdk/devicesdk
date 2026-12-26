@@ -33,7 +33,7 @@ Other chips, such as the ESP32-S3, are not supported.
 | [PWM and servos](/concepts/device-api/#pwm) | Any GPIO | 8 pins at a time | 6 pins at a time | 6 pins at a time |
 | Analog input (0 to 4095) | GP26-GP28 | GPIO 32-39 | GPIO 0-4 | GPIO 1, 3, 4, 5 |
 | [I2C](/guides/using-i2c/) buses | 0 and 1 | 0 and 1 | 0 | 0 |
-| [SPI](/guides/using-spi/) buses | 0 and 1 | One at a time | 0 | See the [board page](/hardware/esp32-c61/#limits) |
+| [SPI](/guides/using-spi/) buses | 0 and 1 | One at a time | 0 | 0, instead of the LED |
 | [UART](/guides/using-uart/) ports | 0 and 1 | 1 and 2 | 1 | 1 and 2 |
 | [OLED display](/recipes/oled-live-data/) (SSD1306, SH1106) | Yes | Yes | Yes | Yes |
 | [LED strip](/guides/addressable-leds/) (WS2812) | Up to 256 LEDs | No | Up to 291 LEDs | Up to 291 LEDs |

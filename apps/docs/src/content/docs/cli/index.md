@@ -154,7 +154,7 @@ This is a failure:
   "error": {
     "code": "insufficient_scope",
     "message": "This request needs the `write` scope.",
-    "hint": "Create an API token with the `write` scope on the dashboard's Tokens page.",
+    "hint": "Create an API token with the `write` scope on the dashboard's API Tokens page.",
     "docs": "https://docs.devicesdk.com/errors/insufficient_scope/"
   }
 }
@@ -189,15 +189,6 @@ Commands that take a while write one event per line. An event has an `event` fie
 | `dev` | See [`dev` events](/cli/dev/#json-events) | `stopped` event |
 
 `init --json` needs a project id and `--yes`, and `inspect --json` never asks for a confirmation.
-
-### Exceptions
-
-Skip the lines of stdout that are not JSON, and check the exit code. These commands don't follow the format completely:
-
-- `flash --json` also prints a few lines of plain text while it writes the firmware.
-- `tls export-standby` and `tls confirm-standby` print plain text when they succeed.
-- Some argument errors of `ota` and `tls` are plain text on stderr.
-- `backup download --out -` writes the archive to stdout, so don't combine it with `--json`.
 
 ## Exit codes
 

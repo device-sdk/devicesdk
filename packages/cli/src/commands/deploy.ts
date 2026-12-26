@@ -2,6 +2,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { MAX_SCRIPT_SIZE_BYTES } from "@devicesdk/core";
 import {
+	createDevice,
 	createProject,
 	DeviceSDKApiError,
 	getDeviceStatus,
@@ -278,10 +279,9 @@ export default async function deploy(
 			// Single device upload
 			const { deviceId, script, entrypointName } = builtDevices[0];
 			try {
-				// Derive created vs updated like the batch path: the single
-				// upload endpoint returns no status field, so a device with no
-				// current version yet gets "created", anything else "updated".
-				// The status call is cosmetic - never let it fail the deploy.
+				// "created" and "updated" mean the same as in the batch path,
+				// which creates missing devices; the single upload does not. Any
+				// other failure of this call shows up in the upload.
 				let status: "created" | "updated" = "updated";
 				try {
 					const currentStatus = await getDeviceStatus(
@@ -291,10 +291,15 @@ export default async function deploy(
 					);
 					status = currentStatus.current_version_id ? "updated" : "created";
 				} catch (error) {
-					// A 404 means the device does not exist yet - the upload
-					// below creates it, so report "created". Other failures
-					// keep the cosmetic default.
 					if (error instanceof DeviceSDKApiError && error.statusCode === 404) {
+						const { name, description } = config.devices[deviceId];
+						await createDevice(
+							token,
+							config.projectId,
+							deviceId,
+							name,
+							description,
+						);
 						status = "created";
 					}
 				}

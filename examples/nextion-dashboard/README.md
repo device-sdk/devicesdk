@@ -2,13 +2,12 @@
 
 A DeviceSDK example that turns an **ESP32 with a Nextion serial HMI display**
 into a live dashboard. The device script updates text components on the panel
-(time, onboard temperature, uptime) over UART.
+(time and uptime) over UART.
 
 ```
 ┌───────────────────────────────┐
 │  DeviceSDK                    │  ← tTitle
 │  14:32:05                     │  ← tTime      (updated every minute)
-│  27.3 C                       │  ← tTemp
 │  12m 34s                      │  ← tUptime
 └───────────────────────────────┘
 ```
@@ -34,22 +33,21 @@ then drives the components over UART with the `NextionDisplay` driver from
 
 - The script runs on the server, so it always knows the wall-clock time.
 - `crons = { uptime: "* * * * *" }` fires `onCron` every minute, which pushes
-  the current time, the onboard temperature, and the uptime to the panel's
+  the current time and the uptime to the panel's
   text components. Cron expressions use the standard 5-field UTC format, so
   the finest granularity is one minute; faster updates would need the script
   to drive the display from its own timer instead.
 - A first frame is drawn in `onDeviceConnect` so the screen is never blank.
 
-**Touch is not yet supported** - receiving touch events needs an event-driven
-UART receive path on the firmware (planned Phase 2). See
-`docs/designs/nextion-dev-experience.md` in the repo root.
+Touch events do not reach the script by themselves: let the design change a
+number, and read it with `display.getNumber()`.
 
 ## Setup
 
 ### 1. Design and flash the Nextion screen
 
 1. Create a project in the Nextion Editor with page 0 containing text
-   components named `tTitle`, `tTime`, `tTemp`, and `tUptime`.
+   components named `tTitle`, `tTime` and `tUptime`.
 2. Set the baud rate to **115200** (Project settings).
 3. Flash the compiled `.tft` to the panel over serial or microSD.
 
@@ -75,7 +73,7 @@ pnpm flash-remote     # or: pnpm flash-local
 
 - If the panel shows garbage or the `comok` boot string never arrives, the
   panel's baud rate differs from `UART_BAUD` in `src/devices/dashboard.ts`.
-- The simulator (`pnpm dev`) answers `get_temperature` and `uart_*` commands
+- The simulator (`pnpm dev`) answers `uart_*` commands
   with mock data; the UART panel lets you inject raw bytes into a port's
   receive buffer to exercise request/response logic without hardware.
 

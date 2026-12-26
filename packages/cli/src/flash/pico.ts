@@ -2,6 +2,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { execa } from "execa";
+import { isJsonMode, printHuman } from "../output.js";
 
 export interface PicoFlashOptions {
 	firmwarePath: string;
@@ -15,7 +16,7 @@ const DEFAULT_TIMEOUT = 120_000;
 function startSpinner(text: string): () => void {
 	// ANSI \r frames are meaningless when stdout is piped (CI, scripts) -
 	// gate the spinner on a TTY and leave a plain "Flashing..." line instead.
-	if (!process.stdout.isTTY) return () => {};
+	if (!process.stdout.isTTY || isJsonMode()) return () => {};
 	const frames = ["|", "/", "-", "\\"];
 	let idx = 0;
 	process.stdout.write(`${text} ${frames[idx]}`);
@@ -146,8 +147,8 @@ export async function flashPico(
 	const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT;
 
 	const mountpoint = await findPicoMount(volumeLabel, timeoutMs);
-	console.log(`\n✓ Device found at ${mountpoint}`);
-	console.log("Starting flash...");
+	printHuman(`\n✓ Device found at ${mountpoint}`);
+	printHuman("Starting flash...");
 
 	const stopSpinner = startSpinner("Flashing");
 
@@ -179,7 +180,7 @@ export async function flashPico(
 
 	stopSpinner();
 
-	console.log("Flash complete, Device will automatically restart.");
+	printHuman("Flash complete, Device will automatically restart.");
 
 	return { mountpoint };
 }

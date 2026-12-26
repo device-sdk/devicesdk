@@ -195,10 +195,10 @@ describe("REST response -> MCP error envelope", () => {
 		).toBeUndefined();
 	});
 
-	test("409 is a retryable conflict", () => {
+	test("409 is a conflict that needs a look first", () => {
 		const envelope = errorFromRest({ status: 409, body: { error: "changed" } });
 		expect(envelope.code).toBe("conflict");
-		expect(envelope.retryable).toBe(true);
+		expect(envelope.retryable).toBe(false);
 	});
 
 	test("429 is rate_limited and carries Retry-After in details", () => {

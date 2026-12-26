@@ -7,27 +7,27 @@ import {
 } from "../src/identity";
 
 // The branded-ID helpers mirror the server's slug schema
-// (/^[a-z][a-z0-9-]{0,35}$/ - 1..36 chars, lowercase alnum + hyphen, must
+// (/^[a-z][a-z0-9-]{0,31}$/ - 1..32 chars, lowercase alnum + hyphen, must
 // start with a letter). They intentionally reject IDs the server would reject
 // (37+ chars, 0 chars, uppercase, digit/underscore starts) and accept every
 // length the server accepts (including 1- and 2-char slugs).
 
 describe("PROJECT_ID_REGEX / DEVICE_ID_REGEX boundaries", () => {
-	test("accepts every length the server accepts (1..36)", () => {
+	test("accepts every length the server accepts (1..32)", () => {
 		expect(PROJECT_ID_REGEX.test("a")).toBe(true);
 		expect(PROJECT_ID_REGEX.test("ab")).toBe(true);
 		expect(PROJECT_ID_REGEX.test("a-b")).toBe(true);
-		expect(PROJECT_ID_REGEX.test("a".repeat(36))).toBe(true);
+		expect(PROJECT_ID_REGEX.test("a".repeat(32))).toBe(true);
 		expect(DEVICE_ID_REGEX.test("d")).toBe(true);
-		expect(DEVICE_ID_REGEX.test("d".repeat(36))).toBe(true);
+		expect(DEVICE_ID_REGEX.test("d".repeat(32))).toBe(true);
 	});
 
 	test("rejects IDs the server rejects (0 chars, 37+ chars)", () => {
 		expect(PROJECT_ID_REGEX.test("")).toBe(false);
-		expect(PROJECT_ID_REGEX.test("a".repeat(37))).toBe(false);
+		expect(PROJECT_ID_REGEX.test("a".repeat(33))).toBe(false);
 		expect(PROJECT_ID_REGEX.test("a".repeat(64))).toBe(false);
 		expect(DEVICE_ID_REGEX.test("")).toBe(false);
-		expect(DEVICE_ID_REGEX.test("d".repeat(37))).toBe(false);
+		expect(DEVICE_ID_REGEX.test("d".repeat(33))).toBe(false);
 	});
 
 	test("rejects invalid character sets (uppercase, digit/underscore starts)", () => {
@@ -41,15 +41,15 @@ describe("PROJECT_ID_REGEX / DEVICE_ID_REGEX boundaries", () => {
 describe("asProjectId / asDeviceId", () => {
 	test("brands valid IDs at the 1-char and 36-char boundaries", () => {
 		expect(asProjectId("a")).toBe("a");
-		expect(asProjectId("a".repeat(36)).length).toBe(36);
+		expect(asProjectId("a".repeat(32)).length).toBe(32);
 		expect(asDeviceId("d")).toBe("d");
-		expect(asDeviceId("d".repeat(36)).length).toBe(36);
+		expect(asDeviceId("d".repeat(32)).length).toBe(32);
 	});
 
 	test("throws with the documented format on invalid input", () => {
-		for (const bad of ["", "a".repeat(37), "Aaa"]) {
-			expect(() => asProjectId(bad)).toThrow(/1\.\.36 chars/);
-			expect(() => asDeviceId(bad)).toThrow(/1\.\.36 chars/);
+		for (const bad of ["", "a".repeat(33), "Aaa"]) {
+			expect(() => asProjectId(bad)).toThrow(/1\.\.32 chars/);
+			expect(() => asDeviceId(bad)).toThrow(/1\.\.32 chars/);
 		}
 	});
 

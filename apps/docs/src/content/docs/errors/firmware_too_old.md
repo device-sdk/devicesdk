@@ -10,7 +10,7 @@ sidebar:
 
 When a device connects, it says which protocol it speaks and which commands it
 has. This firmware does not say it, so the server closes the connection. The
-device stays offline, and the reason is in its log.
+device stays offline, and commands to it answer with this error.
 
 You can see the same problem as `protocol_mismatch`, when the device speaks
 another protocol version, or `invalid_handshake`, when its data is not valid.

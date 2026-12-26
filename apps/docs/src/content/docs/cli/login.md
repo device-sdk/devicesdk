@@ -134,6 +134,7 @@ Every command returns these codes when it can't connect safely. Never turn off T
 | `tls_cert_expired`, `tls_cert_not_yet_valid` | The certificate is out of its dates, or a clock is wrong | Check both clocks. Restart the server to renew its certificate |
 | `tls_required` | You used `http://` and the server uses TLS | Use `https://`. If you sent a token over `http://` on a network you don't trust, revoke it |
 | `plaintext_server` | You used `https://` and the server answers plain HTTP | Turn on TLS. Use `http://` only with your own development server (`TLS_ENABLED=0` and `DEVICESDK_ALLOW_PLAINTEXT=1`) |
+| `tls_identity_changed` | The CA is not the one that `tls status` saw the first time | Find out why. If you changed it on purpose, use `--insecure` |
 | `tls_identity_unavailable` | `tls status` or `tls fingerprint` found no TLS at that address | Use the `https://` address of the server or of its reverse proxy |
 
 ## Related

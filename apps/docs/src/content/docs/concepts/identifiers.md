@@ -46,7 +46,7 @@ In a script, the slug of another device is its name in `this.env.DEVICES["front-
 ## Naming rules
 
 - Lowercase letters, digits and hyphens, starting with a letter.
-- Up to 36 characters. Stay within **32**, because the firmware has no space for more and the board cannot be flashed.
+- Up to 32 characters.
 
 ## Changing a slug
 

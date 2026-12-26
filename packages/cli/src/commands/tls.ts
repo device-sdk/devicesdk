@@ -11,7 +11,12 @@ import {
 import { type TlsStatus, tlsStatus } from "../api/tls.js";
 import { requireAuth } from "../credentials.js";
 import { EXIT } from "../exitCodes.js";
-import { emitJsonError, emitJsonSuccess, isJsonMode } from "../output.js";
+import {
+	emitJsonError,
+	emitJsonSuccess,
+	failOptions,
+	isJsonMode,
+} from "../output.js";
 
 interface TlsOptions {
 	json?: boolean;
@@ -219,13 +224,11 @@ function pinCa(
 		return;
 	}
 	if (known[host] !== fingerprint) {
-		console.error(
-			`✗ CA fingerprint changed for ${host}: ${known[host]} -> ${fingerprint}`,
+		failTlsIdentity(
+			`CA fingerprint changed for ${host}: ${known[host]} -> ${fingerprint}`,
+			"Find out why it changed; use --insecure only for a deliberate change.",
+			"tls_identity_changed",
 		);
-		console.error(
-			"  Review the rotation; use --insecure only for a deliberate change.",
-		);
-		process.exit(EXIT.DEPLOY_ERROR);
 	}
 }
 
@@ -241,15 +244,21 @@ async function verifiedCa(
 		if (options.insecure) {
 			console.error(`Warning: ${message}`);
 		} else {
-			console.error(`✗ ${message}`);
-			process.exit(EXIT.DEPLOY_ERROR);
+			failTlsIdentity(
+				message,
+				"Check that the https:// address reaches the server.",
+				"tls_identity_unavailable",
+			);
 		}
 		return { leafPem: "", leafFingerprint: "", caPem: "", caFingerprint: "" };
 	}
 	// Verify the chain before any authenticated request (and before pinning).
 	if (!(await verifyPeerChain(apiUrl, chain.caPem, chain.leafFingerprint))) {
-		console.error("✗ TLS peer chain does not verify against the observed CA");
-		process.exit(EXIT.DEPLOY_ERROR);
+		failTlsIdentity(
+			"TLS peer chain does not verify against the observed CA",
+			"Something between this computer and the server can be changing the connection.",
+			"tls_untrusted_ca",
+		);
 	}
 	pinCa(host, chain.caFingerprint, options.insecure);
 	return chain;
@@ -371,16 +380,14 @@ export async function tlsExportStandbyCommand(
 ): Promise<void> {
 	const token = await requireAuth();
 	if (!options.passphraseFile || !options.out) {
-		console.error("✗ --passphrase-file and --out are required");
-		process.exit(EXIT.CONFIG_INVALID);
+		failOptions("--passphrase-file and --out are required");
 	}
 	const passphrase = readFileSync(options.passphraseFile, "utf-8").replace(
 		/\r?\n$/,
 		"",
 	);
 	if (passphrase.length < 12) {
-		console.error("✗ passphrase must be at least 12 characters");
-		process.exit(EXIT.CONFIG_INVALID);
+		failOptions("passphrase must be at least 12 characters");
 	}
 	const { tlsExportStandby, tlsConfirmStandby } = await import("../api/tls.js");
 	const blob = await tlsExportStandby(token, passphrase);
@@ -396,6 +403,10 @@ export async function tlsExportStandbyCommand(
 		blob.key_id,
 		createHash("sha256").update(plain).digest("hex"),
 	);
+	if (isJsonMode(options)) {
+		emitJsonSuccess({ keyId: blob.key_id, path: options.out });
+		return;
+	}
 	console.log(
 		`✓ standby CA key ${blob.key_id.slice(0, 16)}… written to ${options.out}`,
 	);
@@ -409,8 +420,7 @@ export async function tlsConfirmStandbyCommand(
 ): Promise<void> {
 	const token = await requireAuth();
 	if (!options.file || !options.passphraseFile) {
-		console.error("✗ --file and --passphrase-file are required");
-		process.exit(EXIT.CONFIG_INVALID);
+		failOptions("--file and --passphrase-file are required");
 	}
 	const passphrase = readFileSync(options.passphraseFile, "utf-8").replace(
 		/\r?\n$/,
@@ -426,5 +436,9 @@ export async function tlsConfirmStandbyCommand(
 		blob.key_id,
 		createHash("sha256").update(plain).digest("hex"),
 	);
+	if (isJsonMode(options)) {
+		emitJsonSuccess({ keyId: blob.key_id, confirmed: true });
+		return;
+	}
 	console.log(`✓ standby CA ${blob.key_id.slice(0, 16)}… confirmed`);
 }

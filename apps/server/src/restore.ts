@@ -188,7 +188,7 @@ export async function main(argv: string[]): Promise<number> {
 		}
 		if (result.preRestoreBackup) {
 			console.log(
-				`Undo: restore backups/${result.preRestoreBackup}.tar.gz if needed (never pruned by BACKUP_KEEP).`,
+				`Undo: restore backups/${result.preRestoreBackup}.tar.gz if needed. The server keeps the last BACKUP_KEEP_PRE_RESTORE of these.`,
 			);
 		}
 		return 0;

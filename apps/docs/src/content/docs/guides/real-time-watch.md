@@ -118,7 +118,8 @@ A new value. `source` says where it comes from:
 | `source` | `entity_id` | `value` |
 |---|---|---|
 | `gpio_state_changed` | `gpio_pin_<pin>` | `"high"` or `"low"` |
-| `pin_state_update` | `gpio_pin_<pin>_analog` | The reading of the pin |
+| `pin_state_update` | `gpio_pin_<pin>` for a digital reading | `"high"` or `"low"` |
+| `pin_state_update` | `gpio_pin_<pin>_analog` for an analog one | The reading of the pin |
 | `temperature_result` | `temperature` | Degrees Celsius |
 | `user` | The name in [`emitState`](/concepts/emit-state/) | What the script sent |
 

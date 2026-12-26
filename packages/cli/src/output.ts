@@ -18,6 +18,8 @@
  * session ends and emit an `event` for that instead.
  */
 
+import { EXIT } from "./exitCodes.js";
+
 export interface JsonOptions {
 	json?: boolean;
 }
@@ -135,6 +137,18 @@ export function emitEvent(
  */
 export function emitNdjson(record: unknown): void {
 	writeLine(record);
+}
+
+/** Prints a line of progress, and nothing in JSON mode: stdout is for JSON there. */
+export function printHuman(message: string): void {
+	if (!isJsonMode()) console.log(message);
+}
+
+/** Reports wrong options of a command and ends the CLI. */
+export function failOptions(message: string): never {
+	if (isJsonMode()) emitJsonError(message, { code: "invalid_options" });
+	else console.error(`✗ ${message}`);
+	process.exit(EXIT.CONFIG_INVALID);
 }
 
 /**

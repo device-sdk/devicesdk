@@ -13,7 +13,10 @@
           <pre class="code-box q-mb-md">export default {
   devices: {
     'my-device': {
-      entrypoint: './src/device.ts'
+      main: './src/devices/my-device.ts',
+      className: 'MyDevice',
+      deviceType: 'esp32c3',
+      wifi: { ssid: 'MyWifi', password: 'secret' }
     }
   }
 }</pre>

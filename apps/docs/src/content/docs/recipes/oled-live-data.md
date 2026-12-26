@@ -73,7 +73,7 @@ export class OledDisplay extends DeviceEntrypoint {
       .drawText(0, 20, `Chip: ${reading.payload.celsius.toFixed(1)} C`)
       .drawText(0, 32, `Time: ${time} UTC`);
     await this.env.DEVICE.sendCommand(
-      this.display.toDisplayCommand({ init, compress: false }),
+      this.display.toDisplayCommand({ init }),
     );
   }
 }
@@ -104,7 +104,7 @@ You draw into memory and then send the whole picture with `toDisplayCommand`:
 
 `x` and `y` start at 0 in the top left corner. The font has one size and only the basic characters: letters without accents, digits and signs. It has no `°`.
 
-Always send with `compress: false`. The default sends only the parts with pixels, so the old text would stay on the screen under the new one.
+The first command, and each one with `init: true`, has the whole picture. The next ones have only the parts that have pixels, or had them before. Use one `SSD1306` object for the display: it remembers what the screen shows.
 
 ## Other displays
 

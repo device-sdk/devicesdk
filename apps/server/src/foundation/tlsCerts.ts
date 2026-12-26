@@ -13,6 +13,7 @@ import { networkInterfaces, hostname as osHostname } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { logger } from "./logger";
+import { isVirtualInterface } from "./networkInterfaces";
 import { derToPem, pemToDer, rawEcdsaToDer } from "./otaCrypto";
 import { StandbyConfirmError } from "./otaKeys";
 
@@ -288,7 +289,7 @@ export function collectSans(config: TlsHostConfig): {
 	dns.add(config.hostname);
 	dns.add(`${config.mdnsHostname}.local`);
 	for (const [name, addresses] of Object.entries(networkInterfaces())) {
-		if (/^(lo|docker|br-|veth|virbr)/.test(name)) continue;
+		if (isVirtualInterface(name)) continue;
 		for (const address of addresses ?? []) {
 			if (address.internal) continue;
 			if (address.family === "IPv4") {
@@ -302,7 +303,7 @@ export function collectSans(config: TlsHostConfig): {
 	const ips = new Set<string>(["127.0.0.1", "::1"]);
 	dns.add("localhost");
 	for (const [name, addresses] of Object.entries(networkInterfaces())) {
-		if (/^(lo|docker|br-|veth|virbr)/.test(name)) continue;
+		if (isVirtualInterface(name)) continue;
 		for (const address of addresses ?? []) {
 			if (address.internal) continue;
 			if (address.family === "IPv4" || address.family === "IPv6") {

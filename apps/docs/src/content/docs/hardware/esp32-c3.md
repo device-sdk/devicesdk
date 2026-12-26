@@ -79,7 +79,7 @@ export class OledBoard extends DeviceEntrypoint {
     });
     this.display.clear().drawText(0, 0, "Hello, C3!");
     await this.env.DEVICE.sendCommand(
-      this.display.toDisplayCommand({ init: true, compress: false }),
+      this.display.toDisplayCommand({ init: true }),
     );
   }
 }

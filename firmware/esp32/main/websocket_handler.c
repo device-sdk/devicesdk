@@ -1009,9 +1009,17 @@ bool handle_websocket_message_json(cJSON *json) {
             send_command_error(msg_id, "Invalid stop_bits");
             goto done;
         }
-        if (cJSON_IsNumber(parity_obj) && (parity_obj->valuedouble < 0 || parity_obj->valuedouble > 255)) {
-            send_command_error(msg_id, "Invalid parity");
-            goto done;
+        uint8_t parity = WORKER_PARITY_NONE;
+        if (parity_obj) {
+            const char *name = cJSON_GetStringValue(parity_obj);
+            if (name && strcmp(name, "odd") == 0) {
+                parity = WORKER_PARITY_ODD;
+            } else if (name && strcmp(name, "even") == 0) {
+                parity = WORKER_PARITY_EVEN;
+            } else if (!name || strcmp(name, "none") != 0) {
+                send_command_error(msg_id, "Invalid parity");
+                goto done;
+            }
         }
         cmd.type = CMD_UART_CONFIGURE;
         cmd.payload.uart_configure.port = (uint8_t)port_obj->valuedouble;
@@ -1020,7 +1028,7 @@ bool handle_websocket_message_json(cJSON *json) {
         cmd.payload.uart_configure.baud_rate = (uint32_t)baud_obj->valuedouble;
         cmd.payload.uart_configure.data_bits = cJSON_IsNumber(data_bits_obj) ? (uint8_t)data_bits_obj->valuedouble : 8;
         cmd.payload.uart_configure.stop_bits = cJSON_IsNumber(stop_bits_obj) ? (uint8_t)stop_bits_obj->valuedouble : 1;
-        cmd.payload.uart_configure.parity = cJSON_IsNumber(parity_obj) ? (uint8_t)parity_obj->valuedouble : 0;
+        cmd.payload.uart_configure.parity = parity;
         queue_command(&cmd);
     }
     // === UART WRITE ===

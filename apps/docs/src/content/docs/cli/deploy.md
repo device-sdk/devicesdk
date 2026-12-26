@@ -31,7 +31,7 @@ You must be [logged in](/cli/login/), also for a dry run.
 ## What happens in a deploy
 
 1. The CLI checks the types and bundles each script. A script can have up to 1 MB. If something fails here, nothing is uploaded and the exit code is `5`.
-2. It uploads the scripts. It creates the project if it doesn't exist. A deploy of the whole project also creates new devices; with `--device`, the device must exist already.
+2. It uploads the scripts. It creates the project and the devices that don't exist.
 3. The server saves each script as a new version and activates it.
 4. Connected devices restart to load it. A device that is offline gets it when it connects.
 5. The CLI uploads the [Home Assistant](/guides/home-assistant/) entities of the config, if there are any.

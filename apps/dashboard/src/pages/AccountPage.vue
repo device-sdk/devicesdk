@@ -194,7 +194,7 @@ const changePassword = async () => {
     $q.notify({
       type: 'positive',
       message:
-        'Password updated. Other sessions were signed out; API and CLI tokens remain valid - review them on the Tokens page.',
+        'Password updated. Other sessions were signed out; API and CLI tokens remain valid - review them on the API Tokens page.',
       timeout: 8000,
     });
   } catch (error) {

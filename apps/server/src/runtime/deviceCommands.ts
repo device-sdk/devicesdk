@@ -13,6 +13,8 @@ export class DeviceCommands {
 			isReady(): boolean;
 			/** When a board in deep sleep should wake up. */
 			sleepingUntil(): number | null;
+			/** Why the last connection was refused, when it was the firmware. */
+			firmwareRefusal(): string | null;
 			firmware: DeviceFirmware;
 			host: EngineHost;
 			direct: DirectCommands;
@@ -42,6 +44,18 @@ export class DeviceCommands {
 		command: Omit<DeviceCommand, "id">,
 	): Promise<{ status: number; body: string }> {
 		if (!this.connection.isOpen()) {
+			const refused = this.connection.firmwareRefusal();
+			if (refused) {
+				return {
+					status: 503,
+					body: JSON.stringify({
+						error: refused,
+						code: "firmware_too_old",
+						hint: "Flash the device again over USB: `devicesdk flash <device>`.",
+						docs: "https://docs.devicesdk.com/errors/firmware_too_old/",
+					}),
+				};
+			}
 			const until = this.connection.sleepingUntil();
 			if (until === null) return { status: 503, body: "Device not connected" };
 			return {

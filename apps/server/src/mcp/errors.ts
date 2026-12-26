@@ -82,14 +82,14 @@ const ERROR_SPECS: Record<McpErrorCode, ErrorSpec> = {
 		hint: "That heading anchor does not exist on the page. Use an anchor from devicesdk_docs_search, or read the whole page by omitting `anchor`.",
 	},
 	conflict: {
-		retryable: true,
+		retryable: false,
 		docs: `${SITE}/errors/conflict/`,
-		hint: "The resource changed while you were acting on it. Re-read it (list/status) and retry.",
+		hint: "The message has the reason: it already exists, it changed, or something is still running. Read the current state (list/status) before you decide to repeat the call.",
 	},
 	token_invalid: {
 		retryable: false,
 		docs: `${SITE}/errors/invalid_token/`,
-		hint: "The credential expired or was revoked. Create a new token on the dashboard's Tokens page (or run `devicesdk login`) and update the MCP client configuration.",
+		hint: "The credential expired or was revoked. Create a new token on the dashboard's API Tokens page (or run `devicesdk login`) and update the MCP client configuration.",
 	},
 	token_scope_missing: {
 		retryable: false,
@@ -448,7 +448,7 @@ export function errorFromRest(
 		}
 		case 409:
 			return errorEnvelope("conflict", {
-				message: restMessage ?? "The resource changed; re-read it and retry.",
+				message: restMessage ?? "The request does not fit the current state.",
 				hint: restHint,
 				details,
 			});
@@ -463,6 +463,13 @@ export function errorFromRest(
 			) {
 				return errorEnvelope("device_offline", {
 					message: restMessage ?? "The device is not connected.",
+					hint: restHint,
+					details,
+				});
+			}
+			if (restCode === "firmware_too_old") {
+				return errorEnvelope("firmware_too_old", {
+					message: restMessage ?? "The firmware of the device is too old.",
 					hint: restHint,
 					details,
 				});

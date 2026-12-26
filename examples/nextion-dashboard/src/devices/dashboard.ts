@@ -17,12 +17,10 @@ import { NextionDisplay } from "@devicesdk/core/nextion";
 // Expected design (page 0):
 //   tTitle  - text component, shows the device status
 //   tTime   - text component, shows the wall-clock time
-//   tTemp   - text component, shows the onboard temperature
 //   tUptime - text component, shows how long the device has been connected
 //
-// Touch events are NOT yet supported - receiving them needs an event-driven
-// UART receive path on the firmware (planned, see the Phase 2 design doc in
-// docs/designs/). Until it lands, reads from the panel must be polled.
+// Touch events do not reach the script by themselves: let the design change a
+// number, and read it with `display.getNumber()`.
 
 // UART2 on the ESP32 DevKit (port 0 is the debug console).
 const UART_PORT = 2;
@@ -51,7 +49,7 @@ export class DashboardDevice extends DeviceEntrypoint {
 
 		await this.display.connect();
 
-		// Title + a fresh time/temperature frame so the screen is never blank.
+		// Title + the current values so the screen is never blank.
 		await this.display.setPage(0);
 		await this.display.setText("tTitle", "DeviceSDK");
 		await this.updateStats();
@@ -70,16 +68,10 @@ export class DashboardDevice extends DeviceEntrypoint {
 		const uptimeSec = Math.floor((Date.now() - this.connectedAt) / 1000);
 		const uptime = `${Math.floor(uptimeSec / 60)}m ${uptimeSec % 60}s`;
 
-		// The onboard temperature sensor is a cheap example value; replace this
-		// with any data your script has (HTTP, sensors, other devices via RPC).
-		// ASCII only: Nextion panels render their own font codepage, so the
-		// UTF-8 degree sign (°) would show up as garbage on most panels.
-		const temp = await this.env.DEVICE.getTemperature();
-		const celsius =
-			temp.type === "temperature_result" ? temp.payload.celsius : NaN;
-
+		// Add any data your script has here: a sensor, HTTP, another device. Use
+		// ASCII only: Nextion panels have their own character set, so a degree
+		// sign (°) shows up as garbage on most of them.
 		await this.display.setText("tTime", time);
-		await this.display.setText("tTemp", `${celsius.toFixed(1)} C`);
 		await this.display.setText("tUptime", uptime);
 	}
 }

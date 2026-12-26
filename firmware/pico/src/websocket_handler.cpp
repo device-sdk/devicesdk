@@ -355,13 +355,9 @@ void handle_websocket_message(const picojson::value& v) {
 
                 queue_command(&cmd);
             } else {
-                // Disable monitoring - send response immediately since Core 1 tracks this
-                // TODO: Add CMD_GPIO_DISABLE_MONITORING if needed
-                picojson::object ack;
-                ack["command"] = picojson::value("configure_gpio_input_monitoring");
-                ack["pin"] = picojson::value((double)pin);
-                ack["status"] = picojson::value("monitoring_disabled");
-                send_response("command_ack", picojson::value(ack));
+                cmd.type = CMD_GPIO_DISABLE_MONITORING;
+                cmd.payload.gpio.pin = pin;
+                queue_command(&cmd);
             }
         } else {
             send_error("Invalid pin or enable parameter");
@@ -844,11 +840,13 @@ void handle_websocket_message(const picojson::value& v) {
                 stop_bits = (uint8_t)sb_val;
             }
 
-            uint8_t parity = 0;  // Default no parity
-            if (parity_it != payload.end() && parity_it->second.is<double>()) {
-                double par_val = parity_it->second.get<double>();
-                if (par_val < 0 || par_val > 255) { send_error("Invalid parity"); return; }
-                parity = (uint8_t)par_val;
+            uint8_t parity = 0;  // 0 = none, 1 = even, 2 = odd (hal_uart_configure)
+            if (parity_it != payload.end()) {
+                const std::string name = parity_it->second.is<std::string>()
+                    ? parity_it->second.get<std::string>() : "";
+                if (name == "even") parity = 1;
+                else if (name == "odd") parity = 2;
+                else if (name != "none") { send_error("Invalid parity"); return; }
             }
 
             cmd.type = CMD_UART_CONFIGURE;

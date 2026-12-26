@@ -34,7 +34,7 @@ Each device runs in its own process, so a script that never ends fails after 20 
 
 A device without a scenario file gets a smoke test. The harness connects the device, runs each cron once and disconnects it. The test fails if a handler throws or never finishes.
 
-The smoke report only has the result of the connection, of each cron and the errors. To see commands, logs, state and KV, write a scenario.
+The report has the result of the connection and of each cron, the errors, and the commands, logs, state and KV of the script. To check them, write a scenario.
 
 ## Scenario mode
 

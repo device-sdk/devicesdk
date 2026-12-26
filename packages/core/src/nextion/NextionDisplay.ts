@@ -1,3 +1,4 @@
+import { parseHexBytes } from "../bytes.js";
 import type { DeviceSenderInterface } from "../index.js";
 
 /**
@@ -63,20 +64,30 @@ function encodeTextValue(value: string): string {
 	return out;
 }
 
+const NUMBER_REPLY = 0x71;
+const TEXT_REPLY = 0x70;
+/** Codes that end a failed instruction, from "invalid instruction" to "buffer overflow". */
+const isErrorCode = (code: number) =>
+	code === 0x00 || (code >= 0x02 && code <= 0x24);
 /**
- * Index of the first `0xFF 0xFF 0xFF` frame terminator, or -1. Values may be
- * followed by further traffic (e.g. a `bkcmd` ack), so the first terminator
- * bounds the value, not the last.
+ * Length of the frames with binary data, which can contain 0xFF: number, touch,
+ * page and the two touch coordinates.
  */
-function indexOfFrameEnd(bytes: string[]): number {
-	const last = bytes.length - 3;
-	for (let i = 0; i <= last; i++) {
-		if (
-			bytes[i].toLowerCase() === "0xff" &&
-			bytes[i + 1].toLowerCase() === "0xff" &&
-			bytes[i + 2].toLowerCase() === "0xff"
-		) {
-			return i;
+const FRAME_LENGTHS: Record<number, number> = {
+	[NUMBER_REPLY]: 8,
+	101: 7,
+	102: 5,
+	103: 9,
+	104: 9,
+};
+
+/** Length of the first frame with its `0xFF 0xFF 0xFF`, or -1 when incomplete. */
+function firstFrameLength(bytes: number[]): number {
+	const fixed = FRAME_LENGTHS[bytes[0]];
+	if (fixed) return bytes.length >= fixed ? fixed : -1;
+	for (let i = 1; i + 2 < bytes.length; i++) {
+		if (bytes[i] === 0xff && bytes[i + 1] === 0xff && bytes[i + 2] === 0xff) {
+			return i + 3;
 		}
 	}
 	return -1;
@@ -92,9 +103,7 @@ function indexOfFrameEnd(bytes: string[]): number {
  *
  * The panel's screen design (components, pages, images) is created in the
  * Nextion Editor - this driver only updates and reads what the design
- * exposes. Touch events are **not yet supported**; see the design doc
- * `docs/designs/nextion-dev-experience.md` for the planned reactive touch
- * path.
+ * exposes. Touch events do not reach the script by themselves.
  *
  * @example
  * const display = new NextionDisplay(this.env.DEVICE, {
@@ -198,10 +207,12 @@ export class NextionDisplay {
 		await this.sendRaw(`${component}.txt="${encodeTextValue(value)}"`);
 	}
 
-	/** Set a numeric component's `.val`, e.g. `nTemp.val=215`. */
+	/** Set a numeric component's `.val`, e.g. `nTemp.val=215`. Integers only. */
 	async setNumber(component: string, value: number): Promise<void> {
-		if (!Number.isFinite(value)) {
-			throw new RangeError("setNumber: value must be a finite number");
+		if (!Number.isInteger(value)) {
+			throw new RangeError(
+				"setNumber: value must be an integer (Nextion has no decimals; use setText)",
+			);
 		}
 		await this.sendRaw(`${component}.val=${value}`);
 	}
@@ -212,18 +223,18 @@ export class NextionDisplay {
 	}
 
 	/**
-	 * Set a component's font color (`pco`). Colors are 16-bit 565 RGB, e.g.
-	 * `63488` is red, `1024` is green, `31` is blue.
+	 * Set a component's font color (`.pco`). Colors are 16-bit 565 RGB, e.g.
+	 * `63488` is red, `2016` is green, `31` is blue.
 	 */
 	async setTextColor(component: string, color: number): Promise<void> {
 		this.assertColor(color);
-		await this.sendRaw(`pco ${component},${color}`);
+		await this.sendRaw(`${component}.pco=${color}`);
 	}
 
-	/** Set a component's background color (`bco`). See {@link setTextColor}. */
+	/** Set a component's background color (`.bco`). See {@link setTextColor}. */
 	async setBackgroundColor(component: string, color: number): Promise<void> {
 		this.assertColor(color);
-		await this.sendRaw(`bco ${component},${color}`);
+		await this.sendRaw(`${component}.bco=${color}`);
 	}
 
 	/** Force a component to redraw (`ref`). */
@@ -233,24 +244,20 @@ export class NextionDisplay {
 
 	/**
 	 * Read a component attribute with the `get` instruction, e.g.
-	 * `get nTemp.val`. Resolves with the panel's reply - everything before
-	 * the first `0xFF 0xFF 0xFF` terminator, decoded to text. Numeric
-	 * components generally come back as decimal, but some panel firmwares
-	 * reply in hex, so parse accordingly (or use {@link getNumber}).
+	 * `get nTemp.val`. Resolves with a text attribute as it is, and with a number
+	 * as decimal text (or use {@link getNumber}). Other messages of the panel that
+	 * arrive before the answer, such as touches, are dropped.
 	 *
-	 * Throws if the panel sends no reply (wrong component name, bad wiring),
-	 * or if the reply exceeds `getBufferSize` without a terminator - it never
-	 * silently returns an empty or truncated value.
+	 * Throws if the panel sends no reply (bad wiring), reports an error (wrong
+	 * component name), or sends more than `getBufferSize` bytes.
 	 */
 	async get(component: string, attribute = "val"): Promise<string> {
-		this.assertConnected();
+		const name = `"${component}.${attribute}"`;
 		await this.sendRaw(`get ${component}.${attribute}`);
 
 		const chunkMs = Math.min(GET_CHUNK_MS, this.getTimeoutMs);
-		const bytes: string[] = [];
-		let waited = 0;
-		let replyComplete = false;
-		while (waited < this.getTimeoutMs && bytes.length < this.getBufferSize) {
+		let bytes: number[] = [];
+		for (let waited = 0; waited < this.getTimeoutMs; waited += chunkMs) {
 			const response = await this.device.uartRead(
 				this.port,
 				this.getBufferSize - bytes.length,
@@ -264,63 +271,49 @@ export class NextionDisplay {
 					`Nextion get: unexpected response type ${response.type}`,
 				);
 			}
-			const data = response.payload.data;
-			bytes.push(...data);
-			waited += chunkMs;
+			bytes.push(...parseHexBytes(response.payload.data));
 
-			const valueEnd = indexOfFrameEnd(bytes);
-			if (valueEnd !== -1) {
-				const value = NextionDisplay.bytesToAscii(bytes.slice(0, valueEnd));
-				// With the default `bkcmd` error-reporting mode the panel
-				// answers a failed `get` (e.g. unknown component) with a bare
-				// `0x00` error byte instead of a value.
-				if (value === "\u0000") {
-					throw new Error(
-						`Nextion get: the panel reported an error for "${component}.${attribute}" (check the component name)`,
+			let length = firstFrameLength(bytes);
+			while (length !== -1) {
+				const [code, ...rest] = bytes.slice(0, length);
+				const value = rest.slice(0, -3);
+				if (code === NUMBER_REPLY) {
+					return String(
+						value[0] | (value[1] << 8) | (value[2] << 16) | (value[3] << 24),
 					);
 				}
-				return value;
+				if (code === TEXT_REPLY) {
+					return new TextDecoder().decode(new Uint8Array(value));
+				}
+				// The start of the panel is 0x00 with two more bytes, not an error.
+				if (value.length === 0 && isErrorCode(code)) {
+					throw new Error(
+						`Nextion get: the panel reported error ${toHexByte(code)} for ${name} (check the component name)`,
+					);
+				}
+				bytes = bytes.slice(length);
+				length = firstFrameLength(bytes);
 			}
-			// Quiet bus after some bytes: the panel's reply burst is complete,
-			// but it was not frame-terminated.
-			if (bytes.length > 0 && data.length === 0) {
-				replyComplete = true;
-				break;
+			if (bytes.length >= this.getBufferSize) {
+				throw new Error(
+					`Nextion get: reply for ${name} exceeded ${this.getBufferSize} bytes without an end (raise getBufferSize)`,
+				);
 			}
 		}
 
-		if (bytes.length === 0) {
-			throw new Error(
-				`Nextion get: no reply for "${component}.${attribute}" - check the component name, wiring, and baud rate`,
-			);
-		}
-		if (replyComplete) {
-			throw new Error(
-				`Nextion get: the reply for "${component}.${attribute}" ended without a terminator (reply length ${bytes.length})`,
-			);
-		}
-		if (bytes.length >= this.getBufferSize) {
-			throw new Error(
-				`Nextion get: reply for "${component}.${attribute}" exceeded ${this.getBufferSize} bytes without a terminator (raise getBufferSize)`,
-			);
-		}
 		throw new Error(
-			`Nextion get: reply for "${component}.${attribute}" did not terminate within the ${this.getTimeoutMs} ms timeout budget (got ${bytes.length} bytes)`,
+			bytes.length === 0
+				? `Nextion get: no reply for ${name} - check the wiring and the baud rate`
+				: `Nextion get: reply for ${name} did not end within ${this.getTimeoutMs} ms (got ${bytes.length} bytes)`,
 		);
 	}
 
-	/**
-	 * Read a numeric component's `.val` and parse it. Accepts decimal replies
-	 * (`"25"`) and the hex replies some panel firmwares send (`"0x19"`).
-	 */
+	/** Read a numeric component's `.val`. */
 	async getNumber(component: string): Promise<number> {
-		const raw = (await this.get(component, "val")).trim();
-		if (/^0x[0-9a-f]+$/i.test(raw)) {
-			return Number.parseInt(raw, 16);
-		}
+		const raw = await this.get(component, "val");
 		const parsed = Number(raw);
-		if (!Number.isFinite(parsed)) {
-			throw new Error(`Nextion getNumber: cannot parse "${raw}" as a number`);
+		if (raw === "" || !Number.isInteger(parsed)) {
+			throw new Error(`Nextion getNumber: "${raw}" is not a number`);
 		}
 		return parsed;
 	}

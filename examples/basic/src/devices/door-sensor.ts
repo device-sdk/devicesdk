@@ -97,7 +97,7 @@ export class MyDevice extends DeviceEntrypoint {
 		const initialized =
 			(await this.env.DEVICE.kv.get<boolean>("displayInitialized")) ?? false;
 		await this.env.DEVICE.sendCommand(
-			this.display.toDisplayCommand({ init: !initialized, compress: false }),
+			this.display.toDisplayCommand({ init: !initialized }),
 		);
 		if (!initialized) await this.env.DEVICE.kv.put("displayInitialized", true);
 	}

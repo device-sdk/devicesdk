@@ -12,6 +12,7 @@ vi.mock("../credentials.js", () => ({
 const apiMocks = vi.hoisted(() => ({
 	getProject: vi.fn(),
 	createProject: vi.fn(),
+	createDevice: vi.fn(),
 	uploadScript: vi.fn(),
 	uploadScriptsBatch: vi.fn(),
 	getDeviceStatus: vi.fn(),
@@ -24,6 +25,7 @@ vi.mock("../api.js", async (importOriginal) => {
 		...original,
 		getProject: apiMocks.getProject,
 		createProject: apiMocks.createProject,
+		createDevice: apiMocks.createDevice,
 		uploadScript: apiMocks.uploadScript,
 		uploadScriptsBatch: apiMocks.uploadScriptsBatch,
 		getDeviceStatus: apiMocks.getDeviceStatus,
@@ -212,6 +214,17 @@ describe("deploy command", () => {
 			status: "created",
 		});
 		stdoutSpy.mockRestore();
+	});
+
+	it("creates the device before the upload when it does not exist", async () => {
+		apiMocks.getDeviceStatus.mockRejectedValue(
+			new DeviceSDKApiError("not found", 404),
+		);
+		await deploy({ device: "sensor-1" });
+		expect(apiMocks.createDevice.mock.calls[0]?.[2]).toBe("sensor-1");
+		expect(apiMocks.createDevice.mock.invocationCallOrder[0]).toBeLessThan(
+			apiMocks.uploadScript.mock.invocationCallOrder[0],
+		);
 	});
 
 	it("exits without uploading when the built script exceeds the size limit", async () => {

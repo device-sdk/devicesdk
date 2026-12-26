@@ -13,8 +13,7 @@ import {
 	otaUpdateProject,
 } from "../api/ota.js";
 import { requireAuth } from "../credentials.js";
-import { EXIT } from "../exitCodes.js";
-import { emitJsonSuccess, isJsonMode } from "../output.js";
+import { emitJsonSuccess, failOptions, isJsonMode } from "../output.js";
 
 interface OtaOptions {
 	json?: boolean;
@@ -102,8 +101,7 @@ export async function otaExportCommand(
 ): Promise<void> {
 	const token = await requireAuth();
 	if (!options.passphraseFile || !options.out) {
-		console.error("✗ --passphrase-file and --out are required");
-		process.exit(EXIT.CONFIG_INVALID);
+		failOptions("--passphrase-file and --out are required");
 	}
 	const info = statSync(options.passphraseFile);
 	if ((info.mode & 0o077) !== 0) {
@@ -116,8 +114,7 @@ export async function otaExportCommand(
 		"",
 	);
 	if (passphrase.length < 12) {
-		console.error("✗ passphrase must be at least 12 characters");
-		process.exit(EXIT.CONFIG_INVALID);
+		failOptions("passphrase must be at least 12 characters");
 	}
 	const result = await otaExportStandby(token, passphrase, options.out);
 	if (isJsonMode(options)) {
@@ -175,8 +172,7 @@ async function updateProject(
 	options: OtaOptions & { build?: string; dryRun?: boolean; yes?: boolean },
 ): Promise<void> {
 	if (options.build) {
-		console.error("✗ --build needs a device");
-		process.exit(EXIT.CONFIG_INVALID);
+		failOptions("--build needs a device");
 	}
 	if (options.yes !== true || options.dryRun === true) {
 		const status = await otaProjectStatus(token, projectId);
@@ -215,10 +211,9 @@ export async function otaUpdateCommand(
 		const status = await getDeviceStatus(token, projectId, deviceId);
 		const current = status.build_seq ?? 0;
 		if (isOtaDowngrade(target, current)) {
-			console.error(
+			failOptions(
 				`Refusing build ${target}: the device is on build ${current}; OTA only moves forward.`,
 			);
-			process.exit(EXIT.CONFIG_INVALID);
 		}
 	}
 	const confirm = options.yes === true && options.dryRun !== true;

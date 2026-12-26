@@ -648,7 +648,7 @@ describe("CLI TLS error codes and hints against a real TLS server", () => {
 			{ DEVICESDK_TOKEN: token, DEVICESDK_API_URL: plainApi },
 		);
 		expect(shortPass.code).toBe(2);
-		expect(shortPass.stderr).toContain(
+		expect(JSON.parse(shortPass.stdout.trim()).error.message).toContain(
 			"passphrase must be at least 12 characters",
 		);
 

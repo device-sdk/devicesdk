@@ -152,7 +152,7 @@ describe("project lifecycle", () => {
 			name: "Again",
 		});
 		expect(dup.error?.code).toBe("conflict");
-		expect(dup.error?.retryable).toBe(true);
+		expect(dup.error?.retryable).toBe(false);
 	});
 
 	test("update_project renames, and delete needs admin + confirm", async () => {

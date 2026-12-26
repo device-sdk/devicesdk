@@ -484,6 +484,7 @@ export function loadConfig(
 			"TLS_ENABLED=false is only allowed in development; set DEVICESDK_ALLOW_PLAINTEXT=1 explicitly for a lab server",
 		);
 	}
+	const trustProxy = parseBool(env.TRUST_PROXY, false);
 	const publicUrl = parsePublicUrl(env.PUBLIC_URL);
 	const httpsIssuer =
 		publicUrl.url && new URL(publicUrl.url).protocol === "https:"
@@ -500,13 +501,14 @@ export function loadConfig(
 		allowRegistration: parseBool(env.ALLOW_REGISTRATION, true),
 		secureCookies: parseBool(
 			env.SECURE_COOKIES,
-			tlsEnabled || tlsAllowPlaintext,
+			// Without TLS, only a proxy in front can give the browser HTTPS.
+			tlsEnabled || (tlsAllowPlaintext && trustProxy),
 		),
 		publicDir: env.PUBLIC_DIR || "",
 		firmwareRepo: env.FIRMWARE_REPO || "device-sdk/devicesdk",
 		mdnsEnabled: parseBool(env.MDNS_ENABLED, true),
 		mdnsHostname: env.MDNS_HOSTNAME || "devicesdk",
-		trustProxy: parseBool(env.TRUST_PROXY, false),
+		trustProxy,
 		logFile: env.LOG_FILE || join(dataDir, "server.log"),
 		dbPath: join(dataDir, "devicesdk.sqlite"),
 		scriptsDir: join(dataDir, "scripts"),

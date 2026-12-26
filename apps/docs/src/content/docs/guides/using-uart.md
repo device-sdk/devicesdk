@@ -41,7 +41,7 @@ await this.env.DEVICE.uartConfigure(1, 4, 5, 9600); // Pico: TX GP4, RX GP5
 
 `baudRate` is the speed. It must be the same on both sides; the manual of the module has it, often 9600 or 115200. The rest is 8 data bits, 1 stop bit and no parity, which is right for almost every module and is written as 8N1.
 
-> The boards ignore the `parity` option at the moment: `"even"` and `"odd"` work as `"none"`. A module that needs parity does not work.
+> `"even"` and `"odd"` parity need firmware 1.1.0. Older firmware ignores the option.
 
 ## Write bytes
 

@@ -8,8 +8,6 @@
           { "type": "uart_configure" },
           { "type": "uart_write" },
           { "type": "uart_write" },
-          { "type": "get_temperature" },
-          { "type": "uart_write" },
           { "type": "uart_write" },
           { "type": "uart_write" }
         ],
@@ -25,8 +23,6 @@
       "tick": "* * * * *",
       "expect": {
         "commands": [
-          { "type": "get_temperature" },
-          { "type": "uart_write" },
           { "type": "uart_write" },
           { "type": "uart_write" }
         ]

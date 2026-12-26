@@ -1,5 +1,35 @@
 # @devicesdk/simulation
 
+## 0.3.0
+
+### Minor Changes
+
+- 5ea42fe: Pulse counters and servos. `configureCounter` and `readCounter` count pulses on the board (flow and energy meters, rain gauges) or follow a quadrature encoder, without losing any while the script is busy or the server is away. `setServo` moves a servo to an angle.
+
+  PWM pins of an ESP32 can now have up to four different frequencies at the same time: before, changing one changed them all. On the Pico, PWM below 2 kHz now has the right frequency.
+
+- b83c1d3: Deep sleep, for an ESP32 on a battery. `deepSleep(seconds)` turns the board off; it then wakes up, connects and runs `onDeviceConnect`. A sleeping device shows as asleep instead of offline, with the time it wakes up, and alerts only when it does not. The "Keep awake" switch of a device holds the sleep back, to update or examine it.
+
+### Patch Changes
+
+- c9d6a53: Fail-safe outputs: `this.env.DEVICE.configureFailsafe(30_000, { 4: "low" })` makes the board set those pins by itself after that long without the server, instead of keeping a relay on. It works on ESP32 and Pico, needs the new firmware, and the device log says when it was used. `devicesdk inspect` has a `failsafe` command.
+
+  ESP32 fixes: PWM reaches the pin again (since 1.0.0 the pin stayed low), also after `setGpioState` on the same pin, and the board no longer restarts when the server is down for more than about 30 seconds.
+
+- Updated dependencies [5ea42fe]
+- Updated dependencies [b5b54bc]
+- Updated dependencies [b83c1d3]
+- Updated dependencies [f93166b]
+- Updated dependencies [bca661e]
+- Updated dependencies [e72a2f1]
+- Updated dependencies [c9d6a53]
+- Updated dependencies [bbf8ae3]
+- Updated dependencies [7f7995d]
+- Updated dependencies [7bd8ce6]
+- Updated dependencies [17abce6]
+- Updated dependencies [c23b896]
+  - @devicesdk/core@2.1.0
+
 ## 0.2.2
 
 ### Patch Changes

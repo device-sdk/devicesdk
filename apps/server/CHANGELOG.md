@@ -1,5 +1,105 @@
 # @devicesdk/server
 
+## 1.1.0
+
+### Minor Changes
+
+- c7635d3: Automatic rollback: when a new script version fails in its first minute (it does not load, `onDeviceConnect` throws, it blocks its thread, or it throws three times), the server goes back to the last version that worked, restarts the device and sends an alert. `devicesdk status`, the dashboard and MCP say which version failed and why. Turn it off per device with `auto_rollback`.
+- 5ea42fe: Pulse counters and servos. `configureCounter` and `readCounter` count pulses on the board (flow and energy meters, rain gauges) or follow a quadrature encoder, without losing any while the script is busy or the server is away. `setServo` moves a servo to an angle.
+
+  PWM pins of an ESP32 can now have up to four different frequencies at the same time: before, changing one changed them all. On the Pico, PWM below 2 kHz now has the right frequency.
+
+- b5b54bc: Crons can run in local time: prefix an expression with `CRON_TZ=<IANA zone>`, e.g. `CRON_TZ=Europe/Lisbon 0 8 * * *`. Daylight saving changes are handled; expressions without the prefix stay in UTC.
+- 41affb3: Daily backups: the server creates one encrypted backup a day and keeps the last 7, with optional copies to another folder (`BACKUP_COPY_DIR`) or an S3-compatible bucket (`BACKUP_S3_*`). A failure is tried again every hour and sends an alert. `devicesdk backup run` and the MCP tool `devicesdk_backup_run` run it now, and `backup list` shows its state.
+
+  Fix: `bun run restore --force` works again on a server that has signing keys, which every server creates. It was refused with `passphrase_required`.
+
+- f165b5b: A new look for the dashboard: a side menu with a page for each part of a project or device, each with its own address, a light and a dark theme that you can choose, and a layout for phones. The settings page shows the state of the daily backup and can run one. The project list in the API now has the name, the description and the number of devices of each project.
+- b83c1d3: Deep sleep, for an ESP32 on a battery. `deepSleep(seconds)` turns the board off; it then wakes up, connects and runs `onDeviceConnect`. A sleeping device shows as asleep instead of offline, with the time it wakes up, and alerts only when it does not. The "Keep awake" switch of a device holds the sleep back, to update or examine it.
+- f93166b: Call device script methods from outside: `POST /v1/projects/:project/devices/:device/call/:method` and `devicesdk call` run a public method and return its value, and `devicesdk webhook create|list|delete` manages signed webhook URLs that do the same for third parties without an API token. A method call to an offline device now runs the currently deployed script version.
+- b6365c4: Add opt-in alerts: the server sends a webhook (optionally HMAC-signed) and/or an ntfy notification when a device stays offline, comes back online or its script fails. Configure with `ALERT_WEBHOOK_URL` / `ALERT_NTFY_URL`, tune with `ALERT_OFFLINE_DELAY_SECONDS` and `ALERT_ERROR_COOLDOWN_SECONDS`, check with `POST /v1/admin/alerts/test`, and mute a device from its Settings tab or with `alerts_muted` on the device update endpoint. A device that loses power is now marked offline within 60 seconds instead of 120.
+- bca661e: More control from the dashboard, the API and MCP: a Control tab with a button for each public method of the script and the webhooks of the device, and KV entries that you can add, edit and delete.
+- c9d6a53: Fail-safe outputs: `this.env.DEVICE.configureFailsafe(30_000, { 4: "low" })` makes the board set those pins by itself after that long without the server, instead of keeping a relay on. It works on ESP32 and Pico, needs the new firmware, and the device log says when it was used. `devicesdk inspect` has a `failsafe` command.
+
+  ESP32 fixes: PWM reaches the pin again (since 1.0.0 the pin stayed low), also after `setGpioState` on the same pin, and the board no longer restarts when the server is down for more than about 30 seconds.
+
+- bbf8ae3: Home Assistant `number` entities: declare one with a `method` and, if you want, `min`, `max` and `step`, and Home Assistant sends the value to that method of the script.
+- 02444bf: Home Assistant integration: DeviceSDK devices appear in Home Assistant as sensors, binary sensors, switches and lights, and the `devicesdk.call_method` action runs a script method.
+
+  A client that opens the watch WebSocket now also gets the last pin and temperature readings, instead of waiting for the next change.
+
+- d50e6ed: MCP agents can now do almost everything that the dashboard and the REST API do. New tools: call a script method, check a script, set Home Assistant entities, read the Wi-Fi setup network, manage webhooks and account tokens, revoke a device credential, update the firmware of a whole project, and send a test alert. `devicesdk_update_device` can mute alerts and `devicesdk_device_state` can downsample a history.
+
+  An error thrown by the script reaches the agent as `script_error` with its message, instead of `internal_error`.
+
+  Fixed: seven admin and OTA tools (OTA keys, releases, trust and signing, TLS status, and device OTA status) failed with an output schema error instead of returning their result. `GET /v1/admin/tls` now answers 404 instead of 500 on a server without TLS.
+
+- 7f53556: Update device firmware from the dashboard: the new Firmware tab of a project shows what each device runs and updates one device or all of them. `devicesdk ota status` and `ota update` accept a project without a device, and `ota sign` only needs the target.
+
+  OTA signing now works in the Docker image: the server checks the GitHub build attestation itself instead of calling `gh`.
+
+- 17abce6: The dashboard has a real code editor: syntax highlighting and errors marked on their line as you type (`POST .../script/check`).
+
+  Deploying from the dashboard works again; it was always refused, because it sent no class name and the templates are TypeScript. The server now accepts one JavaScript or TypeScript file that imports `@devicesdk/core`, also through MCP, and picks the exported class when `entrypoint` is missing. The temperature and I2C templates were rewritten for commands that the firmware has.
+
+  A command that `onDeviceConnect` waits for now gets its response at once. Before, the first one took 5 seconds and left the crons stopped until the next connection.
+
+- e6d1f61: Each device script runs in its own thread. A script that loops forever or calls `process.exit()` no longer stops the server and the other devices: after 10 seconds (`SCRIPT_BLOCK_TIMEOUT_MS`) it is stopped, the error goes to the device log and the script starts again. Commands from the dashboard, the API and MCP keep reaching the device while its script is blocked.
+
+  Also fixed: a new version now replaces an `onDeviceConnect` that never ends, and a rejected promise that nobody awaits reaches the device log.
+
+  Arguments and results of calls between devices are now copied, so they cannot contain functions, and scripts of different devices no longer share global variables.
+
+- 517ec3f: Alerts by value: get a webhook or ntfy message when a value crosses a limit, for example temperature above 30 for 5 minutes, and another when it is back to normal. Add them in the new Alerts tab of a device, with the API or through MCP; the script does not change.
+- a5f6ff2: Change an ESP32's Wi-Fi from a phone. A device that can't join its network opens its own WPA2 network with a setup page for the Wi-Fi and server address. The dashboard's **Change Wi-Fi** button and `devicesdk wifi <device>` show its name and password. Leave the Wi-Fi name empty when flashing from the dashboard to set it up later.
+
+  ESP32 boards can now join open Wi-Fi networks, and `devicesdk flash --host https://...` no longer writes the `https://` into the device, which kept it from connecting.
+
+### Patch Changes
+
+- e72a2f1: The documentation was reviewed page by page against the code: shorter, in plainer words, with corrected examples, and easier to read for AI agents. `llms.txt` starts with notes for agents. `devicesdk_docs_search` also looks at the description of each page, and shows at most two sections of one page before the other pages. The example `docker-compose.yml` uses host networking, so that boards find the server.
+- 6277e96: Fix the Docker image `HEALTHCHECK` to probe loopback `/health` over HTTPS (with certificate verification disabled only for this local loopback probe, never via `NODE_TLS_REJECT_UNAUTHORIZED`) and fall back to plaintext HTTP, giving each attempt the remaining budget inside Docker's 3 s timeout and clearing proxy environment variables before the loopback request so TLS-by-default containers no longer report `unhealthy`. Redirects on `/health` are not followed and count as failures.
+- 7bd8ce6: Displays: `SSD1306` turns off pixels that were lit in an earlier command, and `NextionDisplay` sets colors, reads numbers and texts with `get`, and reports the errors of the panel. `setNumber` now refuses decimals, which the panel never accepted.
+
+  CLI: `deploy --device` creates a new device, the smoke report of `test` has the commands, logs, state and KV, and `--json` prints only JSON in `flash`, `tls` and `ota`. `backup download --out -` refuses `--json`.
+
+  Server: a command to a device with refused firmware answers `firmware_too_old`, `conflict` is no longer marked as safe to retry for MCP clients, a digital `getPinState` updates `gpio_pin_<n>`, mDNS does not announce the addresses of Docker, and the login works on a plain HTTP server without `SECURE_COOKIES=false`. New projects and devices have names of up to 32 characters, which is what a board can store.
+
+- ac3d363: Report ignored `confirm` and ignored `plan_token` controls on MCP write calls where confirmation is not a gate (non-disruptive `send_command`, known-offline `upload_script`/`deploy_version`): the executed `result` gains an optional additive `notices` array (`confirm_ignored`, `plan_token_ignored`) and never echoes the token. Output schemas, the legacy tools/list snapshot, MCP docs and plan 025 are updated.
+- d03ab64: Clear stale OTA attempts when a device reconnects on an older build (10 s
+  quiet window for started downloads, 2 s grace for fresh offers) so a spurious
+  handshake does not lose an OTA and a reset mid-OTA does not block new offers
+  for the 15-minute TTL. Revive an inferred `rolled_back` attempt to `verifying`
+  when the target build reconnects within the TTL, and let a real `ota_result`
+  override the inference. Add a test-only response-delay hook (`NODE_ENV=test`,
+  120 s ceiling) for hardware server-stop resilience tests.
+- 72cc75a: ESP32: the task that receives commands had only about 700 bytes of stack left during a large `display_update`, close to a crash; it now has about three times as much. A command that does not fit in memory is answered with "Invalid JSON or not enough memory" instead of "Invalid JSON".
+
+  Internal: the device session of the server and the main file of the ESP32 firmware were split into smaller parts, without other changes in behavior.
+
+- c23b896: Bound the handshake `limits` and `telemetry` objects to serialized UTF-8 byte budgets (`MAX_HANDSHAKE_LIMITS_BYTES` 1024, `MAX_HANDSHAKE_TELEMETRY_BYTES` 2048), keeping known fields and dropping excess unknown extras instead of rejecting the device. Add a shared `WS_MAX_PAYLOAD_BYTES` (64 KiB) receive cap to the Bun server (`maxPayloadLength`) and `devicesdk dev` (`maxPayload`).
+- Updated dependencies [5ea42fe]
+- Updated dependencies [b5b54bc]
+- Updated dependencies [b83c1d3]
+- Updated dependencies [f93166b]
+- Updated dependencies [bca661e]
+- Updated dependencies [e72a2f1]
+- Updated dependencies [c7635d3]
+- Updated dependencies [e72a2f1]
+- Updated dependencies [c9d6a53]
+- Updated dependencies [1da714a]
+- Updated dependencies [bbf8ae3]
+- Updated dependencies [7f7995d]
+- Updated dependencies [7bd8ce6]
+- Updated dependencies [7bd8ce6]
+- Updated dependencies [17abce6]
+- Updated dependencies [72cc75a]
+- Updated dependencies [a5f6ff2]
+- Updated dependencies [c23b896]
+  - @devicesdk/core@2.1.0
+  - @devicesdk/firmware-esp32@1.1.0
+  - @devicesdk/firmware-pico@1.1.0
+
 ## 1.0.0
 
 ### Major Changes

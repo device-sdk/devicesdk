@@ -1,6 +1,6 @@
 ---
 title: "Error: handshake_incomplete"
-description: The device WebSocket opened but the firmware never announced its capabilities.
+description: The device is connecting but has not told the server which commands it supports yet (HTTP 503).
 sidebar:
   label: handshake_incomplete
   order: 999
@@ -8,18 +8,24 @@ sidebar:
 
 ## What it means
 
-The server accepts device commands only from firmware that completed the
-capability handshake (`device_connected` with `protocol`, `firmware_version`,
-`device_type`, `capabilities` and `limits`). This socket opened but never sent
-one, so the server cannot tell what the device supports and sent nothing.
+The device opened its connection, but has not sent its first message with the
+firmware version and the list of commands. The server does not send commands
+before that.
+
+**Retry:** yes, after a few seconds. This is normal just after a device connects.
 
 ## How to fix it
 
-- Wait for the device to reconnect and send `device_connected`; retry.
-- If it never completes the handshake, the firmware predates capabilities:
-  reflash it with the current release (`devicesdk flash <device>`).
+1. Wait a few seconds and try again.
+2. If it does not go away, read the log of the device:
+
+   ```bash
+   devicesdk logs lamp
+   ```
+
+3. Then flash it with the current firmware: `devicesdk flash lamp`.
 
 ## Related
 
-- [`firmware_too_old`](../firmware_too_old/) - handshake announced an older protocol.
-- [`command_not_supported`](../command_not_supported/) - handshake done, command absent.
+- [`device_offline`](/errors/device_offline/) - no connection.
+- [`firmware_too_old`](/errors/firmware_too_old/) - the server refused the firmware.

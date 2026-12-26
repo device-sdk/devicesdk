@@ -175,7 +175,7 @@ export interface OtaDeviceOverview {
 	} | null;
 }
 
-/** Firmware state of one device, as shown on the project's Firmware tab. */
+/** Firmware state of one device, as shown on the project's Firmware page. */
 export async function describeOtaDevice(
 	env: Env,
 	device: tableDevices,

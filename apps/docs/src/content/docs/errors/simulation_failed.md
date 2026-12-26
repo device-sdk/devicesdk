@@ -1,6 +1,6 @@
 ---
 title: "Error: simulation_failed"
-description: The isolated simulation process could not produce a report.
+description: The process of devicesdk_simulate ended without a result, usually because of code that runs when the script loads.
 sidebar:
   label: simulation_failed
   order: 999
@@ -8,27 +8,24 @@ sidebar:
 
 ## What it means
 
-`devicesdk_simulate` starts a child process, feeds it the script and steps, and
-reads back one JSON report. This error means the child exited without a report:
-it crashed on startup (for example an import-time exception), was killed for
-producing too much output, or the operating system refused to start it.
+`devicesdk_simulate` runs the script in its own process. That process stopped
+before it could send a result. The server and your devices are not affected.
 
-The server itself is unaffected: the simulation never runs on the event loop,
-and the parent keeps its own health and the caller's slot accounting.
+**Retry:** once. If it fails again, the reason is in the script or the server.
 
 ## How to fix it
 
-- Retry once: a transient process failure is possible.
-- Simplify top-level code. `simulate` imports the bundle before any lifecycle
-  hook runs, so a throw at module scope fails the whole run; move work into
-  `onDeviceConnect`.
-- Keep logs small: the child caps logs, commands, state and KV, and the parent
-  stops a run that exceeds 1 MB of output.
-- If it persists, check the server log for the child's stderr and report it at
-  https://github.com/device-sdk/devicesdk/issues.
+1. Look at code outside the class. It runs when the script loads, and an error
+   there stops everything. Move it into `onDeviceConnect`.
+2. Write less to the log. The process is stopped after 1 MB of output.
+3. Try the script on your computer, where you see more details:
+
+   ```bash
+   devicesdk test
+   ```
+
+4. Look in the server log for the reason.
 
 ## Related
 
-- [`simulation_timeout`](../simulation_timeout/) - a loop or stuck await.
-- [`invalid_request`](../invalid_request/) - the script or steps did not pass
-  validation.
+- [`simulation_timeout`](/errors/simulation_timeout/) - the script never ended.

@@ -1,69 +1,18 @@
 ---
 title: Agent evaluations
-description: Deterministic offline end-to-end scenarios for the MCP server and the CLI
+description: Run the offline scenarios in scripts/evals that check whether an agent can use the DeviceSDK MCP server and CLI, and add your own
 sidebar:
   order: 999
 ---
 
+This page is for people who change DeviceSDK itself. The repository has a test
+suite, `scripts/evals/`, that checks if an agent can do common tasks with only
+the [MCP server](/mcp/) and the `devicesdk` CLI with `--json`. The "agent" is a
+script: there is no language model, no hardware and no internet access.
 
-The repository ships an offline evaluation harness under `scripts/evals/`. It
-checks that a scripted agent can complete common DeviceSDK workflows using only
-the public agent surface: the bundled MCP endpoint at `/mcp` and the
-`devicesdk` CLI with `--json`. There is no LLM, no hardware and no external
-network call.
+## Run the scenarios
 
-## What a run does
-
-For each scenario the harness:
-
-1. starts the real server (`apps/server/src/server.ts`) on loopback with a
-   fresh disposable `DATA_DIR`;
-2. disables mDNS and pre-seeds firmware version markers so boot is offline;
-3. registers a throwaway user and mints an admin API token (the dashboard
-   precondition);
-4. runs the scripted agent through MCP/CLI calls, counting calls, checking the
-   expected outcomes, and optionally connecting a simulated device that speaks
-   the public device WebSocket protocol;
-5. writes `report.json` and `report.md`, then removes the scratch directory.
-
-The included scenarios cover discovering how to create a project (`docs_search`,
-`--help`), scaffolding with `devicesdk init --json`, simulating with the MCP
-`devicesdk_simulate` tool, testing a script with `devicesdk test --json`,
-deploying to a connected simulated device through MCP `dry_run` / `confirm`
-with the returned `plan_token` (and checking that `confirm` without a token is
-refused with `plan_token_required`), diagnosing a runtime script error through
-diagnostics/logs, and recovering with
-a CLI rollback plus the `passphrase_required` refusal and an encrypted backup
-create/list.
-
-## Fixture setup and preconditions
-
-Some setup happens outside the scripted agent and is reported separately, not
-counted as agent calls or agent interventions:
-
-- the local docs index built from `apps/docs/src/content/docs`;
-- the server boot, offline firmware markers, isolated environment and offline
-  `node_modules` fixture;
-- the throwaway account and admin API token minted over REST;
-- the simulated device used by deploy, debug and recovery scenarios.
-
-A real agent would need a human or operator for these steps, most importantly
-logging in and minting an admin API token (for example through the dashboard)
-or receiving a pre-provisioned token. Project and device creation is not done
-by the fixture: scenarios create them through the scripted agent's CLI or MCP
-calls, and those calls are counted. Reports list `fixtureSetup`,
-`preconditions.fixture`, `preconditions.agent` and `fixture_preconditions`
-alongside `humanInterventions`, so zero agent interventions is not presented
-as zero human prerequisites.
-
-`fixture_preconditions` (and the report's total "Fixture preconditions" cell)
-is the sum of `preconditions.fixture.length` across scenarios, not the number
-of distinct human actions or distinct setup items: each scenario records its
-own fixture steps, so shared steps such as the server boot, docs index, admin
-token and offline modules are counted once per scenario that records them. The
-deduplicated shared setup is `fixtureSetup.shared`.
-
-## Running it
+You need Bun, Node.js and pnpm. From the root of the repository:
 
 ```bash
 pnpm install --frozen-lockfile
@@ -71,37 +20,54 @@ pnpm --filter @devicesdk/cli... build
 bun run scripts/evals/run.ts
 ```
 
-Reports default to `./evals-report/` (`--out <dir>` overrides). Scratch data
-goes to `/srv/dev/devicesdk-evals/` on a developer machine or
-`os.tmpdir()/devicesdk-evals/` elsewhere; set `EVALS_WORKDIR` to override it.
-The same suite runs in the `agent-evals` CI job and uploads its report.
+The result is in `./evals-report/` (`report.json` and `report.md`). The command
+fails if a scenario fails.
 
-Each metric in the report has a precise meaning:
+| Option | What it does |
+| --- | --- |
+| `--list` | Show the scenarios |
+| `--scenario 05` | Run only some scenarios |
+| `--out <dir>` | Write the report to another directory |
+| `--keep` | Keep the temporary files, to examine a failure |
 
-- **success**: every named check passed and the scenario completed;
-- **calls**: MCP JSON-RPC requests plus CLI process invocations;
-- **agent human interventions**: places where the scripted agent needed
-  information the public surface did not provide (for example an error without
-  a hint or an id only exposed in the dashboard), recorded with a reason;
-- **fixture preconditions**: setup provided by the harness before the agent
-  acts, counted separately with the human equivalent a real agent would need;
-  the total is the sum of per-scenario fixture steps (`preconditions.fixture.length`),
-  not the number of distinct human actions;
-- **duration**: scenario wall-clock time.
+`EVALS_WORKDIR` sets the directory for temporary files.
 
-## Adding scenarios
+## What each scenario checks
 
-Scenarios live in `scripts/evals/scenarios/NN-name.ts` and default-export a
-`ScenarioDefinition` with `id`, `title`, `description` and an async `run(ctx)`.
-Use `ctx.agent.mcpCall(...)` or `ctx.agent.cli(...)` for actions, `expect(...)`
-for checks, and `noteIntervention(...)` whenever the agent had to leave the
-public surface. See `scripts/evals/README.md` for the full guide, helper flows
-and fixture synchronization rules.
+| Scenario | The agent must |
+| --- | --- |
+| `01-discover-install` | Find out how to create a project, with the docs search and `--help` |
+| `02-create-project` | Create a project with `devicesdk init --json` |
+| `03-simulate` | Run a script with `devicesdk_simulate` |
+| `04-test-script` | Test a script with `devicesdk test --json` |
+| `05-deploy-mcp` | Deploy with a plan and its `plan_token`, and be refused without the token |
+| `06-debug-runtime-error` | Find a script error with diagnostics and logs |
+| `07-recover-rollback` | Roll back with the CLI and create an encrypted backup |
 
-## Findings
+For each scenario, the suite starts a real server with an empty data directory,
+creates an account and an `admin` API token, and runs the agent. Scenarios that
+need a device use a simulated one that speaks the real WebSocket protocol.
 
-The harness tracks DX defects it reveals in `scripts/evals/dx-findings.ts`.
-Fixed findings each carry a small regression test; findings that would touch
-protected MCP write-tool files while the plan-token branch is in flight stay
-listed as pending. The generated `report.json` and `report.md` include the same
-list next to the per-scenario metrics.
+## Read the report
+
+| Field | Meaning |
+| --- | --- |
+| success | All checks passed |
+| calls | MCP requests plus CLI commands |
+| agent human interventions | Times the agent needed something that MCP and the CLI did not give, each with a reason |
+| fixture preconditions | Setup steps the suite did for the agent, such as creating the token. A step used by three scenarios counts three times. |
+| duration | Time of the scenario |
+
+A real agent needs a person for the setup steps, so zero interventions does not
+mean that no person is needed.
+
+## Add a scenario
+
+Create `scripts/evals/scenarios/NN-name.ts` with a default export that has `id`,
+`title`, `description` and `run(ctx)`:
+
+- `ctx.agent.mcpCall(...)` and `ctx.agent.cli(...)` do an action.
+- `ctx.agent.expect(...)` checks a result.
+- `ctx.agent.noteIntervention(...)` records something the agent could not do alone.
+
+The helpers and rules are in `scripts/evals/README.md`.

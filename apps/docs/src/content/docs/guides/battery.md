@@ -1,6 +1,6 @@
 ---
 title: Running on a battery
-description: Let an ESP32 sleep between readings, so that a battery lasts for months
+description: Use deepSleep on an ESP32 so that a battery lasts for months - an example, what happens while the board sleeps, and Keep awake for firmware updates
 sidebar:
   order: 6
 ---
@@ -21,30 +21,37 @@ export class GardenSensor extends DeviceEntrypoint {
 }
 ```
 
-Each time it wakes up, the board starts from the beginning, connects and runs `onDeviceConnect`. It is awake for about 3 seconds each time, plus the time your readings take.
+`deepSleep(seconds)` takes 1 to 604800 seconds (a week). Each time the board wakes up, it starts from the beginning, connects and runs `onDeviceConnect`. It is awake for about 3 seconds, plus the time your readings take.
 
 You need an ESP32, ESP32-C3 or ESP32-C61. The Pico firmware has no deep sleep.
 
 ## While it sleeps
 
-- The device shows as **Asleep**, with the time it should wake up, and does not send an offline alert. When it is more than about a minute late, it counts as offline. For long sleeps the margin is larger (5% of the sleep), because the clock of a sleeping board is not exact.
+- The device shows as **Asleep**, with the time it should wake up, and does not send an offline alert. It counts as offline when it is late by more than one minute plus 5% of the sleep, because the clock of a sleeping board is not exact.
 - Crons do not run. Do the work in `onDeviceConnect`.
 - Outputs lose their state and [counters](/concepts/device-api/#counters) start again at zero. Do not use deep sleep on a board that has to hold a relay on or count pulses.
 - Variables of your script class stay on the server. Use [KV](/concepts/device-api/#kv-state) for what must survive a restart of the server.
-- In Home Assistant, sensors keep their last value. Switches and other controls are unavailable.
+- Commands fail. In Home Assistant, sensors keep their last value, and switches and other controls are unavailable.
 
 ## Deploying and updating
 
-A deploy waits on the server: the board runs the new version when it wakes up.
+You can deploy at any time: the board runs the new version when it wakes up.
 
 To update the firmware, or to look at a device for longer, it has to stay awake:
 
-1. In the dashboard, open the device, select **Edit** and turn on **Keep awake**.
+1. In the dashboard, open the **Settings** page of the device, turn on **Keep awake** and click **Save Changes**.
 2. Wait until the device wakes up. It stays online, because the script cannot send it to sleep.
 3. Update the firmware or try your commands.
-4. Turn **Keep awake** off. The device goes to sleep.
+4. Turn **Keep awake** off and save. The device goes to sleep.
 
-The same setting is `keep_awake` in the API (`PUT /v1/projects/{project}/devices/{device}`) and `keepAwake` in the [MCP](/mcp/) tool `devicesdk_update_device`.
+The same setting is `keep_awake` in the API and `keepAwake` in the [MCP](/mcp/) tool `devicesdk_update_device`:
+
+```bash
+curl -X PUT https://devicesdk.local:8080/v1/projects/home/devices/garden \
+  -H "Authorization: Bearer $DEVICESDK_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"keep_awake": true}'
+```
 
 ## If something goes wrong
 

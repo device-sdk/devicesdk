@@ -44,26 +44,23 @@ export type GetEnv<ProjectDevices = Record<string, never>> =
  * are callable from other devices in the same project as RPC via
  * `this.env.DEVICES["other-slug"].method()`.
  *
- * Your script runs **in-process on your self-hosted DeviceSDK server** -
- * **not on the microcontroller and not in Node.js**. Avoid `node:*` imports,
- * filesystem access, and long-running loops; each event is handled serially
+ * Your script runs **on your DeviceSDK server** (in Bun, in a thread of its
+ * own), **not on the microcontroller**. Avoid long loops without `await`: the
+ * server stops a script that blocks its thread. Each event is handled serially
  * (one at a time, per device). Exception: a public method invoked remotely by
  * another device via `this.env.DEVICES[...].method()` runs outside that
  * serialization, so it may overlap an in-flight event handler.
  *
  * @example
- * import { DeviceEntrypoint, type DeviceResponse } from "@devicesdk/core";
+ * import { DeviceEntrypoint } from "@devicesdk/core";
  *
  * export class Thermostat extends DeviceEntrypoint {
  *   crons = { read: "0 8 * * *" }; // daily at 08:00 UTC
  *
  *   async onCron() {
- *     await this.env.DEVICE.getTemperature();
- *   }
- *
- *   async onMessage(message: DeviceResponse) {
- *     if (message.type === "temperature_result") {
- *       await this.env.DEVICE.kv.put("last_temp", message.payload.celsius);
+ *     const reading = await this.env.DEVICE.getTemperature();
+ *     if (reading.type === "temperature_result") {
+ *       await this.env.DEVICE.kv.put("last_temp", reading.payload.celsius);
  *     }
  *   }
  * }
@@ -113,18 +110,18 @@ export class DeviceEntrypoint<Env = UserWorkerEnv> {
 	}
 
 	/**
-	 * Called for every event the device emits over WebSocket - sensor reads,
-	 * GPIO transitions, command acks/errors, temperature readings, I2C results.
+	 * Called for what the device sends by itself, such as the changes of an input
+	 * pin that you watch with `configureGpioInputMonitoring`. The answer to a
+	 * command does not come here: it is the return value of the method that sent
+	 * it, e.g. `const reading = await this.env.DEVICE.getTemperature()`.
 	 *
 	 * `message` is a discriminated union; narrow on `message.type` before
 	 * accessing `message.payload`.
 	 *
 	 * @example
 	 * onMessage(message: DeviceResponse) {
-	 *   if (message.type === "pin_state_update" && message.payload.mode === "digital") {
-	 *     console.log(`pin ${message.payload.pin} = ${message.payload.value}`);
-	 *   } else if (message.type === "command_error") {
-	 *     console.error(`command ${message.payload.command_type} failed: ${message.payload.error}`);
+	 *   if (message.type === "gpio_state_changed") {
+	 *     console.log(`pin ${message.payload.pin} = ${message.payload.state}`);
 	 *   }
 	 * }
 	 */

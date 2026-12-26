@@ -1,165 +1,125 @@
 ---
 title: Using Nextion Displays
-description: Drive ITEAD Nextion serial HMI panels from your device scripts with the NextionDisplay driver
+description: Control ITEAD Nextion touch panels over UART with NextionDisplay - wiring, connect, setPage, setText, setNumber, reading values and touch limits.
 sidebar:
   order: 999
 ---
 
-Nextion (ITEAD) panels are serial touch displays that run a self-contained
-screen design. You create the screens - pages, text and number components,
-images - in the Nextion Editor on a PC, flash the compiled `.tft` file to the
-panel, and then drive the components from your device script over UART.
+A Nextion is a touch panel with its own memory. You draw the screens on a PC with the Nextion Editor and copy them to the panel. Your script then changes the texts and numbers on them, over a [serial port](/guides/using-uart/).
 
-## Platform Support
+`NextionDisplay` from `@devicesdk/core/nextion` sends the instructions for you.
 
-| Platform | Ports | Notes |
-|----------|-------|-------|
-| ESP32 | UART1, UART2 | UART0 reserved for debug console |
-| Pico W / Pico 2 W | UART0, UART1 | Both available |
-| Simulator | ports 0-2 | `uart_*` mock + byte injector (UART panel) |
+> Touch events do not reach your script by themselves. See [Touch](#touch).
 
 ## Wiring
 
-Nextion panels run on 5V power but expose **3.3V logic levels** on their
-serial pins.
+| Panel | Board |
+|---|---|
+| RX | TX pin |
+| TX | RX pin |
+| 5V | 5 V supply. Larger panels need their own |
+| GND | GND of the board and of the supply |
 
-| Nextion pin | Connect to |
-|-------------|------------|
-| RX | MCU TX pin |
-| TX | MCU RX pin |
-| VIN / VCC | 5V supply (external for larger panels) |
-| GND | common ground |
+Ports and pins depend on the board, see [Ports and pins](/guides/using-uart/#ports-and-pins). On a classic ESP32, use port 2 with TX on GPIO 17 and RX on GPIO 16.
 
-A common ESP32 DevKit setup uses UART2: TX=GPIO17, RX=GPIO16.
+## Show text and numbers
 
-## How the Driver Helps
-
-Every Nextion instruction is ASCII text terminated by three mandatory
-`0xFF 0xFF 0xFF` bytes, and the raw `DEVICE.uartWrite` API takes hex-string
-byte arrays - so talking to a panel by hand means encoding every command. The
-`NextionDisplay` driver handles the encoding, termination, and replies:
+This script needs a design whose page 0 has a text component `tTime` and a number component `nCount`:
 
 ```typescript
 import { DeviceEntrypoint } from "@devicesdk/core";
 import { NextionDisplay } from "@devicesdk/core/nextion";
 
-export class MyDevice extends DeviceEntrypoint {
+export class Panel extends DeviceEntrypoint {
+  crons = { update: "* * * * *" }; // every minute
+  private count = 0;
   private display = new NextionDisplay(this.env.DEVICE, {
-    port: 2,            // ESP32 UART2 (UART0 is the debug console)
+    port: 2,
     txPin: 17,
     rxPin: 16,
-    baudRate: 115200,   // must match the panel's setting in the Editor
+    baudRate: 9600,
   });
 
   async onDeviceConnect() {
     await this.display.connect();
     await this.display.setPage(0);
-    await this.display.setText("tTitle", "Heater control");
-    await this.display.setNumber("nTemp", 215);
+    await this.update();
+  }
+
+  async onCron() {
+    await this.update();
+  }
+
+  private async update() {
+    this.count++;
+    const time = new Date().toISOString().slice(11, 16);
+    await this.display.setText("tTime", `${time} UTC`);
+    await this.display.setNumber("nCount", this.count);
   }
 }
 ```
 
-The baud rate must match the one configured in the Nextion Editor (default
-9600; 115200 is common).
+Call `connect()` first, each time the board connects.
 
-## API
+Use plain letters, digits and signs. Characters such as `°` and `é` can appear wrong, because the panel has its own character set.
 
-### Constructor options
+## NextionDisplay options
 
 | Option | Default | Description |
-|--------|---------|-------------|
-| `port` | - | UART port (ESP32: 1-2, Pico: 0-1) |
-| `txPin` | - | UART TX pin to the panel's RX |
-| `rxPin` | - | UART RX pin to the panel's TX |
-| `baudRate` | 9600 | Must match the panel's configured speed |
-| `getBufferSize` | 64 | Max bytes read for a `get` reply |
-| `getTimeoutMs` | 500 | Timeout in ms for `get` replies |
+|---|---|---|
+| `port` | Required | UART port |
+| `txPin`, `rxPin` | Required | Pins of the board |
+| `baudRate` | `9600` | Speed. Must be the one of the design |
+| `getBufferSize` | `64` | Longest answer to `get`, in bytes |
+| `getTimeoutMs` | `500` | How long `get` waits for the answer |
 
-### Methods
+## NextionDisplay methods
 
-| Method | Nextion instruction |
-|--------|---------------------|
-| `connect()` | configures the UART port |
-| `setPage(page)` | `page <n>` |
-| `setText(component, value)` | `<comp>.txt="<value>"` - quotes/control chars stripped, `\\` and `\r` escapes encoded |
-| `setNumber(component, value)` | `<comp>.val=<value>` |
-| `setVisible(component, visible)` | `vis <comp>,<0/1>` |
-| `setTextColor(component, color)` | `pco <comp>,<color>` (16-bit 565 RGB) |
-| `setBackgroundColor(component, color)` | `bco <comp>,<color>` (16-bit 565 RGB) |
-| `refresh(component)` | `ref <comp>` |
-| `get(component, attribute?)` | `get <comp>.<attr>` (defaults to `.val`) - resolves with the reply |
-| `getNumber(component)` | `get <comp>.val` parsed as a number (decimal or hex) |
-| `sendRaw(instruction)` | any instruction not covered above, terminator appended |
+| Method | What it does |
+|---|---|
+| `connect()` | Prepares the port |
+| `setPage(page)` | Shows a page, by its number |
+| `setText(component, text)` | Sets a text. Quotes are removed, because Nextion cannot show them this way |
+| `setNumber(component, value)` | Sets a number. Nextion numbers are integers |
+| `setVisible(component, visible)` | Shows or hides a component |
+| `setTextColor(component, color)`, `setBackgroundColor(component, color)` | Sets a color, as a 16-bit number (RGB565): `63488` is red, `31` is blue |
+| `refresh(component)` | Draws a component again |
+| `get(component, attribute?)` | Reads an attribute as text, `val` by default |
+| `getNumber(component)` | Reads `val` as a number |
+| `sendRaw(instruction)` | Sends any other Nextion instruction |
 
-### Static helpers
+If a color does not change, use the form of the Nextion manual: `sendRaw("tTime.pco=63488")` for the text and `sendRaw("tTime.bco=31")` for the background.
 
-| Helper | Description |
-|--------|-------------|
-| `toBytes(text)` | UTF-8 encode text to `"0x.."` hex-string bytes |
-| `bytesToAscii(bytes)` | decode `"0x.."` hex-string bytes back to text |
-| `frameEnd()` | the mandatory `["0xFF", "0xFF", "0xFF"]` terminator |
+## Read a value from the panel
 
-## Reading Values
-
-`get` is request/response - the panel answers with the value plus the
-`0xFF 0xFF 0xFF` terminator, which the driver strips (any `bkcmd` ack bytes
-after the terminator are ignored):
+`get` and `getNumber` expect an answer as text. According to the Nextion manual, a panel answers `get` with binary data, so these methods can fail with `cannot parse`. Then read the bytes yourself. This method, for the class above, reads a number component:
 
 ```typescript
-const reply = await this.display.get("nTemp");        // get nTemp.val
-const title = await this.display.get("tTitle", "txt"); // get tTitle.txt
-const temp = await this.display.getNumber("nTemp");   // parsed: 25
-```
-
-The driver reads in short chunks until it sees the terminator, bounded by
-`getTimeoutMs` (default 500 ms) and `getBufferSize` (default 64 bytes).
-`get` **throws** instead of guessing: no reply (wrong component name,
-wiring, or baud rate), a reply longer than `getBufferSize` without a
-terminator (raise it for long `.txt` values), or the panel's `0x00` error
-byte. `getNumber` parses both decimal replies and the hex replies some panel
-firmwares send.
-
-For data the panel pushes on its own, read the port directly with
-`DEVICE.uartRead` and decode with the helper:
-
-```typescript
-const response = await this.env.DEVICE.uartRead(2, 64, 500);
-if (response.type === "uart_read_result") {
-  console.log(NextionDisplay.bytesToAscii(response.payload.data));
+async readNumber(component: string): Promise<number> {
+  await this.display.sendRaw(`get ${component}.val`);
+  const reply = await this.env.DEVICE.uartRead(2, 8, 500);
+  if (reply.type !== "uart_read_result") throw new Error("No answer");
+  const bytes = parseHexBytes(reply.payload.data); // from "@devicesdk/core"
+  // 0x71, four bytes with the lowest first, and three times 0xFF
+  if (bytes.length < 8 || bytes[0] !== 0x71) throw new Error("Unexpected answer");
+  return new DataView(bytes.buffer).getInt32(1, true);
 }
 ```
 
-## Touch Events - Not Yet Supported
+## Touch
 
-> Touch events are **not yet supported**. Receiving them requires an
-> event-driven UART receive path on the firmware (a `uart_monitor` command that
-> pushes incoming bytes as `uart_data` events into `onMessage`) - this is
-> planned Phase 2 work; the design lives in
-> [docs/designs/nextion-dev-experience.md](https://github.com/device-sdk/devicesdk/blob/main/docs/designs/nextion-dev-experience.md).
-> Until it lands, scripts that need touch input must poll `DEVICE.uartRead`
-> from a cron.
+The board does not tell your script when the panel sends something. To react to a button on the screen, read the panel at intervals: let the design change a number when the button is pressed, and read that number.
 
-The `devicesdk dev` simulator's UART panel can inject raw bytes into a port's
-receive buffer (with a touch-frame preset), which lets you exercise
-request/response logic and frame parsing without hardware - but on real
-devices the panel's push-style touch frames have no event path yet.
+In [`devicesdk dev`](/cli/dev/), the UART panel of the simulator can send bytes to your script, including a touch, to test how it handles them.
 
-## Example Project
+## Problems
 
-[`examples/nextion-dashboard`](https://github.com/device-sdk/devicesdk/tree/main/examples/nextion-dashboard)
-is a complete dashboard: ESP32 with UART2, updating `tTitle`, `tTime`,
-`tTemp`, and `tUptime` text components on a cron.
+- **Nothing changes on the panel.** Check that RX and TX are crossed, that GND is shared and that `baudRate` is the one of the design.
+- **One component does not change.** Its name must be the same as in the Nextion Editor, including capital letters, and its page must be on the screen.
+- **A text is cut.** Raise the maximum length of the component (`txt_maxl`) in the Nextion Editor.
+- **`get` fails with "no reply".** The same causes, or a component that does not exist.
 
-## Troubleshooting
+## Next steps
 
-- **Garbage on the panel** - baud mismatch: the driver's `baudRate` differs
-  from the panel's setting. Non-ASCII characters (e.g. `°`) also render as
-  garbage - Nextion panels use their own font codepage, keep text ASCII.
-- **No `comok` boot string on power-up** - check wiring (RX/TX crossed), a
-  common ground, and that the panel is powered.
-- **Component stays empty** - the Editor's component length limit is smaller
-  than the value you sent; text is silently truncated by the panel.
-- **`get` throws "no reply"** - wrong component name, wiring, or baud rate;
-  the driver never guesses, it errors.
-- **Missing touch events** - expected; see the touch callout above.
+- [`examples/nextion-dashboard`](https://github.com/device-sdk/devicesdk/tree/main/examples/nextion-dashboard) - a complete project for an ESP32.
+- [Using UART](/guides/using-uart/) - ports, pins and limits.

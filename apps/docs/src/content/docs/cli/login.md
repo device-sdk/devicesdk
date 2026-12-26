@@ -1,112 +1,144 @@
 ---
 title: devicesdk login
-description: Authenticate the CLI against the DeviceSDK server you run
+description: "Log the CLI in to your server with login, logout and whoami: trust the server's certificate, use DEVICESDK_TOKEN in CI, and fix TLS errors"
 sidebar:
   order: 999
 ---
 
+`devicesdk login` connects the CLI to the DeviceSDK server you run. You need it once per computer, before commands such as `init`, `deploy` and `flash`.
 
 ## Usage
 
 ```bash
-devicesdk login [--host https://<server>:8080] [--json]
+devicesdk login [--host <url>] [--verbose] [--json]
 devicesdk logout [--json]
 devicesdk whoami [--json]
 ```
 
-## Description
+| Flag of `login` | Description |
+|---|---|
+| `-H, --host <url>` | Server URL, for example `https://devicesdk.local:8080`. It is saved for the next commands |
+| `-v, --verbose` | Print more detail |
+| `--json` | Print events and a final [JSON document](/cli/#machine-readable-output); doesn't open a browser |
 
-DeviceSDK is self-hosted, so the CLI needs to know which server to talk to. On most networks you can just run:
+## Log in for the first time
 
-```bash
-devicesdk login
-```
+The server uses HTTPS with its own certificate authority (CA). Your computer doesn't know that CA, so give Node.js a copy of it first.
 
-The CLI auto-discovers your server over mDNS (default name: `devicesdk.local`). Pass `--host` when:
+1. Copy `tls/ca.pem` from the data directory of the server, over a channel you trust such as SSH:
 
-- your network doesn't support mDNS (common on some corporate or VPN setups)
-- you set a custom `MDNS_HOSTNAME` on the server
-- the CLI is running on the same machine as the server
-- you want to target a server that isn't the default `devicesdk.local`
+   ```bash
+   mkdir -p ~/.devicesdk
+   scp user@server:/path/to/data/tls/ca.pem ~/.devicesdk/ca.pem
+   ```
 
-```bash
-devicesdk login                                       # mDNS auto-discovery (devicesdk.local) - the default, no flag needed
-devicesdk login --host https://localhost:8080          # CLI on same machine as the server
-devicesdk login --host https://192.168.1.42:8080       # by IP
-```
+2. Check that you got the right file. Run this command on the server and on your computer, each with its own path, and compare the results:
 
-`devicesdk login` opens your browser to run a device-code flow against **your** server, then writes the access/refresh token pair **and the host** to `~/.devicesdk/credentials.json` (file mode `0600`). Subsequent CLI calls reuse the saved host and tokens automatically; the access token rotates on its own via the refresh token.
+   ```bash
+   openssl x509 -in ~/.devicesdk/ca.pem -noout -fingerprint -sha256
+   ```
 
-## logout
+3. Tell Node.js to trust it. Add this line to your shell profile, because Node.js reads the variable when a command starts:
 
-Production servers use built-in HTTPS with a self-signed CA; make Node trust the
-server CA before logging in (for example
-`export NODE_EXTRA_CA_CERTS=/path/to/data/tls/ca.pem`), or terminate TLS at a
-reverse proxy with a publicly trusted certificate. Copy `DATA_DIR/tls/ca.pem`
-from the server over a channel you already trust (e.g. `scp`/SSH) and verify it
-by comparing `openssl x509 -in <DATA_DIR>/tls/ca.pem -noout -fingerprint -sha256`
-on the server with the same command on the received file.
-`NODE_EXTRA_CA_CERTS` must be set **before** the Node process starts (export it
-in the shell or prefix the command). Plain `http://` hosts work only on an
-explicit development server (`TLS_ENABLED=0` and `DEVICESDK_ALLOW_PLAINTEXT=1`).
+   ```bash
+   export NODE_EXTRA_CA_CERTS="$HOME/.devicesdk/ca.pem"
+   ```
 
-`devicesdk logout` removes `~/.devicesdk/credentials.json` and revokes the refresh token server-side.
+4. Log in, and approve the code in the browser page that opens:
 
-## whoami
+   ```bash
+   devicesdk login --host https://devicesdk.local:8080
+   devicesdk whoami
+   ```
 
-`devicesdk whoami` prints the currently-authenticated user. Pass `--json` for machine-readable output:
+You can skip steps 1 to 3 when a [reverse proxy](/guides/self-hosting/#reverse-proxy-and-https) with a publicly trusted certificate is in front of the server.
 
-```json
-{ "ok": true, "command": "whoami", "data": { "id": "user_…", "email": "you@example.com" } }
-```
+The code is valid for up to 10 minutes. The CLI saves the server address and the tokens in `~/.devicesdk/credentials.json`, which only your user can read, and renews the access token by itself.
 
-`devicesdk login --json` is non-interactive: it does not open a browser, emits
-`{"event":"auth_url","url":…,"code":…}`, keeps polling the device-code flow,
-and finishes with the standard success envelope once you approve the code. See
-[Machine-readable output](/cli/#machine-readable-output) for the full contract.
+## How the CLI finds the server
 
-## CI / non-interactive auth
+The first one that exists wins:
 
-Set `DEVICESDK_TOKEN` to a `dsdk_…` API token issued from your dashboard's *Tokens* page (the dashboard your server serves). The CLI checks this env var before falling back to `~/.devicesdk/credentials.json`. In CI, also set the server URL with `DEVICESDK_API_URL` since there's no saved credentials file there:
+1. `DEVICESDK_API_URL`
+2. `--host`, in the commands that have it
+3. The address saved by `devicesdk login`
+4. A search on the local network (mDNS) for `devicesdk.local`. It waits 1.5 seconds.
 
-```bash
-export DEVICESDK_API_URL=https://<server>:8080
-export DEVICESDK_TOKEN=dsdk_…
-devicesdk deploy
-```
+The search only finds an IP address, and the CLI then uses `http://<ip>:8080`. A server with TLS, the default, answers with the error `tls_required`. Use `--host https://...` for the first login.
 
-Use a token with the *minimum* scope needed - most CI flows only need `deploy` and `flash`.
+If your server has another `MDNS_HOSTNAME` or port, use that name in `--host`, or set `DEVICESDK_MDNS_HOSTNAME` (without `.local`) and `DEVICESDK_MDNS_PORT`.
 
-## Switching servers
+Write the scheme in the URL: the CLI reads `192.168.1.42:8080` as `http://192.168.1.42:8080`.
 
-`DEVICESDK_API_URL` overrides the host saved in `~/.devicesdk/credentials.json`. A token issued against one server is **not** accepted by another, so re-run `login` if you switch:
+## Switch to another server
+
+Run `login` again with the other address. A token from one server doesn't work on another:
 
 ```bash
 devicesdk login --host https://192.168.1.50:8080
 ```
 
+## logout
+
+`devicesdk logout` revokes the tokens on the server and deletes `~/.devicesdk/credentials.json`, with the saved server address.
+
+```bash
+devicesdk logout
+```
+
+With `--json`, `data` has `loggedOut`, `credentialsRemoved`, `hadCredentials` and `tokenRevoked`.
+
+## whoami
+
+`devicesdk whoami` shows the user you are logged in as. Use it to check that the login works.
+
+```bash
+devicesdk whoami --json
+```
+
+```json
+{ "ok": true, "command": "whoami", "data": { "id": "3f0c...", "email": "you@example.com" } }
+```
+
+## Use a token in CI
+
+Set two variables instead of running `login`. `DEVICESDK_TOKEN` wins over the saved login:
+
+```bash
+export DEVICESDK_API_URL=https://devicesdk.example.com
+export DEVICESDK_TOKEN=dsdk_your_token
+devicesdk deploy
+```
+
+Create the token on the **API Tokens** page of the dashboard with the smallest scopes that work. `deploy` needs `read` and `write`; `flash` also needs `hardware`. See the [scope reference](/concepts/auth/#scope-reference). The CI machine must reach the server and trust its certificate.
+
+## Log in from a script or an agent
+
+`devicesdk login --json` prints the address to open and then waits for the approval:
+
+```json
+{ "event": "auth_url", "url": "https://devicesdk.local:8080/...", "code": "ABCD-1234" }
+{ "ok": true, "command": "login", "data": { "email": "you@example.com", "host": "https://devicesdk.local:8080", "expiresAt": 1765450000000 } }
+```
+
+If it fails, `error.code` is `login_denied`, `login_timeout` or `auth_failed`, or one of the TLS codes below.
+
 ## TLS and connection errors
 
-`login` and every other command return stable JSON error codes with an
-actionable `hint` when TLS or the URL scheme is wrong:
+Every command returns these codes when it can't connect safely. Never turn off TLS verification to get past them.
 
 | `error.code` | Meaning | What to do |
 |---|---|---|
-| `tls_untrusted_ca` | The server's CA is not trusted by Node | Copy `DATA_DIR/tls/ca.pem` from the server over a channel you already trust (e.g. `scp`/SSH), compare `openssl x509 -in <DATA_DIR>/tls/ca.pem -noout -fingerprint -sha256` on the server with the same command on the received file, and set `NODE_EXTRA_CA_CERTS=/path/to/ca.pem` before Node starts. Use `devicesdk tls status`/`GET /v1/admin/tls` only from a machine that already trusts the CA (never run client-side `tls fingerprint` to bootstrap trust). Never disable TLS verification. |
-| `tls_hostname_mismatch` | The certificate SANs do not cover the host | Use a hostname/IP listed in the SANs, or regenerate the server certificate/reverse-proxy certificate for that name. |
-| `tls_cert_expired` / `tls_cert_not_yet_valid` | Certificate clock/validity problem | Restart the server to rotate the leaf under `DATA_DIR/tls/` or fix the client clock; trust the CA with `NODE_EXTRA_CA_CERTS` if it changed. |
-| `tls_required` | `http://` was used against a TLS server | Switch to `https://<host>:<port>` and trust `DATA_DIR/tls/ca.pem` with `NODE_EXTRA_CA_CERTS` before Node starts. If any request went over `http://` on an untrusted network, revoke/rotate the token you used: it may have been sent in cleartext. |
-| `plaintext_server` | `https://` was used against a server answering plain HTTP | Use `http://<host>:<port>` only if this is your own server in explicit plaintext mode (`TLS_ENABLED=0` + `DEVICESDK_ALLOW_PLAINTEXT=1`), or enable TLS. |
-| `tls_identity_unavailable` | `tls status` (without `--insecure`) or `tls fingerprint` was pointed at `http://` where no TLS identity could be inspected | Use an `https://` URL for a server with TLS enabled or an HTTPS reverse proxy; a plain HTTP endpoint has no TLS identity to inspect at that URL. |
-
-When no scheme is given (`--host <host:port>` or `DEVICESDK_API_URL`), the CLI
-keeps assuming `http://` for backwards compatibility with plaintext servers;
-mDNS discovery also returns `http://<ip>:<port>` because the server advertises
-only its address. Against a default TLS server this fails with `tls_required`
-and the hint tells you to use `https://` plus `NODE_EXTRA_CA_CERTS`.
+| `tls_untrusted_ca` | Node.js doesn't trust the CA of the server | Follow [Log in for the first time](#log-in-for-the-first-time) |
+| `tls_hostname_mismatch` | The certificate doesn't cover the name or IP you used | Use a name or IP that the certificate has, or create a certificate for that name |
+| `tls_cert_expired`, `tls_cert_not_yet_valid` | The certificate is out of its dates, or a clock is wrong | Check both clocks. Restart the server to renew its certificate |
+| `tls_required` | You used `http://` and the server uses TLS | Use `https://`. If you sent a token over `http://` on a network you don't trust, revoke it |
+| `plaintext_server` | You used `https://` and the server answers plain HTTP | Turn on TLS. Use `http://` only with your own development server (`TLS_ENABLED=0` and `DEVICESDK_ALLOW_PLAINTEXT=1`) |
+| `tls_identity_unavailable` | `tls status` or `tls fingerprint` found no TLS at that address | Use the `https://` address of the server or of its reverse proxy |
 
 ## Related
 
-- [`missing_credentials`](/errors/missing_credentials/) - error reference for the unauthenticated path.
-- [`invalid_cli_token`](/errors/invalid_cli_token/) - error reference for the expired/revoked path.
-- [`devicesdk env`](/concepts/env-vars/) - for project-scoped *secrets*; tokens are user-scoped.
+- [`missing_credentials`](/errors/missing_credentials/) - you are not logged in
+- [`invalid_cli_token`](/errors/invalid_cli_token/) - the login expired or was revoked
+- [Authentication](/concepts/auth/) - token types and scopes
+- [TLS with a pinned CA](/guides/self-hosting/#tls-with-a-pinned-ca) - how the server creates its certificates

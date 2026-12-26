@@ -34,7 +34,9 @@ devicesdk flash <device-slug>
 ```
 
 - Pico: put the board in BOOTSEL mode so a `RPI-RP2` or `RP2350` volume mounts.
-- ESP32: build the matching firmware target and flash it, as described in the `devicesdk-firmware` skill.
+- ESP32: connect the board over USB. The computer needs `esptool` (`pip install esptool`).
+
+The CLI downloads the right firmware from the server; there is nothing to build.
 
 Flashing is physical and one-time. Ask for explicit approval before running it, and never claim success until the device shows as connected with `devicesdk status` or `devicesdk_device_status`.
 
@@ -42,7 +44,7 @@ Flashing is physical and one-time. Ask for explicit approval before running it, 
 
 Write a class in `src/devices/` and map it in `devicesdk.ts`. Minimum shape:
 
-```ts
+```typescript
 import { DeviceEntrypoint, OnboardLED, type DeviceResponse } from "@devicesdk/core";
 
 export class MyDevice extends DeviceEntrypoint {

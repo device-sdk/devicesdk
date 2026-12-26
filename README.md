@@ -25,12 +25,11 @@ services:
   devicesdk:
     image: ghcr.io/device-sdk/devicesdk:latest
     restart: unless-stopped
-    ports:
-      - "8080:8080"
+    network_mode: host
     volumes:
       - ./data:/data
     environment:
-      ALLOW_REGISTRATION: "true"
+      ALLOW_REGISTRATION: "false"
 ```
 
 Then start it:
@@ -38,25 +37,21 @@ Then start it:
 ```bash
 mkdir -p data && sudo chown -R 1000:1000 data   # bind mount is root-owned by default
 docker compose up -d
-# open https://localhost:8080  →  the first account you register becomes the admin
-# (built-in TLS uses a self-signed CA; trust ./data/tls/ca.pem or accept the one-time warning)
+# open https://devicesdk.local:8080 and create your account
 ```
 
-Production servers serve HTTPS/WSS by default with a generated, self-signed DeviceSDK CA under `./data/tls/`; devices pin that CA and there is no plaintext fallback. Devices on your LAN connect to `wss://<this-machine>:8080`. All state (SQLite database, device scripts, firmware images, signing keys and TLS material) is persisted under the `./data` volume you control.
+The first account can always be created; after it, `ALLOW_REGISTRATION: "false"` closes sign-ups. The browser warns once, because the server makes its own certificate. Your boards know that certificate authority from the moment you flash them and connect only to your server. All state is in `./data`.
 
-The server also advertises itself over **mDNS** as `devicesdk.local`, so you can reach it and flash devices against it without knowing its LAN IP (`https://devicesdk.local:8080`). Set `MDNS_HOSTNAME` to a different name to run several DeviceSDK servers on one network.
+`network_mode: host` lets the server announce `devicesdk.local` and put its real address in the certificate. On Docker Desktop, see [Docker without host networking](https://docs.devicesdk.com/guides/self-hosting/#docker-without-host-networking).
 
-Useful environment variables:
+The most used settings ([all of them](https://docs.devicesdk.com/guides/self-hosting/#environment-variables)):
 
 | Variable | Default | Purpose |
 |---|---|---|
 | `PORT` | `8080` | HTTP port for the API, WebSockets, and dashboard |
 | `DATA_DIR` | `/data` | Root for all persistent state |
 | `ALLOW_REGISTRATION` | `true` | Set `false` to close sign-ups after your account exists |
-| `SECURE_COOKIES` | `true` with TLS | `Secure` flag on session cookies (default follows the transport) |
-| `TLS_ENABLED` | `true` in production | Built-in HTTPS/WSS with generated CA/leaf in `DATA_DIR/tls`; `0` needs `DEVICESDK_ALLOW_PLAINTEXT=1` (development only) |
-| `DEVICESDK_ALLOW_PLAINTEXT` | `false` | Explicit opt-in to plaintext HTTP/WS; no automatic WSS→WS fallback |
-| `TLS_PINNED_CA_FILE` | unset | Operator CA PEM when a reverse proxy terminates TLS |
+| `TLS_ENABLED` | `true` | HTTPS with the certificate of the server. Turning it off is for development only |
 | `MDNS_HOSTNAME` | `devicesdk` | Advertised mDNS name (`<name>.local`); change to run multiple servers on one LAN |
 | `MDNS_ENABLED` | `true` | Set `false` to disable mDNS advertisement |
 
@@ -64,19 +59,18 @@ See the [Quickstart](https://docs.devicesdk.com/quickstart/) for the full zero-t
 
 ## Develop a device project
 
-The `devicesdk` CLI (npm, runs on Node) builds and deploys device scripts to **your** server. Run `devicesdk login` to authenticate - the CLI discovers your server over mDNS automatically. Pass `--host` only if mDNS isn't available on your network, you set a custom `MDNS_HOSTNAME`, or the CLI runs on the same machine as the server:
+The `devicesdk` CLI (npm, runs on Node 22+) builds and deploys device scripts to **your** server. Copy the certificate authority of the server, `data/tls/ca.pem`, to your computer first:
 
 ```bash
-npx @devicesdk/cli login                               # auto-discovers via mDNS
-# production servers use TLS: copy DATA_DIR/tls/ca.pem via trusted scp/SSH, verify with openssl x509 -fingerprint -sha256, then export NODE_EXTRA_CA_CERTS=./data/tls/ca.pem
-# if mDNS doesn't work: npx @devicesdk/cli login --host https://devicesdk.local:8080
-# same machine as server: npx @devicesdk/cli login --host https://localhost:8080
-# http:// is only for an explicit plaintext development server (TLS_ENABLED=0 + DEVICESDK_ALLOW_PLAINTEXT=1)
+export NODE_EXTRA_CA_CERTS=$PWD/ca.pem
+npx @devicesdk/cli login --host https://devicesdk.local:8080
 npx @devicesdk/cli init hello-world
 cd hello-world
 npx @devicesdk/cli deploy
-npx @devicesdk/cli logs <project-id> <device-id> --tail
+npx @devicesdk/cli logs --tail
 ```
+
+You can also flash boards and write scripts in the dashboard, without the CLI.
 
 ## Building from source
 
@@ -103,7 +97,8 @@ pnpm + Turborepo monorepo. **Bun is the server runtime only**: the CLI runs on p
 | `apps/server` | `@devicesdk/server` | The backend: Bun + Hono + Chanfana + Zod + `bun:sqlite`. One process, one port: REST API (`/v1/*`), device + watcher WebSockets, dashboard SPA, OpenAPI docs (`/api-docs`), and a bundled MCP server (`/mcp`) for AI coding agents |
 | `apps/dashboard` | `@devicesdk/dashboard` | Vue 3 + Quasar SPA: local email/password auth, project/device/token management. Served same-origin by the server |
 | `apps/simulation` | `@devicesdk/simulation` | Vue 3 device-simulation UI (static export consumed by the CLI `dev` command) |
-| `apps/website` | `@devicesdk/website` | Vue 3 + Vite SSG marketing & docs site |
+| `apps/website` | `@devicesdk/website` | Vue 3 + Vite SSG marketing site |
+| `apps/docs` | `@devicesdk/docs` | Documentation site (Nimbus/Astro), `docs.devicesdk.com` |
 | `packages/core` | `@devicesdk/core` | Shared TypeScript types and the `DeviceEntrypoint` base class (published to npm) |
 | `packages/cli` | `@devicesdk/cli` | CLI tool (`devicesdk`): login, init, build, dev, deploy, flash, logs, status, inspect |
 | `packages/typescript-config` | `@repo/typescript-config` | Shared tsconfig base |
@@ -143,20 +138,7 @@ The `@devicesdk/cli` package provides the `devicesdk` command. The server URL is
 `DEVICESDK_API_URL` → the `--host` flag → the host saved in `~/.devicesdk/credentials.json` by
 `devicesdk login --host <url>`.
 
-| Command | Description |
-|---|---|
-| `login` | Authenticate the CLI against your server (auto-discovers via mDNS; pass `--host` to pin a specific server) |
-| `init` | Scaffold a new project |
-| `build` | Bundle device scripts with esbuild |
-| `dev` | Local dev server on the shared device engine (worker thread + web UI) |
-| `deploy` | Deploy scripts to your server (creates an immutable version) |
-| `flash` | Flash firmware onto a Pico W or ESP32 |
-| `logs` | View and stream device logs (`--tail` for real-time) |
-| `status` | Show live connection status for devices in a project |
-| `rollback` | Activate the previous or a specific deployed script version |
-| `ota` | Sign OTA releases, inspect OTA trust and send signed OTA offers (ESP32 8 MB) |
-| `tls` | Verify the server TLS chain, pin its CA (TOFU) and export the standby CA |
-| `backup` | Create, list, download and verify full server backups (restore runs offline on the server host; see the [backup reference](https://docs.devicesdk.com/cli/backup/)) |
+The commands you use most are `login`, `init`, `dev`, `test`, `deploy`, `flash`, `logs`, `status`, `inspect` and `rollback`. The [CLI reference](https://docs.devicesdk.com/cli/) has all of them.
 
 Every command supports `--json` (`DEVICESDK_OUTPUT=json` for a whole session):
 stdout becomes a single `{ok, command, data}` (or `{ok, command, error}`)
@@ -165,20 +147,12 @@ codes are stable. See the [CLI reference](https://docs.devicesdk.com/cli/#machin
 
 ## For AI agents
 
-- **MCP:** every server exposes Streamable HTTP tools at `POST /mcp` - no install.
-  Production servers serve HTTPS/WSS with a self-signed CA (`DATA_DIR/tls/ca.pem`)
-  that clients must trust; OAuth works over HTTPS or `localhost`, and a static
-  scoped API token (`Authorization: Bearer <token>`) from the dashboard's Tokens
-  page works over HTTPS too (and is the only path on an explicit plaintext
-  development server). `devicesdk_diagnostics` is the one-call triage;
-  physical/deploy/OTA tools take `dry_run`/`confirm`, `devicesdk_simulate` runs
-  a script headlessly when the server sandbox is usable, and prompts
-  `debug-device`/`deploy-script`/`onboard-device` plus
-  `devicesdk://projects|firmware|docs` resources are ready-made playbooks.
-- **Claude Code plugin:** from this repository, add the marketplace with
-  `/plugin marketplace add device-sdk/devicesdk` and install `devicesdk`. It
-  configures the MCP connection and adds onboarding, deploy, debug, API, CLI,
-  firmware and overview skills. See [the plugin docs](https://docs.devicesdk.com/claude-code-plugin/).
+- **MCP:** every server has an MCP server at `/mcp`, with nothing to install.
+  Connect with OAuth or an API token: [Agent setup](https://docs.devicesdk.com/agent-setup/).
+  [57 tools](https://docs.devicesdk.com/mcp/) write, simulate, deploy and debug scripts,
+  and disruptive ones ask for a confirmation.
+- **Claude Code plugin:** `/plugin marketplace add device-sdk/devicesdk`, then install
+  `devicesdk`. See [the plugin docs](https://docs.devicesdk.com/claude-code-plugin/).
 - **Scopes:** `read`, `write`, `hardware`, `admin`. Request the minimum scope for
   the task; a `403 insufficient_scope` response names the missing scope and how
   to obtain it. Errors are `{code, message, hint, docs, retryable, details}`.
@@ -211,7 +185,7 @@ and the pinned CA are provisioned at flash time: `devicesdk flash` downloads the
 `<target>-<size>-client.bin` release asset (or Pico UF2) and patches config and trust slots into
 it. The host can be an mDNS name; flashing with `--host https://devicesdk.local:8080` lets the
 device resolve the server over mDNS even if its DHCP lease changes. Firmware releases have
-versioned GitHub Releases and are bundled into the Docker image. ESP32 boards with 8 MB flash
+versioned GitHub Releases, which the server downloads. ESP32 boards with 8 MB flash
 use an A/B layout and support signed OTA (`devicesdk ota`); Pico and 4 MB ESP32 boards update
 firmware over USB only, while script updates deploy over WebSocket either way. See the
 [OTA guide](https://docs.devicesdk.com/guides/ota-signing/) and
@@ -225,7 +199,7 @@ won't block `pnpm build`.
 - [Quickstart](https://docs.devicesdk.com/quickstart/)
 - [CLI Reference](https://docs.devicesdk.com/cli/)
 - [Platform Architecture](https://docs.devicesdk.com/concepts/architecture/)
-- [Roadmap](ROADMAP.md): direction, including the deferred Home Assistant integration. The current focus is the agent-first revamp described in [plans/016-agent-first-revamp.md](plans/016-agent-first-revamp.md); backup/restore is already available (`devicesdk backup`, [docs](https://docs.devicesdk.com/cli/backup/)).
+- [Roadmap](ROADMAP.md)
 
 ## License
 

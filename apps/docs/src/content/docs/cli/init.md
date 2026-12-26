@@ -1,133 +1,111 @@
 ---
 title: devicesdk init
-description: Create a new DeviceSDK project
+description: "Create a DeviceSDK project with devicesdk init: templates, generated files, flags, and every field of the devicesdk.ts config file"
 sidebar:
   order: 999
 ---
 
+`devicesdk init` creates a new project: the config file, a sample device script and a first test. It also creates the project on your server, so [log in](/cli/login/) first.
 
 ## Usage
 
 ```bash
-devicesdk init [project-name] [flags]
+devicesdk init my-project
+cd my-project
+npx devicesdk test
 ```
 
-## Arguments
+`devicesdk init [project-id]` creates the directory `<project-id>`. The id has up to 36 lowercase letters, digits and hyphens, and starts with a letter.
 
-- `project-name` - Name of the project directory to create
+Without an id, `init` writes to the current directory and uses the id `my-project`. To use the current directory, leave the id out: `devicesdk init .` is an error.
 
 ## Flags
 
-- `--template <name>` - Use a specific template (basic, multi-device, empty)
-- `--no-git` - Skip initializing a git repository in the new project
-- `--no-install` - Skip installing dependencies after scaffolding (offline/CI)
-- `-y, --yes` - Non-interactive; required with `--json`
-- `--json` - Emit NDJSON events and a final `{ ok, command, data }` envelope (requires an explicit project id and `--yes`)
-
-## Description
-
-Creates a new project directory with:
-- `devicesdk.ts` - project configuration
-- `src/devices/` - device entrypoint directory
-- Example device code that uses `DeviceResponse`-typed `onMessage`
-- `tsconfig.json` (strict) and `package.json`
-- `.gitignore`
-- `AGENTS.md` - version-matched guidance for AI coding agents working in the project
-- `.cursor/rules/devicesdk.mdc` - Cursor rules pointing at `AGENTS.md`
-- `.mcp.json` - points MCP-aware agents at this server's bundled `/mcp` endpoint
-- `opencode.json` - OpenCode V2 MCP server config
-- `tests/<device>.scenario.json` - starter scenario for the first template device
-- `README.md` - quick reference for humans
-
-`init` also creates the project on the configured DeviceSDK server. After
-scaffolding it runs `git init` and installs dependencies with the invoking
-package manager unless `--no-git` or `--no-install` is passed.
-
-## Non-interactive Mode
-
-```bash
-devicesdk init my-project --yes
-```
-
-In JSON mode (`--json`) `init` never guesses: pass the project id positionally
-and `--yes`. Add `--no-git --no-install` for offline or CI scaffolding; the
-final envelope then reports `gitInitialized: false`, `dependenciesInstalled:
-false` and `installSkipped: true`.
+| Flag | Description | Default |
+|---|---|---|
+| `--template <name>` | `basic`, `multi-device` or `empty` | `basic` |
+| `--no-git` | Don't run `git init` | |
+| `--no-install` | Don't install the dependencies | |
+| `-y, --yes` | Don't ask anything. Required with `--json` | |
+| `--json` | Print a [JSON document](/cli/#machine-readable-output). Needs a project id and `--yes` | |
 
 ## Templates
 
-### Basic (Default)
-Single device with LED blink example:
+| Template | Devices |
+|---|---|
+| `basic` | One device, `device`, in `src/devices/device.ts` |
+| `multi-device` | `sensor-1` and `controller` |
+| `empty` | No device: you add the first one |
+
+The sample devices have `deviceType: "pico-w"`. Change it in `devicesdk.ts` if you have another board, and enter your Wi-Fi name and password there.
+
+## Description
+
+`init` writes the files below, installs the dependencies with the package manager you started it with, and runs `git init`. If you run it again, it keeps the files that exist.
+
+It also writes agent guidance: `AGENTS.md` tells AI coding agents how to work in the project, and the MCP files connect them to your server.
+
+| File | Purpose |
+|---|---|
+| `devicesdk.ts` | [Project config](#the-devicesdkts-file): devices, board type, Wi-Fi |
+| `src/devices/device.ts` | Script of the sample device |
+| `tests/device.scenario.json` | First test for [`devicesdk test`](/cli/test/) |
+| `package.json`, `tsconfig.json` | Dependencies, scripts and strict TypeScript |
+| `AGENTS.md`, `.cursor/rules/devicesdk.mdc` | Agent guidance |
+| `.mcp.json`, `opencode.json` | Address of your server's [MCP](/mcp/) endpoint |
+| `README.md`, `.gitignore` | Quick reference, ignored files |
+
+## The devicesdk.ts file
+
+`devicesdk.ts` lists the devices of one project. A complete example:
+
+```typescript
+import { defineConfig } from "@devicesdk/cli";
+
+export default defineConfig({
+  projectId: "greenhouse",
+  devices: {
+    "sensor-1": {
+      className: "Sensor",
+      main: "./src/devices/sensor.ts",
+      deviceType: "esp32",
+      name: "Greenhouse sensor",
+      wifi: { ssid: "MyNetwork", password: "my-password" },
+      ha: {
+        entities: [
+          { entity_id: "soil_moisture", type: "sensor", name: "Soil moisture", source: "user", unit: "%" },
+        ],
+      },
+    },
+  },
+});
+```
+
+| Field | Required | Description |
+|---|---|---|
+| `projectId` | Yes | Id of the project on the server. Same rules as the id of `init` |
+| `devices` | Yes | One entry per board. The key is the device id, with the same rules |
+| `className` | Yes | Name of the exported class in `main` |
+| `main` | Yes | Path of the script, relative to `devicesdk.ts` |
+| `deviceType` | Yes | `pico-w`, `pico2-w`, `esp32`, `esp32c3` or `esp32c61` |
+| `wifi.ssid`, `wifi.password` | Yes | Network the board joins. `devicesdk flash` writes them to the board |
+| `name`, `description` | No | Shown in the dashboard |
+| `ha.entities` | No | Entities for [Home Assistant](/guides/home-assistant/). `deploy` uploads them |
+
+`build`, `test` and `dev` work with the sample Wi-Fi values. The commands that use the server, such as `deploy` and `flash`, exit with code `4` until you replace them.
+
+The file contains your Wi-Fi password. If you publish the repository, read the values from the environment instead, for example `password: process.env.WIFI_PASSWORD ?? ""`.
+
+## Create a project from a script or an agent
+
 ```bash
-devicesdk init my-project --template basic
+devicesdk init my-project --yes --json --no-git --no-install
 ```
 
-### Multi-Device
-Multiple device entrypoints:
-```bash
-devicesdk init my-project --template multi-device
-```
+`data` in the result has `projectId`, `projectDir`, `template`, `files`, `gitInitialized` and `dependenciesInstalled`. When the dependencies were not installed, it also has `installSkipped` or `installError`.
 
-### Empty
-Minimal setup with no example code:
-```bash
-devicesdk init my-project --template empty
-```
+## Next steps
 
-## Examples
-
-Create with defaults:
-```bash
-devicesdk init my-iot-app
-```
-
-Create with specific template:
-```bash
-devicesdk init sensor-network --template multi-device
-```
-
-Create in current directory:
-```bash
-mkdir my-project && cd my-project
-devicesdk init .
-```
-
-## Project Structure
-
-After running `init`, your project will look like:
-
-```
-my-project/
-├── devicesdk.ts          # Configuration
-├── src/
-│   └── devices/
-│       └── my-device.ts  # Device entrypoint
-├── AGENTS.md             # AI-agent guidance
-├── .cursor/
-│   └── rules/
-│       └── devicesdk.mdc # Cursor rules
-├── .mcp.json             # MCP config (points at this server's /mcp endpoint)
-├── README.md             # Human-facing readme
-├── .devicesdk/           # Build output (generated)
-├── tsconfig.json
-├── package.json
-└── .gitignore
-```
-
-## Next Steps
-
-After creating a project:
-
-1. Navigate into the directory:
-   ```bash
-   cd my-project
-   ```
-
-2. Make changes and deploy:
-   ```bash
-   devicesdk deploy
-   ```
-
-## Related Commands
-
-- [devicesdk deploy](/cli/deploy/) - Deploy your project
+- [`devicesdk dev`](/cli/dev/) - try the script in the simulator
+- [`devicesdk flash`](/cli/flash/) - prepare the board
+- [`devicesdk deploy`](/cli/deploy/) - send the script to your server

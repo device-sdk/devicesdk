@@ -14,7 +14,7 @@ description: DeviceSDK firmware runs on Raspberry Pi Pico W/Pico 2W and ESP32 fa
 - **Raspberry Pi Pico W** - RP2040, 264 KB RAM, 2 MB flash, CYW43439 WiFi. HAL for GPIO, PWM, ADC, I2C, SPI, UART, PIO WS2812. Virtual pin `99` is the onboard LED. No OTA: firmware updates are USB only.
 - **Raspberry Pi Pico 2W** - RP2350, same footprint and firmware path (UF2 appears as `RP2350`). No OTA.
 - **ESP32 family** - ESP-IDF 5.5.x. Targets: `esp32` (Xtensa, bootloader `0x1000`, 4 MB factory layout, USB only), `esp32c3` (RISC-V, bootloader `0x0`, 4 MB factory layout, USB only) and `esp32c61` (RISC-V, bootloader `0x0`, 8 MB A/B layout with OTA on the DevKitC-1 N8R2).
-- ESP32-C61 uses the SPI backend for WS2812; ESP32-C3 uses RMT. Onboard WS2812 is GPIO 5 on ESP32-C61-DevKitC-1 and GPIO 8 on ESP32-C3-DevKitM-1.
+- ESP32-C61 uses the SPI backend for WS2812; ESP32-C3 uses RMT. Onboard WS2812 is GPIO 8 on both; scripts use pin 99.
 
 ## Flashing, config and trust
 

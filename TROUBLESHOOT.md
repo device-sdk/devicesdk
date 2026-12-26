@@ -550,3 +550,10 @@ uint8_t com_pins = (height == 32) ? 0x02 : 0x12;
 **Root Cause**: pnpm 9 drops the catalog entries that it did not use in the filtered install, and then resolves again what depended on them.
 **Solution**: Take the lockfile of `HEAD`, change only the entries of the new packages, and check with `pnpm install --frozen-lockfile`.
 **Rule**: Read the lockfile diff before the commit: only the packages that you changed may be there.
+
+### ESP32 crashes with a load access fault in `ssl_check_ctr_renegotiate` after hours
+**Date**: 2026-12-26
+**Question/Problem**: In a load test the board restarted after 96 minutes: `Load access fault`, `MTVAL 0x0`, in `mbedtls_ssl_write`.
+**Root Cause**: `esp_websocket_client` reads and writes the TLS connection from two tasks without a common lock. With `CONFIG_MBEDTLS_DYNAMIC_BUFFER`, a read frees and allocates the input buffer. With renegotiation enabled, a write compares a counter in that buffer, which can be NULL at that moment.
+**Solution**: `CONFIG_MBEDTLS_SSL_RENEGOTIATION` is off. `scripts/check-sdkconfig.py` refuses a build that has it.
+**Rule**: Decode the addresses of a crash with `riscv32-esp-elf-addr2line -e build/devicesdk-client.elf -fpia <MEPC> <RA> ...` before guessing. A short test does not find races: run the load test for hours after a change to TLS or memory settings.

@@ -1,119 +1,79 @@
 ---
 title: devicesdk logs
-description: View and stream log output from a deployed device
+description: "Read the logs of a device or follow them live with devicesdk logs: --tail, --level, --lines and JSON output"
 sidebar:
   order: 999
 ---
 
-
-# devicesdk logs
-
-View logs from a deployed device, or continuously stream new entries as they arrive.
+`devicesdk logs` shows what the script of a device printed with `console.*` and `persistLog`, and the errors it threw. The server keeps the last 24 hours, up to 1,000 lines per device.
 
 ## Usage
 
 ```bash
-devicesdk logs <project-id> <device-id> [options]
+devicesdk logs                               # the only device of devicesdk.ts
+devicesdk logs sensor-1                      # one device of devicesdk.ts
+devicesdk logs greenhouse sensor-1           # project and device
+devicesdk logs sensor-1 --level error
+devicesdk logs sensor-1 --tail
 ```
 
-With one positional argument, `devicesdk logs <device-id>` reads the project id
-from `devicesdk.ts`. With no positional arguments, it uses the project and
-single device from `devicesdk.ts`.
-
-## Arguments
-
-| Argument | Description |
-|---|---|
-| `project-id` | Your project ID (optional when a `devicesdk.ts` config is present) |
-| `device-id` | The device ID to fetch logs for (optional for single-device projects) |
-
-## Options
-
-| Option | Description |
-|---|---|
-| `-f, --tail` | Continuously stream new log entries (Ctrl-C to stop) |
-| `-n, --lines <n>` | Number of lines to show initially (default: `50`, max: `100`) |
-| `--level <level>` | Filter by severity: `log`, `info`, `warn`, `error`, `debug` |
-| `--json` | Non-tail: single `{ ok, command, data }` envelope with `data.entries`. Tail: NDJSON events (`{"event":"log","entry":...}`), ending with a `stopped` event on Ctrl-C |
-
-## Examples
-
-**View the last 50 log lines:**
-```bash
-devicesdk logs my-project my-device
-```
-
-**Stream logs in real time:**
-```bash
-devicesdk logs my-project my-device --tail
-```
-
-**Show only errors:**
-```bash
-devicesdk logs my-project my-device --level error
-```
-
-**Tail with a larger initial batch:**
-```bash
-devicesdk logs my-project my-device --tail --lines 100
-```
-
-**Machine-readable output:**
-```bash
-devicesdk logs my-project my-device --json | jq '.data.entries[].message'
-```
-
-## Output Format
-
-Each log line is printed as:
+Each line has the time, the level and the message:
 
 ```
-HH:MM:SS.mmm  [LEVEL]  message
+14:03:22.518  [INFO]  reading 21.5
 ```
 
-Log levels are color-coded when output is a terminal:
+## Flags
 
-| Level | Color |
-|---|---|
-| `log` / `info` | Cyan |
-| `warn` | Yellow |
-| `error` | Red |
-| `debug` | Gray |
+| Flag | Description | Default |
+|---|---|---|
+| `-f, --tail` | Keep showing new lines | off |
+| `-n, --lines <n>` | Lines to show first. The maximum is `100` | `50` |
+| `--level <level>` | Only `log`, `info`, `warn`, `error` or `debug` | all |
+| `-c, --config <path>` | Path of `devicesdk.ts` | [searched](/cli/#which-project-and-device-a-command-uses) |
+| `--json` | Print [JSON](#json-output) | off |
+
+## Tail Mode
+
+`devicesdk logs --tail` streams device logs: it shows the last lines, then each new one as it arrives, until you press Ctrl-C.
+
+If the connection drops, it reconnects after 1 to 30 seconds and gives up after 5 failed attempts. It stops at once when the login is not valid (401 or 403) or there are too many requests (429).
 
 ## JSON output
 
-`--json` (or `DEVICESDK_OUTPUT=json`) keeps stdout machine-readable. A one-shot
-run emits one envelope with the same shape as every other command:
+Without `--tail` you get one document:
 
 ```json
 {
   "ok": true,
   "command": "logs",
   "data": {
-    "projectId": "my-project",
-    "deviceId": "my-device",
+    "projectId": "greenhouse",
+    "deviceId": "sensor-1",
     "entries": [
-      { "id": "...", "level": "error", "message": "...", "created_at": 1700000000000 }
+      { "id": "...", "level": "error", "message": "Sensor not found", "created_at": 1765450000000 }
     ]
   }
 }
 ```
 
-`--tail --json` streams newline-delimited JSON instead: history replay entries
-first with `"replay": true`, then live entries as `{"event":"log","entry":{
-...}}`, ending with `{"event":"stopped","exitCode":0}` on Ctrl-C.
+With `--tail` you get one event per line. Lines from before the command started have `"replay": true`:
 
-## Tail Mode
+```json
+{ "event": "log", "entry": { "id": "...", "level": "info", "message": "reading 21.5" }, "replay": true }
+{ "event": "log", "entry": { "id": "...", "level": "info", "message": "reading 21.6" } }
+{ "event": "stopped", "exitCode": 0 }
+```
 
-With `--tail` / `-f`, `devicesdk logs` opens the watcher WebSocket and streams
-new device log entries in real time. It replays the requested backfill, prints
-`history_complete`, and keeps the socket open. If the connection drops it
-reconnects with exponential backoff up to the attempt budget.
+For example, print only the messages:
 
-Press **Ctrl-C** to stop tailing.
+```bash
+devicesdk logs sensor-1 --json | jq -r '.data.entries[].message'
+```
 
-## Notes
+An unknown `--level` exits with code `2`.
 
-- Color output is suppressed automatically when stdout is not a TTY (e.g. when piped to a file).
-- In tail mode, transient disconnects are retried with backoff; a 401/403 or
-  429 upgrade rejection stops immediately with an actionable error.
+## Related
+
+- [`devicesdk state`](/cli/state/) - the values a script publishes
+- [Real-time watch](/guides/real-time-watch/) - the WebSocket that `--tail` uses

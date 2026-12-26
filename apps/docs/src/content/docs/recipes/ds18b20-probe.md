@@ -1,29 +1,30 @@
 ---
 title: How do I read DS18B20 probes and a DHT sensor?
-description: 1-Wire probe discovery by ROM code, DHT11/DHT22 temperature and humidity, both logged on a cron
+description: Read several DS18B20 probes on one pin with onewireSearch and onewireReadTemperature, and a DHT11 or DHT22 with dhtRead, every minute.
 sidebar:
   order: 15
 ---
 
+A DS18B20 is a temperature sensor, often sold as a waterproof steel probe. Several of them share one pin (the 1-Wire bus), each with its own code. A DHT11 or DHT22 is a cheap sensor for temperature and humidity.
 
-The DS18B20 is the waterproof stainless-steel probe you use for a fridge, a boiler, or a fermenter: several of them share one GPIO, each answering to its own 64-bit ROM code. The DHT11/DHT22 is the cheap plastic block that gives you temperature *and* humidity from a single pin. This recipe wires up both, discovers the probes on connect, and logs every reading once a minute.
+This recipe reads both every minute. If you have only one of them, delete the other part.
 
-> These commands are available on every current firmware release. If the connected firmware does not announce `onewire_search`/`onewire_read_temp`, the call fails fast with `command_not_supported` and a reflash hint - see [Command capabilities](/concepts/device-api/#command-capabilities).
+## Wiring
 
-## Wiring (Pico W)
+For a Pico W:
 
-| Sensor pin | Pico W pin |
+| Sensor | Pico W |
 |---|---|
 | DS18B20 VDD (red) | 3V3 (pin 36) |
-| DS18B20 GND (black) | GND (any) |
+| DS18B20 GND (black) | GND |
 | DS18B20 DATA (yellow) | GP4 (pin 6) |
 | DHT VCC | 3V3 (pin 36) |
-| DHT GND | GND (any) |
+| DHT GND | GND |
 | DHT DATA | GP15 (pin 20) |
 
-The DS18B20 data line needs a **4.7 kOhm resistor between DATA and 3V3**. Without it the bus never releases and every search comes back empty - it is the single most common reason this recipe "doesn't work". Multiple probes all connect to the same three wires; you do not need one GPIO each. Most DHT breakout boards already include their own pull-up.
+Put a **4.7 kOhm resistor between DATA and 3V3** of the DS18B20. Without it no probe is found. More probes use the same three wires and the same resistor.
 
-On an ESP32 the same code works: swap `deviceType` and pick any free GPIO. On the ESP32-C61 the 1-Wire bus uses the UART1 peripheral (that chip has no RMT), so leave UART port 1 unused there.
+A DHT needs a 10 kOhm resistor between DATA and 3V3. Most modules with a small board already have it.
 
 ## `devicesdk.ts`
 
@@ -33,9 +34,9 @@ import { defineConfig } from "@devicesdk/cli";
 export default defineConfig({
   projectId: "probe-monitor",
   devices: {
-    probes: {
+    main: {
       className: "ProbeMonitor",
-      main: "./src/devices/probeMonitor.ts",
+      main: "./src/devices/main.ts",
       deviceType: "pico-w",
       wifi: { ssid: "YOUR_WIFI_SSID", password: "YOUR_WIFI_PASSWORD" },
     },
@@ -43,103 +44,89 @@ export default defineConfig({
 });
 ```
 
-## `src/devices/probeMonitor.ts`
+## `src/devices/main.ts`
 
 ```typescript
-import { DeviceEntrypoint, type DeviceResponse } from "@devicesdk/core";
+import { DeviceEntrypoint } from "@devicesdk/core";
 
-const ONEWIRE_PIN = 4;
+const PROBE_PIN = 4;
 const DHT_PIN = 15;
 
 export class ProbeMonitor extends DeviceEntrypoint {
-  crons = { sample: "*/1 * * * *" }; // every minute UTC
+  crons = { sample: "* * * * *" }; // every minute
+  private roms: string[] = [];
 
   async onDeviceConnect() {
-    // Walk the bus once and remember which probes are out there. Do this on
-    // every connect, not once ever: probes get added, removed, and swapped.
-    const reply = await this.env.DEVICE.onewireSearch(ONEWIRE_PIN);
-    if (reply.type !== "onewire_search_result") {
-      console.error("1-Wire search failed - check the 4.7k pull-up on GP4.");
-      return;
-    }
-
-    const roms = reply.payload.roms;
-    if (roms.length === 0) {
-      console.error("No DS18B20 found on GP4.");
-      return;
-    }
-
-    console.log(`Found ${roms.length} probe(s): ${roms.join(", ")}`);
-    await this.env.DEVICE.kv.put("roms", roms);
+    const reply = await this.env.DEVICE.onewireSearch(PROBE_PIN);
+    if (reply.type !== "onewire_search_result") return;
+    this.roms = reply.payload.roms;
+    console.log(`Found ${this.roms.length} probe(s):`, this.roms.join(", "));
   }
 
   async onCron() {
-    const roms = (await this.env.DEVICE.kv.get<string[]>("roms")) ?? [];
-
-    for (const rom of roms) {
-      // Address one specific probe. Each read takes ~750 ms for the
-      // conversion, so a handful of probes is fine on a one-minute cron.
-      const reply = await this.env.DEVICE.onewireReadTemperature(
-        ONEWIRE_PIN,
-        rom,
+    // One sensor that fails must not stop the others.
+    for (const rom of this.roms) {
+      await this.readProbe(rom).catch((error) =>
+        console.error(`Probe ${rom}: ${error}`),
       );
-      if (reply.type !== "onewire_temp_result") continue;
-
-      const { celsius } = reply.payload;
-      console.log(`${rom}: ${celsius.toFixed(2)} C`);
-      await this.env.DEVICE.emitState(`probe_${rom}`, celsius);
     }
-
-    // The DHT returns both measurements in one command.
-    const dht = await this.env.DEVICE.dhtRead(DHT_PIN, "dht22");
-    if (dht.type === "dht_read_result") {
-      const { celsius, humidity_pct } = dht.payload;
-      console.log(`Room: ${celsius} C, ${humidity_pct}% RH`);
-      await this.env.DEVICE.emitState("room_temperature", celsius);
-      await this.env.DEVICE.emitState("room_humidity", humidity_pct);
-    }
+    await this.readRoom().catch((error) => console.error(`DHT: ${error}`));
   }
 
-  // Surface firmware-side failures instead of silently logging nothing.
-  async onMessage(message: DeviceResponse) {
-    if (message.type === "command_error") {
-      console.error(`Sensor error: ${message.payload.error}`);
-    }
+  private async readProbe(rom: string) {
+    const reply = await this.env.DEVICE.onewireReadTemperature(PROBE_PIN, rom);
+    if (reply.type !== "onewire_temp_result") return;
+    const { celsius } = reply.payload;
+    console.log(`${rom}: ${celsius.toFixed(2)} °C`);
+    await this.env.DEVICE.emitState(`probe_${rom.toLowerCase()}`, celsius);
+  }
+
+  private async readRoom() {
+    const reply = await this.env.DEVICE.dhtRead(DHT_PIN, "dht22"); // or "dht11"
+    if (reply.type !== "dht_read_result") return;
+    const { celsius, humidity_pct } = reply.payload;
+    console.log(`Room: ${celsius} °C, ${humidity_pct} %`);
+    await this.env.DEVICE.emitState("room_temperature", celsius);
+    await this.env.DEVICE.emitState("room_humidity", humidity_pct);
   }
 }
 ```
 
-## One probe, no ROM code
+## Deploy
 
-If you only ever have a single DS18B20 on the bus, skip the search entirely and omit the `rom` argument - the firmware falls back to Skip ROM:
-
-```typescript
-const reply = await this.env.DEVICE.onewireReadTemperature(ONEWIRE_PIN);
+```bash
+devicesdk deploy
+devicesdk flash main   # only the first time, with the board on USB
+devicesdk logs --tail
 ```
 
-This is shorter, but it breaks the moment a second probe joins the bus: both answer at once and the readings collide. Use the ROM code as soon as you have more than one.
+The log shows something like this:
 
-## Using a DHT11 instead
-
-The DHT11 speaks the same command with a different model string:
-
-```typescript
-const dht = await this.env.DEVICE.dhtRead(DHT_PIN, "dht11");
+```text
+Found 2 probe(s): 28FF641E8D3C4A41, 28FF1A2B3C4D5E6F
+28FF641E8D3C4A41: 4.31 °C
+28FF1A2B3C4D5E6F: 21.06 °C
+Room: 21.4 °C, 48.2 %
 ```
 
-DHT11 reports whole degrees and whole percent, and its usable range is roughly 0-50 C / 20-90% RH. The DHT22 reports tenths, handles negative temperatures, and covers -40 to 80 C. Both are enforced to a **minimum of 2 seconds between reads on the same pin** by the firmware - ask sooner and the command fails, because the sensors return corrupt frames when polled faster.
+The values are also on the **State** page of the device.
 
-## What this demonstrates
+To know which probe is which, hold one in your hand and see which value rises. After you add a probe, restart the board so that the script searches again.
 
-- Discovering 1-Wire devices by ROM code with `onewireSearch`, so several probes share one GPIO.
-- Addressing an individual probe with `onewireReadTemperature(pin, rom)`.
-- Reading temperature and humidity in one shot with `dhtRead(pin, model)`.
-- Caching the discovered ROM codes in KV so `onCron` doesn't re-search every minute.
-- Publishing each reading with `emitState` for dashboard watchers and Home Assistant.
+## Good to know
 
-## Going further
+- Up to 8 probes on one pin. Use GPIO 0 to 28.
+- Reading a probe takes about 750 ms, and the board does nothing else meanwhile.
+- With one single probe you can leave the code out: `onewireReadTemperature(4)`. With more, all of them answer at once and the reading is wrong.
+- A DHT can be read once every 2 seconds. A faster read fails.
+- On the ESP32-C61, probes use UART port 1. Do not use that port for something else.
 
-- Declare the entities in `devicesdk.ts` so they appear in Home Assistant - see the [HA recipe](/recipes/sensor-to-home-assistant/).
-- Alert when a probe leaves a range - see the [Discord recipe](/recipes/post-discord-webhook/).
-- Show live readings on an OLED - see the [OLED recipe](/recipes/oled-live-data/).
-- Full method signatures live in the [Device API reference](/concepts/device-api/).
+## Problems
+
+- **Found 0 probe(s).** The 4.7 kOhm resistor is missing, or the wires are swapped: colors can be different on yours.
+- **The DHT always fails.** Check the model (`"dht11"` is usually blue, `"dht22"` white) and the resistor.
+
+## Next steps
+
+- [Show it in Home Assistant](/recipes/sensor-to-home-assistant/) - declare each value as an entity.
+- [Alerts](/guides/alerts/) - a message when the fridge gets too warm.

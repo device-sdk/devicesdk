@@ -1,6 +1,6 @@
 ---
 title: "Error: plan_state_changed"
-description: The target state changed between the MCP plan and confirm.
+description: The project or device changed between the MCP plan and its confirmation, so the action did not run.
 sidebar:
   label: plan_state_changed
   order: 999
@@ -8,24 +8,21 @@ sidebar:
 
 ## What it means
 
-The `plan_token` matched the caller, tool and arguments, but the state the plan
-was built from is no longer current. The server compares a state snapshot taken
-at plan time and again before confirming: device connectivity, firmware,
-protocol/capabilities and current version, the version list for a deploy, the
-project/device content for deletes, target device snapshots for batching, OTA
-release/attempt lists, or the backup list. Another session, the CLI or a
-background process changed that state (for example another deploy, upload,
-rename or reconnect).
+The plan is no longer true. After it was made, the device connected or
+disconnected, someone deployed another version, or the project or device was
+changed. Nothing was executed.
+
+**Retry:** no, not with this token. Ask for a new plan.
 
 ## How to fix it
 
-- Run `dry_run: true` again to get a plan based on the current state.
-- Show the updated plan to the user and obtain approval before confirming with
-  the new `plan_token`.
-- Nothing was executed by the stale confirm.
+1. Make the call again without `confirm` (or with `dry_run: true`).
+2. Show the new plan to the user: the effect can be different now.
+3. Confirm with the new `plan_token`.
+
+If it happens each time, the device keeps losing its connection. Check it with
+`devicesdk_diagnostics`.
 
 ## Related
 
-- [`conflict`](../conflict/) - the REST resource changed mid-request
-- [`plan_mismatch`](../plan_mismatch/)
-- [`plan_token_used`](../plan_token_used/)
+- [How plans and confirmations work](/mcp/#confirm-an-action-dry_run-confirm-and-plan_token)

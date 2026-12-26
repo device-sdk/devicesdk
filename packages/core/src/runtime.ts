@@ -340,11 +340,8 @@ export interface DeviceSenderInterface {
 	): Promise<DeviceResponse>;
 
 	/**
-	 * Configure a WS2812 (NeoPixel) strip on the Pico's PIO peripheral. Pico only.
-	 * Call once at startup, then drive the strip with {@link pioWs2812Update}.
-	 *
-	 * For ESP32 boards, the same protocol is driven through `setPwmState`-style
-	 * calls handled by the firmware's led_strip component - see the
+	 * Configure a WS2812 (NeoPixel) strip, on a Pico or an ESP32. Call once at
+	 * startup, then drive the strip with {@link pioWs2812Update}. Limits per board:
 	 * [Addressable LEDs guide](https://docs.devicesdk.com/guides/addressable-leds/).
 	 *
 	 * @example

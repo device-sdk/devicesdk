@@ -1,6 +1,6 @@
 ---
 title: "Error: simulation_disabled"
-description: The operator turned off devicesdk_simulate.
+description: The operator turned off the MCP tool devicesdk_simulate with SIMULATE_SANDBOX=off.
 sidebar:
   label: simulation_disabled
   order: 999
@@ -8,17 +8,23 @@ sidebar:
 
 ## What it means
 
-The server runs with `SIMULATE_SANDBOX=off`, so `devicesdk_simulate` refuses to
-execute any script - deployed or inline. Nothing was run.
+This server does not run simulations, because it was started with
+`SIMULATE_SANDBOX=off`.
+
+**Retry:** no, not until the setting changes.
 
 ## How to fix it
 
-- Run the script locally with [`devicesdk test`](/cli/test/) or the
-  `@devicesdk/core/harness` module instead.
-- Ask the operator to set `SIMULATE_SANDBOX=auto` (preferred; inline scripts
-  then need bubblewrap) and restart the server.
+- Run the script on your own computer:
+
+  ```bash
+  devicesdk test
+  ```
+
+- If the server is yours, remove `SIMULATE_SANDBOX` or set it to `auto`, and
+  restart the server.
 
 ## Related
 
-- [`simulation_inline_disabled`](../simulation_inline_disabled/) - the tool is
-  on, but inline scripts are not allowed.
+- [`devicesdk test`](/cli/test/)
+- [Simulation settings](/guides/self-hosting/#simulation-devicesdk_simulate)

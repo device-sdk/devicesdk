@@ -1,23 +1,22 @@
 ---
 title: How do I read a BME280 temperature/humidity sensor on a Pico?
-description: I2C-based BME280 driver - configure the bus, read temperature, humidity and pressure on a cron
+description: Wire a BME280 or BMP280 over I2C and read temperature, humidity and pressure every minute with the BME280 driver.
 sidebar:
   order: 10
 ---
 
+The BME280 is a small I2C sensor for temperature, humidity and air pressure. This recipe reads it every minute. It also works with the BMP280, which has no humidity.
 
-The BME280 is a tiny Bosch sensor that reports temperature, humidity, and pressure over I2C. It's the standard sensor for indoor environment monitoring. This recipe configures the bus and reads the sensor on a cron. It also works with the BMP280, which has no humidity sensor.
+## Wiring
 
-## Wiring (Pico W)
+For a Pico W:
 
-| BME280 pin | Pico W pin |
+| BME280 | Pico W |
 |---|---|
 | VCC | 3V3 (pin 36) |
-| GND | GND (any) |
+| GND | GND |
 | SDA | GP0 (pin 1) |
 | SCL | GP1 (pin 2) |
-
-If your breakout has an `ADDR` jumper, leave it default (`0x76`); jumpered addresses appear as `0x77`.
 
 ## `devicesdk.ts`
 
@@ -27,9 +26,9 @@ import { defineConfig } from "@devicesdk/cli";
 export default defineConfig({
   projectId: "bme280-monitor",
   devices: {
-    sensor: {
-      className: "EnvSensor",
-      main: "./src/devices/envSensor.ts",
+    main: {
+      className: "ClimateSensor",
+      main: "./src/devices/main.ts",
       deviceType: "pico-w",
       wifi: { ssid: "YOUR_WIFI_SSID", password: "YOUR_WIFI_PASSWORD" },
     },
@@ -37,16 +36,16 @@ export default defineConfig({
 });
 ```
 
-## `src/devices/envSensor.ts`
+## `src/devices/main.ts`
 
 ```typescript
 import { DeviceEntrypoint } from "@devicesdk/core";
 import { Pico } from "@devicesdk/core/devices/pico";
 import { BME280 } from "@devicesdk/core/i2c";
 
-export class EnvSensor extends DeviceEntrypoint {
+export class ClimateSensor extends DeviceEntrypoint {
   crons = { sample: "* * * * *" }; // every minute
-  sensor = new BME280(this.env.DEVICE); // { address: "0x77" } if jumpered
+  private sensor = new BME280(this.env.DEVICE, { address: "0x76" });
 
   async onDeviceConnect() {
     await this.env.DEVICE.sendCommand(
@@ -57,24 +56,57 @@ export class EnvSensor extends DeviceEntrypoint {
   async onCron() {
     const { temperatureC, humidityPct, pressureHpa } = await this.sensor.read();
     console.log(
-      `${temperatureC.toFixed(1)} °C, ${humidityPct?.toFixed(0)} %, ${pressureHpa.toFixed(1)} hPa`,
+      `${temperatureC.toFixed(1)} °C, ${pressureHpa.toFixed(1)} hPa, ` +
+        `humidity ${humidityPct?.toFixed(0) ?? "-"} %`,
     );
     await this.env.DEVICE.emitState("temperature", temperatureC);
+    await this.env.DEVICE.emitState("pressure", pressureHpa);
+    if (humidityPct !== undefined) {
+      await this.env.DEVICE.emitState("humidity", humidityPct);
+    }
   }
 }
 ```
 
-## What this demonstrates
+## Deploy
 
-- Configuring an I2C bus with `Pico.i2c({ ... })` for compile-time-validated pin pairs.
-- Reading a sensor with a [ready-made driver](/guides/using-i2c/#sensor-drivers), which loads the chip's calibration and applies Bosch's compensation formulas.
-- A `crons` schedule firing `onCron` once a minute.
-- Publishing a value with `emitState`, so it shows up in the dashboard's State page with its history.
+```bash
+devicesdk deploy
+devicesdk flash main   # only the first time, with the board on USB
+devicesdk logs --tail
+```
 
-If the sensor is missing or mis-wired, `read()` throws with the address and the reason. The error shows up in the device logs and the next cron tries again.
+Each minute the log has a new line:
 
-## Going further
+```text
+21.4 °C, 1013.2 hPa, humidity 48 %
+```
 
-- Persist the most recent reading with `this.env.DEVICE.kv.put("last", { temp, hum })` and read it on cold start.
-- Forward to Home Assistant - see the [HA recipe](../sensor-to-home-assistant/).
-- Forward to Discord - see the [Discord recipe](../post-discord-webhook/).
+`emitState` also publishes the values: the **State** page of the device shows them with their history.
+
+## On an ESP32
+
+Set `deviceType` in `devicesdk.ts` and configure the bus with pins of your board:
+
+```typescript
+await this.env.DEVICE.sendCommand({
+  type: "i2c_configure",
+  payload: { bus: 0, sda_pin: 21, scl_pin: 22 }, // classic ESP32
+});
+```
+
+On an ESP32-C3, use for example `sda_pin: 5` and `scl_pin: 6`.
+
+## Problems
+
+When a reading fails, the log has the address of the sensor and the reason, and the next minute the script tries again.
+
+- **The sensor does not answer.** Some modules have the address `0x77`: [scan the bus](/guides/using-i2c/#scan-for-devices) and change `address`.
+- **The scan finds nothing.** Check the power, and that SDA and SCL are not swapped.
+- **There is no humidity.** Your sensor is a BMP280.
+
+## Next steps
+
+- [Show it on an OLED](/recipes/oled-live-data/) - on the same two pins.
+- [Show it in Home Assistant](/recipes/sensor-to-home-assistant/) - declare the values as entities.
+- [Other sensors](/guides/using-i2c/#sensor-drivers) - ready-made drivers for light, power and analog inputs.

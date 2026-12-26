@@ -1,110 +1,171 @@
 ---
 title: Testing without hardware
-description: Run and assert device scripts with the headless harness
+description: "Unit test device scripts in Vitest or Jest with createHarness from @devicesdk/core/harness: fake DEVICE, KV, VARS and DEVICES, clock and crons"
 sidebar:
   order: 999
 ---
 
+You can test a device script without a board and without a server. There are three ways:
 
-Device scripts are plain TypeScript classes, so they can run without a board,
-a server, or a network. DeviceSDK ships a headless harness in
-`@devicesdk/core/harness` plus the [`devicesdk test`](/cli/test/) command built
-on top of it.
+| Way | Use it to |
+|---|---|
+| [`devicesdk test`](/cli/test/) | Check that every script starts, and run scenario files. No test runner needed |
+| `createHarness` in your own tests, on this page | Write tests in TypeScript with Vitest or Jest |
+| [`devicesdk dev`](/cli/dev/) | Try a script by hand in a web page |
 
-`devicesdk test` and the MCP `devicesdk_simulate` tool run on the **same shared
-engine** as the production server (`@devicesdk/core/engine`): FIFO dispatch,
-console capture, command validation/capabilities/timeouts, KV rules, crons and
-inter-device RPC depth behave the same. `devicesdk dev` also runs this engine (in a worker thread) and serves the web
-simulation UI; its only extra differences are process/memory isolation and the
-UI's hardware model.
+All three run the scripts with the same engine as the server, so handlers, crons, KV and calls between devices behave the same way.
 
-**Migration note:** scenarios written against the old simulator may now fail
-because the shared engine validates pin/payload arguments, serializes handlers
-FIFO and enforces the inter-device RPC depth limit of 3. Fix the script or the
-scenario rather than weakening the assertions; these are the production
-semantics.
-
-## The CLI loop
+Start with `devicesdk test`:
 
 ```bash
-devicesdk init my-project   # generates devicesdk.ts, a scenario, and AGENTS.md
-devicesdk test              # smoke: connect + every cron once
-devicesdk test thermostat   # one device
-devicesdk test --json | jq '.data.devices[].errors'
+devicesdk test                # every device
+devicesdk test thermostat     # one device
 ```
 
-`build`, `deploy` and `test` typecheck the project with the project's own
-`typescript` before doing anything else. Type errors fail with exit code `5`
-(`build_error`) and print `file:line:column TSxxxx: message`; the JSON error
-envelope carries the same list in `error.details.diagnostics`.
+To check commands, logs, state or KV, add a [scenario file](/cli/test/#scenario-mode). Use the harness when a scenario is not enough, for example to test several devices together.
 
-Scenarios live in `tests/<device>.scenario.json` (or `.ts`) and use the shape
-documented in the [CLI reference](/cli/test/#scenario-mode): steps are
-`connect` / `disconnect` / `message` / `tick` / `call`, and `expect` asserts on
-`commands`, `logs`, `state`, `kv` or `error`.
+## Write a unit test with the harness
 
-## Unit tests with the harness
+Install a test runner in your project:
 
-The same harness is importable, so a Vitest/Jest suite can test the script
-class directly with the project's normal runner:
+```bash
+npm install --save-dev vitest
+```
 
-```ts
+This is the script to test, `src/devices/thermostat.ts`. It turns a fan on when it is hot:
+
+```typescript
+import { DeviceEntrypoint } from "@devicesdk/core";
+
+export class Thermostat extends DeviceEntrypoint {
+  crons = { read: "*/5 * * * *" };
+
+  async onDeviceConnect() {
+    await this.env.DEVICE.setGpioState(4, "low");
+  }
+
+  async onCron() {
+    const target = Number((await this.env.VARS.get("TARGET")) ?? "22");
+    const reading = await this.env.DEVICE.getTemperature();
+    if (reading.type !== "temperature_result") return;
+
+    const { celsius } = reading.payload;
+    await this.env.DEVICE.setGpioState(4, celsius > target ? "high" : "low");
+    await this.env.DEVICE.emitState("temperature", celsius);
+    await this.env.DEVICE.kv.put("last_temp", celsius);
+  }
+}
+```
+
+Build it with `devicesdk build`, and save the test as `tests/thermostat.test.ts`:
+
+```typescript
 import { pathToFileURL } from "node:url";
 import { createHarness } from "@devicesdk/core/harness";
+import { expect, test } from "vitest";
 
-const h = await createHarness({
-  // The build output, or pass `entrypoint: MyDevice` for source tests.
-  bundle: pathToFileURL(".devicesdk/build/thermostat.js").href,
-  className: "Thermostat",
-  vars: { TARGET: "21" },
-  commandResponses: {
-    get_temperature: { response: { type: "temperature_result", payload: { celsius: 26 } } },
-  },
-  stepTimeoutMs: 1000,
+test("turns the fan on when it is hot", async () => {
+  const h = await createHarness({
+    bundle: pathToFileURL(".devicesdk/build/thermostat.js").href,
+    className: "Thermostat",
+    vars: { TARGET: "22" },
+    commandResponses: {
+      get_temperature: {
+        response: { type: "temperature_result", payload: { celsius: 26 } },
+      },
+    },
+  });
+
+  await h.connect();
+  await h.runCron("read");
+
+  expect(h.errors).toEqual([]);
+  expect(h.commands.map((c) => c.type)).toEqual([
+    "set_gpio_state",
+    "get_temperature",
+    "set_gpio_state",
+  ]);
+  expect(h.lastState.temperature).toBe(26);
+  expect(h.kv.last_temp).toBe(26);
 });
-
-await h.connect();
-await h.message({ type: "temperature_result", payload: { celsius: 26 } });
-expect(h.kv.last_temp).toBe(26);
-expect(h.state).toContainEqual(expect.objectContaining({ entityId: "temp", value: 26 }));
-expect(h.commands.map((c) => c.type)).toEqual(["get_temperature"]);
 ```
 
-### Fake bindings
+Run both:
 
-- **`DEVICE`** records every command with `id`, `type` and `payload`, answers
-  with realistic defaults, and rejects unsupported command types with
-  `command_not_supported` when `capabilities` is set. While disconnected,
-  commands throw `Device not connected` (no queue, like production).
-- **`DEVICE.kv`** is in-memory and enforces the server rules: the
-  `__internal:` prefix is reserved, keys are capped at 128 chars and values at
-  64 KiB.
-- **`DEVICES`** is a shared registry you pass to every harness in the project
-  (`devices: registry`); RPC bottoms out at the same depth limit as the server
-  (`3`) and lifecycle hooks are blocked.
-- **`VARS`** is the `vars` object you provide.
-- **`emitState` / `persistLog` / `console.*`** are recorded with levels and the
-  harness clock timestamp. Console capture uses AsyncLocalStorage like the
-  server: work started inside a handler keeps the capture context; host code
-  outside a dispatch is never captured.
+```bash
+npx devicesdk build && npx vitest run
+```
 
-### Time and crons
+## Options of createHarness
 
-The clock starts at `Date.now()` unless you pass `now`. `h.tick(expr | epochMs
-| Date)` advances it and fires due crons once; missed slots are skipped, never
-replayed. Crons only fire while connected, matching the server's
-connection-gated scheduler. `h.runCron(name)` advances to one named cron's next
-fire time and calls `onCron(name)` exactly once.
+| Option | Description | Default |
+|---|---|---|
+| `bundle` | URL of the built script. For a file, use `pathToFileURL(path).href` | |
+| `entrypoint` | The class itself, instead of `bundle` | |
+| `className` | Name of the exported class in the bundle | the only export |
+| `vars` | Values of `this.env.VARS` | none |
+| `commandResponses` | [Answers of the board](/cli/test/#answers-from-the-board) by command type. A value can also be a function that gets the command | realistic values |
+| `capabilities` | Command types the board supports. Others throw `command_not_supported` | all |
+| `devices` | Other harnesses the script can call, see [Test two devices together](#test-two-devices-together) | none |
+| `now` | Start of the clock, in epoch milliseconds | current time |
+| `stepTimeoutMs` | Limit of each call to the harness | `10000` |
+| `commandTimeoutMs` | Limit of a command that gets no answer | `5000` |
+| `echoConsole` | Also print the logs of the script | `false` |
 
-### Limits
+## What you can do with the harness
 
-`stepTimeoutMs` covers async work that never settles (the promise rejects with
-`HarnessTimeoutError`). A synchronous infinite loop cannot be interrupted
-in-process: run untrusted code in a child process (or worker) you can terminate.
-The CLI runs every device in a separate killed-on-timeout child process; the
-harness itself is single-threaded and not reentrant.
+| Method | What it does |
+|---|---|
+| `h.connect()`, `h.disconnect()` | Run `onDeviceConnect` and `onDeviceDisconnect` |
+| `h.message({ type, payload })` | Send an event to `onMessage` |
+| `h.runCron(name)` | Move the clock to the next time of that cron and run it once |
+| `h.tick(when)` | Move the clock to a cron expression, an epoch time or a `Date`, and run the crons that are due, once each |
+| `h.call(method, [arg1, arg2])` | Call a public method of the script |
+
+Then check what happened:
+
+| Property | Content |
+|---|---|
+| `h.commands` | Commands sent to the board: `type`, `payload` |
+| `h.logs` | Output of `console.*` and `persistLog`: `level`, `message` |
+| `h.state` | Every `emitState`: `entityId`, `value` |
+| `h.lastState` | Last value of each entity |
+| `h.kv` | Stored values |
+| `h.errors` | Errors thrown by the handlers |
+
+An error in a handler doesn't reject `h.connect()` or `h.message()`: as on the server, it is recorded and the script continues. Check `h.errors` in each test.
+
+## Test two devices together
+
+Pass the same object to both harnesses, and add each one to it with its device id:
+
+```typescript
+import { createHarness, type DeviceHarness } from "@devicesdk/core/harness";
+
+const devices: Record<string, DeviceHarness> = {};
+devices.button = await createHarness({
+  bundle: new URL("../.devicesdk/build/button.js", import.meta.url).href,
+  devices,
+});
+devices.lamp = await createHarness({
+  bundle: new URL("../.devicesdk/build/lamp.js", import.meta.url).href,
+  devices,
+});
+
+await devices.lamp.connect();
+await devices.button.connect();
+```
+
+A call can go through up to 3 devices, as on the server.
+
+## Limits
+
+- Crons only run while the device is connected. Times that you skip with `tick` are not run later.
+- Commands fail with `Device not connected` before `connect()` and after `disconnect()`.
+- The harness can stop code that waits forever, but not an endless loop. `devicesdk test` can, because it runs each device in its own process.
+- KV has the limits of the server: keys up to 128 characters, values up to 64 KiB, and no key that starts with `__internal:`.
 
 ## Related
 
-- [`devicesdk test`](/cli/test/) - command reference and scenario format.
-- [Device entrypoints](/concepts/entrypoints/) - lifecycle and `this.env` API.
+- [`devicesdk test`](/cli/test/) - flags, scenario format and JSON report
+- [Device entrypoints](/concepts/entrypoints/) - the handlers and `this.env`

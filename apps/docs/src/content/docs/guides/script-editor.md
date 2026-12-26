@@ -1,6 +1,6 @@
 ---
 title: Editing scripts in the dashboard
-description: Write, check and deploy a device script from the browser, without the CLI
+description: Write, check and deploy a device script on the Script page of the dashboard, without the CLI - steps, error marks, limits and allowed imports
 sidebar:
   order: 6
 ---
@@ -11,9 +11,12 @@ The **Script** page of a device has an editor to write a script and deploy it fr
 
 1. In the dashboard, open the device and click **Script**. The editor shows the script that is deployed now.
 2. Write your script, or choose a starting point in **Load Template**.
-3. Click **Deploy Script**. The device restarts and runs it.
+3. If you want, write a short message about the change.
+4. Click **Deploy Script**. The device restarts and runs it.
 
-Every deploy is kept in the **Versions** page, where you can go back to an earlier one.
+Check the result in the **Logs** page. If the new version fails within a minute, the server can [go back to the previous one](/concepts/versioning/#automatic) by itself.
+
+Every deploy appears in the **Versions** page, where you can look at an earlier version and deploy it again.
 
 ## Errors
 
@@ -23,8 +26,26 @@ Errors that happen while the script runs appear in the **Logs** page, with the l
 
 ## What a script can contain
 
-- JavaScript or TypeScript, in one file.
+- JavaScript or TypeScript, in one file of up to 1 MiB.
 - One exported class, for example `export default class Lamp extends DeviceEntrypoint`. If the script exports several, the server keeps running the class that is deployed.
-- Imports of `@devicesdk/core`, of its modules such as [`@devicesdk/core/i2c`](/guides/using-i2c/), and of Node.js modules. To use other packages or several files, deploy with the CLI.
+- Imports of `@devicesdk/core`, its modules [`@devicesdk/core/i2c`](/guides/using-i2c/), [`@devicesdk/core/nextion`](/guides/using-nextion/), `@devicesdk/core/devices/esp32` and `@devicesdk/core/devices/pico`, and Node.js modules. To use other packages or several files, deploy with the CLI.
+
+This is a complete script. It blinks the LED of the board every minute:
+
+```typescript
+import { DeviceEntrypoint } from "@devicesdk/core";
+
+export default class Blink extends DeviceEntrypoint {
+  crons = { blink: "* * * * *" };
+
+  async onCron() {
+    await this.env.DEVICE.setGpioState(99, "high");
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    await this.env.DEVICE.setGpioState(99, "low");
+  }
+}
+```
+
+## Together with the CLI
 
 If the device was deployed with the CLI, the editor shows the bundle that the CLI produced, not your source files. Your next `devicesdk deploy` replaces what you change here.

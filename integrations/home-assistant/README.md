@@ -1,6 +1,6 @@
 # DeviceSDK for Home Assistant
 
-Shows the devices of a self-hosted [DeviceSDK](https://devicesdk.com) server as Home Assistant entities: sensors, binary sensors, switches and lights.
+Shows the devices of a self-hosted [DeviceSDK](https://devicesdk.com) server as Home Assistant entities: sensors, binary sensors, switches, lights and numbers.
 
 Setup and use: <https://docs.devicesdk.com/guides/home-assistant/>
 

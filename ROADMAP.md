@@ -11,11 +11,10 @@ nothing here is a commitment.
 ## Home Assistant integration
 
 - Custom integration - _shipped:_ `integrations/home-assistant` turns the
-  entities declared in `devicesdk.ts` into sensors, binary sensors, switches and
-  lights, with live state from the watch WebSocket and a `call_method` action;
+  entities declared in `devicesdk.ts` into sensors, binary sensors, switches,
+  lights and numbers, with live state from the watch WebSocket and a `call_method` action;
   see the [guide](https://docs.devicesdk.com/guides/home-assistant/).
 - HACS: needs a mirror repository with `custom_components/` at its root.
-- The `number` entity type, which needs a way to send a value to a script.
 - Later: an official Home Assistant **add-on** that runs the DeviceSDK server
   itself inside HA OS, making the whole stack one click.
 
@@ -63,6 +62,4 @@ shared `@devicesdk/core/engine`, and the simulator binary dependency is gone.
 
 ## Docs & community
 
-- Full documentation pass for self-hosting (the docs still describe the
-  hosted-era setup in places).
 - Example automation gallery (HA recipes, multi-device RPC patterns).

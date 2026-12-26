@@ -108,7 +108,7 @@ export function oauthRequiresHttpsResponse(c: AppContext) {
 				"Use an API token with scopes in `Authorization: Bearer <token>` (create one on the " +
 				"dashboard's Tokens page; read+write is the default), or serve this server over HTTPS " +
 				"(reverse proxy, Tailscale, or a certificate on the server).",
-			docs: "https://docs.devicesdk.com/guides/self-hosting/#mcp-over-the-lan-static-token-or-https",
+			docs: "https://docs.devicesdk.com/guides/self-hosting/#mcp-over-the-lan",
 		},
 		403,
 	);

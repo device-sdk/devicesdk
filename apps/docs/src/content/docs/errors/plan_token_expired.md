@@ -1,6 +1,6 @@
 ---
 title: "Error: plan_token_expired"
-description: The MCP plan_token is older than 5 minutes.
+description: The plan_token of an MCP plan is older than 5 minutes, so the action did not run.
 sidebar:
   label: plan_token_expired
   order: 999
@@ -8,20 +8,17 @@ sidebar:
 
 ## What it means
 
-Plan tokens have a short lifetime (5 minutes from issuance) so a stale approval
-cannot execute later against a device that has moved on. The token was found
-and belonged to this caller, but its expiry passed before `confirm: true`.
+A `plan_token` works for 5 minutes, so that an old approval cannot run later.
+Nothing was executed.
+
+**Retry:** no, not with this token. Ask for a new plan.
 
 ## How to fix it
 
-- Run `dry_run: true` (or the plan call) again.
-- Show the fresh plan to the user and confirm promptly with the new
-  `plan_token`.
-- Consider splitting long reviews from execution: plan when the user is ready
-  to approve.
+1. Make the call again without `confirm` (or with `dry_run: true`).
+2. Show the new plan to the user.
+3. Confirm within 5 minutes with the new `plan_token`.
 
 ## Related
 
-- [`plan_token_required`](../plan_token_required/)
-- [`plan_token_invalid`](../plan_token_invalid/)
-- [`plan_token_used`](../plan_token_used/)
+- [How plans and confirmations work](/mcp/#confirm-an-action-dry_run-confirm-and-plan_token)

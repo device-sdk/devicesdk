@@ -52,6 +52,8 @@ for key in (
     "CONFIG_MBEDTLS_CERTIFICATE_BUNDLE",
     # No RTC/SNTP: certificate dates must be ignored.
     "CONFIG_MBEDTLS_HAVE_TIME_DATE",
+    # Crashes with the dynamic TLS buffers, see sdkconfig.defaults.
+    "CONFIG_MBEDTLS_SSL_RENEGOTIATION",
 ):
     forbid_enabled(key)
 

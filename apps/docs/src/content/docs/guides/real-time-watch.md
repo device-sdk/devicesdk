@@ -1,78 +1,148 @@
 ---
 title: Real-Time Watch WebSocket
-description: Subscribe to a device's status, logs, and structured state events over a single long-lived WebSocket - the same primitive the dashboard and Home Assistant integration use.
+description: Follow the status, logs and values of one device live over the /watch WebSocket - endpoint, authentication header, frame formats, replay and log history
 sidebar:
   order: 999
 ---
 
+The watch WebSocket sends you what happens on a device at the moment it happens: it connects or disconnects, writes a log line, or has a new value. The dashboard and the Home Assistant integration use it. Use it in your own program instead of asking the API again and again.
 
-## Overview
-
-The watch WebSocket is the canonical way to subscribe to a device's real-time events. A single connection delivers three categories of event:
-
-- `status` - device connected/disconnected
-- `log` - log entries from user code
-- `state` - structured entity state changes (GPIO input, temperature, custom telemetry)
-
-The endpoint is designed for always-on subscribers: the connection stays open between hardware events, so a dashboard tab, Home Assistant instance, or background watchdog can stay subscribed to your server indefinitely. Sessions live for the lifetime of the server process and keep serving watchers even while a device is offline.
+In a terminal, you do not need to write a client. `devicesdk logs <project> <device> --tail` and `devicesdk state <device> --tail` use the same connection; see [`logs`](/cli/logs/) and [`state`](/cli/state/).
 
 ## Endpoint
 
 ```
-GET /v1/projects/:projectId/devices/:deviceId/watch
-Upgrade: websocket
+wss://<server>/v1/projects/<project>/devices/<device>/watch
 ```
 
-Both ids are the ones in `devicesdk.ts`. In `GET /v1/projects/:projectId/devices`, use the `device_id` of a device, for example `device_id: "front-door"`, not its UUID `id`.
+`<project>` and `<device>` are the names from `devicesdk.ts`. In the answer of `GET /v1/projects/<project>/devices`, the name of the device is `device_id`, for example `"device_id": "front-door"`. Do not use its `id`, which is a UUID.
 
-Each frame arrives as a single JSON object:
+| Query parameter | Meaning |
+|---|---|
+| `backfillLimit` | Also send the last log lines, 1 to 100. Without it, you only get new ones. |
+| `backfillLevel` | Only send old lines of this level: `log`, `info`, `warn`, `error` or `debug`. |
 
-```json
-{ "event": "status", "data": { "connected": true, "connectedSince": 1712345678901 } }
-{ "event": "log",    "data": { "id": "...", "level": "info", "message": "...", "created_at": 1712345678902 } }
-{ "event": "state",  "data": { "entity_id": "gpio_pin_15", "value": "low", "source": "gpio_state_changed" } }
-```
+One connection follows one device. It stays open while the device is offline.
 
 ## Authentication
 
-- **Browser** - the browser sends the session cookie automatically on the WebSocket upgrade. No extra work.
-- **API token** - pass the token as a query parameter: `wss://<server>:8080/v1/projects/.../watch?token=dsdk_...` (on an explicit plaintext development server, `ws://`). The connection uses the server's pinned-CA TLS by default.
+Send a token with the `read` scope in the `Authorization: Bearer <token>` header of the WebSocket request. A token in the URL is not accepted.
 
-## Quick test with `websocat`
+A page on the same address as the server, like the dashboard, does not need a token: the browser sends the session cookie. Other web pages cannot connect, because browsers do not let them set the header. Connect from a server of your own.
 
-```bash
-websocat "wss://<server>:8080/v1/projects/my-project/devices/my-device/watch?token=dsdk_..."
+## Example client
+
+This runs with Node.js 22 or later, without packages. Save it as `watch.mjs`:
+
+```javascript
+const url =
+  "wss://devicesdk.local:8080/v1/projects/my-home/devices/front-door/watch?backfillLimit=20";
+
+function connect() {
+  const socket = new WebSocket(url, {
+    headers: { Authorization: `Bearer ${process.env.DEVICESDK_TOKEN}` },
+  });
+  socket.onmessage = ({ data }) => {
+    const frame = JSON.parse(data);
+    if (frame.event === "state") console.log(frame.data.entity_id, "=", frame.data.value);
+    if (frame.event === "log") console.log(frame.data.level, frame.data.message);
+    if (frame.event === "status") console.log("connected:", frame.data.connected);
+  };
+  socket.onclose = () => setTimeout(connect, 5000);
+}
+
+connect();
 ```
 
-You should receive an initial `status` frame, then live `log` and `state` frames as the device emits them.
+Run it with the [CA of your server](/guides/self-hosting/#trust-the-ca-on-your-computers):
 
-## When to use watch vs. the REST API
+```bash
+export DEVICESDK_TOKEN=your-api-token
+NODE_EXTRA_CA_CERTS=./devicesdk-ca.pem node watch.mjs
+```
 
-| Use case | Use |
+The first line is `connected: true` or `connected: false`. The connection closes when the server restarts, so connect again after a few seconds, as the example does.
+
+## Frames
+
+Each message is a JSON object with `event` and `data`. Frames with `"replay": true` repeat something from before you connected. Times are in milliseconds since 1970. Ignore events and fields that you do not know.
+
+After you connect, frames arrive in this order:
+
+1. One `status` frame.
+2. One `state` frame with `replay` for each value that the server knows.
+3. With `backfillLimit`: the old log lines, oldest first, and then `{"event": "history_complete"}`.
+
+Live frames can arrive in between.
+
+### Status
+
+Sent when you connect, and when something in it changes: the device connects, disconnects or goes to sleep, or its script has an error.
+
+```json
+{
+  "event": "status",
+  "data": {
+    "connected": true,
+    "connectedSince": 1766700000000,
+    "sleepingUntil": null,
+    "firmwareVersion": "1.1.0",
+    "deviceType": "esp32c61",
+    "lastError": null,
+    "rollback": null
+  }
+}
+```
+
+- `sleepingUntil` - when a device in [deep sleep](/guides/battery/) should wake up.
+- `lastError` - the last script error, `{ "message", "kind", "at" }`, or `null`.
+- `rollback` - the last [automatic rollback](/concepts/versioning/#automatic), `{ "from_version_id", "to_version_id", "reason", "at" }`, or `null`.
+
+The frame also has `protocol`, `flashSize`, `capabilities` and `limits`, which describe the firmware.
+
+### Log
+
+A line that the script wrote with `console.log` and similar, or an error.
+
+```json
+{
+  "event": "log",
+  "data": { "id": "5f0c...", "level": "info", "message": "Door opened", "created_at": 1766700000123 }
+}
+```
+
+### State events
+
+A new value. `source` says where it comes from:
+
+| `source` | `entity_id` | `value` |
+|---|---|---|
+| `gpio_state_changed` | `gpio_pin_<pin>` | `"high"` or `"low"` |
+| `pin_state_update` | `gpio_pin_<pin>_analog` | The reading of the pin |
+| `temperature_result` | `temperature` | Degrees Celsius |
+| `user` | The name in [`emitState`](/concepts/emit-state/) | What the script sent |
+
+```json
+{
+  "event": "state",
+  "data": { "entity_id": "gpio_pin_15", "value": "low", "source": "gpio_state_changed" }
+}
+```
+
+Replayed frames also have `updated_at`. Values from `emitState` are stored, so you get the last one even after a restart of the server. Pin and temperature readings are only kept while the device is connected.
+
+## When to use the API instead
+
+- Old values: `GET /v1/projects/<project>/devices/<device>/state/<entity>`. See [Emit state](/concepts/emit-state/).
+- Old logs: `GET /v1/projects/<project>/devices/<device>/logs`.
+- The status, once: `GET /v1/projects/<project>/devices/<device>/status`.
+- Doing something: [call a script method](/guides/actions/). The watch WebSocket only sends; it ignores what you send to it.
+
+## Problems
+
+| Answer | Reason |
 |---|---|
-| Dashboard tab showing live logs | Watch WebSocket |
-| Home automation / always-on integration | Watch WebSocket |
-| One-shot log query with pagination | `GET /logs` |
-| One-shot connection status check | `GET /status` |
-| Sending a command to hardware | `POST /command` |
-
-The watch WebSocket is for reading real-time events. Commands still go through the REST endpoint.
-
-## State events
-
-State events are the structured alternative to parsing log text. The runtime automatically emits `state` events for three known hardware messages:
-
-- `gpio_state_changed` → `entity_id: "gpio_pin_<pin>"`
-- `pin_state_update` → `entity_id: "gpio_pin_<pin>_analog"`
-- `temperature_result` → `entity_id: "temperature"`
-
-User code can also emit custom state events from device scripts with `this.env.DEVICE.emitState(entity_id, value)` - see [Emit State](/concepts/emit-state/) for details.
-
-Values published through `emitState` are persisted. Pin and temperature readings
-are kept in memory while the device stays connected. When a watcher connects,
-the server replays each entity's last-known value as
-`{ "event": "state", "data": { "entity_id", "value", "source" }, "replay": true }`
-frames right after the initial `status` frame (before `history_complete` when a
-log backfill was requested). Live frames never carry `replay`. HTTP history is
-available at `GET /v1/projects/:projectId/devices/:deviceId/state` (latest) and
-`GET .../state/:entity?since=&until=&limit=&cursor=`.
+| `401` | The token is missing or not valid. |
+| `403 insufficient_scope` | The token does not have the `read` scope. |
+| `404` | There is no such project or device in your account. |
+| `426` | The request was not a WebSocket request, or it used `ws://` on a server with TLS (`tls_required`). |

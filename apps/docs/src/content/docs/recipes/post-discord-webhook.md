@@ -1,20 +1,21 @@
 ---
 title: How do I post sensor readings to a Discord webhook?
-description: Read the chip temperature on a cron, POST to a webhook, handle non-2xx responses
+description: Read the chip temperature every 5 minutes and send it to a Discord webhook with fetch, with the address in an environment variable and error handling.
 sidebar:
   order: 70
 ---
 
+What is a webhook? It is a web address that does something when a program sends data to it. A Discord webhook posts a message in a channel. This device sends the temperature of its chip to one every 5 minutes. Slack, ntfy and your own server work the same way.
 
-This is the smallest "device → external service" recipe. It reads the Pico's onboard temperature sensor every 5 minutes and posts a Discord message via webhook. Demonstrates `crons`, env-var-backed secrets, and `fetch` with proper error handling.
+## Wiring
 
-## Setup
+None: the script reads the sensor inside the chip of a Pico W.
 
-```bash
-devicesdk env set DISCORD_WEBHOOK_URL=https://discord.com/api/webhooks/YOUR_WEBHOOK
-```
+## Get a webhook address
 
-To get a webhook URL: open the Discord channel settings → Integrations → Webhooks → New Webhook → Copy Webhook URL.
+In Discord, open the settings of the channel, then **Integrations → Webhooks → New Webhook → Copy Webhook URL**.
+
+Anyone with this address can post in your channel, so do not write it in the script. Store it as an [environment variable](/concepts/env-vars/) of the project, as in [Deploy](#deploy) below.
 
 ## `devicesdk.ts`
 
@@ -37,65 +38,65 @@ export default defineConfig({
 ## `src/devices/main.ts`
 
 ```typescript
-import { DeviceEntrypoint, type DeviceResponse } from "@devicesdk/core";
+import { DeviceEntrypoint } from "@devicesdk/core";
 
 export class TempToDiscord extends DeviceEntrypoint {
-  crons = { reading: "*/5 * * * *" }; // every 5 min UTC
+  crons = { report: "*/5 * * * *" }; // every 5 minutes
 
   async onCron() {
-    await this.env.DEVICE.getTemperature();
+    const reading = await this.env.DEVICE.getTemperature();
+    if (reading.type !== "temperature_result") return;
+    await this.post(`Temperature: ${reading.payload.celsius.toFixed(1)} °C`);
   }
 
-  async onMessage(message: DeviceResponse) {
-    if (message.type !== "temperature_result") return;
-    await this.postToDiscord(message.payload.celsius);
-  }
-
-  private async postToDiscord(celsius: number) {
+  private async post(content: string) {
     const url = await this.env.VARS.get("DISCORD_WEBHOOK_URL");
     if (!url) {
-      console.error(
-        "DISCORD_WEBHOOK_URL not set. Run: devicesdk env set DISCORD_WEBHOOK_URL=https://discord.com/api/webhooks/...",
-      );
+      console.error("Set DISCORD_WEBHOOK_URL with devicesdk env set.");
       return;
     }
-
-    const body = JSON.stringify({
-      content: `🌡️ ${celsius.toFixed(1)}°C`,
-    });
-
     try {
-      const res = await fetch(url, {
+      const response = await fetch(url, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body,
+        body: JSON.stringify({ content }),
+        signal: AbortSignal.timeout(10_000),
       });
-
-      if (!res.ok) {
-        const text = await res.text().catch(() => "");
-        console.error(
-          `Discord webhook failed: ${res.status} ${res.statusText}` +
-            (text ? ` - ${text.slice(0, 200)}` : ""),
-        );
-      }
-    } catch (err) {
-      // Network failures (DNS, TLS, timeouts) land here.
-      console.error(
-        `fetch to Discord failed: ${err instanceof Error ? err.message : String(err)}`,
-      );
+      if (response.ok) console.log("Sent:", content);
+      else console.error(`Discord answered ${response.status}.`);
+    } catch (error) {
+      // No network, or no answer in 10 seconds.
+      console.error(`Could not reach Discord: ${error}`);
     }
   }
 }
 ```
 
-## What this demonstrates
+## Deploy
 
-- A clean separation between the cron tick (which only requests a reading) and the response handler (which posts to Discord). Keeps `onCron` fast.
-- Reading a secret from `this.env.VARS` instead of hardcoding it - the webhook URL is rotateable without redeploying.
-- Handling **both** non-2xx responses (the webhook returned an error) and thrown errors (the network call itself failed). Agents that pattern-match on this code will get an example of both error paths.
+```bash
+devicesdk env set DISCORD_WEBHOOK_URL="https://discord.com/api/webhooks/YOUR_WEBHOOK"
+devicesdk deploy
+devicesdk flash main   # only the first time, with the board on USB
+devicesdk logs --tail
+```
 
-## Going further
+Within 5 minutes, a message such as `Temperature: 27.4 °C` appears in the channel.
 
-- Replace `getTemperature()` with a real BME280 sensor - see the [BME280 recipe](../read-bme280/).
-- Aggregate over a day instead of posting every reading - see the [daily summary recipe](../daily-cron-summary/).
-- Route through a different chat platform (Slack incoming webhooks, ntfy.sh) by changing the URL and message shape.
+You can change the address later with `devicesdk env set`; the script reads it each time, so you don't need to deploy again.
+
+## Other services
+
+Only the `body` changes:
+
+| Service | `body` |
+|---|---|
+| Discord | `JSON.stringify({ content })` |
+| Slack | `JSON.stringify({ text: content })` |
+| ntfy | `content` |
+
+## Next steps
+
+- [Daily summary](/recipes/daily-cron-summary/) - one message a day instead of one for each reading.
+- [Read a BME280 sensor](/recipes/read-bme280/) - the temperature of the room instead of the chip.
+- [Alerts](/guides/alerts/) - messages about offline devices, errors and values, without code.

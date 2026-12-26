@@ -1,86 +1,45 @@
 ---
 title: Script Versioning
-description: Understanding deployment versions and rollback
+description: Every deploy of a device script is a saved version - how to list versions, roll back with devicesdk rollback or the dashboard, and when the server rolls back by itself.
 sidebar:
-  order: 999
+  order: 5
 ---
 
+Each deploy saves the script of a device as a new **version**. The device runs the current one, and you can go back to an earlier one at any time.
 
-## Version Model
-
-Every deployment creates a new immutable version:
-
-```
-Version 1 → Version 2 → Version 3
-  (v1.0)     (v1.1)      (v2.0)
-```
-
-Each version is:
-- **Immutable** - Cannot be changed after creation
-- **Timestamped** - Creation time recorded
-- **Attributed** - Creator tracked
-- **Described** - Optional deployment message
-
-## Creating Versions
-
-### Via CLI
+## Create a version
 
 ```bash
-devicesdk deploy --message "Add temperature sensor support"
+devicesdk deploy --message "Add the temperature sensor"
 ```
 
-This creates a new version with your message.
+The message is optional and helps you find the version later. A deploy from the [dashboard editor](/guides/script-editor/) or an [AI agent](/mcp/) creates a version too.
 
-### Automatic Versioning
+The server checks the script, saves it and restarts the board, which connects again and runs it. A board that is offline gets the new version when it connects.
 
-DeviceSDK automatically assigns version identifiers:
-- Incrementing version numbers
-- SHA-256 content hash
-- Timestamp
-
-## Deployment Process
-
-When you deploy:
-
-1. **Build** - Code compiled and bundled
-2. **Upload** - Sent to your DeviceSDK server
-3. **Validate** - Checked for errors
-4. **Activate** - Stored as the new active version on the server
-5. **Notify** - Connected devices are sent a reboot and pick up the new version on reconnect
-
-Deployment typically completes in 10-30 seconds.
-
-## Version Activation
-
-### All Devices (Default)
-
-All devices get the new version on their next reconnect:
-```bash
-devicesdk deploy
-```
+A version never changes. It has an ID, a date, the hash of its content and the message. To see the versions of a device, open its **Versions** page, or use `GET /v1/projects/:projectId/devices/:deviceId/script/versions`.
 
 ## Rollback
 
-Need to revert to a previous version?
+A rollback makes an earlier version the current one and restarts the board. It takes a few seconds and does not change the versions themselves.
 
 ### Via CLI
 
 ```bash
-# Activate the version created before the currently deployed one
-devicesdk rollback sensor-1
+# The version before the current one
+devicesdk rollback garden-sensor
 
-# Activate a specific version
-devicesdk rollback sensor-1 --version <version-id>
+# A certain version
+devicesdk rollback garden-sensor --version <version-id>
 ```
 
 ### Via Dashboard
 
-1. Navigate to version history
-2. Select previous version
-3. Click "Rollback"
-4. Confirm rollback
+1. Open the device and then **Versions**.
+2. Click **Deploy this version** on the version that you want.
+3. Confirm with **Deploy version**.
 
-Devices reconnect and receive the previous version.
+A rollback changes only the script. Your files, KV data, environment variables and the firmware stay as they are, so the next `devicesdk deploy` sends the code of your files again.
 
 ### Automatic
 
@@ -93,13 +52,13 @@ trial for its first minute on the device, and it fails when:
 
 The server activates the last version that ran for a minute without failing and restarts the
 device. The device log, `devicesdk status` and the dashboard say which version failed and why, and
-you get an [alert](/guides/alerts/). There is no rollback when no earlier version worked, and none
+you get an [alert](/guides/alerts/) if you configured them. There is no rollback when no earlier version worked, and none
 after the first minute.
 
-The version that failed stays in the history. If the reason was the hardware, for example a sensor
+The version that failed stays in the list. If the reason was the hardware, for example a sensor
 that was not connected, deploy it again.
 
-To turn it off for a device, use the switch in its Settings page, or:
+To turn this off for a device, use **Automatic rollback** in its **Settings** page, or:
 
 ```bash
 curl -X PUT https://devicesdk.local:8080/v1/projects/home/devices/shed \
@@ -108,33 +67,31 @@ curl -X PUT https://devicesdk.local:8080/v1/projects/home/devices/shed \
   -d '{"auto_rollback": false}'
 ```
 
-Script rollback is separate from firmware updates: `devicesdk rollback` changes
-only the deployed script version on the current firmware. Signed OTA firmware
-(8 MB ESP32 boards) has its own automatic rollback: a new image that is not
-confirmed with `ota_commit` within about 10 minutes of boot returns to the
-previous slot, and OTA never downgrades to an older build.
+## Deploy from CI
 
-## CI/CD Integration
-
-### GitHub Actions
+The CLI uses the token in `DEVICESDK_TOKEN` and the server in `DEVICESDK_API_URL`. The [API token](/concepts/auth/#creating-a-scoped-api-token) needs `read` and `write`. This is a step of GitHub Actions:
 
 ```yaml
 - name: Deploy
   env:
     DEVICESDK_TOKEN: ${{ secrets.DEVICESDK_TOKEN }}
-  run: |
-    VERSION=$(git describe --tags)
-    npx @devicesdk/cli deploy --message "Release $VERSION"
+    DEVICESDK_API_URL: https://devicesdk.example.com
+  run: npx @devicesdk/cli deploy --message "$GITHUB_SHA"
 ```
 
-## Version Limits
+The runner must reach your server and trust its certificate. For a server that is only on your network, use a self-hosted runner there.
 
-- **Maximum versions**: Last 10 versions per device
-- **Retention**: Forever (unless deleted or expired after 10 new versions)
-- **Script size**: 1 MB per version
+## Limits
 
-## Next Steps
+- The server keeps the last **20** versions of each device and deletes older ones. It never deletes the current version, nor the last one that worked.
+- A script can have up to 1 MiB.
 
-- [Platform Architecture](/concepts/architecture/) - System overview
-- [CLI Deploy Command](/cli/deploy/) - Deployment options
-- [Your First Device](/first-device/) - Build and deploy
+## Firmware versions are separate
+
+The firmware on the board has its own version, which a deploy does not change. See [Updating the firmware](/guides/updating-firmware/).
+
+## Next steps
+
+- [`devicesdk deploy`](/cli/deploy/) - all the flags
+- [Test a script](/cli/test/) before you deploy it
+- [Alerts](/guides/alerts/) - hear about a script that fails

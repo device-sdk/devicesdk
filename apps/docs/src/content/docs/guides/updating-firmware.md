@@ -1,50 +1,52 @@
 ---
 title: Updating firmware
-description: Update the firmware of one device or a whole project over the network, from the dashboard or the CLI
+description: "Update the firmware of one device or a whole project over the network, from the Firmware page of the dashboard or with devicesdk ota, and what happens when it fails"
 sidebar:
   order: 5
 ---
 
-Each server release brings the matching device firmware. After you update the server, your devices keep running their old firmware until you update them.
+Each server release brings the matching firmware for the devices. After you update the server, your devices keep their firmware until you update them.
 
 ## Which boards update over the network
 
-| Board | Update |
+| Board | How to update |
 |---|---|
-| ESP32 with 8 MB of flash (ESP32-C61) | Over the network |
-| ESP32 with 4 MB of flash | [Over USB](/cli/flash/) |
+| ESP32 flashed with the 8 MB layout, the default for the ESP32-C61 | Over the network, as on this page |
+| ESP32 flashed with the 4 MB layout | [Over USB](/cli/flash/) |
 | Raspberry Pi Pico W and Pico 2 W | [Over USB](/cli/flash/) |
 
-A device must have been flashed over USB once with firmware 1.0.0 or later.
+The device must have been flashed over USB once with firmware 1.0.0 or later.
 
 ## From the dashboard
 
-1. Open the project and go to the **Firmware** page. It lists the firmware each device runs and the update it can take.
-2. Click **Update** next to a device, or **Update all**.
-3. Wait for the status to go back to **Up to date**. A device takes about a minute, and its script does not run during the restart.
+1. Open the project and go to its **Firmware** page. It shows the firmware of each device and the update it can take.
+2. Click **Update** next to one device, or **Update all** for the rest.
+3. Wait until the device is **Up to date**. It takes about a minute, and the script doesn't run while the device restarts.
 
-Try one device first, and update the others once it is back online.
-
-The first time you install a release, the server checks that it was built by the DeviceSDK release workflow on GitHub and then signs it with your server's key. This needs internet access on the server.
+Update one device first. Continue with the others when it is back online.
 
 ## From the CLI
 
 ```bash
-devicesdk ota status my-project                # what each device runs
-devicesdk ota sign esp32c61-8mb                # once per release
-devicesdk ota update my-project sensor-1 --yes # one device
-devicesdk ota update my-project --yes          # all of them
+devicesdk ota status greenhouse                 # what each device runs
+devicesdk ota sign esp32c61-8mb                 # once per release
+devicesdk ota update greenhouse sensor-1 --yes  # one device
+devicesdk ota update greenhouse --yes           # all of them
 ```
 
-Without `--yes`, `ota update` only shows what it would do. See the [`ota` reference](/cli/ota/).
+Without `--yes`, `ota update` only shows what it would do. See [`devicesdk ota`](/cli/ota/).
+
+## The first update of each release
+
+Devices only install firmware signed by your server. Before it signs a release, the server checks on GitHub that the DeviceSDK release workflow built it. The server needs internet access for this. The dashboard signs the release for you; in the CLI, use `devicesdk ota sign`.
 
 ## When an update fails
 
-The device keeps its previous firmware next to the new one. If the new firmware crashes, or can't connect to the server within about 10 minutes, the device goes back to the previous version. The Firmware tab then shows the reason of the failure, and you can try again.
+The device keeps its previous firmware next to the new one. If the new one crashes, or doesn't connect to the server within about 10 minutes, the device goes back by itself. The **Firmware** page shows the reason, and you can try again.
 
 Devices that are offline are skipped. Update them when they are back.
 
-## Next steps
+## Related
 
-- [OTA signing and trust keys](/guides/ota-signing/): how updates are signed and verified.
-- [Alerts](/guides/alerts/): get notified when a device goes offline.
+- [OTA signing and trust keys](/guides/ota-signing/) - how updates are signed and checked
+- [Alerts](/guides/alerts/) - get a message when a device goes offline

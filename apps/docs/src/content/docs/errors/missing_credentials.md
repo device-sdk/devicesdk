@@ -1,28 +1,36 @@
 ---
 title: "Error: missing_credentials"
-description: The request had no Bearer token, session cookie, or CLI token.
+description: The request has no API token, dashboard login or CLI login (HTTP 401).
 sidebar:
   label: missing_credentials
   order: 999
 ---
 
-
 ## What it means
 
-The DeviceSDK API rejected the request because it could not find any of the three accepted authentication mechanisms:
+The server needs to know who you are, and the request had no token and no
+dashboard login.
 
-- A `Authorization: Bearer <token>` header - used by the dashboard and by direct API consumers.
-- A session cookie set by the dashboard login flow.
-- A `dsdk_*` CLI token - issued by `devicesdk login` and stored at `~/.devicesdk/credentials.json`.
+**Retry:** no, not without a credential.
 
-## Common causes and fixes
+## How to fix it
 
-- **You're calling the API directly without an auth header.** Add `Authorization: Bearer <token>`. Get a token with `devicesdk login` (writes to `~/.devicesdk/credentials.json`) or from your server's dashboard *Tokens* page.
-- **You're running the CLI without logging in.** Run `devicesdk login` (the CLI auto-discovers your server via mDNS) and re-try. If mDNS isn't available on your network, run `devicesdk login --host https://<server>:8080`.
-- **No server is configured.** The host comes from (in order) `DEVICESDK_API_URL`, the `--host` flag, the host saved in `~/.devicesdk/credentials.json`, or mDNS auto-discovery. If none resolves, log in first: `devicesdk login`.
-- **Your script is running in CI without a token.** Issue a token from your server's dashboard and set `DEVICESDK_TOKEN` on the CI runner (point it at your server with `DEVICESDK_API_URL`).
+- **CLI:** run `devicesdk login`.
+- **REST API:** create a token on the **API Tokens** page of the dashboard and
+  send it in each request:
+
+  ```bash
+  curl https://devicesdk.local:8080/v1/projects \
+    --cacert ca.pem \
+    -H "Authorization: Bearer $DEVICESDK_API_TOKEN"
+  ```
+
+- **CI:** set `DEVICESDK_TOKEN` to an API token and `DEVICESDK_API_URL` to the
+  address of your server.
+- **MCP:** finish the login in the browser, or
+  [use an API token](/agent-setup/#use-an-api-token).
 
 ## Related
 
-- [`invalid_token`](../invalid_token/) - the request *did* carry a token, but it didn't match any account.
-- [`invalid_cli_token`](../invalid_cli_token/) - same idea, scoped to CLI tokens.
+- [`invalid_token`](/errors/invalid_token/) - a token was sent, but it is not valid.
+- [Authentication and token scopes](/concepts/auth/)

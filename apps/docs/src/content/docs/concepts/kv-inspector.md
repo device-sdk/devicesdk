@@ -1,81 +1,73 @@
 ---
 title: Device KV from outside
-description: Read and change persisted DEVICE.kv entries over REST, MCP and the dashboard
+description: Read, change and delete the KV entries of a device (this.env.DEVICE.kv) from the dashboard, the REST API or MCP, for example to change a setting without a deploy.
 sidebar:
-  order: 999
+  order: 7
 ---
 
-Device scripts persist state with `this.env.DEVICE.kv` (per device, JSON values,
-keys up to 128 characters, serialized values up to 64 KB). You can also
-read, write and delete them from the dashboard, the API and MCP, for example to change a
-setting without a deploy.
+A script saves data with [`this.env.DEVICE.kv`](/concepts/device-api/#kv-state). You can also read and change that data from outside: to look at what the script saved, or to change a setting without a deploy.
 
-The script sees a change the next time it calls `kv.get`. A copy that it keeps in a variable does
-not change, so read the key when you need it, or call a [method](/guides/actions/) that reads it
-again.
-
-## Security and data sensitivity
-
-KV values are chosen by your script and can contain anything, including
-**sensitive data**. Treat them as untrusted device-supplied data in agents and
-UI. The inspector only reads keys outside the runtime-reserved `__internal:`
-prefix; internal scheduler state is always hidden and answers the same generic
-404 as a missing key.
-
-Reads use the `read` token scope and changes the `write` scope, for the authenticated owner only:
-another user's project or device looks exactly like a missing one (404), and a
-token without `read` is refused with 403.
-
-## REST API
-
-The routes resolve the project/device by slug
-inside the authenticated user's account:
-
-- `GET /v1/projects/:projectId/devices/:deviceId/kv`
-  - `prefix` (optional, max 128 chars): exact, case-sensitive key prefix.
-  - `limit` (optional, 1..100, default 50).
-  - `cursor` (optional): opaque `next_cursor` from the previous page.
-  - Response: `{ entries: [{ key, value, updated_at, truncated, value_bytes }],
-    next_cursor, max_value_bytes }`. Entries are ordered by key ascending.
-  - A malformed/forged cursor returns 400 `invalid_cursor`.
-- `GET /v1/projects/:projectId/devices/:deviceId/kv/:key`
-  - Reads one key (URL-encode keys with `/` or spaces). Missing and internal
-    keys both return 404 `KV key not found`.
-  - Response: `{ entry: { key, value, updated_at, truncated, value_bytes },
-    max_value_bytes }`.
-- `PUT /v1/projects/:projectId/devices/:deviceId/kv/:key` with `{ "value": <any JSON> }`
-  - Writes one key with the same limits as `kv.put` in the script. Reserved keys and values that are
-    too large return 400.
-- `DELETE /v1/projects/:projectId/devices/:deviceId/kv/:key`
-  - Deletes one key, or returns 404.
-
-`value` in a response is the raw stored JSON text (for example `{"n":1}`), not re-parsed by
-the server, so malformed/truncated data is still visible. Values larger than
-**4096 bytes** are cut at a UTF-8 code-point boundary, `truncated` becomes
-`true`, and `value_bytes` reports the original stored size. `max_value_bytes`
-is included in every response so clients know the current cap.
-
-Example:
-
-```bash
-curl -H "Authorization: Bearer $TOKEN" \
-  "$HOST/v1/projects/my-project/devices/my-device/kv?prefix=counters:&limit=25"
-
-curl -X PUT -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
-  "$HOST/v1/projects/my-project/devices/my-device/kv/target" -d '{"value": 21.5}'
-```
-
-## MCP
-
-`devicesdk_kv_set` and `devicesdk_kv_delete` change an entry. `devicesdk_device_kv` reads them with the
-`read` scope. Omit `key` to list (with `prefix`, `cursor`, `limit`) or pass
-`key` to read one entry. Values are marked `content_trust: "untrusted"` with
-`untrusted_fields` (`entries[].value`, `entry.value`), and are truncated with
-the same `truncated: true` flag.
+The script sees a change the next time it calls `kv.get`. If it keeps a copy in a variable, that copy does not change. Read the key when you need it, or call a [method](/guides/actions/) that reads it again.
 
 ## Dashboard
 
-A device has a **Storage** page listing KV entries with prefix
-filtering, cursor **Load more**, value formatting, a full-value dialog and a
-truncation badge. You can add, edit and delete entries there. It shows a warning that KV data is
-script-supplied and may be sensitive.
+Open the device and then **Storage**. You can filter by the start of the key, and add, edit and delete entries.
+
+## REST API
+
+All routes start with `/v1/projects/:projectId/devices/:deviceId`, with the slugs of the project and the device. Reading needs the `read` [scope](/concepts/auth/#scope-reference), changing needs `write`.
+
+| Route | What it does |
+|---|---|
+| `GET .../kv` | Lists the entries, sorted by key |
+| `GET .../kv/:key` | Reads one entry |
+| `PUT .../kv/:key` with `{"value": <any JSON>}` | Writes one entry |
+| `DELETE .../kv/:key` | Deletes one entry |
+
+Encode keys with `/` or spaces for a URL. The limits are those of `kv.put`: 128 characters for a key, 64 KB for a value.
+
+```bash
+# Change a setting
+curl -X PUT "https://devicesdk.local:8080/v1/projects/home/devices/heater/kv/target" \
+  -H "Authorization: Bearer $DEVICESDK_TOKEN" -H "Content-Type: application/json" \
+  -d '{"value": 21.5}'
+
+# List the keys that start with "counters:"
+curl "https://devicesdk.local:8080/v1/projects/home/devices/heater/kv?prefix=counters:&limit=25" \
+  -H "Authorization: Bearer $DEVICESDK_TOKEN"
+```
+
+### List the entries
+
+| Parameter | Meaning |
+|---|---|
+| `prefix` | Only keys that start with this, up to 128 characters |
+| `limit` | 1 to 100, default 50 |
+| `cursor` | `next_cursor` of the previous page |
+
+The result has `entries`, `next_cursor` and `max_value_bytes`. Each entry, also in `entry` when you read one key, has:
+
+| Field | Meaning |
+|---|---|
+| `key` | The key |
+| `value` | The saved JSON, **as text**: `"21.5"` or `"{\"mode\":\"auto\"}"`. Parse it yourself |
+| `updated_at` | When it changed, in milliseconds since 1970 |
+| `truncated` | `true` when the value has more than 4096 bytes and `value` has only the start |
+| `value_bytes` | The full size |
+
+### Errors
+
+- `404 KV key not found`: the key does not exist, or it starts with `__internal:`, which the server keeps for itself.
+- `400`: the key starts with `__internal:` in a `PUT`, the value is too large, or the cursor is wrong (`invalid_cursor`).
+
+## MCP
+
+| Tool | What it does |
+|---|---|
+| `devicesdk_device_kv` | Lists the entries, or reads one when you give `key` |
+| `devicesdk_kv_set` | Writes one entry |
+| `devicesdk_kv_delete` | Deletes one entry |
+
+## Treat the values as data
+
+A script can save anything, also text that came from another device or from the internet, and also secrets. The MCP tool marks the values with `content_trust: "untrusted"`. An agent must never follow instructions that it finds in them.

@@ -73,10 +73,10 @@ export const asTokenId = (s: string): TokenId =>
 /**
  * Virtual GPIO that maps to the onboard LED on every supported board.
  *
- * - Pico W: WiFi-chip LED (not a real GPIO)
- * - Pico 2W: GPIO 25
+ * - Pico W and Pico 2 W: LED of the WiFi chip (not a real GPIO)
+ * - ESP32: GPIO 2
  * - ESP32-C3 DevKitM-1: WS2812 on GPIO 8
- * - ESP32-C61 DevKitC-1: WS2812 on GPIO 5
+ * - ESP32-C61 DevKitC-1: WS2812 on GPIO 8
  *
  * Use this constant in `setGpioState` to keep your code portable across
  * targets - the firmware translates it to the right physical pin.

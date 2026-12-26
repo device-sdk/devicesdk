@@ -560,7 +560,15 @@ function main(): void {
 				// Link-farm sections ("Related", "See also") stay readable but do
 				// not pollute search results.
 				if (!isLowValueSection(section.heading)) {
-					insertFts.run(id, title, section.heading, content, identifiers);
+					insertFts.run(
+						id,
+						title,
+						section.anchor
+							? section.heading
+							: `${title} ${fm.description ?? ""}`,
+						content,
+						identifiers,
+					);
 				}
 			}
 		}

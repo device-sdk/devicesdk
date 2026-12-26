@@ -61,7 +61,7 @@ export default async function rollback(
 		if (options.version !== undefined && !requestedVersion) {
 			fail("--version requires a non-empty version id.", json, {
 				code: "invalid_version",
-				hint: "Pass a version id from the dashboard's Versions tab: `devicesdk rollback <device> --version <id>`.",
+				hint: "Pass a version id from the dashboard's Versions page: `devicesdk rollback <device> --version <id>`.",
 				exitCode: EXIT.CONFIG_INVALID,
 			});
 		}
@@ -86,7 +86,7 @@ export default async function rollback(
 					json,
 					{
 						code: "version_not_found",
-						hint: "Pick a version id from the dashboard's Versions tab, or omit --version to roll back to the previous deployed version.",
+						hint: "Pick a version id from the dashboard's Versions page, or omit --version to roll back to the previous deployed version.",
 					},
 				);
 			}
@@ -110,7 +110,7 @@ export default async function rollback(
 					json,
 					{
 						code: "no_previous_version",
-						hint: "Pass --version <id> with a version shown in the dashboard's Versions tab, or deploy the older source with `devicesdk deploy`.",
+						hint: "Pass --version <id> with a version shown in the dashboard's Versions page, or deploy the older source with `devicesdk deploy`.",
 					},
 				);
 			}
@@ -156,7 +156,7 @@ export default async function rollback(
 				hint:
 					error.hint ??
 					(isNotFound
-						? "Check the device id and pick a version id from the dashboard's Versions tab."
+						? "Check the device id and pick a version id from the dashboard's Versions page."
 						: undefined),
 				docs: error.docs,
 				exitCode:

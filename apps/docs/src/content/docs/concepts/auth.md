@@ -1,166 +1,71 @@
 ---
 title: Authentication and token scopes
-description: How requests authenticate to a DeviceSDK server, and what each credential's scopes allow
+description: Accounts, API tokens, CLI, OAuth and device tokens of a DeviceSDK server - what the scopes read, write, hardware and admin allow, how to create a token, and what a 403 means.
 sidebar:
-  order: 2
+  order: 8
 ---
 
-Every request to the REST API authenticates with a bearer credential, and every
-credential carries a set of **scopes**. A route declares the scope it needs;
-a request without it is refused with `403 insufficient_scope` before the
-handler runs.
+Every request to the API needs a credential: a dashboard session or a **token** in `Authorization: Bearer <token>`. A token has **scopes**, which say what it may do. For a script or an agent of your own, [create an API token](#creating-a-scoped-api-token) with only the scopes it needs.
+
+## Accounts
+
+You sign in to the dashboard with an email and a password, stored on your server. There are no roles: every account can do the same things, and sees only its own projects, devices and tokens.
+
+Anyone who reaches the server can create an account, until you set `ALLOW_REGISTRATION=false`. The first account can always be created.
+
+> Every account can also manage the server itself: a signed-in user can download a backup, which contains the data of **all** accounts. Give accounts only to people you trust with the whole server.
 
 ## Credentials and their scopes
 
 | Credential | How it is created | Scopes |
 | --- | --- | --- |
-| Dashboard session | Signing in to the dashboard | `admin` |
-| CLI token (`devicesdk login`, starts with `dsdk_`) | Device-code flow | `admin` (it is the user's own machine) |
-| API token | Dashboard **Tokens** page or `POST /v1/tokens` | Chosen by the user, default `read` + `write` |
-| OAuth / MCP token | OAuth 2.1 + PKCE authorization code | The scopes the user grants on the consent screen (default `read` + `write`) |
-| Device firmware token | Issued by every firmware download or `POST .../token` | `device` only, bound to that one (project, device); it can open that device's WebSocket and nothing else. Rotation revokes the previous token and closes the live socket. |
-
-`admin` implies every other scope. It is never granted to OAuth clients: the
-authorization server rejects an `admin` scope request with `invalid_scope`, and
-the consent screen only offers `read`, `write` and `hardware`. `device` is never
-grantable to API tokens or OAuth clients - it exists only for firmware.
+| Dashboard session | Signing in. Lasts 7 days | `admin` |
+| CLI token (starts with `dsdk_`) | `devicesdk login` | `admin` |
+| API token | **API Tokens** page of the dashboard, or `POST /v1/tokens` | You choose. `read` and `write` by default |
+| OAuth token | An app, such as an [MCP client](/mcp/), asks and you approve it in the browser. Lasts 30 days | What you approve. `read` and `write` by default, never `admin` |
+| Device token | Each firmware download, also by `devicesdk flash` | `device`: the connection of that one device |
 
 ## Scope reference
 
-Token scopes are `read`, `write`, `hardware`, `device` and `admin`; the table
-shows what each credential scope allows.
-
 | Scope | Allows |
 | --- | --- |
-| `read` | `GET`/`HEAD`: projects, devices, status, logs, metrics, entities, scripts and env var keys. |
-| `write` | Creating/updating projects, devices, env vars and script versions, uploading and deploying scripts. **Scripts run on your devices, so `write` is code execution on your hardware** - grant it only to agents you trust with your scripts. |
-| `hardware` | Anything that reaches the physical device: `POST .../command` (GPIO, I2C, reboot, ...) and firmware downloads (which rotate the device token). |
-| `device` | Firmware-only: connect the one device WebSocket it is bound to. Any other route, or another device's WebSocket, returns `403 device_token_scope`. |
-| `admin` | Everything above, plus deleting projects/devices/account, managing tokens and changing the password. |
+| `read` | Reading: projects, devices, status, logs, state, metrics, KV, scripts, and the names of environment variables |
+| `write` | Creating and changing projects, devices, environment variables, KV and alerts; uploading and deploying scripts; calling methods of a script |
+| `hardware` | Sending commands to a board, downloading firmware, updating firmware over Wi-Fi |
+| `admin` | Everything, also: deleting projects and devices, managing tokens, webhooks, backups and keys, and the account |
+| `device` | Only the connection of one board. You cannot give it to a token |
 
-Uploading and deploying a script needs `write`, not `hardware`: it is the normal
-agent workflow. It also restarts the device with the new script, and the script
-itself can command hardware, so `write` is not a "safe" scope. Pick `read` for
-a monitoring agent and add `write` only when it must publish code.
-
-## Device tokens
-
-A device token is a leaf credential, not an account token:
-
-- **Bound:** every firmware download mints a fresh token and stores it against
-  that `(project, device)`. A token from one device is refused on another
-  device's socket (and on another project), and refused on every REST route.
-- **Rotatable without reflashing:** `POST /v1/projects/:project/.../devices/:device/token`
-  (admin) revokes the old token, returns the new one once and closes the live
-  socket. `DELETE` on the same path revokes without issuing a new token. Both
-  cut the current WebSocket immediately, not just future connections.
-- **Lifetime:** deleting the device, the project or the account deletes its
-  tokens. A token that was revoked cannot reconnect.
-- **Breaking upgrade:** tokens issued before this change were account-wide; the
-  migration deletes them, so firmware flashed earlier must be reflashed (or its
-  token rotated and reflashed) to connect again.
-
-## OAuth requires HTTPS
-
-Discovery and the OAuth endpoints exist only on a secure transport: `https:`, a
-trusted proxy (`TRUST_PROXY=true` + `X-Forwarded-Proto: https`), or loopback
-(the MCP spec exempts `localhost`). On plain HTTP to a LAN host,
-`/.well-known/oauth-*`, `/oauth/register`, `/oauth/authorize` and `/oauth/token`
-return **`403 oauth_requires_https`**, and a `401` from `/mcp` advertises only
-`Bearer` so clients fall back to a static scoped API token instead of entering a
-discovery flow that cannot work. There is deliberately no override to force
-OAuth over insecure HTTP; see the
-[self-hosting guide](/guides/self-hosting/#mcp-over-the-lan-static-token-or-https)
-for both options.
-
-## OAuth client registration and issuer identification
-
-The built-in authorization server supports two client registration mechanisms:
-
-- **Client ID Metadata Documents (CIMD)** (draft-ietf-oauth-client-id-metadata-document-03)
-  is the MCP 2026-07-28 preference. The client's `client_id` is an `https` URL
-  with a non-root path; the server fetches the JSON document under strict SSRF
-  controls (public IPs only, pinned DNS lookup, port 443, no redirects or
-  compression, 5 s / 5120-byte limits) and validates `client_id`, required
-  fields and public-client-only rules before consent. CIMD is opt-in and fails
-  at boot unless `OAUTH_CIMD_ENABLED=true` is paired with an https
-  `PUBLIC_URL` and a non-empty `OAUTH_CIMD_ALLOWED_HOSTS` allowlist (exact
-  hosts, `*.suffix` for real subdomains only, or explicit `*`). It also refuses
-  to boot when any non-empty `HTTP_PROXY`, `HTTPS_PROXY` or `ALL_PROXY`
-  variable (upper or lower case) is present: the CIMD fetcher must connect
-  directly, `NO_PROXY` is not trusted, and the environment is assumed
-  immutable after startup; as defense in depth the transport re-checks these
-  variables on every request and fails closed if one appears. Allowlist
-  changes require a restart; eligibility is re-checked on every use. Valid
-  documents are cached in a bounded LRU respecting `Cache-Control`
-  (`no-store`/`no-cache` are never cached, errors are never cached), with
-  in-flight request deduplication, bounded concurrency and per-URL, per-host,
-  global and per-IP rate limits. CIMD `redirect_uris` are strict: `https`, or
-  `http` only on literal loopback (`127.0.0.1` / `[::1]`, never `localhost`),
-  with the loopback port variable per RFC 8252; native/custom schemes such as
-  `app://` are rejected for CIMD (legacy DCR keeps its native-scheme support);
-  the consent page shows the
-  client hostname prominently, marks `client_name` as unverified, warns on
-  loopback redirects and requires fresh consent if metadata changes between
-  GET and POST. A metadata document failure shows an error page without
-  redirecting to the client. The minimal CIMD client row is created only when
-  a code is issued; the document itself is never stored or re-fetched at the
-  token endpoint.
-- **Dynamic Client Registration (DCR, RFC 7591)** at `POST /oauth/register` is
-  still functional for backwards compatibility, but **deprecated by MCP
-  2026-07-28**. It keeps its own redirect-URI allowlist (https, loopback/LAN
-  http, native schemes) and a generated non-URL `client_id`; CIMD and DCR
-  never fall back to each other, and with CIMD disabled an https `client_id`
-  (or persisted CIMD row) is rejected.
-
-When `PUBLIC_URL` is an `https` URL it is the canonical OAuth issuer: metadata
-uses it and every authorization redirect (success and error, for CIMD and DCR)
-carries the RFC 9207 `iss` parameter, with
-`authorization_response_iss_parameter_supported: true` advertised in
-`/.well-known/oauth-authorization-server`. Without an https `PUBLIC_URL`,
-metadata derives the issuer from the request origin and no `iss` is emitted.
-RFC 8707 `resource` indicators are not implemented yet (deferred); tokens remain
-scoped per user and server rather than per audience.
-
-## Surfaces outside `/v1`
-
-The route table covers every `/v1` endpoint. The remaining surfaces have an
-explicit policy:
-
-| Surface | Policy |
-| --- | --- |
-| `POST /mcp` | Any valid token; each tool re-enters a `/v1` route whose scope applies (and `devicesdk_docs_search` checks `read` locally). |
-| `GET`/`DELETE /mcp` | 405 without credentials (stateless server). |
-| `GET`/`POST /cli/auth`, `GET`/`POST /oauth/authorize` | **Dashboard session only.** These pages mint CLI tokens (admin) and OAuth tokens, so a Bearer API/OAuth/CLI/firmware token is refused with `403 session_required`; a browser without a session is redirected to the dashboard login. |
-| `POST /oauth/register`, `POST /oauth/token`, `/.well-known/*` | Public per the OAuth spec (rate-limited where they allocate state). `/oauth/register` is DCR (RFC 7591), deprecated by MCP 2026-07-28 but still supported alongside CIMD. |
-| `/health`, `/ready`, `/api-docs`, `/redocs`, `/openapi.*`, SPA shell | Public, read-only; no account data. |
+`write` is **not** a safe scope. A script that you deploy controls the board and runs on your server, so `write` means running code there. For something that only looks, use `read`.
 
 ## Creating a scoped API token
 
-The dashboard's **Tokens** page lets you tick the scopes (read + write are
-pre-selected; `hardware` and `admin` are called out because they are more
-powerful). The API is the same choice:
+In the dashboard, open **API Tokens**, click **Create Token** and select the scopes. The token is shown **once**: copy it then.
+
+With the API, using a token that has `admin`:
 
 ```bash
 curl -X POST https://devicesdk.local:8080/v1/tokens \
-  -H "Authorization: Bearer $SESSION_OR_ADMIN_TOKEN" \
+  -H "Authorization: Bearer $DEVICESDK_TOKEN" \
   -H "Content-Type: application/json" \
-  -d '{"description": "ci", "scopes": ["read", "write"]}'
+  -d '{"description": "monitoring", "scopes": ["read"]}'
 ```
 
-The response returns the raw token once; the list endpoint shows the scopes of
-every token (`scopes: ["read", "write"]`). Creating a token requires `admin`.
+Use the token in any request:
+
+```bash
+curl https://devicesdk.local:8080/v1/projects -H "Authorization: Bearer $DEVICESDK_TOKEN"
+```
+
+`curl` must trust the certificate of the server: add `--cacert` with a copy of `DATA_DIR/tls/ca.pem`. See [TLS with a pinned CA](/guides/self-hosting/#tls-with-a-pinned-ca).
+
+The CLI uses the token in the environment variable `DEVICESDK_TOKEN` instead of a login, for example [in CI](/cli/login/#use-a-token-in-ci).
+
+To revoke a token, delete it in the same page or with `DELETE /v1/tokens/:tokenId`. It stops working at once.
 
 ## Denied requests
 
-A request whose token lacks the required scope returns `403` with an actionable
-body and a `WWW-Authenticate` header (RFC 6750) so MCP and OAuth clients can
-react:
-
-```http
-HTTP/1.1 403 Forbidden
-WWW-Authenticate: Bearer error="insufficient_scope", error_description="This token lacks the hardware scope.", scope="hardware", resource_metadata="https://devicesdk.local:8080/.well-known/oauth-protected-resource"
-```
+- **`401`**: the credential is missing, wrong, expired or revoked. See [`missing_credentials`](/errors/missing_credentials/) and [`invalid_token`](/errors/invalid_token/).
+- **`403 insufficient_scope`**: the token works, but lacks the scope. The answer says which one:
 
 ```json
 {
@@ -169,30 +74,68 @@ WWW-Authenticate: Bearer error="insufficient_scope", error_description="This tok
   "code": "insufficient_scope",
   "required": ["hardware"],
   "granted": ["read", "write"],
-  "hint": "This token has the scopes [read, write] but this action needs `hardware`. Create a new API token with the `hardware` scope on the dashboard's Tokens page, run `devicesdk login` (CLI tokens are admin), or, for MCP, restart the OAuth flow and grant `hardware` on the consent screen.",
   "docs": "https://docs.devicesdk.com/errors/insufficient_scope/"
 }
 ```
 
-MCP tools surface the same body as the tool result text with `isError: true`,
-so an agent can read the hint and mint a broader token or ask its user.
+Create a token that has the scope. For an MCP client that uses OAuth, connect it again and approve the scope. MCP tools return the same information in their result.
 
-## Upgrading from token-less versions
+- **`403 session_required`**: the page that approves a CLI login or an app needs a browser where you are signed in, not a token.
+- **`404`** for something that exists: it belongs to another account.
 
-There is no legacy path. Every token issued before scopes existed (dashboard API
-tokens, CLI tokens, OAuth access tokens and pending authorization codes) was
-deleted by the scopes migration:
+## Device tokens
 
-- Recreate API tokens on the dashboard's **Tokens** page, choosing scopes.
-- Run `devicesdk login` again for the CLI.
-- Reconnect MCP clients so they restart the OAuth flow.
+Each firmware download creates a new token for its device and puts it in the firmware. The token opens only the connection of that device.
 
-Reusing an old raw value returns `401 invalid_token`. A token row that somehow
-has no recorded scope is rejected with `401 token_scope_missing` and a hint;
-it is never treated as `admin`.
+- **Flashing again replaces it.** Another board that runs as the same device stops connecting.
+- **`POST /v1/projects/:projectId/devices/:deviceId/token`** (`admin`) creates a new one, shows it once and closes the current connection. **`DELETE`** on the same path revokes it without a new one. After either, flash the board again.
+- Deleting the device, the project or the account revokes it.
+
+## OAuth requires HTTPS
+
+Apps such as MCP clients can ask for access with OAuth. This works only over HTTPS, which is the default, or on `localhost`. On plain HTTP, the OAuth addresses answer `403 oauth_requires_https`, and there is no setting to change that. Use an API token there: see [MCP over the LAN](/guides/self-hosting/#mcp-over-the-lan).
+
+## OAuth client registration and issuer identification
+
+This section is for people who write an app that connects to DeviceSDK.
+
+- The flow is an authorization code with PKCE. The metadata is at `/.well-known/oauth-authorization-server` and `/.well-known/oauth-protected-resource`.
+- A code is valid for 10 minutes and a token for 30 days. There are no refresh tokens.
+- You can ask for `read`, `write` and `hardware`. Asking for `admin` fails with `invalid_scope`.
+- A `403 insufficient_scope` has a `WWW-Authenticate` header with the missing scope (RFC 6750).
+- When `PUBLIC_URL` is an `https` URL, it is the issuer, and redirects have the `iss` parameter (RFC 9207). Otherwise the issuer comes from the address of the request and there is no `iss`.
+- Resource indicators (RFC 8707) are not supported: a token is for one user on one server.
+
+A client registers in one of two ways:
+
+- **Dynamic Client Registration** (RFC 7591): `POST /oauth/register`. Always on. Redirect addresses can be `https`, `http` on the local network, or the scheme of a native app. MCP 2026-07-28 deprecates it.
+- **Client ID Metadata Documents**: the `client_id` is an `https` URL where the server reads the data of your app. Off by default.
+
+### Turning on Client ID Metadata Documents
+
+The person who runs the server sets [these variables](/guides/self-hosting/#environment-variables): `OAUTH_CIMD_ENABLED=true`, an `https` `PUBLIC_URL`, and `OAUTH_CIMD_ALLOWED_HOSTS` with the hosts to accept (exact names, `*.example.com` for subdomains, or `*`). The server refuses to start when one is missing, or when `HTTP_PROXY`, `HTTPS_PROXY` or `ALL_PROXY` is set, because it reads the documents without a proxy.
+
+Rules for the document:
+
+- The URL has a path, uses port 443 and a public IP address, and does not redirect. The server waits 5 seconds and reads up to 5,120 bytes.
+- `client_id` in the document is the same URL, and the client is public, without a secret.
+- `redirect_uris` are `https`, or `http` on `127.0.0.1` or `[::1]` with any port. `localhost` and schemes of native apps are refused.
+
+The page where the user approves shows the host of the app and marks its name as not verified. If the document changes in between, the user has to approve again. The server respects `Cache-Control` of the document.
+
+## Access outside /v1
+
+| Path | Who |
+| --- | --- |
+| `POST /mcp` | Any API, CLI or OAuth token. Each tool needs the scope of what it does |
+| `/cli/auth`, `/oauth/authorize` | Only a browser that is signed in |
+| `/oauth/register`, `/oauth/token`, `/.well-known/*` | Everyone, as OAuth requires, with [rate limits](/concepts/rate-limits/) |
+| `POST /v1/hooks/:webhookId` | Who has the [signature of the webhook](/guides/actions/#webhooks) |
+| `/health`, `/ready`, `/api-docs`, the dashboard page itself | Everyone. No data of accounts |
 
 ## Related
 
-- [Rate limits](../rate-limits/) - brute-force protection on auth endpoints.
+- [Security](/guides/security/) - how to protect the server
+- [Rate limits](/concepts/rate-limits/) - limits on login attempts and on agents
 - [Error: insufficient_scope](/errors/insufficient_scope/)
 - [Error: token_scope_missing](/errors/token_scope_missing/)

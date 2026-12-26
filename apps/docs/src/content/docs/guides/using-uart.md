@@ -1,237 +1,176 @@
 ---
 title: Using UART
-description: Serial communication with GPS modules, Bluetooth adapters, and other peripherals
+description: Exchange serial data with GPS, Bluetooth and other modules with uartConfigure, uartWrite and uartRead - ports and pins per board, limits and examples.
 sidebar:
   order: 999
 ---
 
+UART, or serial, connects the board to one other device with two wires, one in each direction. GPS receivers, Bluetooth modules and [Nextion displays](/guides/using-nextion/) use it.
 
-## What Is UART?
+## Wiring
 
-UART (Universal Asynchronous Receiver/Transmitter) is a serial communication protocol used to exchange data between a microcontroller and external modules like GPS receivers, Bluetooth adapters, RS-485 transceivers, and other serial devices. Unlike SPI and I2C, UART is asynchronous -- there is no shared clock signal. Both sides must agree on the same baud rate (speed) ahead of time.
+The wires cross: what one side sends, the other receives.
 
-UART uses two data lines:
+| Module | Board |
+|---|---|
+| RX | TX pin that you configure |
+| TX | RX pin that you configure |
+| GND | GND |
+| VCC | 3V3 or 5V, as the module needs |
 
-- **TX** (Transmit) -- data output from the microcontroller
-- **RX** (Receive) -- data input to the microcontroller
+The signal must be 3.3 V. The TX of a 5 V module needs a level shifter.
 
-The TX of one device connects to the RX of the other, and vice versa (crossed connection).
+## Ports and pins
 
-## Platform Support
+| Board | Ports | Pins |
+|---|---|---|
+| Pico W, Pico 2 W | 0 and 1 | Fixed choices, see [UART pins](/hardware/pico-w/#uart-pins) |
+| ESP32 | 1 and 2 | Any free GPIO. Common for port 2: TX 17, RX 16 |
+| ESP32-C3 | 1 | Any free GPIO |
+| ESP32-C61 | 1 and 2 | Any free GPIO. DS18B20 sensors use port 1 |
 
-| Platform | Ports | Restrictions |
-|----------|-------|-------------|
-| ESP32 | UART0, UART1, UART2 | UART0 reserved for debug console |
-| ESP32-C61 | UART0, UART1 | UART0 reserved for debug console |
-| Pico W / Pico 2W | UART0 (port 0), UART1 (port 1) | Both available |
-| Simulator | port 0 | Returns mock responses |
+On an ESP32, port 0 is reserved for the USB serial port of the board.
 
-On ESP32 boards, UART0 is connected to the USB-to-serial converter used for flashing and debug output. Use UART1 or UART2 for external peripherals.
+## Configure a port
 
-## Pin Configuration
-
-### Pico W / Pico 2W
-
-| Signal | UART0 Pins | UART1 Pins |
-|--------|-----------|-----------|
-| TX | GP0, GP12, GP16 | GP4, GP8 |
-| RX | GP1, GP13, GP17 | GP5, GP9 |
-
-### ESP32
-
-Any available GPIO can be assigned to UART1 and UART2. Common defaults:
-
-| Signal | UART1 | UART2 |
-|--------|-------|-------|
-| TX | GPIO 10 | GPIO 17 |
-| RX | GPIO 9 | GPIO 16 |
-
-### ESP32-C61
-
-| Signal | UART1 |
-|--------|-------|
-| TX | Any available GPIO |
-| RX | Any available GPIO |
-
-## Communication Parameters
-
-UART communication is defined by several parameters. Both sides must match:
-
-- **Baud rate** -- bits per second. Common values: 9600, 19200, 38400, 57600, 115200
-- **Data bits** -- bits per character (5, 6, 7, or 8). Default: 8
-- **Stop bits** -- 1 or 2. Default: 1
-- **Parity** -- error checking bit: `"none"`, `"even"`, or `"odd"`. Default: `"none"`
-
-The most common configuration is **9600 8N1** (9600 baud, 8 data bits, no parity, 1 stop bit) or **115200 8N1** for faster peripherals.
-
-## TypeScript API
-
-### Configure a UART Port
-
-Set pin assignments, baud rate, and optional framing parameters:
+`uartConfigure(port, txPin, rxPin, baudRate, dataBits?, stopBits?, parity?)` prepares a port. Call it in `onDeviceConnect`:
 
 ```typescript
-// Basic configuration: 9600 baud on port 1
-await this.env.DEVICE.uartConfigure(1, 4, 5, 9600);
-
-// Full configuration with all parameters
-await this.env.DEVICE.uartConfigure(
-  1,        // port number
-  4,        // TX pin
-  5,        // RX pin
-  115200,   // baud rate
-  8,        // data bits (5, 6, 7, or 8)
-  1,        // stop bits (1 or 2)
-  'none'    // parity ('none', 'even', or 'odd')
-);
+await this.env.DEVICE.uartConfigure(1, 4, 5, 9600); // Pico: TX GP4, RX GP5
 ```
 
-### Write Data
+`baudRate` is the speed. It must be the same on both sides; the manual of the module has it, often 9600 or 115200. The rest is 8 data bits, 1 stop bit and no parity, which is right for almost every module and is written as 8N1.
 
-Send bytes to the UART peripheral. Data values are hex strings:
+> The boards ignore the `parity` option at the moment: `"even"` and `"odd"` work as `"none"`. A module that needs parity does not work.
+
+## Write bytes
+
+Data is a list of bytes as hexadecimal text. `toHexBytes` from `@devicesdk/core` converts text:
 
 ```typescript
-// Send the ASCII string "AT\r\n" to an AT-command device
-await this.env.DEVICE.uartWrite(1, ['0x41', '0x54', '0x0D', '0x0A']);
-
-// Send raw bytes
-await this.env.DEVICE.uartWrite(1, ['0xFF', '0x01', '0x86']);
+const bytes = toHexBytes(new TextEncoder().encode("AT\r\n"));
+await this.env.DEVICE.uartWrite(1, bytes); // ["0x41", "0x54", "0x0D", "0x0A"]
 ```
 
-### Read Data
+## Read bytes
 
-Read bytes from the UART receive buffer. Specify the maximum number of bytes to read and an optional timeout in milliseconds:
+`uartRead(port, bytesToRead, timeoutMs?)` waits for data and returns what arrived, which can be less than you asked for or nothing:
 
 ```typescript
-// Read up to 64 bytes, wait up to 2 seconds for data
-const result = await this.env.DEVICE.uartRead(1, 64, 2000);
-if (result.type === 'uart_read_result') {
-  console.log(`Read ${result.payload.bytes_read} bytes:`, result.payload.data);
+const reply = await this.env.DEVICE.uartRead(1, 128, 2000);
+if (reply.type === "uart_read_result") {
+  const text = new TextDecoder().decode(parseHexBytes(reply.payload.data));
+  console.log(`${reply.payload.bytes_read} bytes:`, text);
 }
 ```
 
-If `timeoutMs` is omitted, the read returns immediately with whatever data is available in the buffer.
-The maximum is **10000 ms**: a blocking read runs on the device's single command
-worker, so a longer wait would stall every later command (and the ack already
-times out after 5 s). The server rejects larger values before sending.
+- Up to 256 bytes in one read.
+- `timeoutMs` is 1000 by default. Keep it below 5000: a command that takes longer than 5 seconds fails.
+- The board does nothing else while it waits, so other commands wait too.
+- There is no event for data that arrives by itself. Between two reads, a Pico keeps only 32 bytes and an ESP32 about 1000; the rest is lost.
 
 ## Example: Reading GPS Data Over UART
 
-GPS modules (like the NEO-6M) output NMEA sentences over UART at 9600 baud. This example reads GPS data and extracts the position.
+A GPS module such as the NEO-6M sends its position every second as lines of text at 9600 baud. This script reads the port every minute and publishes the position. A full second of data is longer than one read, so it reads several times.
 
 ```typescript
-import { DeviceEntrypoint, type DeviceResponse } from '@devicesdk/core';
+import { DeviceEntrypoint, parseHexBytes } from "@devicesdk/core";
 
-const GPS_TX_PIN = 4;  // Microcontroller TX -> GPS RX (if needed)
-const GPS_RX_PIN = 5;  // GPS TX -> Microcontroller RX
-const GPS_PORT = 1;
+const PORT = 1;
 
-export default class GpsDevice extends DeviceEntrypoint {
+export class GpsTracker extends DeviceEntrypoint {
+  crons = { position: "* * * * *" };
+
   async onDeviceConnect() {
-    // GPS modules typically communicate at 9600 baud
-    await this.env.DEVICE.uartConfigure(GPS_PORT, GPS_TX_PIN, GPS_RX_PIN, 9600);
+    // Pico: TX GP4 (to the RX of the GPS), RX GP5 (from its TX)
+    await this.env.DEVICE.uartConfigure(PORT, 4, 5, 9600);
+  }
 
-    // Read GPS data in a loop
-    for (let i = 0; i < 60; i++) {
-      const result = await this.env.DEVICE.uartRead(GPS_PORT, 256, 1000);
-      if (result.type === 'uart_read_result' && result.payload.bytes_read > 0) {
-        const text = hexToAscii(result.payload.data);
-        const lines = text.split('\r\n');
-
-        for (const line of lines) {
-          // $GPGGA contains position fix data
-          if (line.startsWith('$GPGGA')) {
-            console.log('GPS fix:', line);
-            await this.env.DEVICE.persistLog('info', `GPS: ${line}`);
-          }
-        }
-      }
-
-      await new Promise(r => setTimeout(r, 1000));
+  async onCron() {
+    let text = "";
+    for (let i = 0; i < 8; i++) {
+      const reply = await this.env.DEVICE.uartRead(PORT, 256, 500);
+      if (reply.type !== "uart_read_result") return;
+      text += new TextDecoder().decode(parseHexBytes(reply.payload.data));
     }
+
+    // $GPGGA or $GNGGA: time, latitude, N/S, longitude, E/W, quality, ...
+    // The last one: the first can be left over from the previous minute.
+    const line = text.match(/\$G[PN]GGA,[^\r\n]*\r\n/g)?.at(-1);
+    if (!line) {
+      console.warn("No GPS data: check the wiring and the baud rate.");
+      return;
+    }
+    const [, , latitude, northSouth, longitude, eastWest, quality] =
+      line.split(",");
+    if (!latitude || !longitude || quality === "0") {
+      console.log("The GPS has no position yet.");
+      return;
+    }
+    await this.env.DEVICE.emitState("position", {
+      latitude: toDegrees(latitude, northSouth === "S"),
+      longitude: toDegrees(longitude, eastWest === "W"),
+    });
   }
 }
 
-function hexToAscii(hexBytes: string[]): string {
-  return hexBytes
-    .map(h => String.fromCharCode(parseInt(h, 16)))
-    .join('');
+/** "3843.1234" means 38 degrees and 43.1234 minutes. */
+function toDegrees(value: string, negative: boolean): number {
+  const number = Number(value);
+  const degrees = Math.floor(number / 100);
+  const result = degrees + (number - degrees * 100) / 60;
+  return negative ? -result : result;
 }
 ```
 
-## Example: Sending AT Commands
+The position appears on the **State** page of the device. After power-on, a GPS needs from 30 seconds to a few minutes with a view of the sky.
 
-Many peripherals (Bluetooth modules, WiFi modules, cellular modems) use AT commands over UART:
+## Example: send AT commands
+
+Many Bluetooth and mobile network modules take text commands that start with `AT` and answer `OK`:
 
 ```typescript
-import { DeviceEntrypoint } from '@devicesdk/core';
+import {
+  DeviceEntrypoint,
+  parseHexBytes,
+  toHexBytes,
+} from "@devicesdk/core";
 
-export default class AtCommandDevice extends DeviceEntrypoint {
+const PORT = 1;
+
+export class Modem extends DeviceEntrypoint {
   async onDeviceConnect() {
-    // Configure UART at 115200 baud for a Bluetooth module
-    await this.env.DEVICE.uartConfigure(1, 4, 5, 115200);
-
-    // Send AT command to check module is responsive
-    const response = await this.sendAt('AT');
-    console.log('Module response:', response);
-
-    // Query module firmware version
-    const version = await this.sendAt('AT+VERSION');
-    console.log('Firmware:', version);
+    await this.env.DEVICE.uartConfigure(PORT, 4, 5, 115200);
+    console.log("Answer:", await this.sendAt("AT"));
   }
 
   async sendAt(command: string): Promise<string> {
-    // Convert command + CRLF to hex bytes
-    const bytes = `${command}\r\n`.split('').map(
-      c => '0x' + c.charCodeAt(0).toString(16).padStart(2, '0')
-    );
-    await this.env.DEVICE.uartWrite(1, bytes);
-
-    // Wait for response
-    const result = await this.env.DEVICE.uartRead(1, 128, 2000);
-    if (result.type === 'uart_read_result') {
-      return result.payload.data
-        .map(h => String.fromCharCode(parseInt(h, 16)))
-        .join('');
-    }
-    return '';
+    const bytes = new TextEncoder().encode(`${command}\r\n`);
+    await this.env.DEVICE.uartWrite(PORT, toHexBytes(bytes));
+    const reply = await this.env.DEVICE.uartRead(PORT, 128, 1000);
+    if (reply.type !== "uart_read_result") return "";
+    return new TextDecoder().decode(parseHexBytes(reply.payload.data)).trim();
   }
 }
 ```
 
-## CLI Inspect Commands
+## Test a module from the terminal
 
-Use `devicesdk inspect <device-id>` to test UART interactively:
+In [`devicesdk inspect my-device`](/cli/inspect/):
 
-```
-uart configure <port> <tx> <rx> <baud> [data_bits] [stop_bits] [parity]
-uart write <port> <hex_bytes...>
-uart read <port> <bytes> [timeout_ms]
-```
-
-Examples:
-
-```
-> uart configure 1 4 5 9600
-OK
-> uart write 1 0x41 0x54 0x0D 0x0A
-OK
-> uart read 1 64 2000
-UART port 1 read 4 bytes: [0x4F, 0x4B, 0x0D, 0x0A]
+```text
+uart configure 1 4 5 9600
+uart write 1 0x41 0x54 0x0D 0x0A
+uart read 1 64 2000
 ```
 
-## Tips
+## Problems
 
-- Always configure the port before reading or writing.
-- Cross the TX/RX connections: your TX pin connects to the peripheral's RX, and vice versa.
-- Match baud rates exactly. A mismatch produces garbled data.
-- GPS modules may take 30-60 seconds to acquire a satellite fix after power-on. The module will still output NMEA sentences during this time, but position fields will be empty.
-- On ESP32, avoid using UART0 (port 0) for peripherals -- it is wired to the USB debug console.
-- Data bytes are hex strings prefixed with `0x` (e.g., `'0x41'` for ASCII 'A').
-- When reading, the `bytes_read` field in the response indicates how many bytes were actually received (may be less than `bytesToRead`).
+- **Nothing arrives.** Swap the RX and TX wires, and check that both sides share GND.
+- **Strange characters.** The baud rate is different on the two sides.
+- **`uart_configure` fails on an ESP32.** You used port 0 or a [reserved pin](/hardware/esp32/#pin-mapping).
 
-## Next Steps
+## Next steps
 
-- [Hardware Compatibility](/hardware/) -- full feature availability table
-- [Using SPI](/guides/using-spi/) -- faster bus for displays and SD cards
-- [Addressable LEDs](/guides/addressable-leds/) -- drive WS2812/NeoPixel LED strips
+- [Using Nextion displays](/guides/using-nextion/) - a driver for touch panels on a serial port.
+- [Device API reference](/concepts/device-api/#uart) - all the UART methods.

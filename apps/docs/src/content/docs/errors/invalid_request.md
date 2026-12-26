@@ -1,6 +1,6 @@
 ---
 title: "Error: invalid_request"
-description: The request body or query was rejected before anything changed.
+description: The arguments of the request are not valid (HTTP 400); nothing was changed and no device was contacted.
 sidebar:
   label: invalid_request
   order: 999
@@ -8,19 +8,26 @@ sidebar:
 
 ## What it means
 
-The server refused the arguments: a value failed validation (wrong type, too
-long, unknown command type, malformed cursor). Nothing was written and no
-device was contacted.
+A value in the request has the wrong type, is too long, is missing or is not
+allowed. Nothing was changed.
+
+`invalid_request` is the code of the MCP tools. The REST API answers HTTP `400`,
+often without a `code`.
+
+**Retry:** no, not with the same values.
 
 ## How to fix it
 
-- Re-read the tool/endpoint schema (MCP: `tools/list`, REST: OpenAPI at
-  `/api-docs`) and send the documented shape.
-- Command types must come from the device command reference; a command the
-  connected firmware does not implement is `command_not_supported`, not
-  `invalid_request`.
+1. Read `message`. `details.errors`, if present, lists each problem.
+2. Compare your values with the schema: the input schema of the MCP tool, or
+   `/api-docs` on your server for the REST API.
+3. For a script, find the error with its line in the script editor, or with:
+
+   ```bash
+   devicesdk build
+   ```
 
 ## Related
 
-- [`invalid_slug`](../invalid_slug/) - an id where a slug was expected.
-- [`command_not_supported`](../command_not_supported/) - valid command, missing firmware support.
+- [`invalid_slug`](/errors/invalid_slug/) - an internal id instead of a slug.
+- [Device API](/concepts/device-api/) - commands and their values.

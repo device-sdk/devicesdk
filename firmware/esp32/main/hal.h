@@ -54,6 +54,9 @@ bool devicesdk_hal_gpio_is_reserved(uint8_t pin);
 bool devicesdk_hal_led_strip_configure(uint8_t pin, uint16_t num_leds);
 bool devicesdk_hal_led_strip_update(const uint8_t *rgb, size_t num_pixels);
 
+// The onboard LED, whatever its GPIO is. Only devicesdk_hal_set_gpio knows it.
+#define DEVICESDK_PIN_ONBOARD_LED 99
+
 // GPIO
 void devicesdk_hal_set_gpio(uint8_t pin, gpio_state_t state);
 bool devicesdk_hal_get_gpio_digital(uint8_t pin);

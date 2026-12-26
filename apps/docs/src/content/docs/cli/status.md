@@ -1,75 +1,82 @@
 ---
 title: devicesdk status
-description: Check the connection status of devices in your project
+description: "See which devices are online, asleep or offline with devicesdk status, with their script version, firmware, last error and automatic rollback"
 sidebar:
   order: 999
 ---
 
+`devicesdk status` shows the state of the devices of a project at this moment. Run it after a flash or a deploy, or when a device doesn't do what you expect.
 
 ## Usage
 
 ```bash
-devicesdk status [flags]
+devicesdk status
+devicesdk status --device sensor-1
+```
+
+```
+Project: greenhouse
+
+  DEVICE    STATUS      VERSION     FIRMWARE         LAST SEEN
+  ────────────────────────────────────────────────────────────
+  sensor-1  ● online   a1b2c3d4   1.0.0 (esp32)    connected 2m ago
+  pump      ○ offline  a1b2c3d4   1.0.0 (pico-w)   5h ago
 ```
 
 ## Flags
 
-- `--device <name>` - Show status for a specific device only
-- `--project <id>` - Project ID (overrides config file)
-- `--config <path>` - Path to config file (default: `devicesdk.ts`)
+| Flag | Description |
+|---|---|
+| `-d, --device <id>` | Show only this one |
+| `-p, --project <id>` | Project, instead of the one in `devicesdk.ts` |
+| `-c, --config <path>` | Path of `devicesdk.ts` |
+| `--json` | Print a [JSON document](#json-output) |
 
-## Description
+## What the columns mean
 
-The `status` command shows the live connection status of all devices in your project. For each device it displays:
+| Column | Meaning |
+|---|---|
+| STATUS | `● online`, `○ offline`, `◐ asleep` (in [deep sleep](/guides/battery/), with the time it wakes up), or `⚠ error` when the server could not tell |
+| VERSION | First 8 characters of the script version, or `-` without a script |
+| FIRMWARE | Firmware version and board type, or `unknown` until the device connects for the first time |
+| LAST SEEN | When it last connected |
 
-- **DEVICE** - the device slug
-- **STATUS** - `● online`, `○ offline`, or `⚠ error` (status fetch failed)
-- **VERSION** - the first 8 characters of the deployed script version ID
-- **FIRMWARE** - the firmware version reported by the device, with the device type in parentheses (e.g. `0.4.0 (pico-w)`), or `unknown` until the device completes the capabilities handshake (older firmware is rejected on connect and must be reflashed)
-- **LAST SEEN** - how long ago the device last connected (or "never" if it has never connected)
+Below the table you see, for each device that has them:
 
-When the device's script has thrown an error, a **Last error** block is printed
-after the table with the error kind (`onMessage`, `onCron`, `load`, `rpc`, ...),
-how long ago it happened and the sanitized message with up to five stack frames.
-The same value is available as `last_error` from `GET /status` and in the
-`--json` output (`devices[].lastError`).
+- **Last error**: the last exception of the script, with the handler it came from and the first lines of the stack.
+- **Rollback**: the version that failed right after its deploy, and why the server went back. See [automatic rollback](/concepts/versioning/#automatic).
 
-When a deploy failed right away and the server
-went back to the previous version, the output says so (`devices[].rollback` in `--json`), see
-[Automatic rollback](/concepts/versioning/#automatic).
+## JSON output
 
-Device status is read in real time from your server - there is no caching.
-
-## Examples
-
-Show status of all devices in the current project:
 ```bash
-devicesdk status
+devicesdk status --json | jq '.data.devices[] | select(.connected == false) | .deviceId'
 ```
 
-Show status for a specific device:
-```bash
-devicesdk status --device temperature-sensor
-```
+`data` has `projectId` and `devices`. Each device has:
 
-Show status for a project not in your config file:
-```bash
-devicesdk status --project my-project-id
-```
+| Field | Description |
+|---|---|
+| `deviceId` | Device id |
+| `connected` | `true` when it is online |
+| `connectedSince`, `lastConnectedAt` | Times of the connection, or `null` |
+| `sleepingUntil` | When it wakes up from deep sleep, or `null` |
+| `currentVersionId` | Active script version, or `null` |
+| `firmwareVersion`, `deviceType` | Reported by the board, or `null` |
+| `lastError` | Last error of the script (`message`, `kind`, `at`), or `null` |
+| `rollback` | Last automatic rollback, or `null` |
+| `statusError` | `true` when the state of this device could not be read. The other values are then not valid |
 
-## Example Output
+## Exit codes
 
-```
-Project: my-project
+| Code | Meaning |
+|---|---|
+| `0` | The state was read, even if every device is offline |
+| `1` | The project doesn't exist, or the server could not be reached |
+| `2` | The project has no such device |
+| `3` | Not logged in |
+| `4` | `devicesdk.ts` is missing or not valid, and there is no `--project` |
 
-  DEVICE               STATUS     VERSION   FIRMWARE        LAST SEEN
-  ─────────────────────────────────────────────────────────────────────
-  temperature-sensor   ● online   a1b2c3d4  0.2.0 (pico-w)  connected 2m ago
-  humidity-sensor      ○ offline  a1b2c3d4  0.2.0 (pico-w)  5h ago
-  door-sensor          ○ offline  -         unknown         never
-```
+## Related
 
-## Exit Codes
-
-- `0` - success (even if all devices are offline)
-- `1` - project not found, device not found, or authentication error
+- [`devicesdk logs`](/cli/logs/) - what the script printed
+- [Alerts](/guides/alerts/) - get a message when a device goes offline

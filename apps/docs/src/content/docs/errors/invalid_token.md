@@ -1,35 +1,41 @@
 ---
 title: "Error: invalid_token"
-description: The token on the request does not match any active session, API token, or legacy token.
+description: The API token, OAuth token or dashboard login is unknown, expired or revoked (HTTP 401). MCP tools call it token_invalid.
 sidebar:
   label: invalid_token
   order: 999
 ---
 
-
 ## What it means
 
-The API recognised that the request had a token, but couldn't find a matching account in any of:
+The request had a token, but the server does not know it. The MCP tools report
+the same problem as `token_invalid`.
 
-- Active dashboard sessions in the `user_sessions` table.
-- Hashed API or OAuth tokens in the `tokens` table.
-- Hashed CLI tokens in the `cli_tokens` table.
+**Retry:** no. You need a new token.
 
-Since the token-scopes migration, every token issued before scopes existed was
-deleted, so reusing an old raw value lands here. Create a new token (or run
-`devicesdk login`) instead of retrying the old one. See
-[Authentication and token scopes](/concepts/auth/).
+## How to fix it
 
-This is distinct from [`invalid_cli_token`](../invalid_cli_token/), which fires for CLI tokens specifically (those start with `dsdk_`).
+- **API token:** create a new one on the **API Tokens** page of the dashboard and
+  replace the old one.
+- **Dashboard:** sign in again.
+- **MCP with browser login:** connect again. That token lasts 30 days.
+- **Device:** its token was replaced. Flash it again with
+  `devicesdk flash <device>`.
 
-## Common causes and fixes
+## Common causes
 
-- **The dashboard session expired.** Sign in again on your server's dashboard at `https://<server>:8080/`.
-- **The API token was revoked from the dashboard's *Tokens* page.** Generate a new one and update wherever it's stored.
-- **You copied the token with leading/trailing whitespace.** Verify the header value is exactly the token, no quotes, no newlines.
-- **You're using a token issued against a different server.** Tokens are scoped to the server that issued them - a token from one DeviceSDK install won't authenticate against another. Re-authenticate with `devicesdk login --host https://<server>:8080`.
+- The token was revoked or expired.
+- The token is from another DeviceSDK server.
+- The header has quotes, spaces or a line break around the token. It must be
+  exactly `Authorization: Bearer <token>`. To test it:
+
+  ```bash
+  curl https://devicesdk.local:8080/v1/user/me \
+    --cacert ca.pem \
+    -H "Authorization: Bearer $DEVICESDK_API_TOKEN"
+  ```
 
 ## Related
 
-- [`missing_credentials`](../missing_credentials/) - no token at all on the request.
-- [`invalid_cli_token`](../invalid_cli_token/) - the CLI-specific variant of this error.
+- [`missing_credentials`](/errors/missing_credentials/) - no token at all.
+- [`invalid_cli_token`](/errors/invalid_cli_token/) - the login of the CLI.

@@ -1,45 +1,84 @@
 ---
 title: Changelog
-description: Latest releases and updates for DeviceSDK
+description: What changes in the next DeviceSDK release and what each past release brought, newest first. Look here when a feature in these pages is missing on your server.
 sidebar:
   order: 10
 ---
 
+These pages describe the newest code, so they can mention features that your server does not have yet. Everything under **Next release** is not in the published Docker image, npm packages or firmware. An AI agent that is connected to your server can search the documentation of exactly your version with the [MCP](/mcp/) tool `devicesdk_docs_search`.
 
-## June 2026
+## Next release
 
-- **DeviceSDK is now free, open-source, and self-hosted.** The managed cloud has been replaced by a server you run yourself. Everything - REST API, device & watcher WebSockets, and the dashboard - is now a single **Bun** process on one port (default `8080`), distributed as a multi-arch **Docker image** (`ghcr.io/device-sdk/devicesdk`) that runs on a Raspberry Pi, NUC, NAS, or any Docker host. All state (SQLite database, device scripts, firmware) lives under a `/data` volume you control.
-  - **Open source under AGPL-3.0.** See the [LICENSE](https://github.com/device-sdk/devicesdk/blob/main/LICENSE) in the repository.
-  - **Install:** `docker compose up -d`, open `http://localhost:8080`, and the first account you register becomes the admin. Set `ALLOW_REGISTRATION=false` to close sign-ups afterwards.
-  - **Local accounts** - register/login with email + password on the dashboard your server serves. Google sign-in and the hosted dashboard are gone.
-  - **CLI now targets your server.** There is no default API URL: run `devicesdk login --host http://<server>:8080` (credentials are saved to `~/.devicesdk/credentials.json`). For CI, set `DEVICESDK_TOKEN`.
-  - **Devices connect on your LAN** - firmware uses plain `ws://<server>:8080` when the host has an explicit port, and TLS on 443 for bare hostnames. Firmware binaries ship as versioned GitHub Releases that the server fetches at boot.
-  - **No telemetry, no phone-home, no billing.** Your data never leaves your hardware.
+### Dashboard
+
+- A new look: a side menu with a page for each part of a project or device, light and dark themes, and a layout for phones.
+- [Flash a board from the browser](/cli/flash/#flash-from-the-dashboard), without the CLI.
+- A [script editor](/guides/script-editor/) that checks the types as you write.
+- [Update the firmware](/guides/updating-firmware/) of one device or of a whole project.
+- A **Control** page to run the methods of a script, manage its webhooks and send commands.
+
+### Server
+
+- [Alerts](/guides/alerts/) to a webhook or ntfy when a device goes offline, a script fails or a value crosses a limit.
+- [Encrypted backups](/guides/self-hosting/#backup-and-restore) every day, with a copy to another folder or to S3.
+- Each script runs in its own thread: one that blocks or crashes does not stop the others.
+- When a new script version fails in its first minute, the server [goes back to the last one that worked](/concepts/versioning/#automatic).
+- [Actions and webhooks](/guides/actions/): run a method of a script over HTTP, with `devicesdk call` or from another service.
+- MCP tools for almost everything that the dashboard and the API can do.
+
+### Scripts
+
+- [Crons in your time zone](/concepts/cron-scheduling/) with `CRON_TZ=Europe/Lisbon 0 8 * * *`.
+- [Drivers for I2C sensors](/guides/using-i2c/): BME280, BMP280, SHT3x, BH1750, ADS1115 and INA219.
+- [Fail-safe outputs](/concepts/device-api/#fail-safe-outputs): the board switches an output off by itself when it loses the server.
+- [Servos](/concepts/device-api/#servo), and [counters](/concepts/device-api/#counters) for flow meters, energy meters and encoders.
+- [Deep sleep](/guides/battery/) for an ESP32 on a battery.
+
+### Firmware
+
+- [Change the Wi-Fi of an ESP32 from a phone](/guides/wifi-setup/).
+- ESP32: pin `99` turns on the LED of the board, PWM works again (in 1.0.0 the pin stayed low), pins can have different PWM frequencies, there is much more free memory, and the board no longer restarts when the server is away for more than 30 seconds.
+
+### Home Assistant
+
+- A [custom integration](/guides/home-assistant/) with sensors, binary sensors, switches, lights and numbers.
+
+## December 22, 2026: server 1.0, CLI 1.0, core 2.0, firmware 1.0
+
+**Before you update:** boards now connect only with TLS and only to a server whose certificate authority they know. Flash every board again after you update the server.
+
+- **HTTPS by default**, with a [certificate authority of your own server](/guides/self-hosting/#tls-with-a-pinned-ca). Plain HTTP needs an explicit setting.
+- **Signed firmware updates over Wi-Fi** for [ESP32 boards with 8 MB of flash](/guides/ota-signing/).
+- **`devicesdk test`** and the MCP tool `devicesdk_simulate` run a script [without a board](/guides/testing/).
+- **`devicesdk rollback`** activates an earlier version of a script.
+- **`devicesdk backup`** creates and checks a [backup of the server](/cli/backup/).
+- **Token scopes:** `read`, `write`, `hardware` and `admin`. See [Authentication](/concepts/auth/).
+- **Device tokens** belong to one device, so a lost board does not give access to your account.
+- **State history:** `emitState` keeps the values of [7 days](/concepts/emit-state/).
+- **Secret environment variables**, hidden in the API and in logs. See [Environment variables](/concepts/env-vars/).
+- **Prometheus metrics** at [`/metrics`](/guides/prometheus-metrics/).
+- **Script errors** show in the device log, in `devicesdk status` and in the dashboard.
+- Every CLI command has `--json` with a [stable format](/cli/#machine-readable-output).
+
+## June 2026: self-hosted and open source
+
+- The hosted service ended. DeviceSDK is now one Docker image that you run yourself, under the AGPL-3.0 license, with local accounts and no telemetry.
+- `devicesdk login` connects to your own server.
 
 ## May 2026
 
-- **`@devicesdk/mcp` (new)** - Model Context Protocol stdio server that exposes 7 DeviceSDK tools to AI coding agents (Claude Desktop, Claude Code, Cursor, Continue.dev, Windsurf). See [`/mcp/`](/mcp/) for install snippets per host.
-- **AI-agent friendliness pass:**
-  - `devicesdk init` now scaffolds `AGENTS.md`, `.cursor/rules/devicesdk.mdc`, `.mcp.json`, and a project `README.md`.
-  - `@devicesdk/core` ships `AGENTS.md` and the full `docs/` folder inside the npm tarball; JSDoc with runnable `@example` blocks added to every method on `DeviceSenderInterface`.
-  - Public docs site now publishes [`/llms.txt`](/llms.txt), [`/llms-full.txt`](/llms-full.txt), and per-page Markdown mirrors at `<page-url>/index.md`.
-  - CLI commands gained a `--json` flag (`whoami`, `status`, `logs`, `env list`, `env set`, `env unset`, `deploy`); `logs --tail --json` emits NDJSON. `DEVICESDK_OUTPUT=json` works as a global toggle.
-  - Auth errors now carry stable `code` and `docs` fields. See the new [error reference](/errors/).
-  - Branded ID types (`ProjectId`, `DeviceId`, …), an `OnboardLED` constant, and literal-union pin types (`PicoGpioPin`, `Esp32C3GpioPin`, …) added to `@devicesdk/core` for type-safer device code.
-  - `DeviceSender` now validates pin/range/I2C/SPI/UART/WS2812 arguments synchronously - bad calls throw a typed error (`code: "invalid_argument"`) with a `docs` URL instead of silently round-tripping.
-  - New cookbook at [`/recipes/`](/recipes/) with 10 task-shaped recipes.
-  - URL change: `/resources/changelog/` is now `/changelog/` (the old URL 301s).
-- **Removed:** the deprecated SSE log stream endpoint (`GET /logs/stream`). Use the [watch WebSocket](/guides/real-time-watch/) instead - the dashboard, CLI, and Home Assistant integration already do.
+- MCP tools for AI agents. They are now [part of the server](/mcp/); the npm package `@devicesdk/mcp` is no longer needed.
+- `devicesdk init` writes an `AGENTS.md` and the MCP configuration into new projects.
+- [`llms.txt`](https://docs.devicesdk.com/llms.txt), [`llms-full.txt`](https://docs.devicesdk.com/llms-full.txt) and a Markdown copy of every page at `<page>/index.md`.
+- Error codes with a link to the [error reference](/errors/).
+- The first [recipes](/recipes/).
+- The log stream over SSE (`GET /logs/stream`) was removed. Use the [watch WebSocket](/guides/real-time-watch/).
 
-## April 11, 2026
+## April 2026
 
-- **Home Assistant integration** - expose DeviceSDK devices as native Home Assistant entities (sensors, switches, lights). Declare entities in `devicesdk.ts` under `ha.entities`; run `devicesdk deploy` to publish them. See the [Home Assistant guide](/guides/home-assistant/).
-- **Generic watch WebSocket** - new `GET /v1/projects/:projectId/devices/:deviceId/watch` endpoint delivers real-time status, log, and structured state events over a persistent WebSocket connection. The dashboard now uses this endpoint in place of the legacy SSE log stream. See the [Real-Time Watch guide](/guides/real-time-watch/).
-- **`emitState` SDK method** - publish structured state values from device scripts with `this.env.DEVICE.emitState(entity_id, value)`. Feeds custom telemetry into Home Assistant entities. See the [Emit State concept](/concepts/emit-state/).
-- SSE log stream endpoint (`GET /logs/stream`) is deprecated in favor of the watch WebSocket.
+- [`emitState`](/concepts/emit-state/) reports values from a script, and the [watch WebSocket](/guides/real-time-watch/) streams state, logs and status.
+- Entities for Home Assistant in `devicesdk.ts`.
 
-## December 27, 2025
+## December 2025
 
-- Private Beta milestone: expanded access and onboarding for early teams
-- Pico W and Pico 2W are the officially supported hardware targets
-- ESP32 support tracked as next hardware platform
+- Private beta, with support for the Pico W and Pico 2 W.

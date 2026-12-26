@@ -1,188 +1,59 @@
 ---
 title: Glossary
-description: Key terms and definitions for DeviceSDK
+description: Short definitions of the DeviceSDK terms (server, project, device script, entity, KV, version, scope, OTA) and of the hardware terms (GPIO, ADC, I2C, SPI, UART, PWM).
 sidebar:
   order: 999
 ---
 
+The words that these pages use, in two groups. Each one links to the page that explains it.
 
-## A
+## DeviceSDK terms
 
-### ADC (Analog-to-Digital Converter)
-Hardware that converts analog voltage signals (0-3.3V) to digital values. Used for reading sensors like temperature, light, and pressure.
+| Term | Meaning |
+|---|---|
+| **Alert** | A message to a webhook or ntfy when a device goes offline, its script fails or a value crosses a limit. [Alerts](/guides/alerts/) |
+| **API token** | A key for programs that use your server: CI, scripts, AI agents. You create it on the **API Tokens** page of the dashboard, with the scopes it needs. [Authentication](/concepts/auth/) |
+| **CA certificate** (`ca.pem`) | The file that proves a computer is talking to your server. The server creates it in `DATA_DIR/tls/`. The CLI and browsers must trust it; a flashed board already does. [TLS](/guides/self-hosting/#tls-with-a-pinned-ca) |
+| **CLI** | The `devicesdk` command, from the npm package `@devicesdk/cli`. [CLI reference](/cli/) |
+| **Cron** | A method call on a schedule, declared in the `crons` of a script. It runs on the server, even while the device is offline. [Cron scheduling](/concepts/cron-scheduling/) |
+| **Dashboard** | The web page that your server shows at its own address, for example `https://devicesdk.local:8080`. |
+| **`DATA_DIR`** | The folder with everything that the server stores: `/data` in Docker, `./data` outside it. |
+| **Deploy** | To upload a device script and make it the running one. Each deploy creates a version. |
+| **Device** | One board, or its record on the server. A device belongs to a project and has a slug such as `temp-sensor`. |
+| **Device ID** | The slug of a device in commands and in `devicesdk.ts`. In API paths too. [Identifiers](/concepts/identifiers/) |
+| **Device script** | Your TypeScript class. It runs **on the server**, not on the board, and sends commands to the board. [Entrypoints](/concepts/entrypoints/) |
+| **Device token** | The secret that a board uses to connect. Flashing writes it to the board. |
+| **`devicesdk.ts`** | The file that describes a project: its devices, their boards, scripts and Wi-Fi. |
+| **Entity** | A named value of a device, such as `temperature`. A script reports it with `emitState`; Home Assistant can show it. [Emit state](/concepts/emit-state/) |
+| **Entrypoint** | The exported class that the server starts for a device. It extends `DeviceEntrypoint`. |
+| **Firmware** | The program on the board. It is the same for everybody: it connects to your server and does what the script asks. You flash it once and rarely change it. |
+| **Flash** | To write the firmware to a board over USB, with its Wi-Fi, server address and token. [Flash](/cli/flash/) |
+| **KV** | Key-value storage of a device on the server. It keeps values between restarts of the script. [KV](/concepts/kv-inspector/) |
+| **MCP** | The protocol that lets AI agents use your server through tools, at `/mcp`. [MCP server](/mcp/) |
+| **OTA** | A firmware update over Wi-Fi. It works on ESP32 boards with 8 MB of flash. [Updating firmware](/guides/updating-firmware/) |
+| **Project** | A group of devices that can call each other and share environment variables. |
+| **RPC** | A call from the script of one device to a method of another, through `this.env.DEVICES`. [Inter-device communication](/guides/inter-device-communication/) |
+| **Scope** | What a token may do: `read`, `write`, `hardware` or `admin`. [Authentication](/concepts/auth/) |
+| **Simulator** | `devicesdk dev`: your script runs on your computer against a virtual board. [Dev](/cli/dev/) |
+| **Slug** | The short name of a project or device in URLs and commands: up to 36 lowercase letters, digits and `-`, starting with a letter. [Identifiers](/concepts/identifiers/) |
+| **Version** | One deployed copy of a script. It never changes, so you can go back to it. [Versioning](/concepts/versioning/) |
+| **Webhook** | A signed URL that runs a method of a script when another service calls it. [Actions and webhooks](/guides/actions/) |
 
-### API Token
-Authentication credential for accessing the DeviceSDK API programmatically. Generated in your server's dashboard for CI/CD and automation.
+## Hardware terms
 
-## B
-
-### BOOTSEL Mode
-Special mode on Raspberry Pi Pico that allows firmware flashing. Entered by holding the BOOTSEL button while connecting USB.
-
-## C
-
-### CLI (Command-Line Interface)
-The `@devicesdk/cli` tool for developing, building, and deploying device applications from the terminal. Point it at your server with `devicesdk login --host https://<server>:8080`.
-
-## D
-
-### Dashboard
-Web interface served by your DeviceSDK server (same origin, default `https://<server>:8080`) for managing projects, devices, deployments, and viewing logs.
-
-### Device
-A physical microcontroller (like Raspberry Pi Pico W) running DeviceSDK firmware and connected to your project.
-
-### Device Credentials
-Unique authentication tokens embedded in device firmware during flashing. Used to securely connect devices to your project.
-
-### Device Entrypoint
-A TypeScript class that handles device communication. Contains lifecycle methods like `onDeviceConnect`, `onMessage`, and `onDeviceDisconnect`.
-
-### Device ID
-Unique identifier for each device in your project. Set during firmware flashing.
-
-### Deployment
-The process of uploading and activating device scripts on your server. Creates a new immutable version, stored under `DATA_DIR/scripts/`.
-
-## E
-
-### Runtime
-The JavaScript runtime where device scripts execute - each one in its own thread of the Bun server process, on your own hardware, not in a sandboxed or serverless environment.
-
-### Environment Bindings
-Objects accessible in device entrypoints like `this.env.DEVICE`, providing access to platform features. Standard `console` methods are also available for logging.
-
-## F
-
-### Firmware
-The software running on the microcontroller that handles hardware communication and maintains the WebSocket connection to DeviceSDK.
-
-### Flashing
-The process of installing firmware onto a microcontroller's flash memory.
-
-## G
-
-### GPIO (General Purpose Input/Output)
-Programmable digital pins on microcontrollers for reading buttons, controlling LEDs, etc.
-
-## H
-
-### Hot Reload
-Development feature that automatically rebuilds and applies code changes without restarting the dev server.
-
-## I
-
-### I2C (Inter-Integrated Circuit)
-Serial communication protocol for connecting sensors and peripherals. Commonly used for temperature sensors, displays, etc.
-
-### Immutable Version
-A deployed script version that cannot be modified. Ensures consistency and enables safe rollbacks.
-
-## K
-
-### KV Storage
-Key-value storage for storing device state and configuration.
-
-## L
-
-### Lifecycle Methods
-Functions in device entrypoints called at specific points: `onDeviceConnect`, `onMessage`, `onDeviceDisconnect`.
-
-## M
-
-### Message
-A unit of communication between a device and your server, sent via WebSocket.
-
-### Microcontroller
-A small computer on a single chip, like Raspberry Pi Pico, that runs embedded firmware.
-
-## O
-
-### onDeviceConnect
-Lifecycle method called when a device establishes a WebSocket connection.
-
-### onDeviceDisconnect
-Lifecycle method called when a device's WebSocket connection closes.
-
-### onMessage
-Lifecycle method called when a device sends a message to your server.
-
-## P
-
-### Pin
-Physical connection point on a microcontroller for GPIO, ADC, I2C, etc.
-
-### Project
-A collection of device entrypoints, configuration, and deployments. Corresponds to one DeviceSDK application.
-
-### PWM (Pulse Width Modulation)
-Technique for controlling power to devices by rapidly switching on/off. Used for LED dimming, motor speed control, etc.
-
-## R
-
-### Rollback
-Reverting to a previous version of deployed code (`devicesdk rollback`, or the dashboard). For firmware, an ESP32 8 MB OTA image rolls back automatically to the previous slot if it does not receive the server's commit within about 10 minutes of boot; OTA never downgrades to an older build.
-
-### RP2040
-The microcontroller chip used in Raspberry Pi Pico, featuring dual ARM Cortex-M0+ cores.
-
-## S
-
-### Script
-Compiled JavaScript code running in the server's runtime that handles device communication. Built from TypeScript entrypoints.
-
-### Simulator
-Local development environment (`devicesdk dev`) that emulates device connections without physical hardware.
-
-### SPI (Serial Peripheral Interface)
-High-speed serial communication protocol for peripherals like SD cards and displays.
-
-### Staging
-Environment for testing deployments before production. Implemented using separate projects.
-
-## T
-
-### TLS (Transport Layer Security)
-Encryption protocol for HTTPS and WebSocket connections. Production servers serve HTTPS/WSS by default with a generated, self-signed DeviceSDK CA (`DATA_DIR/tls/`); devices pin that CA from their signed trust store and there is no plaintext fallback. A reverse proxy/operator CA mode is also supported for publicly trusted certificates.
-
-### TypeScript
-Primary programming language for DeviceSDK device entrypoints, providing type safety and modern features.
-
-## V
-
-### Version
-An immutable snapshot of deployed code. Each deployment creates a new version with unique identifier.
-
-### Version History
-Record of all deployments in a project, including timestamps, authors, and deployment messages.
-
-## W
-
-### WebSocket
-Persistent, bidirectional communication protocol connecting devices to your server.
-
-### WiFi
-Wireless networking technology used by devices to reach your DeviceSDK server. Currently supports 2.4GHz 802.11n.
-
-## Common Acronyms
-
-- **API** - Application Programming Interface
-- **CI/CD** - Continuous Integration/Continuous Deployment
-- **GPIO** - General Purpose Input/Output
-- **HTTP** - Hypertext Transfer Protocol
-- **IoT** - Internet of Things
-- **JSON** - JavaScript Object Notation
-- **LED** - Light Emitting Diode
-- **RAM** - Random Access Memory
-- **REST** - Representational State Transfer
-- **SDK** - Software Development Kit
-- **TLS** - Transport Layer Security
-- **UART** - Universal Asynchronous Receiver-Transmitter
-- **USB** - Universal Serial Bus
-- **UUID** - Universally Unique Identifier
-
-## Related Resources
-
-- [Platform Architecture](/concepts/architecture/) - How components fit together
-- [Your First Device](/first-device/) - Hands-on tutorial
-- [FAQ](/resources/faq/) - Common questions
+| Term | Meaning |
+|---|---|
+| **ADC** | Reads a voltage as a number. It is how you read analog sensors. |
+| **BOOTSEL** | A button of the Pico. Hold it while you plug in the USB cable, and the board appears as a disk to flash. |
+| **ESP32, ESP32-C3, ESP32-C61** | Boards with Wi-Fi from Espressif. [Hardware](/hardware/) |
+| **GPIO** | A pin that a script can set high or low, or read. Scripts use the GPIO number, not the position on the board. |
+| **I2C** | A bus of two wires (SDA, SCL) for sensors and small displays. Each part has an address. [Using I2C](/guides/using-i2c/) |
+| **Microcontroller** | The small computer on a board. |
+| **1-Wire** | A bus of one data wire, used by the DS18B20 temperature probe. |
+| **Pico W, Pico 2 W** | Boards with Wi-Fi from Raspberry Pi. [Hardware](/hardware/) |
+| **Pull-up, pull-down** | A resistor that gives a pin a value while nothing drives it. A button needs one. |
+| **PWM** | Switches a pin on and off quickly, to dim an LED or control a motor or servo. |
+| **SPI** | A fast bus of three or four wires, for displays and memory. [Using SPI](/guides/using-spi/) |
+| **UART** | A serial link of two wires (TX, RX). [Using UART](/guides/using-uart/) |
+| **Watchdog** | A timer that restarts the board if nothing resets it in time. |
+| **WS2812, NeoPixel** | LEDs in a chain, each with its own colour. [Addressable LEDs](/guides/addressable-leds/) |

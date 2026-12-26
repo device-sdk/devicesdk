@@ -8,7 +8,10 @@
  */
 export function serializeLogArgs(args: unknown[]): string {
 	try {
-		return JSON.stringify(args);
+		return JSON.stringify(args, (_key, value) =>
+			// JSON.stringify turns an Error into {}.
+			value instanceof Error ? String(value) : value,
+		);
 	} catch {
 		return JSON.stringify(args.map(String));
 	}

@@ -298,9 +298,9 @@ file before generating or editing code.
 DeviceSDK splits a project into two halves:
 
 - **Device script** (the TypeScript files under \`src/devices/\`) - runs
-  **in-process on your self-hosted DeviceSDK server**, **not on the
-  microcontroller** and **not in Node.js**. It receives events from the device
-  and sends commands back.
+  **on your self-hosted DeviceSDK server**, in its own thread, **not on the
+  microcontroller**. It receives events from the device and sends commands
+  back.
 - **Firmware** - runs on the microcontroller (Pico W, ESP32, etc.). DeviceSDK
   ships precompiled firmware; you don't write C here. Firmware exposes
   hardware to the device script over WebSocket.
@@ -398,7 +398,7 @@ starting the process) or use a reverse proxy with a publicly trusted
 certificate. Use \`devicesdk tls status\`/GET /v1/admin/tls only from a host that
 already trusts that CA. An explicit plaintext
 development server (\`TLS_ENABLED=0\` + \`DEVICESDK_ALLOW_PLAINTEXT=1\`) uses
-\`http://<server>:8080/mcp\`. The generated \`.mcp.json\` (Claude Code, Cursor) and \`opencode.json\`
+\`http://<server>:8080/mcp\`. The generated \`.mcp.json\` (Claude Code) and \`opencode.json\`
 (OpenCode) point at it. \`opencode.json\` uses the OpenCode **V2** shape
 (\`mcp.servers\`); OpenCode V1 instead nests the server directly under \`mcp\`
 (\`mcp.<name>\`). A client needs one of two auth flows:
@@ -407,7 +407,7 @@ development server (\`TLS_ENABLED=0\` + \`DEVICESDK_ALLOW_PLAINTEXT=1\`) uses
   the OAuth browser flow. On plain-HTTP LAN addresses the server refuses OAuth
   discovery with \`403 oauth_requires_https\`, so use a token instead.
 - **Static API token (the plain-HTTP LAN path).** Create a token on the
-  dashboard's *Tokens* page and send it as
+  dashboard's *API Tokens* page and send it as
   \`Authorization: Bearer <token>\`. Set \`DEVICESDK_API_TOKEN\` and use the
   placeholder in the generated configs.
 
@@ -425,7 +425,7 @@ management, backups, OTA keys/signing, TLS status). Ask the user for the
 **minimum** scope that covers the task; never request \`admin\` unless the task
 truly needs it. A \`403 insufficient_scope\` error names the missing scope in
 \`hint\`; to get it, create an API token with that scope on the dashboard's
-Tokens page, or restart the OAuth flow and grant it on the consent screen
+API Tokens page, or restart the OAuth flow and grant it on the consent screen
 (OAuth can never grant admin).
 
 | Tool | Scope | What it does |
@@ -450,8 +450,8 @@ Tokens page, or restart the OAuth flow and grant it on the consent screen
 | \`devicesdk_env_set\` | write | Set one or more env vars (optional \`secret\` flag) |
 | \`devicesdk_env_delete\` | write | Delete one env var |
 | \`devicesdk_send_command\` | hardware | Send a hardware command and wait for the response |
-| \`devicesdk_upload_script\` | write | Upload bundled JS and deploy it |
-| \`devicesdk_simulate\` | write | Run the deployed or a new bundle in an isolated harness (no device, no network) |
+| \`devicesdk_upload_script\` | write | Upload one JavaScript or TypeScript file and deploy it |
+| \`devicesdk_simulate\` | write | Run the deployed script, or new code when the server has a sandbox, without a device |
 | \`devicesdk_deploy_version\` | write | Activate an existing version (rollback/promote) |
 | \`devicesdk_deploy_batch\` | write | Upload several scripts in one call |
 | \`devicesdk_device_token_rotate\` | admin | Rotate a device credential (reflash required) |
@@ -508,9 +508,10 @@ plan, and are consumed once: if the state changed or arguments differ, run
 boards (A/B layout); 4 MB boards and Pico are USB-only.
 \`confirm\`/\`dry_run\`/\`plan_token\` are a UX guard, not a security control:
 the real control is the token scope, enforced per route. Before uploading a
-script, call \`devicesdk_simulate\` with the same project/device and the new
-bundle in \`script\`: it returns logs, commands, state and KV from an isolated
-process that never touches hardware or the network.
+script, call \`devicesdk_check_script\`, then \`devicesdk_simulate\` with the new
+code in \`script\`: it returns logs, commands, state and KV from a separate
+process that never touches hardware. A server without a sandbox (the default in
+Docker) answers \`simulation_inline_disabled\`: run \`devicesdk test\` instead.
 
 ### Prompts and resources
 
@@ -605,9 +606,9 @@ inventing API names - agent training data is often stale.
 
 ## Common mistakes
 
-- **Don't use \`node:fs\`, \`node:path\`, or any \`node:*\` import** - the
-  runtime is not Node. Use \`fetch\` for HTTP, \`this.env.DEVICE.kv\` for
-  storage, \`this.env.VARS\` for secrets.
+- **Don't use \`node:fs\` to store data** - the script runs on the server, not
+  in this directory. Use \`this.env.DEVICE.kv\` for storage,
+  \`this.env.VARS\` for secrets and \`fetch\` for HTTP.
 - **Don't \`npm install\` an Arduino-style library.** Hardware is reached only
   through \`this.env.DEVICE\`. Sensors that aren't directly supported usually
   speak I2C - read their datasheet and use \`i2cRead\`/\`i2cWrite\`.
@@ -616,25 +617,25 @@ inventing API names - agent training data is often stale.
   union is exhaustive.
 - **Don't hardcode pin 25 for the LED on the Pico W** - the onboard LED is on
   the WiFi chip, not GPIO 25. Use **virtual pin 99** for portability across
-  Pico W, ESP32-C3, ESP32-C61.
+  all boards.
 - **Don't pass \`50\` for half PWM duty cycle.** \`dutyCycle\` is **0..1**;
   half is \`0.5\`.
 - **Don't rename \`devicesdk.ts\` to \`devicesdk.config.ts\`** - the loader
   reads \`devicesdk.ts\` (or any parent \`devicesdk.ts\`).
 - **Don't use \`entrypoint:\` in \`devicesdk.ts\`** - the field was renamed to
   \`className:\`.
-- **Don't add long-running loops** in a hook. The runtime budgets CPU per
-  event. For periodic work use a \`crons = { ... }\` declaration.
+- **Don't add long-running loops** in a hook. A script that blocks its thread
+  for 10 seconds is stopped and restarted. For periodic work use a \`crons = { ... }\` declaration.
 - **Don't \`return\` a value from \`onMessage\`** - its return type is
   \`void | Promise<void>\`. To respond to the device, call methods on
   \`this.env.DEVICE\`.
 
 ## Hardware quick reference
 
-- Pico W / Pico 2 W onboard LED: virtual pin 99 (maps to WiFi-chip LED on Pico
-  W, GPIO 25 on Pico 2 W).
+- Pico W / Pico 2 W onboard LED: virtual pin 99 (the LED is on the WiFi chip).
+- ESP32 onboard LED: virtual pin 99 (GPIO 2).
 - ESP32-C3 DevKitM-1 onboard LED: virtual pin 99 (WS2812 on GPIO 8).
-- ESP32-C61 DevKitC-1 onboard LED: virtual pin 99 (WS2812 on GPIO 5).
+- ESP32-C61 DevKitC-1 onboard LED: virtual pin 99 (WS2812 on GPIO 8).
 - I2C addresses are 7-bit hex strings: \`"0x3C"\`, \`"0x76"\`. Bytes in
   \`i2cWrite\` are arrays of single-byte hex strings: \`["0xAE", "0xD5"]\`.
 

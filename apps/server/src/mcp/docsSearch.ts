@@ -202,12 +202,18 @@ function toFtsQuery(query: string, joiner: "AND" | "OR"): string {
 const COUNT_SQL =
 	"SELECT COUNT(*) AS total FROM docs_fts WHERE docs_fts MATCH ?1";
 
-const SEARCH_SQL =
-	"SELECT d.path, d.title, d.heading, d.anchor, d.level, " +
-	"snippet(docs_fts, 2, '[', ']', ' … ', 16) AS snippet, " +
-	"bm25(docs_fts, 10, 5, 1, 2) AS rank " +
-	"FROM docs_fts JOIN docs d ON d.id = docs_fts.rowid " +
-	"WHERE docs_fts MATCH ?1 ORDER BY rank, d.path, d.position LIMIT ?2 OFFSET ?3";
+/** The best two sections of each page come first, so that one page cannot fill the results. */
+const SEARCH_SQL = `WITH hits AS MATERIALIZED (
+	SELECT d.path, d.title, d.heading, d.anchor, d.level, d.position,
+		snippet(docs_fts, 2, '[', ']', ' … ', 16) AS snippet,
+		bm25(docs_fts, 10, 5, 1, 2) AS rank
+	FROM docs_fts JOIN docs d ON d.id = docs_fts.rowid
+	WHERE docs_fts MATCH ?1
+), placed AS (
+	SELECT *, ROW_NUMBER() OVER (PARTITION BY path ORDER BY rank, position) AS place FROM hits
+)
+SELECT path, title, heading, anchor, level, snippet, rank FROM placed
+ORDER BY place > 2, rank, path, position LIMIT ?2 OFFSET ?3`;
 
 interface SearchRow {
 	path: string;

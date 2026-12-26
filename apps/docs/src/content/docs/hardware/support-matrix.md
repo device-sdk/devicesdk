@@ -1,58 +1,47 @@
 ---
 title: Support Matrix
-description: Build, host-test and physical validation status for each supported board and firmware target
+description: What was compiled, tested without hardware and tested on a real board for each supported board, with the dates of the ESP32-C61 tests.
 sidebar:
   order: 1
 ---
 
-This page records what has actually been verified for each supported board,
-separately for build artifacts, host/simulation tests, and physical hardware.
-It is a status snapshot, not a promise that every feature has been exercised on
-every board.
+This page records what was verified on each board, and how. A feature that is not listed here may work, but nobody recorded a test of it on that board.
 
 ## Matrix
 
-Build/host status is a snapshot from 2026-12-22; the last physical validation
-was on 2026-12-22 and remains limited to the ESP32-C61 8 MB board. Each row
-records only what has been verified.
+Status on 2026-12-22.
 
-> **Published 1.0.0 firmware:** the OTA resilience improvements validated below
-> are in the `main` source tree, but they are **not** in the published `1.0.0`
-> firmware release (`firmware-esp32@v1.0.0`). They will be included in a future
-> firmware version.
+| Board | Compiled | Tested without hardware | Tested on a real board |
+|---|---|---|---|
+| **ESP32-C61-DevKitC-1 v2.0** (8 MB, N8R2) | Yes | Yes | **Yes**, 2026-12-20 and 2026-12-22 |
+| **ESP32** (4 MB) | Yes | Yes | No |
+| **ESP32-C3** (4 MB) | Yes | Yes | No |
+| **Raspberry Pi Pico W** | Yes | Yes | No |
+| **Raspberry Pi Pico 2 W** | Yes | Yes | No |
 
-| Board | Compiled | Simulated / host | TLS / OTA | Physically validated |
-|---|---|---|---|---|
-| **ESP32-C61-DevKitC-1 v2.0** (8 MB, N8R2) | ✅ ESP32-C61 8 MB target + release artifacts | ✅ ESP32 host tests + server tests + simulator | ✅ Pinned-CA TLS; signed A/B OTA | ✅ **2026-12-22**: signed A/B OTA interruption/rollback revalidation, heap-guard retry/restart recovery, task-WDT rollback, post-`mark_valid` panic restart (no rollback) and post-commit 10-minute timer; earlier 2026-12-20 (`bc946c5`): signed OTA end to end, OTA rollback, pinned-CA TLS, 20m41s soak |
-| **ESP32** (4 MB) | ✅ ESP32 4 MB target + release artifacts | ✅ ESP32 host tests + server tests + simulator | TLS: compiled/host only; OTA: n/a (4 MB, USB only) | ❌ Not tested on hardware |
-| **ESP32-C3** (4 MB) | ✅ ESP32-C3 4 MB target + release artifacts | ✅ ESP32 host tests + server tests + simulator | TLS: compiled/host only; OTA: n/a (4 MB, USB only) | ❌ Not tested on hardware |
-| **Raspberry Pi Pico W** | ✅ Pico W UF2 (CI, GitHub-hosted) | ✅ Pico host tests + server tests + simulator | TLS: pinned-CA slots compiled/host-tested; OTA: n/a (USB only) | ❌ Not tested on hardware |
-| **Raspberry Pi Pico 2 W** | ✅ Pico 2 W UF2 (CI, GitHub-hosted) | ✅ Pico host tests + server tests + simulator | TLS: pinned-CA slots compiled/host-tested; OTA: n/a (USB only) | ❌ Not tested on hardware |
+The tests on the ESP32-C61 covered the encrypted connection and firmware updates over the network, not every pin feature.
+
+> The improvements to interrupted updates that were tested on 2026-12-22 are not in the firmware release `1.0.0` (`firmware-esp32@v1.0.0`).
+
+### Encryption and updates
+
+| Board | Encrypted connection (TLS) | Firmware updates over the network |
+|---|---|---|
+| ESP32-C61 (8 MB) | Tested on the board | Tested on the board |
+| ESP32, ESP32-C3 (4 MB) | Compiled and tested without hardware | Not available, USB only |
+| Pico W, Pico 2 W | Compiled and tested without hardware | Not available, USB only |
 
 ### What each column means
 
-- **Compiled:** the firmware target and flash-size variant builds from source
-  and produces the expected release artifacts (merged image, sidecars, OTA app
-  image where applicable, UF2 for Pico) through CI. Artifact validation checks
-  flash layouts, `BUILD_SEQ`, markers, checksums and asset names. It does not
-  imply the binary was run.
-- **Simulated / host:** automated tests that run without the physical
-  microcontroller: firmware host unit tests (compiled for the build host, with
-  mocked hardware) and the DeviceSDK simulator/server test suites. These cover
-  protocol, parsing, configuration and state logic, not radio, timing or real
-  peripheral behaviour.
-- **TLS / OTA:** whether the board supports pinned-CA TLS and signed OTA, and
-  whether those paths were validated. Only 8 MB boards have the A/B OTA layout;
-  4 MB ESP32 boards and both Pico boards are flashed over USB only. Pico has two
-  pinned-CA slots compiled and host-tested, but its TLS path has not been run on
-  hardware.
-- **Physically validated:** exercised on a real board. The date and commit refer
-  to the recorded hardware run, not to every later commit.
+- **Compiled:** the firmware builds from source and the release files have the right layout, version and checksums. It does not mean that somebody ran it.
+- **Tested without hardware:** automated tests of the firmware code on a computer, with simulated hardware, plus the tests of the server and the simulator. They cover messages, configuration and logic, not radio, timing or real peripherals.
+- **Tested on a real board:** somebody ran it on the board. The date is that of the test, not of every later version.
 
 ## ESP32-C61 validation record
 
-The ESP32-C61-DevKitC-1 v2.0 (8 MB flash, N8R2) is the reference board. The
-2026-12-20 baseline run (`bc946c5`) covered:
+The ESP32-C61-DevKitC-1 v2.0 (8 MB flash, N8R2) is the board
+used for the tests. This record is for people who work on the firmware. The run of
+2026-12-20 (commit `bc946c5`) covered:
 
 - Signed OTA from build 1 to build 2: authenticated previous slot, download over
   HTTPS with the pinned CA, signature and image checks, `PENDING_VERIFY`, then
@@ -97,13 +86,8 @@ Pico TLS/radio, changing Wi-Fi SSID on a second AP, and physical power loss
 during NVS/OTA writes. All C61 resilience results above come from one C61 8 MB
 board; they do not cover 4 MB boards or Pico.
 
-## Artifacts and release checks
+## Related
 
-Firmware artifact validation, layouts, `BUILD_SEQ`, signing vectors and package
-packaging are documented in
-[`firmware/docs/validate-artifacts.md`](https://github.com/device-sdk/devicesdk/blob/main/firmware/docs/validate-artifacts.md).
-For the signing and trust-store design see
-[OTA signing and trust keys](/guides/ota-signing/); for flashing and board
-details see the [hardware overview](/hardware/) and the
-[ESP32 firmware README](https://github.com/device-sdk/devicesdk/blob/main/firmware/esp32/README.md)
-/ [Pico firmware README](https://github.com/device-sdk/devicesdk/blob/main/firmware/pico/README.md).
+- [Hardware Compatibility](/hardware/) - features and limits of each board.
+- [OTA signing and trust keys](/guides/ota-signing/) - how firmware updates are signed.
+- [Firmware release checks](https://github.com/device-sdk/devicesdk/blob/main/firmware/docs/validate-artifacts.md) - how the release files are validated.

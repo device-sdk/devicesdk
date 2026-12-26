@@ -1,111 +1,102 @@
 ---
 title: Security guide
-description: Account model, first-user bootstrap, API token scoping, script trust model, and ALLOW_REGISTRATION
+description: What protects a DeviceSDK server and what does not - accounts without roles, ALLOW_REGISTRATION, token scopes, scripts with full server access, device credentials, and a checklist
 sidebar:
   order: 6
 ---
 
+You run the server, so you decide who can reach it and what they can do. This page explains what an account, a token and a script can do, and ends with a [checklist](#checklist).
 
-DeviceSDK is a self-hosted, single-tenant server. Security decisions that cloud platforms handle for you become your responsibility as the operator. This guide covers the account model, authentication, API token scoping, the script execution trust model, and hardening recommendations.
+The most important rule: only give an account, or a token with the `write` scope, to someone you would let use the server computer itself.
 
 ## Account model
 
-DeviceSDK uses a **local account model** - there is no third-party identity provider, OAuth sign-in, or phone-home to devicesdk.com. All accounts and credentials are stored in the SQLite database on your server.
+Accounts are local: an email address and a password, stored on your server. The password is stored as an argon2id hash. There is no external login service.
 
-- Accounts are created through the dashboard sign-up page.
-- The first account created on a fresh server is always allowed, regardless of `ALLOW_REGISTRATION`.
-- After the first account is created, set `ALLOW_REGISTRATION=false` to prevent further sign-ups.
-- There is no built-in role system - all accounts have equal access to all devices and scripts on the server.
+- **There are no roles.** No account is a special administrator, not even the first one.
+- **Each account sees only its own projects**, devices and tokens in the dashboard and the API.
+- **Every account can use the admin functions of the whole server**: create and download backups, sign firmware and manage the keys of the server. A backup contains the data of all accounts.
+- **Every account can deploy scripts, and [a script can do anything on the server](#script-trust-model).**
 
-## First-user bootstrap risk
+So separate accounts keep projects tidy, but they do not protect people from each other. Run one server for each group that must be separate.
 
-On a fresh install, **registration is open until the first account is created**. If your server is reachable from the internet before you complete setup, an attacker could claim the first account.
+## Closing sign-ups
 
-**Mitigate this:**
-1. Keep the server firewalled or LAN-only during initial setup.
-2. Immediately create your admin account after the container first starts.
-3. Set `ALLOW_REGISTRATION=false` in your environment and restart the container.
+`ALLOW_REGISTRATION` controls who can create an account:
+
+- The first account can always be created, even with `ALLOW_REGISTRATION=false`. Until it exists, anyone who can reach the server can create it.
+- After the first one, `ALLOW_REGISTRATION=false` closes sign-ups. The default is `true`, so set it:
 
 ```yaml
 environment:
   ALLOW_REGISTRATION: "false"
 ```
 
-The first registered user is always permitted even with `ALLOW_REGISTRATION=false`, so this setting is safe to use from day one.
+You can set this before the first start. Create your account right after it, and only then open the server to other networks.
 
-## Session cookies
-
-Dashboard logins produce a session cookie. The `Secure` flag defaults to on when TLS is enabled (the production default); set `SECURE_COOKIES=true` explicitly when TLS terminates at a reverse proxy. Plain HTTP is development-only and requires explicit flags (`TLS_ENABLED=0` and `DEVICESDK_ALLOW_PLAINTEXT=1`). See the [self-hosting guide](/guides/self-hosting/) for TLS and reverse proxy setup.
-
-## API tokens
-
-API tokens (created in the dashboard's **Tokens** page) are long-lived credentials for programmatic access. They are stored as HMAC-SHA-256 hashes keyed with a server-side secret (`API_TOKEN_SECRET`). The raw token is shown once at creation time.
-
-**Scoping:** Every API token carries explicit scopes - `read`, `write`, `hardware` and/or `admin` - enforced by route (see [Authentication and token scopes](/concepts/auth/)). `write` executes scripts on your devices; `hardware` sends physical commands and OTA offers; `admin` deletes resources, manages tokens, creates backups and manages OTA/TLS keys. OAuth grants only `read`/`write`/`hardware` and can never grant `admin`.
-
-**Revocation:** Tokens can be revoked individually in the dashboard's Tokens page or with `DELETE /v1/tokens/:id`. Revocation takes effect immediately.
-
-**Rotation:** If you suspect a token is compromised, revoke it and create a new one with the minimum scope needed. Rotating `API_TOKEN_SECRET` invalidates every existing token hash - use this only if you believe the secret itself is compromised.
-
-## CLI tokens and device tokens
-
-`devicesdk login` issues access/refresh credentials stored in `~/.devicesdk/credentials.json`; CLI tokens carry the `admin` scope because they act for the local machine's user. Every firmware download also mints a per-device credential with the `device` scope, bound to that one project/device WebSocket; rotating or revoking it (`POST/DELETE .../devices/:deviceId/token`) cuts the live device connection and requires reflashing the device with a new firmware download.
+To add another person later, set it to `true`, let them sign up, and set it back.
 
 ## Script trust model
 
-> **Important:** Deployed device scripts run **with full server privileges**.
+**A device script runs on the server with the full rights of the server process.** It can read and write the files of the server, including its keys, and use the network.
 
-Each device script runs in its own thread of the server process. That protects the server from mistakes, not from malicious code: a script that loops forever or calls `process.exit()` only stops its own thread, but it has the same file system and network access as the server.
+Each script has its own thread. This protects against mistakes, not against bad intent: a script that loops forever or calls `process.exit()` only stops itself. All scripts share the memory of the server, so one that keeps using more can still bring it down.
 
-**What this means in practice:**
-- A script can read files from `DATA_DIR`, make outbound network requests, or interact with the host system.
-- There is **no sandbox** or container isolation between user scripts and the server.
-- Memory is shared by the whole process: a script that keeps allocating can still make the server run out of it.
-- This is intentional for a self-hosted, user-owned stack: you control both the server and the scripts you deploy.
+- Read a script before you deploy it, also when an AI agent wrote it.
+- Test code that you do not trust on another server, without your data.
 
-**Trust model:**
-- The server trusts all deployed scripts fully. Review scripts before deploying them.
-- Only give dashboard access to people you trust to run arbitrary code on your server.
-- If you need to run scripts from an untrusted source, use a separate DeviceSDK instance.
+## Tokens
 
-This design matches how other self-hosted automation platforms (Home Assistant, Node-RED) work: the server trusts the operator, and the operator is responsible for the scripts they run.
+Programs use a token instead of a password. The dashboard shows an API token once, when you create it on the **API Tokens** page. The server only keeps a hash.
 
-## `ALLOW_REGISTRATION` and multi-user scenarios
+| Credential | What it can do | How to revoke it |
+|---|---|---|
+| Dashboard session | Everything, for 7 days | Sign out. A password change ends the other sessions. |
+| CLI token, from `devicesdk login` | Everything | **API Tokens** page |
+| API token | The scopes that you choose | **API Tokens** page |
+| OAuth token of an MCP client | `read`, `write` and `hardware` at most, for 30 days | **API Tokens** page |
+| Device credential, inside the firmware | Connect that one device | [Rotate it](/concepts/auth/#device-tokens), or flash the device again |
 
-DeviceSDK is designed for single-user or small trusted-group deployments. If you share your server with family or teammates:
+Give each program its own token with the fewest scopes that it needs:
 
-- All accounts have equal access - any user can see and modify all devices and scripts.
-- Consider giving each user their own server instance if you need isolation.
-- Keep `ALLOW_REGISTRATION=false` after provisioning accounts to prevent unauthorized sign-ups.
+- `read` - look at projects, devices, scripts, logs and values. The values of environment variables are never shown.
+- `write` - also change things and deploy scripts. This means running code on your server.
+- `hardware` - also send commands to devices, download firmware and start firmware updates.
+- `admin` - everything, including deleting, tokens, webhooks and backups.
+
+See [Authentication and token scopes](/concepts/auth/) for the details.
+
+The CLI keeps its token in `~/.devicesdk/credentials.json`. Protect that file like a password.
+
+If a token leaks, revoke it. It stops working at once. Changing `API_TOKEN_SECRET` invalidates everything at the same time, including the credentials of all devices, which you then have to flash again. Only do that if the secret itself leaked.
+
+## What someone with your board can read
+
+The Wi-Fi password and the device credential are in the flash memory of the board, not encrypted. Someone who takes the board can read them. The credential only lets them connect as that device. Rotate it, and change your Wi-Fi password.
 
 ## TLS, OTA trust and backups
 
-Production servers serve HTTPS/WSS directly with a generated self-signed CA in
-`DATA_DIR/tls/`; devices pin that CA from their signed trust store and there is
-no plaintext fallback. Public clients (browsers, CLI, MCP hosts) must trust the
-CA (`DATA_DIR/tls/ca.pem` / `NODE_EXTRA_CA_CERTS`) or use a reverse proxy with a
-publicly trusted certificate (`TLS_PINNED_CA_FILE` points the device trust at
-the operator CA). Certificate dates are ignored on devices (no RTC/SNTP), so
-rotation - not revocation - replaces a compromised leaf or CA.
+- **HTTPS is on from the start**, with a CA that the server creates. Devices only accept a certificate from that CA and never fall back to an unencrypted connection. Devices have no clock, so they ignore the dates of a certificate. See [TLS with a pinned CA](/guides/self-hosting/#tls-with-a-pinned-ca).
+- **Firmware updates over the network are signed** with a key that is only on your server. See [OTA signing](/guides/ota-signing/).
+- **Backups contain all these keys** and the data of all accounts. The server refuses to create one without a passphrase. The exception is the backup made before a restore, `pre-restore-…`, which is not encrypted. See [Backup and restore](/guides/self-hosting/#backup-and-restore).
 
-OTA firmware images are signed with ECDSA P-256 keys generated on the server
-(`.ota-signing-key`, `.ota-signing-key.standby`, mode 0600). The standby key can
-be exported once, encrypted with a passphrase; private keys are never returned
-by an API or MCP tool. Backup archives include the OTA signing keys, TLS material
-and the device/token secret, and are refused unencrypted once OTA keys exist
-(`passphrase_required`): store them encrypted, mode 0600, and keep the
-passphrase separate from the archive. See [OTA signing and trust keys](/guides/ota-signing/).
+## From the internet
 
-## Transport security checklist
+Prefer a VPN to reach the server from outside. If you publish it, use a [reverse proxy](/guides/self-hosting/#reverse-proxy-and-https) with a public certificate, or a tunnel, and do not open port 8080 to the internet.
 
-- [ ] Built-in TLS is enabled (default) and clients trust `DATA_DIR/tls/ca.pem`, or a reverse proxy terminates TLS with `TLS_ENABLED=0`, `DEVICESDK_ALLOW_PLAINTEXT=1`, `TLS_PINNED_CA_FILE` and `TRUST_PROXY=true`.
-- [ ] `SECURE_COOKIES=true` (the default with TLS).
-- [ ] `ALLOW_REGISTRATION=false` after first account creation.
-- [ ] API tokens use the minimum scope (`read`/`write`/`hardware`/`admin`); `admin` is limited to operators/agents that need backups, OTA signing or token management.
-- [ ] `DATA_DIR` volume and backups are protected with filesystem permissions 0600/0700 and encrypted copies leave the host.
-- [ ] `DATA_DIR/tls/` and `.ota-signing-key*` private files stay mode 0600 and are never committed.
-- [ ] API tokens and CLI credentials are not committed to version control.
+The server limits login attempts for each client address (see [Rate limits](/concepts/rate-limits/)). It has no two-factor login, so use a long password, or put a login in front of it.
+
+## Checklist
+
+- [ ] Your account exists and `ALLOW_REGISTRATION` is `false`.
+- [ ] Port 8080 is only open to your own network.
+- [ ] Devices, computers and agents use `https://`, and trust the CA of the server.
+- [ ] `TRUST_PROXY` is only on behind a proxy that replaces the `X-Forwarded-*` headers.
+- [ ] Each program has its own token, and only backup or administration tools have `admin`.
+- [ ] `DATA_DIR` is readable only by the user of the server.
+- [ ] A copy of the backups is on another machine, and the passphrase is somewhere else.
+- [ ] No token, password or `ca-key.pem` is in a git repository.
 
 ## Reporting vulnerabilities
 
-Report security issues to **security@devicesdk.com**. See [SECURITY.md](https://github.com/device-sdk/devicesdk/blob/main/SECURITY.md) for the full policy.
+Write to **security@devicesdk.com** and do not open a public issue. See [SECURITY.md](https://github.com/device-sdk/devicesdk/blob/main/SECURITY.md).

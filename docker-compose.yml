@@ -1,29 +1,28 @@
-# Self-hosted DeviceSDK — single container serving the API, device
-# WebSockets, and the dashboard UI on one port.
+# Self-hosted DeviceSDK - one container serves the API, the device WebSockets
+# and the dashboard on port 8080.
 #
+#   mkdir -p data && sudo chown -R 1000:1000 data
 #   docker compose up -d
-#   open http://localhost:8080  (first visit creates the admin account)
+#   open https://devicesdk.local:8080  (or https://<this-machine>:8080)
 #
-# Devices on your LAN connect to ws://<this-machine>:8080.
+# Create your account right away: the first one can always be created. The server
+# makes its own certificate, so the browser warns about it once.
+# Guide: https://docs.devicesdk.com/guides/self-hosting/
 services:
   devicesdk:
     image: ghcr.io/device-sdk/devicesdk:latest
     # To build from source instead:
     # build: .
-    ports:
-      - "8080:8080"
+    #
+    # Lets the server announce devicesdk.local and put the address of this
+    # machine in its certificate, which the devices check. On Docker Desktop, see
+    # https://docs.devicesdk.com/guides/self-hosting/#docker-without-host-networking
+    network_mode: host
     volumes:
-      # All persistent state: SQLite database, device scripts, firmware images.
-      # Docker creates ./data as root:root, but the container runs as uid 1000,
-      # so make the directory writable before the first start:
-      #   mkdir -p data && sudo chown -R 1000:1000 data
+      # Everything that the server stores: database, scripts, firmware, keys and
+      # backups. The container runs as user 1000, which must own this folder.
       - ./data:/data
     environment:
-      # The first registered user is always allowed; set this to "false"
-      # afterwards to prevent further account sign-ups.
+      # Closes sign-ups after the first account.
       ALLOW_REGISTRATION: "false"
-      # This compose file serves plain HTTP on :8080, and browsers drop Secure
-      # cookies over plain HTTP (dashboard login would break). Set this to
-      # "true" when the container runs behind a TLS-terminating reverse proxy.
-      SECURE_COOKIES: "false"
     restart: unless-stopped

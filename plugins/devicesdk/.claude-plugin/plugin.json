@@ -36,7 +36,7 @@
     "api_token": {
       "type": "string",
       "title": "Static API token (optional)",
-      "description": "Token from your DeviceSDK dashboard Tokens page. Required together with the plain-HTTP LAN URL, and must be left blank when that URL is blank. Request the minimum scopes: read for inspection, add write to deploy, hardware for physical commands and OTA offers, admin only for deletes, token rotation, backups, OTA signing/keys and TLS status.",
+      "description": "Token from your DeviceSDK dashboard API Tokens page. Required together with the plain-HTTP LAN URL, and must be left blank when that URL is blank. Request the minimum scopes: read for inspection, add write to deploy, hardware for physical commands and OTA offers, admin only for deletes, token rotation, backups, OTA signing/keys and TLS status.",
       "sensitive": true
     }
   }

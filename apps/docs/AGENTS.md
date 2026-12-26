@@ -51,6 +51,21 @@ pnpm --filter @devicesdk/docs lint         # nimbus-docs lint (mdx only today)
 pnpm --filter @devicesdk/docs deploy       # wrangler deploy (requires CF credentials)
 ```
 
+## Writing pages
+
+- Plain words and short sentences: many readers are not native speakers, and
+  agents read single sections through MCP. Each section must make sense alone.
+- `description` in the frontmatter lists what the page covers, with the names
+  that people search for. The MCP search uses it.
+- Check every fact against the code. Describe the newest code; what is not
+  released yet is listed only in `changelog.md`, under "Next release".
+- Links start with `/` and end with `/`. A new page goes in the index page of its
+  section.
+- Tests check the pages: `apps/server/tests/unit/docs-consistency.test.ts` (links,
+  headings, settings and MCP tools), `docs-quality.test.ts` (search) and
+  `packages/cli/src/docs-examples.test.ts` (TypeScript examples that import
+  `@devicesdk/*` compile, `devicesdk` commands and flags exist).
+
 ## Look
 
 The site has the same look as the dashboard, in Vercel's style. Colours, sizes and

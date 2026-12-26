@@ -487,14 +487,12 @@ bool devicesdk_hal_led_strip_update(const uint8_t *rgb, size_t num_pixels) {
 }
 
 void devicesdk_hal_set_gpio(uint8_t pin, gpio_state_t state) {
+    if (pin == DEVICESDK_PIN_ONBOARD_LED) pin = ONBOARD_LED_PIN;
 #ifdef CONFIG_DEVICESDK_LED_IS_ADDRESSABLE
-    // Virtual pin 99 is an alias for the onboard LED only while the strip is
-    // mapped to ONBOARD_LED_PIN. After a configure on another pin, pin 99 no
-    // longer reaches the strip (the physical configured pin still does).
+    // An addressable LED needs the strip driver. After a configure on another
+    // pin, the onboard LED has no driver and stays as it is.
     if (led_strip_lock()) {
-        bool owns_pin = led_strip_handle &&
-                        (pin == led_strip_pin ||
-                         (pin == 99 && led_strip_pin == ONBOARD_LED_PIN));
+        bool owns_pin = led_strip_handle && pin == led_strip_pin;
         if (owns_pin) {
             if (state == GPIO_STATE_HIGH) {
                 led_strip_set_pixel(led_strip_handle, 0, 16, 16, 16);

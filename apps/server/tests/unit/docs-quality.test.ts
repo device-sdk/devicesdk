@@ -82,7 +82,7 @@ const QUALITY_QUERIES: QualityQuery[] = [
 		anchor: "pin-mapping",
 	},
 	{ query: "set_gpio_state", path: "/hardware/pico-w/", anchor: "pin-mapping" },
-	{ query: "emitState", path: "/concepts/emit-state/", anchor: "overview" },
+	{ query: "emitState", path: "/concepts/emit-state/", anchor: "" },
 	{
 		query: "this.env.DEVICE",
 		path: "/concepts/entrypoints/",
@@ -157,8 +157,8 @@ const QUALITY_QUERIES: QualityQuery[] = [
 	},
 	{
 		query: "what is a device id",
-		path: "/resources/glossary/",
-		anchor: "device-id",
+		path: "/concepts/identifiers/",
+		anchor: "",
 	},
 	// Agent-oriented tasks (plans/016): the actions an agent looks up while
 	// driving a project end to end.

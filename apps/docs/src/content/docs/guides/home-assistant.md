@@ -1,6 +1,6 @@
 ---
 title: Home Assistant Integration
-description: Expose DeviceSDK devices as native entities in Home Assistant - sensors, switches, and lights that work with automations, dashboards, and voice assistants.
+description: Install the DeviceSDK integration in Home Assistant and declare ha.entities in devicesdk.ts - sensors, binary sensors, switches, lights and numbers, and the devicesdk.call_method action.
 sidebar:
   order: 999
 ---
@@ -29,7 +29,7 @@ To update it, repeat both steps. It is not in HACS yet.
 
 ## Connect to your server
 
-1. In the DeviceSDK dashboard, open **API Tokens** and create a token with the scopes `read`, `write` and `hardware`. With `read` alone, Home Assistant shows the values but can't control anything.
+1. In the DeviceSDK dashboard, open **API Tokens** and create a token with the scopes `read`, `write` and `hardware`. Switches and lights need `hardware`, numbers and `devicesdk.call_method` need `write`. With `read` alone, Home Assistant only shows values.
 2. In Home Assistant, go to **Settings → Devices & services → Add integration** and choose **DeviceSDK**.
 3. Enter the server URL, for example `https://devicesdk.local:8080`, and the token.
 4. If the server uses its own certificate authority, which is the default, Home Assistant shows its fingerprint. Compare it with the output of [`devicesdk tls fingerprint`](/cli/tls/#tls-fingerprint) and confirm. The token is not sent before that.
@@ -109,8 +109,8 @@ Home Assistant picks up the entities within a minute of a deploy, and removes th
 | Custom telemetry | `sensor`, `binary_sensor` | `user` | Fed by `this.env.DEVICE.emitState(entity_id, value)`. |
 | GPIO digital output | `switch` | `user` | Needs `pin`. |
 | PWM output | `light` | `user` | `light_type: "pwm"`; needs `pin` and `pwm_frequency`. |
-| Any setting of the script | `number` | `user` | Needs `method`; `min`, `max`, `step` and `unit` are optional. See [below](#numbers). |
-| WS2812 LED strip | `light` (RGB) | `user` | `light_type: "ws2812"`; needs `pin` and `num_leds`. The whole strip has one color. |
+| Any setting of the script | `number` | `user` | Needs `method`; `min`, `max`, `step` and `unit` are optional. See [Numbers](#numbers). |
+| WS2812 LED strip | `light` (RGB) | `user` | `light_type: "ws2812"`; needs `pin` and `num_leds` (up to 256 on a Pico and 291 on an ESP32). The whole strip has one color. |
 
 ### State of switches and lights
 

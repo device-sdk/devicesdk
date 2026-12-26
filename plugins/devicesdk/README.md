@@ -46,9 +46,9 @@ On install or enable, Claude Code asks for:
 
 - **HTTPS or localhost**: leave the LAN URL and token blank. The first connection
   opens the browser OAuth flow. The token that OAuth mints appears in the
-  dashboard's Tokens page and can be revoked there.
+  dashboard's API Tokens page and can be revoked there.
 - **Plain-HTTP LAN**: OAuth discovery is HTTPS-only. Set both the LAN URL and a
-  static API token from the dashboard's Tokens page. The plugin sends it as
+  static API token from the dashboard's API Tokens page. The plugin sends it as
   `Authorization: Bearer <token>`. Set both or neither: a filled LAN URL with an
   empty token sends an empty Bearer value.
 

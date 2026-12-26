@@ -1,6 +1,6 @@
 ---
 title: "Error: action_timeout"
-description: The method of the device script did not finish within 30 seconds.
+description: A device script method called over HTTP, MCP, the CLI or a webhook gave no result within 30 seconds (HTTP 504).
 sidebar:
   label: action_timeout
   order: 999
@@ -8,11 +8,23 @@ sidebar:
 
 ## What it means
 
-Someone called a method of the device script and it gave no result in 30
-seconds. The method is not cancelled: it may still be running.
+You called a method of the device script and it gave no result in 30 seconds. The
+method was not stopped: it can still be running.
+
+**Retry:** not before you check. The method can run twice.
 
 ## How to fix it
 
-- Check the logs of the device before you call it again, because its effect may
-  happen twice.
-- Return at once and do the long work afterwards, for example in `onCron`.
+1. Read the log of the device to see how far the method got:
+
+   ```bash
+   devicesdk logs lamp
+   ```
+
+2. Make the method return at once, and do the long work later, for example in
+   [`onCron`](/concepts/cron-scheduling/).
+
+## Related
+
+- [Actions and webhooks](/guides/actions/)
+- [`script_error`](/errors/script_error/) - the method failed instead of taking too long.

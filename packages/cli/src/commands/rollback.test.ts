@@ -302,7 +302,7 @@ describe("rollback command", () => {
 			error: { code: "not_found", message: "Version not found" },
 		});
 		const error = body.error as { hint?: string; docs?: string };
-		expect(error.hint).toContain("Versions tab");
+		expect(error.hint).toContain("Versions page");
 		expect(error.docs).toContain("/cli/deploy/#rollback");
 	});
 

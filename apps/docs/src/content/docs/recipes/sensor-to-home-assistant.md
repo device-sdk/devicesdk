@@ -1,14 +1,19 @@
 ---
 title: How do I surface a sensor as a Home Assistant entity?
-description: Declare HA entities in devicesdk.ts, push values with emitState, consume via the HA integration
+description: Declare a sensor under ha.entities in devicesdk.ts, publish its value with emitState and see it in Home Assistant, without MQTT.
 sidebar:
   order: 80
 ---
 
+Declare a value in `devicesdk.ts`, publish it from the script with `emitState`, and it appears in Home Assistant as a sensor. This recipe uses the temperature of the chip; any other value works the same way.
 
-DeviceSDK publishes state directly into Home Assistant, without an MQTT broker. Declare the entities in `devicesdk.ts`, emit values with `this.env.DEVICE.emitState`, and connect the [Home Assistant integration](/guides/home-assistant/) to your server.
+## Before you start
 
-This recipe shows the Pico's onboard temperature as a `sensor`.
+[Install the DeviceSDK integration](/guides/home-assistant/#installation) in Home Assistant and [connect it to your server](/guides/home-assistant/#connect-to-your-server). You do this once for all devices.
+
+## Wiring
+
+None: the script reads the sensor inside the chip of a Pico W.
 
 ## `devicesdk.ts`
 
@@ -18,9 +23,9 @@ import { defineConfig } from "@devicesdk/cli";
 export default defineConfig({
   projectId: "ha-thermometer",
   devices: {
-    thermometer: {
+    main: {
       className: "Thermometer",
-      main: "./src/devices/thermometer.ts",
+      main: "./src/devices/main.ts",
       deviceType: "pico-w",
       wifi: { ssid: "YOUR_WIFI_SSID", password: "YOUR_WIFI_PASSWORD" },
       ha: {
@@ -31,7 +36,7 @@ export default defineConfig({
             name: "Chip temperature",
             unit: "°C",
             device_class: "temperature",
-            source: "user", // values come from emitState; firmware doesn't know about this entity
+            source: "user", // the value comes from emitState
           },
         ],
       },
@@ -40,38 +45,63 @@ export default defineConfig({
 });
 ```
 
-## `src/devices/thermometer.ts`
+## `src/devices/main.ts`
 
 ```typescript
-import { DeviceEntrypoint, type DeviceResponse } from "@devicesdk/core";
+import { DeviceEntrypoint } from "@devicesdk/core";
 
 export class Thermometer extends DeviceEntrypoint {
-  crons = { sample: "*/1 * * * *" };
+  crons = { sample: "* * * * *" }; // every minute
 
   async onCron() {
-    await this.env.DEVICE.getTemperature();
-  }
-
-  async onMessage(message: DeviceResponse) {
-    if (message.type !== "temperature_result") return;
-    await this.env.DEVICE.emitState("chip_temperature", message.payload.celsius);
+    const reading = await this.env.DEVICE.getTemperature();
+    if (reading.type !== "temperature_result") return;
+    await this.env.DEVICE.emitState("chip_temperature", reading.payload.celsius);
   }
 }
 ```
 
-## Wire up Home Assistant
+The first argument of `emitState` must be the `entity_id` of `devicesdk.ts`.
 
-1. [Install the integration and connect it to your server](/guides/home-assistant/#installation), once per Home Assistant.
-2. Run `devicesdk deploy`. Within a minute, the device appears under *Settings → Devices & services → DeviceSDK* with a *Chip temperature* sensor.
+## Deploy
 
-## What this demonstrates
+```bash
+devicesdk deploy
+devicesdk flash main   # only the first time, with the board on USB
+```
 
-- The `ha.entities` array in `devicesdk.ts` declares HA-side metadata (entity_id, type, unit, device_class). DeviceSDK uploads it on `deploy`.
-- `emitState(entity_id, value)` pushes the value to anyone watching - the HA integration, the dashboard, anything subscribed to the device's watch WebSocket.
-- The `source: "user"` flag tells the runtime that values come from your script (rather than being auto-derived from a firmware event like `gpio_state_changed`). For GPIO-backed entities, you'd use `source: "gpio_state_changed"` and add a `pin` field - no `emitState` call needed.
+`devicesdk deploy` also sends the entities to the server. In Home Assistant, open **Settings → Devices & services → DeviceSDK**. Within a minute the device has a **Chip temperature** sensor, and a minute later at most it has a value.
 
-## Going further
+## Other entities
 
-- Add a `binary_sensor` for a wired door reed switch - `source: "gpio_state_changed"`, `pin: 20`, `state_map: { high: "off", low: "on" }`.
-- Add a `light` entity for a WS2812 strip - `source: "user"`, `light_type: "ws2812"`, `pin: 2`, `num_leds: 30`.
-- See the [Home Assistant guide](/guides/home-assistant/) for the full entity schema.
+Add more objects to `entities`. A door contact between GP20 and GND, for example:
+
+```typescript
+{
+  entity_id: "door",
+  type: "binary_sensor",
+  name: "Door",
+  device_class: "door",
+  source: "gpio_state_changed", // follows the pin, without emitState
+  pin: 20,
+  state_map: { high: "on", low: "off" }, // open: high, closed: low
+}
+```
+
+For this one the script must watch the pin, in `onDeviceConnect`:
+
+```typescript
+await this.env.DEVICE.configureGpioInputMonitoring(20, true, "up");
+```
+
+A relay, a dimmer, an LED strip and a setting such as a target temperature work too. See [Supported entity types](/guides/home-assistant/#supported-entity-types).
+
+## Problems
+
+- **The sensor is missing.** Check that `devicesdk deploy` printed the number of entities, and wait a minute.
+- **The sensor is *unknown*.** The script did not publish a value yet, or the `entity_id` is different in the two files.
+
+## Next steps
+
+- [Home Assistant integration](/guides/home-assistant/) - all entity types, and calling your script from automations.
+- [Emit state](/concepts/emit-state/) - how values are stored.

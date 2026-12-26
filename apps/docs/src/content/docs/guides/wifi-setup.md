@@ -1,41 +1,65 @@
 ---
 title: Changing a device's Wi-Fi
-description: Give an ESP32 new Wi-Fi settings from a phone, without a USB cable
+description: "Give an ESP32 new Wi-Fi settings or a new server address from a phone, without a USB cable, with Change Wi-Fi in the dashboard or devicesdk wifi"
 sidebar:
   order: 4
 ---
 
-When an ESP32 can't join its Wi-Fi, it opens its own network. Join it with a phone to enter the new Wi-Fi name and password. Use this when you change your router or password, or move the device to another place.
+When an ESP32 can't join its Wi-Fi, it opens its own network. Join it with a phone to enter the new settings. Use this when you change your router or its password, or move the device.
 
-This needs ESP32 firmware 1.1.0 or later. Pico boards don't have it: [flash them again](/cli/flash/) with the new settings.
+This needs ESP32 firmware 1.1.0 or later. On a Pico, [flash the board again](/cli/flash/) with the new settings.
 
 ## Change the Wi-Fi
 
-1. In the dashboard, open the device and click **Change Wi-Fi**. It shows the name and password of the device's own network. In a terminal, use `devicesdk wifi <device>`.
-2. Restart the device. If it can't join its Wi-Fi for about a minute, it opens the network `DeviceSDK-<device>`.
-3. Join that network with a phone. The setup page opens by itself; if it doesn't, go to `http://192.168.4.1`.
+1. Find the name and password of the network that the device opens. In the dashboard, open the device and click **Change Wi-Fi**. In a terminal:
+
+   ```bash
+   devicesdk wifi sensor-1
+   ```
+
+2. Restart the device where its old Wi-Fi is not available. After about a minute it opens the network `DeviceSDK-<device>`.
+3. Join that network with a phone. The setup page opens by itself. If it doesn't, go to `http://192.168.4.1`.
 4. Choose the Wi-Fi, enter its password and save. The device restarts and connects.
 
-If the new settings don't work, the network appears again and the page says why: the network was not found, or the password was not accepted. ESP32 boards only join 2.4 GHz networks.
+ESP32 boards only join 2.4 GHz networks. If the new settings don't work, the network appears again and the page says why: the Wi-Fi was not found, or the password was wrong.
 
-The page also lets you change the server address, in case the server moved too.
+You can change the server address on the same page. It has up to 32 characters, for example `devicesdk.local:8080`.
 
 ## Set up the Wi-Fi after flashing
 
-To prepare a device without knowing its Wi-Fi, leave the Wi-Fi name empty when you [flash it from the dashboard](/cli/flash/#flash-from-the-dashboard). The device then opens its own network right after it starts.
+To prepare a device without knowing its Wi-Fi, leave the Wi-Fi name empty when you [flash it from the dashboard](/cli/flash/#flash-from-the-dashboard). The device then opens its own network a few seconds after it starts.
 
-## What happens to the device meanwhile
+## When the network doesn't open
 
-- The device keeps trying its known Wi-Fi. When it comes back, for example after a power cut, the device closes its own network and connects.
-- A device that loses its Wi-Fi while running keeps retrying and doesn't open the network. Restart it to change the settings.
+- **The device was running when it lost the Wi-Fi.** It keeps trying to reconnect. Restart it.
+- **The old Wi-Fi is still there.** The device joins it.
+- **The device woke up from [deep sleep](/guides/battery/).** It doesn't open the network then. Cut the power and start it again.
+- **The device just installed a firmware update.** It opens the network only after the update is confirmed.
+- **`devicesdk wifi` fails with `no_wifi_setup`.** The device was never flashed with firmware that supports this. Flash it once over USB.
+
+While its network is open, the device keeps trying the old Wi-Fi. If that comes back, for example after a power cut, the device joins it and closes its own network.
+
+## devicesdk wifi
+
+```bash
+devicesdk wifi sensor-1 --json
+```
+
+```json
+{ "ok": true, "command": "wifi", "data": { "projectId": "greenhouse", "deviceId": "sensor-1", "network": "DeviceSDK-sensor-1", "password": "..." } }
+```
+
+It reads the project from `devicesdk.ts`. Use `--project` to name another one, `--config` for another file, and `--json` for a [JSON document](/cli/#machine-readable-output).
+
+It needs a login, or a token with the `hardware` scope.
 
 ## Security
 
-- The network uses WPA2 with a password that is different for each device. The password is derived from the device's token and changes each time you flash the device.
-- Showing the password needs the `hardware` scope, because whoever has it can change the device's Wi-Fi while the network is open.
-- The page never shows the stored Wi-Fi password. A changed server address doesn't let another server take over the device: it only connects to a server with a certificate from your own CA.
+- The network uses WPA2. Each device has its own password, which changes each time you flash it. Someone who has it can change the settings while the network is open.
+- The page never shows the current Wi-Fi password.
+- Changing the server address doesn't let another server control the device: it only connects to a server with a certificate from your CA.
 
-## Next steps
+## Related
 
-- [Updating firmware](/guides/updating-firmware/)
-- [Alerts](/guides/alerts/): get notified when a device goes offline.
+- [Updating firmware](/guides/updating-firmware/) - install new firmware over the network
+- [Alerts](/guides/alerts/) - get a message when a device goes offline

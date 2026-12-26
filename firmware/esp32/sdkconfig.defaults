@@ -31,6 +31,10 @@ CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions-4mb-factory.csv"
 # The TLS buffers (16 KB in, 4 KB out) exist only while a record is read or
 # written, instead of for the whole connection.
 CONFIG_MBEDTLS_DYNAMIC_BUFFER=y
+# Needed with the line above: the websocket client reads and writes from two
+# tasks without a lock. With renegotiation, a write also looks at the read
+# buffer, which can be freed at that moment (load access fault).
+# CONFIG_MBEDTLS_SSL_RENEGOTIATION is not set
 CONFIG_COMPILER_OPTIMIZATION_SIZE=y
 # Wi-Fi speed is irrelevant here: messages have a few hundred bytes. These
 # buffers are allocated at boot (1.7 KB each) and used at full speed only.

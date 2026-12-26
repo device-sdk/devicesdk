@@ -1,6 +1,6 @@
 ---
 title: "Error: docs_index_missing"
-description: The server has no docs search index to answer devicesdk_docs_search or devicesdk_docs_read.
+description: The server has no docs index, so devicesdk_docs_search and devicesdk_docs_read cannot work; other tools are not affected.
 sidebar:
   label: docs_index_missing
   order: 999
@@ -8,37 +8,26 @@ sidebar:
 
 ## What it means
 
-The built-in docs tools read a local SQLite index generated from
-`apps/docs/src/content/docs`. The server could not find that file, so it cannot
-search or read docs. Nothing was modified; the rest of the API is unaffected.
+The MCP tools `devicesdk_docs_search` and `devicesdk_docs_read` read a file that
+is made when the server is built. This server does not have it. All other tools
+work.
+
+**Retry:** no, not until the file exists.
 
 ## How to fix it
 
-- Build the server from a checkout (`pnpm --filter @devicesdk/server build`) or
-  generate only the index in `apps/server` with
-  `bun run scripts/build-docs-index.ts`; this writes
-  `apps/server/dist/docs-index.sqlite`.
-- Set `DOCS_INDEX_PATH` to an existing index file when the server runs from a
-  different layout, then restart the server.
-- The official Docker image ships the index; if it is missing there, rebuild or
-  re-pull the image.
+- **Docker:** the official image has the file. Pull the image again and restart.
+- **From source:** build the file and restart the server:
 
-## Example
+  ```bash
+  cd apps/server
+  bun run scripts/build-docs-index.ts
+  ```
 
-```json
-{
-  "success": false,
-  "error": {
-    "code": "docs_index_missing",
-    "message": "Docs index not found.",
-    "hint": "Run the server build (`pnpm --filter @devicesdk/server build`) or set DOCS_INDEX_PATH.",
-    "docs": "https://docs.devicesdk.com/errors/docs_index_missing/",
-    "retryable": false
-  }
-}
-```
+- If the file is in another place, set `DOCS_INDEX_PATH` to its path.
+
+Until then, read the docs at `https://docs.devicesdk.com/llms.txt`.
 
 ## Related
 
-- [`missing_query`](../missing_query/) - the index exists but the query was empty.
-- [MCP guide](/mcp/#errors) - the tool error envelope.
+- [MCP docs tools](/mcp/#search-the-docs)

@@ -140,6 +140,18 @@ TEST_F(WorkerCommandTest, GpioSetOnReservedPinIsReported) {
     EXPECT_EQ(g_hal_mock.gpio_set_call_count, 0);
 }
 
+TEST_F(WorkerCommandTest, OnboardLedPinIsNotReserved) {
+    g_hal_mock.gpio_reserved_pin = DEVICESDK_PIN_ONBOARD_LED;
+    worker_command_t cmd = make_cmd(CMD_GPIO_SET);
+    cmd.payload.gpio.pin = DEVICESDK_PIN_ONBOARD_LED;
+    cmd.payload.gpio.state = WORKER_GPIO_HIGH;
+
+    worker_response_t resp = worker_execute_command(&cmd);
+
+    EXPECT_EQ(resp.status, RESPONSE_SUCCESS);
+    EXPECT_EQ(g_hal_mock.gpio_set_call_count, 1);
+}
+
 TEST_F(WorkerCommandTest, GpioReadOnReservedPinIsReported) {
     g_hal_mock.gpio_reserved_pin = 17;
     worker_command_t cmd = make_cmd(CMD_GPIO_GET_DIGITAL);

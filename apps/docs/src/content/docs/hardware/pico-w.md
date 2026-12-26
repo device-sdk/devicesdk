@@ -1,90 +1,105 @@
 ---
 title: Raspberry Pi Pico W
-description: RP2040 dual ARM Cortex-M0+ with 2.4GHz WiFi
+description: Pico W pins, reserved pins, valid I2C, SPI and UART pins, limits and flashing with BOOTSEL for DeviceSDK.
 sidebar:
   order: 999
 ---
 
-
-The Raspberry Pi Pico W pairs the RP2040 microcontroller with a CYW43439 radio. It's cheap, widely available, and covered end-to-end by DeviceSDK - GPIO, PWM, ADC, I2C, SPI, UART, the on-die temperature sensor, watchdog, and addressable LEDs (WS2812 via PIO) all work.
+The Raspberry Pi Pico W has an RP2040 chip and 2.4 GHz Wi-Fi. In `devicesdk.ts` its `deviceType` is `"pico-w"`.
 
 ## Specs
 
-- **Chip**: RP2040 (dual ARM Cortex-M0+ @ 133 MHz)
-- **RAM**: 264 KB SRAM
-- **Flash**: 2 MB
-- **WiFi**: 2.4 GHz 802.11n (CYW43439)
-- **GPIO**: 26 pins (GP0–GP28, with some reserved)
-- **ADC**: 3 external channels + internal temp sensor (12-bit)
-- **PWM**: 16 channels, hardware, 16-bit
-- **I2C**: 2 controllers
-- **SPI**: 2 controllers (SPI0 / SPI1)
-- **UART**: 2 controllers
+| | |
+|---|---|
+| Chip | RP2040, two Arm Cortex-M0+ cores |
+| Memory | 264 KB RAM, 2 MB flash |
+| Wi-Fi | 2.4 GHz |
+| Logic level | 3.3 V |
+| Firmware updates | USB only |
 
 ## Pin mapping
 
-Standard GPIO pin numbers (GP0–GP28) are used directly in `setGpioState` and `getPinState`.
+Use the GP number of the pin: `15` is GP15. To set a GPIO pin high or low, use `setGpioState` in a script, or the command `set_gpio_state` in the API:
 
 ```typescript
-// GPIO 25 - onboard LED
-await this.env.DEVICE.setGpioState(25, 'high');
+await this.env.DEVICE.setGpioState(15, "high"); // GP15
+await this.env.DEVICE.setGpioState(99, "high"); // onboard LED
 ```
 
-### ADC-capable pins
+| Pins | Use |
+|---|---|
+| GP0-GP22, GP26-GP28 | Free for your project |
+| GP26, GP27, GP28 | Also analog inputs |
+| `99` | Onboard LED, on or off only |
+| GP23, GP24, GP25, GP29 | Reserved for the Wi-Fi chip. Commands on them fail |
 
-- **GP26** - ADC0
-- **GP27** - ADC1
-- **GP28** - ADC2
-- ADC channel 4 - internal on-die temperature sensor
+The LED is connected to the Wi-Fi chip, not to GP25 as on the Pico without Wi-Fi.
 
-### Reserved / special pins
+### I2C pins
 
-- **GP23–GP24** - WiFi module (do not use).
-- **GP25** - onboard LED (monochrome, driven directly by the CYW43 coprocessor; exposed as virtual pin 99 in some APIs).
+Only these pairs work, always as SDA, SCL:
+
+| Bus | SDA, SCL |
+|---|---|
+| 0 | 0, 1 · 4, 5 · 8, 9 · 12, 13 · 16, 17 · 20, 21 |
+| 1 | 2, 3 · 6, 7 · 10, 11 · 14, 15 · 18, 19 · 26, 27 |
+
+`Pico.i2c(...)` from `@devicesdk/core/devices/pico` accepts only these pairs, so your editor shows a wrong one.
+
+### SPI pins
+
+| Bus | CLK | MOSI (TX) | MISO (RX) |
+|---|---|---|---|
+| 0 | 2, 6, 18, 22 | 3, 7, 19 | 0, 4, 16, 20 |
+| 1 | 10, 14, 26 | 11, 15, 27 | 8, 12, 28 |
+
+CS can be any free pin. The firmware does not check the pins of SPI and UART: with a wrong one, nothing arrives.
+
+### UART pins
+
+| Port | TX | RX |
+|---|---|---|
+| 0 | 0, 12, 16, 28 | 1, 13, 17 |
+| 1 | 4, 8, 20 | 5, 9, 21 |
 
 ## Feature support
 
-- ✅ GPIO digital I/O
-- ✅ GPIO input monitoring (pull up/down/none)
-- ✅ PWM (16-bit hardware)
-- ✅ ADC (GP26–GP28, 12-bit)
-- ✅ I2C master - 2 buses, compile-time pin-pair validation (6 valid pairs per bus)
-- ✅ I2C batch write
-- ✅ OLED display (SSD1306 / SH1106) via the drawing API in `@devicesdk/core`
-- ✅ SPI master (SPI0 / SPI1)
-- ✅ UART serial (2 ports)
-- ✅ 1-Wire (DS18B20) - multi-probe discovery by ROM code
-- ✅ DHT11 / DHT22 temperature + humidity
-- ✅ On-die temperature sensor (ADC channel 4)
-- ✅ Watchdog timer - **cannot be disabled once enabled**; keep feeding it
-- ✅ Addressable LEDs (WS2812) via PIO state machine
-- ✅ Device reboot (via watchdog)
+- GPIO output, input and input monitoring
+- PWM and servos on any free GPIO
+- Analog input on GP26, GP27 and GP28
+- I2C, SPI and UART, two of each
+- OLED displays with an SSD1306 or SH1106 controller
+- WS2812 LED strips, up to 256 LEDs
+- DS18B20, DHT11 and DHT22 sensors
+- Pulse counters and encoders, up to 8
+- Fail-safe outputs, up to 16
+- Chip temperature, watchdog and reboot
 
-## Platform-specific notes
+It does not have deep sleep, Wi-Fi setup from a phone or firmware updates over the network.
 
-- **I2C pin-pair validation.** The core types restrict SDA/SCL pairs to the 6 valid combinations per bus. Invalid pairs fail at compile time - see `packages/core/src/devices/pico.ts`.
-- **GPIO monitoring on Core 1.** Input-state polling runs on the second core, so it doesn't compete with the WiFi driver on Core 0.
-- **Onboard LED via CYW43.** The LED is on the WiFi coprocessor, not a raw MCU pin. Treat it as on/off only - no PWM.
+## Limits
+
+- **PWM pairs.** The two pins of a pair (0 and 1, 2 and 3, and so on) share one frequency. Their duty cycles are independent.
+- **Input monitoring.** The board looks at the pins every 50 ms and can miss a shorter pulse. Use a [counter](/concepts/device-api/#counters) for those.
+- **Watchdog.** The timeout is between 5 and 8 seconds: a lower value becomes 5 s, one from 8 to 10 s becomes 8 s, and a higher one fails. It stays on until the board restarts.
+- **I2C speed.** From 1 kHz to 1 MHz, 100 kHz by default.
 
 ## Flashing
 
-Pico uses BOOTSEL mode. Hold the BOOTSEL button while plugging in USB; the Pico appears as a USB drive named `RPI-RP2`. Then:
+1. Hold the BOOTSEL button while you plug in the USB cable. A drive named `RPI-RP2` appears.
+2. Run the command with the name of the device in `devicesdk.ts`:
 
 ```bash
-devicesdk flash <device-id>
+devicesdk flash my-device
 ```
 
-The server UF2 image carries the two pinned-CA slots and patched device config; the firmware connects over `wss://` with hostname verification and no plaintext fallback. Pico has no OTA - firmware updates are always re-flashed over USB; script updates deploy over the server. See the [flash command reference](/cli/flash/#pico-flashing-process) for the full walkthrough.
+The LED blinks three times when the board reaches your server. See [`devicesdk flash`](/cli/flash/#pico-flashing-process) for problems.
 
 ## Power
 
-- **Input**: 5 V via USB, or 1.8–5.5 V via VSYS.
-- **Logic**: 3.3 V.
-- **Current**: ~25 mA idle, ~120 mA with WiFi active, ~150 mA peak.
+Power it with 5 V over USB, or with 1.8 to 5.5 V on the VSYS pin. Take the power of sensors from the 3V3 pin. Give LED strips, servos and relays their own supply, with GND connected to the board.
 
-## Where to buy
+## Next steps
 
-- [Raspberry Pi - Pico W](https://www.raspberrypi.com/products/raspberry-pi-pico/)
-- Resellers: [Adafruit](https://www.adafruit.com/), [SparkFun](https://www.sparkfun.com/), [Pimoroni](https://shop.pimoroni.com/).
-
-Typical price: **$6–10 USD**.
+- [Read a BME280 sensor](/recipes/read-bme280/) - a first sensor with wiring and code.
+- [Toggle an LED with a button](/recipes/button-toggles-led/) - inputs and outputs.

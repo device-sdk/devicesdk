@@ -1,6 +1,6 @@
 ---
 title: "Error: invalid_slug"
-description: A projectId/deviceId looked like an internal UUID instead of a slug.
+description: projectId or deviceId is an internal UUID; use the slug of the project or device instead.
 sidebar:
   label: invalid_slug
   order: 999
@@ -8,21 +8,21 @@ sidebar:
 
 ## What it means
 
-The MCP server received something shaped like an internal id
-(`a1b2c3d4-...`) where a project or device slug belongs, and the lookup
-returned 404. The API routes take slugs in the path (`/v1/projects/<slug>/...`),
-not the `id` UUID from list responses.
+You sent an internal UUID, like `a1b2c3d4-...`, where a **slug** belongs. The slug
+is the short name you chose, such as `home` or `lamp`.
+
+**Retry:** no, not with the UUID.
 
 ## How to fix it
 
-Use the slugs the list tools return:
+| Argument | Take it from |
+| --- | --- |
+| `projectId` | `project_slug` in `devicesdk_list_projects` |
+| `deviceId` | `device_id` in `devicesdk_list_devices` |
 
-- `projectId` = `project_slug` from `devicesdk_list_projects`
-- `deviceId` = `device_id` from `devicesdk_list_devices`
-
-The `id` field in those responses is internal and never appears in a URL.
+In `devicesdk.ts`, the same names are `projectId` and the keys of `devices`.
 
 ## Related
 
 - [Identifiers](/concepts/identifiers/)
-- [`not_found`](../not_found/) - correct slug, nothing exists (yet).
+- [`not_found`](/errors/not_found/) - the slug has the right form, but nothing has it.

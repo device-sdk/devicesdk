@@ -1,78 +1,77 @@
 ---
 title: ESP32
-description: Classic dual Xtensa LX6 with 2.4GHz WiFi
+description: Classic ESP32 pins, reserved and input-only pins, buses, limits and USB flashing for DeviceSDK, and what it does not support.
 sidebar:
   order: 999
 ---
 
-
-The classic ESP32 (WROOM/WROVER modules) is Espressif's workhorse: two Xtensa LX6 cores, plenty of peripherals, and broad board availability. DeviceSDK treats it as a full-featured target - GPIO, PWM, ADC, I2C, SPI, UART, temperature sensor, watchdog, and device reboot all work. Addressable LEDs (WS2812) are the one gap on this specific variant.
+The classic ESP32 (WROOM modules, ESP32-DevKitC) has two cores and more pins than the other boards. It has no LED strips and no chip temperature. In `devicesdk.ts` its `deviceType` is `"esp32"`.
 
 ## Specs
 
-- **Chip**: ESP32 (dual Xtensa LX6 @ 240 MHz)
-- **RAM**: 520 KB SRAM
-- **Flash**: 4 MB typical (varies by module)
-- **WiFi**: 2.4 GHz 802.11 b/g/n
-- **GPIO**: 34 pins (some input-only)
-- **ADC**: 18 channels, 12-bit (ADC1 usable; ADC2 blocked when WiFi is active)
-- **PWM**: 16 channels via LEDC, 13-bit
-- **I2C**: 2 controllers
-- **SPI**: 3 controllers (SPI2 / SPI3 - DeviceSDK uses SPI3 by default)
-- **UART**: 3 ports (UART0 is reserved for debug)
+| | |
+|---|---|
+| Chip | ESP32, two Xtensa LX6 cores at up to 240 MHz |
+| Memory | 520 KB RAM, 4 MB flash on most modules |
+| Wi-Fi | 2.4 GHz |
+| Logic level | 3.3 V |
+| Firmware updates | USB only |
 
 ## Pin mapping
 
-GPIO pin numbers are used directly. The onboard LED is on **GPIO 2** on most classic ESP32 DevKits.
+Use the GPIO number. Most boards have an LED on GPIO 2:
 
 ```typescript
-// Onboard LED (GPIO 2)
-await this.env.DEVICE.setGpioState(2, 'high');
+await this.env.DEVICE.setGpioState(2, "high");
 ```
 
-Pin assignments vary by board - check the silkscreen or your DevKit's pinout diagram.
+| Pins | Use |
+|---|---|
+| 4, 5, 13, 14, 16-19, 21-23, 25-27, 32, 33 | Free for your project |
+| 32-39 | Analog inputs |
+| 34-39 | Input only, without internal pull resistors |
+| 0, 2, 12, 15 | Read by the chip when it starts. Avoid them for buttons and sensors |
+| 1, 3 | Reserved for the USB serial port |
+| 6-11 | Reserved for the flash memory |
+
+Not every board has all of them: check its pinout. Pin `99` is the same as GPIO 2.
 
 ## Feature support
 
-- ✅ GPIO digital I/O
-- ✅ GPIO input monitoring (pull up/down/none)
-- ✅ PWM (LEDC, 13-bit, 16 channels)
-- ✅ ADC - **ADC1 only** (ADC2 unavailable whenever WiFi is active)
-- ✅ I2C master - 2 buses
-- ✅ I2C batch write
-- ✅ OLED display (SSD1306 / SH1106) via the drawing API in `@devicesdk/core`
-- ✅ SPI master (SPI3_HOST)
-- ✅ UART serial - 3 ports, UART0 reserved for debug
-- ✅ 1-Wire (DS18B20) - multi-probe discovery by ROM code
-- ✅ DHT11 / DHT22 temperature + humidity
-- ✅ On-die temperature sensor
-- ✅ Watchdog timer
-- ❌ Addressable LEDs (WS2812) - **not supported on classic ESP32** in the current firmware. Use [ESP32-C3](/hardware/esp32-c3/) or [ESP32-C61](/hardware/esp32-c61/) if your project needs WS2812.
-- ✅ Device reboot
+- GPIO output, input and input monitoring
+- PWM and servos, up to 8 pins at a time
+- Analog input on GPIO 32-39
+- I2C, two buses
+- SPI, one bus at a time
+- UART, ports 1 and 2
+- OLED displays with an SSD1306 or SH1106 controller
+- DS18B20, DHT11 and DHT22 sensors, on GPIO 0-28
+- Pulse counters and encoders, up to 8
+- Fail-safe outputs, up to 16
+- [Deep sleep](/guides/battery/) and [Wi-Fi setup from a phone](/guides/wifi-setup/)
+- Watchdog and reboot
 
-## Platform-specific notes
+It does not have:
 
-- **ADC2 is off-limits with WiFi.** The ESP-IDF hardware arbitration means ADC2 reads return errors while WiFi is up. Stick to ADC1 channels.
-- **UART0 is the debug port.** Don't reuse it for application serial comms. UART1 and UART2 are free.
+- **LED strips (WS2812).** Use an [ESP32-C3](/hardware/esp32-c3/), an [ESP32-C61](/hardware/esp32-c61/) or a Pico.
+- **Chip temperature.** `getTemperature()` fails. Use a [sensor](/guides/using-i2c/#sensor-drivers).
+- **Firmware updates over the network.**
+
+## Limits
+
+- **PWM.** Up to four different frequencies at the same time.
+- **Analog.** A read of a pin that is not an analog input returns `0` instead of an error.
+- **SPI.** Buses 0 and 1 use the same hardware, so configure only one.
+- **I2C.** Configure the bus first. Without that, a scan finds nothing.
+- **Input monitoring.** The board looks at the pins every 50 ms and can miss a shorter pulse. Use a [counter](/concepts/device-api/#counters) for those.
 
 ## Flashing
 
-Requires `esptool`:
+Plug the board into USB and run the command with the name of the device in `devicesdk.ts`:
 
 ```bash
 pip install esptool
-devicesdk flash <device-id>
+devicesdk flash my-device
 ```
 
-On Linux, add your user to the `dialout` group (`sudo usermod -a -G dialout $USER`, then log out/in) for serial port access. If the board doesn't auto-reset, hold BOOT, plug in USB, then release - or pass `--before no_reset` to flash.
-
-The pre-built target is `esp32-4mb-client.bin` (4 MB factory layout, no OTA) and is
-flashed over USB with the pinned-CA trust block and device config patched in by the
-server. See the [flash command reference](/cli/flash/#esp32-flashing-process).
-
-## Where to buy
-
-- [Espressif DevKits](https://www.espressif.com/en/products/devkits) - ESP32-DevKitC is the reference board.
-- Resellers: [Adafruit](https://www.adafruit.com/), [SparkFun](https://www.sparkfun.com/), [Pimoroni](https://shop.pimoroni.com/).
-
-Typical price: **$5–15 USD** for a DevKit.
+If you see "No serial data received", put the board in [boot mode](/cli/flash/#boot-mode-manual-reset) by hand. On Linux your user needs [permission for the serial port](/cli/flash/#serial-port-permissions-linux).

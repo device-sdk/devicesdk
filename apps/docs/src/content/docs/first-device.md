@@ -1,173 +1,119 @@
 ---
 title: Your First Device
-description: Learn how to build your first device entrypoint with DeviceSDK
+description: Write a device script step by step - react to a button, drive an LED, keep a value with KV, run a cron - then try it in the simulator and deploy it.
 sidebar:
   order: 2
 ---
 
+This page builds a small script: a button turns the LED of the board on and off, the server remembers how many times you pressed it, and a line in the log reports it every minute.
 
-## What is a Device Entrypoint?
+You need a board that is already online. If you do not have one, follow the [Quickstart](/quickstart/) first.
 
-A device entrypoint is a TypeScript class that handles communication between your devices and the script code running on your DeviceSDK server.
+## Where the code runs
 
-## Basic Structure
+Your script is a TypeScript class that runs **on your server, not on the board**. The board runs a fixed firmware: it sends events to the script, such as "pin 4 changed", and does what the script asks, such as "set pin 2 high". That is why you can deploy new code without a cable, and use `fetch` or variables as in any program.
 
-Every device entrypoint extends the `DeviceEntrypoint` class:
+It also means that the script controls the board only while the board is connected.
+
+## Wire the button
+
+Connect one side of a push button to **GPIO 4** and the other side to **GND**. No resistor is needed: the script turns on the one inside the chip. GPIO 4 exists on every supported board; look for the label `GP4`, `IO4` or `4`.
+
+With this wiring, the pin reads `high` at rest and `low` while you press.
+
+## Write the script
+
+Replace the content of `src/devices/device.ts` with:
 
 ```typescript
-import { DeviceEntrypoint, type DeviceResponse } from '@devicesdk/core';
+import { DeviceEntrypoint, type DeviceResponse } from "@devicesdk/core";
 
-export default class MyDevice extends DeviceEntrypoint {
+const BUTTON_PIN = 4;
+// 99 is the LED of the board.
+const LED_PIN = 99;
+
+export class Device extends DeviceEntrypoint {
+  crons = { report: "* * * * *" }; // every minute
+  private on = false;
+
+  // The board connected: prepare its pins.
   async onDeviceConnect() {
-    // Called when a device connects
-    console.log(`Device connected`);
+    await this.env.DEVICE.configureGpioInputMonitoring(BUTTON_PIN, true, "up");
+    await this.env.DEVICE.setGpioState(LED_PIN, this.on ? "high" : "low");
+    console.log("Ready");
   }
 
+  // The board sent something.
   async onMessage(message: DeviceResponse) {
-    // Called when a device sends a message
-    console.log(`Received from`, message);
+    if (message.type === "command_error") {
+      console.error(message.payload.command_type, message.payload.error);
+      return;
+    }
+    if (message.type !== "gpio_state_changed") return;
+    if (message.payload.pin !== BUTTON_PIN || message.payload.state !== "low") return;
+
+    this.on = !this.on;
+    await this.env.DEVICE.setGpioState(LED_PIN, this.on ? "high" : "low");
+
+    const presses = ((await this.env.DEVICE.kv.get<number>("presses")) ?? 0) + 1;
+    await this.env.DEVICE.kv.put("presses", presses);
+    await this.env.DEVICE.emitState("presses", presses);
   }
 
-  async onDeviceDisconnect() {
-    // Called when a device disconnects
-    console.log(`Device disconnected`);
-  }
-}
-```
-
-## Handling Device Connections
-
-The `onDeviceConnect` method is called whenever a device establishes a WebSocket connection:
-
-```typescript
-async onDeviceConnect() {
-  // Initialize device state
-  await this.env.DEVICE.kv.put('status', 'online');
-}
-```
-
-## Receiving Messages from Devices
-
-Handle incoming messages in the `onMessage` method:
-
-```typescript
-async onMessage(message: DeviceResponse) {
-  switch (message.type) {
-    case 'pin_state_update':
-      // Store sensor data
-      console.info(`Pin ${message.payload.pin}: ${message.payload.value}`);
-      break;
-
-    case 'gpio_state_changed':
-      // Respond to button press
-      await this.env.DEVICE.setGpioState(99, "high");
-      break;
-  }
-}
-```
-
-## Sending Commands to Devices
-
-Send commands to your devices using the typed methods:
-
-```typescript
-// Turn on an LED
-await this.env.DEVICE.setGpioState(25, "high");
-
-// Read an analog pin (returns a numeric value)
-const analogReading = await this.env.DEVICE.getPinState(26, "analog");
-if (analogReading.type === "pin_state_update" && analogReading.payload.mode === "analog") {
-  const value = analogReading.payload.value; // number
-  console.info(`Pin 26 analog value: ${value}`);
-}
-
-// Read a digital pin (returns "high" or "low")
-const digitalReading = await this.env.DEVICE.getPinState(20, "digital");
-if (digitalReading.type === "pin_state_update" && digitalReading.payload.mode === "digital") {
-  const state = digitalReading.payload.value; // "high" | "low"
-  console.info(`Pin 20 is ${state}`);
-}
-```
-
-## Complete Example: LED Controller
-
-Here's a complete example that controls an LED based on button presses:
-
-```typescript
-import { DeviceEntrypoint, type DeviceResponse } from '@devicesdk/core';
-
-export default class LEDController extends DeviceEntrypoint {
-  async onDeviceConnect() {
-    // Configure button input on GPIO 20
-    await this.env.DEVICE.configureGpioInputMonitoring(20, true, "up");
-
-    console.info(`Device initialized`);
-  }
-
-  async onMessage(message: DeviceResponse) {
-    if (message.type === 'gpio_state_changed' && message.payload.pin === 20) {
-      // Button pressed (pulled low)
-      if (message.payload.state === 'low') {
-        // Toggle LED
-        await this.env.DEVICE.setGpioState(25, "high");
-        console.info('LED ON');
-      } else {
-        await this.env.DEVICE.setGpioState(25, "low");
-        console.info('LED OFF');
-      }
+  // A schedule in `crons` is due.
+  async onCron(name: string) {
+    if (name === "report") {
+      const presses = (await this.env.DEVICE.kv.get<number>("presses")) ?? 0;
+      console.log(`Pressed ${presses} times`);
     }
   }
-
-  async onDeviceDisconnect() {
-    console.info(`Device disconnected`);
-  }
 }
 ```
 
-## Testing in the Simulator
+The class name must be the `className` of the device in `devicesdk.ts`: here, `Device`.
 
-Use the local simulator to test your device code:
+## How the script works
+
+- **`onDeviceConnect`** runs each time the board connects. A board that restarted has forgotten its pins, so set them up here.
+- **`onMessage`** receives what the board sends. `gpio_state_changed` arrives when a pin that you monitor changes, not for its state at the start. Check `message.type` first: TypeScript then knows the fields of `message.payload`.
+- **`command_error`** says that the board refused a command. `setGpioState` does not wait for the board, so its errors arrive here.
+- **`onCron`** runs on the [schedules](/concepts/cron-scheduling/) in `crons`, in UTC, while the board is connected.
+- **`this.on`** is a normal variable: it is lost when you deploy or restart the server. **`this.env.DEVICE.kv`** is saved on disk, so `presses` survives both.
+- **`emitState`** publishes a value: the **State** page of the device shows it with its history. See [Emit state](/concepts/emit-state/).
+- **`console.log`** writes to the log of the device.
+
+There is also `onDeviceDisconnect`, and you can add methods of your own that [other devices](/guides/inter-device-communication/) or an [HTTP request](/guides/actions/) can call. [Device entrypoints](/concepts/entrypoints/) describes all of it.
+
+## Try it without a board
+
+The simulator runs your script on your computer, with a simulated board in the browser. It does not need the server:
 
 ```bash
 npx @devicesdk/cli dev
 ```
 
-The simulator provides:
-- Virtual GPIO pins you can toggle
-- Simulated button presses
-- Mock sensor readings
-- Real-time message visualization
+Open `http://localhost:8181`, connect the simulated board and change pin 4.
 
-## Deploying to Real Hardware
+## Deploy it
 
-Once tested, deploy your code:
+With the CLI, from the directory of the project:
 
 ```bash
 npx @devicesdk/cli deploy
+npx @devicesdk/cli logs device --tail
 ```
 
-Then flash the firmware to your device:
+Or in the dashboard: open the device, paste the script in its **Script** page, click **Deploy Script** and open **Logs**.
 
-```bash
-npx @devicesdk/cli flash
-```
+The board restarts by itself, connects in a few seconds and the log shows `Ready`. You do not flash it again. Press the button: the LED changes at once. If it does not:
 
-## Environment Bindings
-
-Your device entrypoint has access to several environment bindings:
-
-- `console.log` / `console.info` / etc. - Logging (automatically captured and persisted)
-- `this.env.DEVICE` - Send messages to device
-- `this.env.DEVICE.kv` - Key-value storage for device state
+- `GPIO pin is reserved` in the log: `LED_PIN` is not a pin of your board. See the comment in the script.
+- One press counts twice: contacts of a button bounce. The [button recipe](/recipes/button-toggles-led/) shows how to ignore it.
 
 ## Next Steps
 
-- [**CLI Reference**](/cli/) - Learn all CLI commands
-- [**Platform Architecture**](/concepts/architecture/) - See how it all works
-- [**Inter-Device Communication**](/guides/inter-device-communication/) - Call methods between devices
-
-## Need Help?
-
-- [Join our Discord](https://discord.gg/WuNhbXGsBy) for community support
-- [View examples](/examples/) for more code samples
-- [Troubleshooting guide](/resources/troubleshooting/) for common issues
+- [Device API reference](/concepts/device-api/) - every command: PWM, sensors, I2C, SPI, UART and more
+- [Recipes](/recipes/) - short complete scripts for common jobs
+- [Home Assistant](/guides/home-assistant/) - show the values of your device there
+- [Environment variables](/concepts/env-vars/) - keep API keys out of your code
+- [Testing](/guides/testing/) - check a script automatically before you deploy it

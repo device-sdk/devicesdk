@@ -1,109 +1,109 @@
 ---
 title: How do I make two devices talk to each other?
-description: Use this.env.DEVICES["other"].method() - typed RPC mediated by the runtime
+description: A sensor on one board controls a fan on another with this.env.DEVICES.controller.method() - config, typed script and what happens when one is offline.
 sidebar:
   order: 90
 ---
 
+A board in one room measures the temperature, and a board in another turns a fan on or off. The sensor calls a method of the controller with `this.env.DEVICES`. The call goes through your server: the boards don't need to reach each other.
 
-A sensor in one room reads the temperature; a controller in another room turns a fan on or off. Both are DeviceSDK devices in the same project. They talk to each other via the runtime - never directly over the network.
+## Wiring
+
+You need two Pico W boards. Nothing has to be connected: the sensor is the one inside the chip, and the onboard LED of the second board stands for the fan. For a real fan, connect a relay module to a free GPIO and use its number instead of `OnboardLED`.
 
 ## `devicesdk.ts`
+
+Both classes are in one file here. Each device picks its own with `className`.
 
 ```typescript
 import { defineConfig } from "@devicesdk/cli";
 
+const wifi = { ssid: "YOUR_WIFI_SSID", password: "YOUR_WIFI_PASSWORD" };
+
 export default defineConfig({
-  projectId: "two-room-climate",
+  projectId: "two-rooms",
   devices: {
     sensor: {
       className: "Sensor",
-      main: "./src/devices/sensor.ts",
+      main: "./src/devices/climate.ts",
       deviceType: "pico-w",
-      wifi: { ssid: "YOUR_WIFI_SSID", password: "YOUR_WIFI_PASSWORD" },
+      wifi,
     },
     controller: {
       className: "Controller",
-      main: "./src/devices/controller.ts",
+      main: "./src/devices/climate.ts",
       deviceType: "pico-w",
-      wifi: { ssid: "YOUR_WIFI_SSID", password: "YOUR_WIFI_PASSWORD" },
+      wifi,
     },
   },
 });
 ```
 
-After editing the `devices` block, run `devicesdk build` so `devicesdk-env.d.ts` regenerates - that's where the inter-device RPC types come from.
-
-## `src/devices/sensor.ts`
+## `src/devices/climate.ts`
 
 ```typescript
-import { DeviceEntrypoint, type DeviceResponse } from "@devicesdk/core";
+import {
+  DeviceEntrypoint,
+  OnboardLED,
+  type UserWorkerEnv,
+} from "@devicesdk/core";
 
-export class Sensor extends DeviceEntrypoint {
-  crons = { sample: "*/1 * * * *" };
-
-  async onCron() {
-    await this.env.DEVICE.getTemperature();
-  }
-
-  async onMessage(message: DeviceResponse) {
-    if (message.type !== "temperature_result") return;
-    // RPC call - typed against the controller's public methods.
-    await this.env.DEVICES["controller"].handleTemperature(message.payload.celsius);
-  }
-}
-```
-
-## `src/devices/controller.ts`
-
-```typescript
-import { DeviceEntrypoint, OnboardLED, type DeviceResponse } from "@devicesdk/core";
+const FAN_ON_ABOVE = 25;
+const FAN_OFF_BELOW = 23;
 
 export class Controller extends DeviceEntrypoint {
-  /**
-   * Public method - callable from other devices via
-   *   await this.env.DEVICES["controller"].handleTemperature(c);
-   * Lifecycle hooks (onDeviceConnect, etc.) and `env`/`ctx` are *not* exposed
-   * on the RPC surface; only your own public methods are.
-   */
-  async handleTemperature(celsius: number) {
-    if (celsius > 25) {
-      // Turn the fan on (here represented by the onboard LED).
-      await this.env.DEVICE.setGpioState(OnboardLED, "high");
-      console.log(`fan on @ ${celsius}°C`);
-    } else if (celsius < 23) {
-      await this.env.DEVICE.setGpioState(OnboardLED, "low");
-      console.log(`fan off @ ${celsius}°C`);
+  /** Other devices can call every method that you add to the class. */
+  async reportTemperature(celsius: number): Promise<{ fan: boolean }> {
+    let fan = (await this.env.DEVICE.kv.get<boolean>("fan")) ?? false;
+    if (celsius > FAN_ON_ABOVE) fan = true;
+    if (celsius < FAN_OFF_BELOW) fan = false;
+    await this.env.DEVICE.kv.put("fan", fan);
+    await this.env.DEVICE.setGpioState(OnboardLED, fan ? "high" : "low");
+    return { fan };
+  }
+}
+
+// The key is the name of the device in devicesdk.ts.
+type Env = UserWorkerEnv<{ controller: Controller }>;
+
+export class Sensor extends DeviceEntrypoint<Env> {
+  crons = { sample: "* * * * *" }; // every minute
+
+  async onCron() {
+    const reading = await this.env.DEVICE.getTemperature();
+    if (reading.type !== "temperature_result") return;
+    const { celsius } = reading.payload;
+    try {
+      const { fan } =
+        await this.env.DEVICES.controller.reportTemperature(celsius);
+      console.log(`${celsius.toFixed(1)} °C, fan ${fan ? "on" : "off"}`);
+    } catch (error) {
+      console.warn(`The controller did not answer: ${error}`);
     }
   }
-
-  async onMessage(_message: DeviceResponse) {
-    // The controller's own hardware events would be handled here.
-  }
 }
 ```
 
-## What this demonstrates
+The fan turns on above 25 degrees and off below 23. In between it stays as it is, so that it does not switch all the time.
 
-- `this.env.DEVICES["other-slug"].method(arg)` is the canonical inter-device RPC.
-- The slug (`"controller"`) matches the key in your `devicesdk.ts` `devices` block.
-- The RPC types come from `devicesdk-env.d.ts`, regenerated by `devicesdk build`.
-- The RPC is **runtime-mediated** - the sensor never opens a direct network connection to the controller. This means it works whether the two devices are on the same WiFi or on opposite sides of the planet.
-- Lifecycle hooks (`onDeviceConnect`, `onMessage`, …) and the `env`/`ctx` properties are deliberately stripped from the RPC surface. Only the methods *you* define on the class are callable.
+## Deploy
 
-## What to do when the controller is offline
-
-`this.env.DEVICES["controller"].handleTemperature(...)` returns a Promise that rejects if the controller is offline. Handle it explicitly - otherwise the rejection is logged but the sensor keeps trying every minute regardless.
-
-```typescript
-try {
-  await this.env.DEVICES["controller"].handleTemperature(c);
-} catch (err) {
-  console.warn(`controller unreachable, skipping this tick: ${err instanceof Error ? err.message : err}`);
-}
+```bash
+devicesdk deploy
+devicesdk flash sensor       # with the first board on USB
+devicesdk flash controller   # with the second board on USB
+devicesdk logs two-rooms sensor --tail
 ```
 
-## Going further
+Each minute the sensor writes a line such as `26.8 °C, fan on`, and the LED of the other board follows. Hold a finger on the chip of the sensor to warm it up.
 
-- Add a third device - a display in a third room - that listens via `emitState` and updates an OLED.
-- Persist the last-seen temperature on the controller so it can recover after a reboot.
+## When the controller is offline
+
+The method still runs, because the script is on the server. The new state is saved in KV, then `setGpioState` throws `Device not connected`, and the `catch` of the sensor writes it to the log. A minute later the sensor tries again.
+
+If the controller loses the connection while the fan is on, the fan stays on. To turn it off, use [fail-safe outputs](/concepts/device-api/#fail-safe-outputs).
+
+## Next steps
+
+- [Inter-device communication](/guides/inter-device-communication/) - types with one file for each device, errors and limits.
+- [Actions](/guides/actions/) - call the same method over HTTP.

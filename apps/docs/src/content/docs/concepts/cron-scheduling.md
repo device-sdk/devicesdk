@@ -1,100 +1,103 @@
 ---
 title: Cron Scheduling
-description: Schedule recurring work in device scripts using cron expressions
+description: Run code of a device script on a schedule with crons and onCron - expression syntax, CRON_TZ time zones and daylight saving, and what happens while the device is offline.
 sidebar:
-  order: 999
+  order: 3
 ---
 
+A cron schedule runs code of your script at fixed times. Use a cron to read a sensor every 5 minutes, or to turn on a light at 19:00. Each cron schedule has a name and an expression, such as `0 8 * * *` for every day at 08:00.
 
-Device scripts can define named cron schedules to run recurring tasks - polling a sensor, sending a heartbeat, or clearing a buffer - without any external scheduler.
+## Add crons to a script
 
-## How It Works
-
-Cron schedules are initialized when a device connects. The server evaluates each expression and schedules the next fire time. When a cron fires, `onCron` is called with the schedule's name. After each firing, the next occurrence is computed and scheduled automatically.
-
-Crons are **connection-gated**: they start when the device connects and stop when it disconnects. A slot that comes due while the device is offline is **skipped, never caught up** - when the device reconnects, scheduling resumes from the next future slot.
-
-## Defining Schedules
-
-Add a `crons` property to your device class. Keys are arbitrary schedule names; values are standard 5-field cron expressions, in UTC unless you set a [time zone](#time-zones).
+Put the expressions in `crons` and the code in `onCron`:
 
 ```typescript
 import { DeviceEntrypoint } from "@devicesdk/core";
 
-export default class TemperatureSensor extends DeviceEntrypoint {
+export class Greenhouse extends DeviceEntrypoint {
   crons = {
-    heartbeat: "*/5 * * * *",   // every 5 minutes
-    dailyReport: "0 8 * * *",   // daily at 08:00 UTC
-    blindsUp: "CRON_TZ=Europe/Lisbon 30 7 * * 1-5", // weekdays at 07:30 in Lisbon
+    measure: "*/5 * * * *", // every 5 minutes
+    lightsOn: "CRON_TZ=Europe/Lisbon 0 19 * * *", // every day at 19:00 in Lisbon
   };
 
   async onCron(name: string) {
-    if (name === "heartbeat") {
-      // read sensor, post to webhook, etc.
+    if (name === "measure") {
+      const reading = await this.env.DEVICE.dhtRead(4, "dht22");
+      if (reading.type === "dht_read_result") {
+        await this.env.DEVICE.emitState("temperature", reading.payload.celsius);
+      }
     }
-    if (name === "dailyReport") {
-      // send daily summary
+    if (name === "lightsOn") {
+      await this.env.DEVICE.setGpioState(5, "high");
     }
   }
 }
 ```
 
-## Cron Expression Format
+The keys of `crons` are names that you choose. `onCron` gets the name of the schedule that is due.
 
-Expressions use the standard 5-field format (UTC by default):
+## When crons run
+
+- Only **while the device is connected**, and after `onDeviceConnect` finished.
+- A time that passes while the device is offline is **skipped**. It does not run later.
+- The shortest interval is one minute. For less, use `setInterval` in `onDeviceConnect` and stop it in `onDeviceDisconnect`.
+- A new schedule starts with the deploy, which restarts the board.
+- To run a cron once without waiting, use [`devicesdk test`](/cli/test/).
+
+## Cron expression format
+
+An expression has five fields. The time is UTC, unless you set a [time zone](#time-zones).
 
 ```
 minute  hour  day-of-month  month  day-of-week
-0-59    0-23  1-31          1-12   0-6 (0=Sunday)
+0-59    0-23  1-31          1-12   0-7 (0 and 7 are Sunday)
 ```
-
-### Field Syntax
 
 | Syntax | Example | Meaning |
 |--------|---------|---------|
 | `*` | `*` | Any value |
-| `N` | `5` | Specific value |
+| `N` | `5` | This value |
 | `*/N` | `*/15` | Every N units |
-| `N-M` | `1-5` | Range (inclusive) |
-| `N,M` | `0,30` | List of values |
-| `N-M/S` | `0-30/10` | Range with step |
+| `N-M` | `1-5` | From N to M |
+| `N,M` | `0,30` | Each of these values |
+| `N-M/S` | `0-30/10` | From N to M, in steps of S |
 
-### Common Examples
+Names such as `MON` or `JAN` and shortcuts such as `@daily` are not supported.
+
+### Examples
 
 | Expression | Schedule |
 |------------|----------|
 | `* * * * *` | Every minute |
 | `*/5 * * * *` | Every 5 minutes |
-| `0 * * * *` | Every hour (on the hour) |
-| `0 8 * * *` | Daily at 08:00 UTC |
-| `0 8 * * 1-5` | Weekdays at 08:00 UTC |
-| `0 0 1 * *` | First day of every month |
+| `0 * * * *` | Every hour, on the hour |
+| `0 8 * * *` | Every day at 08:00 |
+| `0 8 * * 1-5` | Monday to Friday at 08:00 |
+| `0 0 1 * *` | The first day of every month |
 
-## Time Zones
+When you set both `day-of-month` and `day-of-week`, one of them is enough: `0 8 1 * 1` runs on the 1st of the month **and** every Monday.
 
-Start an expression with `CRON_TZ=<zone>` to evaluate it in local time. The zone is an [IANA name](https://en.wikipedia.org/wiki/List_of_tz_database_time_zones) such as `Europe/Lisbon` or `America/New_York`:
+## Time zones
+
+Start an expression with `CRON_TZ=<zone>` to use local time. The zone is an [IANA name](https://en.wikipedia.org/wiki/List_of_tz_database_time_zones), such as `Europe/Lisbon` or `America/New_York`:
 
 ```typescript
 crons = { lightsOn: "CRON_TZ=Europe/Lisbon 0 19 * * *" };
 ```
 
-The schedule follows daylight saving time. On the days the clock changes:
+The schedule follows daylight saving time. On the days when the clock changes:
 
-- A time that is **skipped** fires once, moved forward by the same amount (`30 1 * * *` runs at 02:30).
-- A time that happens **twice** fires only the first time.
-- An expression whose hour field starts with `*` is an interval (`*/5 * * * *`) and keeps its pace through both changes.
+- A time that does not exist that day runs once, moved forward: 01:30 becomes 02:30.
+- A time that happens twice runs only the first time.
+- When the hour field starts with `*`, as in `*/5 * * * *`, the schedule keeps its pace.
 
-An unknown zone is reported in the device logs as an invalid expression, and the other crons keep running.
+## If a cron does not run
 
-## When Are Schedules Updated?
+- **Read the device log.** An expression with an error, or an unknown time zone, is reported there. The other crons keep running.
+- **Check the time zone.** Without `CRON_TZ`, `0 8 * * *` is 08:00 UTC.
+- **Check that `onDeviceConnect` finishes.** The crons wait for it.
 
-Cron definitions are read from your script once, when the device connects. If you change the `crons` property and redeploy, the new schedule takes effect on the **next device connection** (i.e., after the device reboots or reconnects). Running `devicesdk deploy` sends a reboot command to connected devices, so new crons take effect automatically after a deploy.
+## Related
 
-## Cron Expressions and Day-of-Week / Day-of-Month
-
-When both `day-of-month` and `day-of-week` are restricted (not `*`), the cron fires on days that match **either** condition (OR semantics). For example, `0 8 1 * 1` fires at 08:00 UTC on the 1st of the month **and** every Monday.
-
-## Limitations
-
-- The minimum granularity is **1 minute** - sub-minute intervals are not supported.
-- Crons only fire while the device is **connected**. If the device is offline when a cron was due, the missed fire is skipped; it does not catch up.
+- [Device entrypoints](/concepts/entrypoints/) - the other methods of a script
+- [Daily summary](/recipes/daily-cron-summary/) - a complete recipe

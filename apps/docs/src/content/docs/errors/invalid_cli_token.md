@@ -1,27 +1,37 @@
 ---
 title: "Error: invalid_cli_token"
-description: A `dsdk_*` CLI token is missing, expired, or revoked.
+description: The login of the CLI (a token that starts with dsdk_) expired, was revoked or was replaced (HTTP 401).
 sidebar:
   label: invalid_cli_token
   order: 999
 ---
 
-
 ## What it means
 
-The request used a `dsdk_*`-prefixed token, but it didn't match any active CLI token in the database. CLI tokens are short-lived; they're paired with refresh tokens and rotate every few hours.
+The server does not accept the login that the CLI saved. A login lasts 30 days
+and the CLI renews it while you use it.
 
-The CLI itself usually handles this transparently - `devicesdk login` writes both an access token and a refresh token to `~/.devicesdk/credentials.json`, and subsequent calls auto-refresh. If you're seeing this code surface, it usually means refresh has also failed.
+**Retry:** no. Log in again.
 
-## Common causes and fixes
+## How to fix it
 
-- **You haven't logged in.** Run `devicesdk login --host https://<server>:8080`.
-- **The refresh token also expired** (typical after long inactivity). Run `devicesdk login --host https://<server>:8080` to issue a fresh pair.
-- **You revoked the token from your server's dashboard.** Run `devicesdk login --host https://<server>:8080` to issue a new one.
-- **You're sharing one `~/.devicesdk/credentials.json` across machines.** Each `devicesdk login` rotates the refresh token; only the most recent machine has the live one. Run `devicesdk login` again on whichever machine got 401'd.
-- **You set `DEVICESDK_TOKEN` to a non-CLI token.** Use a regular API token from your server's dashboard for that env var.
+```bash
+devicesdk login
+```
+
+Then check it with `devicesdk whoami`. If the CLI does not find your server, add
+`--host https://<server>:8080`.
+
+## Common causes
+
+- You did not use the CLI for 30 days.
+- The login was revoked in the dashboard.
+- You copied `~/.devicesdk/credentials.json` to another computer. When one of
+  them renews the login, the other stops working. Run `devicesdk login` on each
+  computer.
+- `DEVICESDK_TOKEN` has an old CLI token. Use an API token there.
 
 ## Related
 
-- [`invalid_token`](../invalid_token/) - generic-token variant of this error.
-- [`missing_credentials`](../missing_credentials/) - no token at all.
+- [`invalid_token`](/errors/invalid_token/) - the same for API tokens and dashboard logins.
+- [`devicesdk login`](/cli/login/)

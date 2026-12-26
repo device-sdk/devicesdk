@@ -35,9 +35,10 @@ release notes and `CHANGELOG.md` once a patch is available.
 Because DeviceSDK is self-hosted, a number of security decisions are the
 responsibility of the operator:
 
-- Run the server behind an HTTPS reverse proxy in production and set
-  `SECURE_COOKIES=true`.
-- Set `ALLOW_REGISTRATION=false` after creating the first admin account.
+- Keep TLS on (the default), and protect the certificate authority and the keys
+  in `DATA_DIR`.
+- Set `ALLOW_REGISTRATION=false` after you create your account. All accounts can
+  use the server-wide functions, such as backups.
 - Keep the host OS, Docker, and the DeviceSDK image up to date.
 - Restrict network access to the server port to trusted clients and devices.
 - Protect the `DATA_DIR` volume and any backup copies of `devicesdk.sqlite`.

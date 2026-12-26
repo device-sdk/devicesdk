@@ -1,12 +1,15 @@
 ---
 title: How do I send a daily summary on a cron schedule?
-description: Declare a UTC cron, accumulate values in KV, post a summary once per day
+description: Use two crons in one script - one samples every 15 minutes and adds to KV, the other posts the average, minimum and maximum to a webhook once a day.
 sidebar:
   order: 40
 ---
 
+This device reads a temperature every 15 minutes and sends one message a day with the average, the lowest and the highest. It uses two crons, which are schedules, in one script.
 
-A common pattern for environmental devices: sample frequently, aggregate, send once per day.
+## Wiring
+
+None: the script reads the temperature sensor inside the chip of a Pico W. It shows the temperature of the chip, a few degrees above that of the room.
 
 ## `devicesdk.ts`
 
@@ -26,106 +29,99 @@ export default defineConfig({
 });
 ```
 
-Then set the webhook URL once:
-
-```bash
-devicesdk env set SUMMARY_WEBHOOK_URL=https://discord.com/api/webhooks/...
-```
-
 ## `src/devices/main.ts`
 
 ```typescript
-import { DeviceEntrypoint, type DeviceResponse } from "@devicesdk/core";
+import { DeviceEntrypoint } from "@devicesdk/core";
 
-interface Window {
-  startedAt: number;
+interface Totals {
   count: number;
-  sumC: number;
-  minC: number;
-  maxC: number;
+  sum: number;
+  min: number;
+  max: number;
 }
-
-const FRESH: Window = {
-  startedAt: 0,
-  count: 0,
-  sumC: 0,
-  minC: Number.POSITIVE_INFINITY,
-  maxC: Number.NEGATIVE_INFINITY,
-};
 
 export class DailySummary extends DeviceEntrypoint {
   crons = {
-    sample: "*/15 * * * *", // every 15 min UTC - collect a reading
-    summary: "0 8 * * *",    // every day at 08:00 UTC - post the summary
+    sample: "*/15 * * * *", // every 15 minutes
+    summary: "CRON_TZ=Europe/London 0 8 * * *", // 08:00 in London
   };
 
   async onCron(name: string) {
-    if (name === "sample") {
-      await this.env.DEVICE.getTemperature();
-    } else if (name === "summary") {
-      await this.postSummary();
-    }
+    if (name === "sample") await this.sample();
+    if (name === "summary") await this.sendSummary();
   }
 
-  async onMessage(message: DeviceResponse) {
-    if (message.type !== "temperature_result") return;
-    const w = (await this.env.DEVICE.kv.get<Window>("window")) ?? {
-      ...FRESH,
-      startedAt: Date.now(),
-    };
-    const c = message.payload.celsius;
-    const next: Window = {
-      startedAt: w.startedAt || Date.now(),
-      count: w.count + 1,
-      sumC: w.sumC + c,
-      minC: Math.min(w.minC, c),
-      maxC: Math.max(w.maxC, c),
-    };
-    await this.env.DEVICE.kv.put("window", next);
+  private async sample() {
+    const reading = await this.env.DEVICE.getTemperature();
+    if (reading.type !== "temperature_result") return;
+    const { celsius } = reading.payload;
+
+    const totals = await this.env.DEVICE.kv.get<Totals>("totals");
+    await this.env.DEVICE.kv.put<Totals>("totals", {
+      count: (totals?.count ?? 0) + 1,
+      sum: (totals?.sum ?? 0) + celsius,
+      min: Math.min(totals?.min ?? celsius, celsius),
+      max: Math.max(totals?.max ?? celsius, celsius),
+    });
   }
 
-  private async postSummary() {
-    const w = await this.env.DEVICE.kv.get<Window>("window");
-    if (!w || w.count === 0) {
-      console.log("No samples in window - skipping summary.");
+  private async sendSummary() {
+    const totals = await this.env.DEVICE.kv.get<Totals>("totals");
+    if (!totals) {
+      console.log("No readings to report.");
       return;
     }
     const url = await this.env.VARS.get("SUMMARY_WEBHOOK_URL");
     if (!url) {
-      console.error("SUMMARY_WEBHOOK_URL not set - run `devicesdk env set`.");
+      console.error("Set SUMMARY_WEBHOOK_URL with devicesdk env set.");
       return;
     }
 
-    const avg = (w.sumC / w.count).toFixed(1);
-    const body = JSON.stringify({
-      content: `📊 Daily summary: ${w.count} samples, avg ${avg}°C (min ${w.minC.toFixed(1)}, max ${w.maxC.toFixed(1)})`,
-    });
-
-    const res = await fetch(url, {
+    const average = totals.sum / totals.count;
+    const response = await fetch(url, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body,
+      body: JSON.stringify({
+        content:
+          `${totals.count} readings: average ${average.toFixed(1)} °C, ` +
+          `min ${totals.min.toFixed(1)}, max ${totals.max.toFixed(1)}`,
+      }),
     });
-    if (!res.ok) {
-      console.error(`Webhook POST failed: ${res.status} ${res.statusText}`);
-      return;
+    if (!response.ok) {
+      console.error(`The webhook answered ${response.status}.`);
+      return; // keep the readings for the next summary
     }
-
-    // Reset the window for the next day.
-    await this.env.DEVICE.kv.put("window", { ...FRESH, startedAt: Date.now() });
+    await this.env.DEVICE.kv.delete("totals");
+    console.log("Summary sent.");
   }
 }
 ```
 
-## What this demonstrates
+## Deploy
 
-- Multiple named crons in one device.
-- Accumulating state in KV across many invocations (the runtime is stateless - your class instance does *not* persist between events).
-- Posting to an external webhook with a properly-handled non-2xx response.
-- Resetting the aggregation window after a successful post.
+```bash
+devicesdk env set SUMMARY_WEBHOOK_URL="https://discord.com/api/webhooks/YOUR_WEBHOOK"
+devicesdk deploy
+devicesdk flash main   # only the first time, with the board on USB
+devicesdk logs --tail
+```
 
-## Notes
+The message has the format of a [Discord webhook](/recipes/post-discord-webhook/#get-a-webhook-address); for another service, change `body`. At 08:00 it looks like this:
 
-- Crons fire in UTC unless you add a time zone: `CRON_TZ=Europe/London 0 8 * * *` runs at 08:00 in London all year. See [Time Zones](/concepts/cron-scheduling/#time-zones).
-- If the webhook is down at 08:00, the script logs the failure and **doesn't reset the window**. The next day's run will include yesterday's samples too - consider whether that matches your intent.
-- For multiple devices contributing to one summary, see the [two-device RPC recipe](../two-devices-rpc/).
+```text
+96 readings: average 24.3 °C, min 21.0, max 28.7
+```
+
+To see it sooner, change `sample` to `* * * * *` and `summary` to `*/5 * * * *` and deploy again.
+
+## Good to know
+
+- A cron without `CRON_TZ` is in UTC. See [time zones](/concepts/cron-scheduling/#time-zones).
+- Crons run only while the board is connected. If it is offline at 08:00, that summary is skipped, and the next one includes both days.
+- The totals are in [KV](/concepts/device-api/#kv-state), so a restart or a deploy does not lose them.
+
+## Next steps
+
+- [Read a BME280 sensor](/recipes/read-bme280/) - replace the chip temperature with a real one.
+- [Alerts](/guides/alerts/) - a message when a value is too high or a device goes offline, without code.

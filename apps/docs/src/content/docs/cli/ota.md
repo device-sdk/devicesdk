@@ -1,107 +1,133 @@
 ---
 title: devicesdk ota
-description: Sign firmware releases, inspect OTA trust and send signed OTA offers to ESP32 8 MB devices
+description: "Sign firmware releases and update 8 MB ESP32 boards over the network with devicesdk ota: sign, update, status, plan, keys, trust, releases, export-standby"
 sidebar:
   order: 999
 ---
 
-`devicesdk ota` manages signed firmware updates (OTA) for ESP32 boards with an 8 MB flash layout (`ota_0`/`ota_1`). Pico and 4 MB ESP32 boards are USB-only and never advertise the `ota` capability. The design, keys and rotation limits are covered in [OTA signing and trust keys](/guides/ota-signing/) and [self-hosting → over-the-air updates](/guides/self-hosting/#over-the-air-updates).
+`devicesdk ota` updates the firmware of ESP32 boards with 8 MB of flash over the network. Pico boards and ESP32 boards with 4 MB update [over USB](/cli/flash/).
 
-All subcommands accept `--json` and emit the standard CLI envelope. Server routes are `admin` (keys, trust, releases, signing, standby export) except `ota update`/`ota plan`/`ota status`, which use `hardware` for the offer and `read` for status; an explicit `--build` requires `admin`.
+For the usual steps, read [Updating firmware](/guides/updating-firmware/). To know how the signatures work, read [OTA signing and trust keys](/guides/ota-signing/).
 
-## `ota keys`
-
-List the active and standby OTA signing public keys (`key_id`, `public_pem`) and the current `trust_seq`; private keys are never returned.
+## Usage
 
 ```bash
-devicesdk ota keys
-devicesdk ota keys --json
+devicesdk ota status greenhouse                 # what each device runs
+devicesdk ota sign esp32c61-8mb                 # once per release
+devicesdk ota update greenhouse sensor-1        # show the plan
+devicesdk ota update greenhouse sensor-1 --yes  # do it
 ```
 
-## `ota trust`
+The project is an argument: these commands don't read `devicesdk.ts`. They all accept `--json`.
 
-List the signed `trust_update` history (exact canonical document, signature and `trust_seq`).
+| Subcommand | Scope it needs |
+|---|---|
+| `ota status` | `read` |
+| `ota update`, `ota plan` | `hardware`, or `admin` with `--build` |
+| `ota sign`, `ota keys`, `ota trust`, `ota releases`, `ota export-standby` | `admin` |
 
-## `ota releases`
+## `ota status`
 
-List signed OTA manifests (target, build, min build, sha256, size, key id and signature).
+Show the firmware of each device in a project:
+
+```bash
+devicesdk ota status greenhouse
+```
+
+```
+sensor-1  1.0.0+0000000001  update to 1.1.0+0000000002
+pump      1.0.0+0000000001  unsupported
+```
+
+The state is `update to ...`, `up to date`, `updating to build ...`, `offline`, or `unsupported` for a board that only updates over USB. With `--json` the states are `update_available`, `up_to_date`, `updating`, `offline` and `unsupported`.
+
+With a device, it shows the details of its last update:
+
+```bash
+devicesdk ota status greenhouse sensor-1
+```
 
 ## `ota sign`
 
-Sign the firmware release in the server's cache, so devices accept it:
+Sign the firmware release that the server has downloaded. Devices only install signed firmware:
 
 ```bash
 devicesdk ota sign esp32c61-8mb
 ```
 
-The build number and digest come from the cached image. To sign only the exact bytes you reviewed, pass your own copy, and optionally a minimum build:
+| Flag | Description |
+|---|---|
+| `--build <n>` | Build to sign. By default, the one the server has |
+| `--file <path>` | Your own copy of the image, to sign only those exact bytes |
+| `--min-build <n>` | Oldest build that can install this one |
+| `--version <version>` | Version to sign, as `MAJOR.MINOR.PATCH+SSSSSSSSSS` |
+
+The server first checks on GitHub that the official release workflow built the image, so it needs internet access. It refuses a build older than the highest one it signed.
+
+## `ota update`
+
+Update one device, or all the devices of a project, to the newest signed release. Without `--yes` it only shows the plan:
 
 ```bash
-devicesdk ota sign esp32c61-8mb --build 42 --min-build 40 --file esp32c61-8mb-app.bin
+devicesdk ota update greenhouse sensor-1 --yes
+devicesdk ota update greenhouse --yes
 ```
 
-The server verifies the artifact's size and SHA-256, refuses downgrades or jumps over +1000 over the highest signed build, requires a GitHub build attestation for the release workflow on `main`, and signs the canonical manifest with the active ECDSA P-256 key. Without attestation the command fails closed.
+| Flag | Description |
+|---|---|
+| `--yes` | Send the update |
+| `--dry-run` | Only show the plan, also with `--yes` |
+| `--build <n>` | A specific signed build. Needs a device. A build that is not newer than the current one exits with code `2` |
+
+In a project, the devices that are offline, up to date or USB-only are skipped, with the reason. The command returns when the update is sent: follow it with `ota status`.
+
+## `ota plan`
+
+Check whether one device can be updated, and to what. It does the same as `ota update` for one device, with `--confirm` in place of `--yes`:
+
+```bash
+devicesdk ota plan greenhouse sensor-1
+devicesdk ota plan greenhouse sensor-1 --confirm
+```
+
+`--build <n>` selects a specific build.
+
+## `ota keys`
+
+Show the public keys the server signs with, the active and the standby one, and `trust_seq`, the number of the current list of trusted keys:
+
+```bash
+devicesdk ota keys
+```
+
+## `ota trust`
+
+List the signed history of trusted keys:
+
+```bash
+devicesdk ota trust
+```
+
+## `ota releases`
+
+List the firmware releases your server has signed:
+
+```bash
+devicesdk ota releases
+```
 
 ## `ota export-standby`
 
-Export the standby private signing key once, encrypted with scrypt/AES-256-GCM:
+Save the standby signing key in an encrypted file, to keep offline. Do it once:
 
 ```bash
 devicesdk ota export-standby --passphrase-file ~/.ota-pass --out ./standby.json
 ```
 
-The CLI writes the blob with mode `0600`, proves it decrypts and only then confirms the export so the server deletes its copy. Keep the file offline with the passphrase; a lost response or failed local write is repeatable.
+The passphrase needs at least 12 characters. After the CLI checks that it can decrypt the file, the server deletes its copy of the key. Your file is then the only one: keep it with the passphrase. If something fails before that, run the command again.
 
-## `ota update`
+## Firmware rollback
 
-Validate a newer signed release for one connected 8 MB device and send the signed OTA offer. It is a dry run unless `--yes` is passed:
+A device goes back to its previous firmware by itself when the new one doesn't connect to the server within about 10 minutes. You can't install an older build over the network: reflash [over USB](/cli/flash/) for that.
 
-```bash
-devicesdk ota update my-project sensor-1
-devicesdk ota update my-project sensor-1 --yes
-devicesdk ota update my-project sensor-1 --build 43 --yes --json
-```
-
-Leave the device out to update the whole project. Devices that are offline, up to date or USB-only are skipped and listed with the reason:
-
-```bash
-devicesdk ota update my-project
-devicesdk ota update my-project --yes
-```
-
-The device closes its WebSocket, downloads the signed image over HTTPS with its pinned CA and device token, verifies the manifest/signature, SHA-256, build and anti-downgrade checks, writes the inactive slot and reboots. On reconnect the server sends `ota_commit`; without a commit within about 10 minutes of boot the firmware rolls back to the previous slot. OTA only moves forward: an explicit `--build` at or below the running build is refused.
-
-## `ota status`
-
-Show the latest OTA attempt for one device (target, build, status, bytes served, result code and timestamps):
-
-```bash
-devicesdk ota status my-project sensor-1
-```
-
-Without a device, it lists the running firmware and the available update of every device in the project:
-
-```bash
-devicesdk ota status my-project
-```
-
-## `ota plan`
-
-Validate and prepare an OTA install. Without `--confirm` it is a dry run; `--confirm` sends the signed offer (like `ota update --yes`, with explicit `--build` requiring `admin`):
-
-```bash
-devicesdk ota plan my-project sensor-1
-devicesdk ota plan my-project sensor-1 --confirm
-```
-
-## Rollback: script vs firmware
-
-- **Script rollback** (`devicesdk rollback <device>`) activates an older deployed script version; it does not change firmware.
-- **Firmware OTA rollback** is automatic: a new image boots in `PENDING_VERIFY` and rolls back to the previous firmware slot if the server does not confirm it within about 10 minutes. There is no OTA downgrade to an older signed build; to go back to older firmware, sign a new build with a higher build sequence (roll-forward) or reflash over USB.
-
-## Related
-
-- [Updating firmware](/guides/updating-firmware/)
-- [OTA signing and trust keys](/guides/ota-signing/)
-- [Self-hosting: OTA updates](/guides/self-hosting/#over-the-air-updates)
-- [CLI command index](/cli/)
+[`devicesdk rollback`](/cli/deploy/#rollback) is different: it changes the script, not the firmware.

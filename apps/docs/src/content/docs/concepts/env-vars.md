@@ -1,158 +1,106 @@
 ---
 title: Environment Variables
-description: Store secrets and configuration outside your device script source code
+description: What environment variables are in DeviceSDK - store API keys and settings of a project outside the script with devicesdk env or the dashboard, and read them with this.env.VARS.
 sidebar:
-  order: 999
+  order: 5
 ---
 
+Environment variables are named values, such as API keys, webhook URLs and settings, that you keep outside your code. Environment variables belong to a project: all its devices read the same ones, and you change them without a deploy.
 
-Environment variables let you store secrets - API keys, webhook URLs, credentials - at the project level and access them from device scripts at runtime. Variables are never stored in your source code or script bundles.
+## Set one and read it in a script
 
-## Why use environment variables?
+Set it with the CLI, in the directory of the project:
 
-Without environment variables, secrets end up hardcoded in your source:
-
-```typescript
-// ❌ Secret in source code - visible in version history
-const DISCORD_WEBHOOK_URL = "https://discord.com/api/webhooks/YOUR_WEBHOOK_URL";
+```bash
+devicesdk env set DISCORD_WEBHOOK_URL=https://discord.com/api/webhooks/... --secret
 ```
 
-With environment variables:
+Read it in a script with `this.env.VARS`:
 
 ```typescript
-// ✅ Secret stored securely, not in source
-const webhookUrl = await this.env.VARS.get("DISCORD_WEBHOOK_URL");
+import { DeviceEntrypoint } from "@devicesdk/core";
+
+export class Doorbell extends DeviceEntrypoint {
+  async ring() {
+    const url = await this.env.VARS.get("DISCORD_WEBHOOK_URL");
+    if (!url) throw new Error("Set DISCORD_WEBHOOK_URL with `devicesdk env set`");
+    await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ content: "Ding dong" }),
+    });
+  }
+}
 ```
 
-Benefits:
-- Rotate credentials without redeploying your script
-- Share a secret across multiple devices in the same project
-- Keep secrets out of version control and script storage
+`get(key)` returns a string, or `undefined` when the variable does not exist. `getAll()` returns all of them as an object. Convert numbers yourself: `Number(await this.env.VARS.get("LIMIT") ?? 30)`.
 
 ## Managing variables with the CLI
 
 ### Set variables
 
 ```bash
-# Set a single variable
-devicesdk env set DISCORD_WEBHOOK_URL=https://discord.com/api/webhooks/...
-
-# Set multiple variables at once
-devicesdk env set API_KEY=abc123 REGION=us-east-1
-
-# Target a specific project
-devicesdk env set API_KEY=abc123 --project my-project
-
-# Mark secrets (encrypted at rest) or clear the flag
-devicesdk env set API_KEY=abc123 --secret
-devicesdk env set API_KEY=abc123 --no-secret
+devicesdk env set API_KEY=abc123 REGION=eu-west          # one or more
+devicesdk env set API_KEY=abc123 --secret                # encrypt it
+devicesdk env set API_KEY=abc123 --project my-project    # outside the project directory
 ```
 
-`--secret` and `--no-secret` apply to every pair in the call. Without either
-flag, existing keys keep their current secret state and new keys are
-non-secret.
-
-**Key naming rules:**
-- Uppercase letters, digits, and underscores only
-- Must start with a letter
-- Maximum 64 characters
-- Examples: `API_KEY`, `WEBHOOK_URL`, `DB_PASSWORD_2`
-
-**Value limits:**
-- Maximum 4096 bytes per value (UTF-8 encoded)
-- Maximum 50 variables per project
+`--secret` and `--no-secret` apply to every pair of the command. Without them, a variable that exists stays as it is and a new one is not secret.
 
 ### List variables
 
 ```bash
 devicesdk env list
-
-# Output:
-# KEY                   SECRET  UPDATED AT
-# ─────────────────────────────────────────────────
-# DISCORD_WEBHOOK_URL   yes     2024-01-15 10:23:00
-# API_KEY               no      2024-01-10 09:00:00
 ```
 
-Values are never shown in list output. Access them only from within device scripts.
+The list has the names, whether each one is secret, and when it changed. It never has the values.
 
 ### Remove a variable
 
 ```bash
-devicesdk env unset DISCORD_WEBHOOK_URL
+devicesdk env unset API_KEY
 ```
 
-## Accessing variables in device scripts
-
-Variables are available via `this.env.VARS` inside any device class:
-
-```typescript
-import { DeviceEntrypoint } from "@devicesdk/core";
-
-export class MySensor extends DeviceEntrypoint {
-  async onDeviceConnect() {
-    // Get a single variable
-    const apiKey = await this.env.VARS.get("API_KEY");
-
-    // Get all variables as a key-value object
-    const allVars = await this.env.VARS.getAll();
-  }
-}
-```
-
-`get(key)` returns `string | undefined` - always check for `undefined` before using the value.
+You can do the same in the dashboard, in the **Environment Variables** page of the project, with the MCP tools `devicesdk_env_set`, `devicesdk_env_list` and `devicesdk_env_delete`, and [with the API](#set-variables-with-the-api).
 
 ## When do changes take effect?
 
-Environment variables are injected once when the device session is created on the server. Changes take effect on the **next device reconnect or reboot**.
+At once. The script reads the variable from the server each time it calls `VARS.get`, so you need no deploy and no restart. A value that the script copied into a variable of its own does not change.
 
-Running `devicesdk deploy` triggers a reboot, so a deploy automatically picks up any new or updated variables.
+`devicesdk dev`, the simulator, does not use the variables of the server. It reads them from a `.dev.vars` file in the project: see [`devicesdk dev`](/cli/dev/).
 
-To update variables without redeploying your script, update them with the CLI and then power-cycle your device or use `devicesdk deploy` to trigger a reboot.
+## Names and limits
+
+- A name has uppercase letters, digits and `_`, starts with a letter and has up to 64 characters: `API_KEY`, `DB_PASSWORD_2`.
+- A value has up to 4096 bytes.
+- A project has up to 200 variables.
+- Variables belong to the project. For a value per device, use a name per device, such as `TARGET_BEDROOM`, or [KV](/concepts/kv-inspector/).
 
 ## Secret variables
 
-Mark a variable as **secret** when setting it: the server stores its value
-encrypted at rest (AES-256-GCM), never returns it in clear, and the dashboard
-shows only a masked marker and a `Secret` badge. Device scripts still read the
-real value through `this.env.VARS`.
+No page, command or API route shows the value of a variable after you set it, secret or not. A **secret** variable is also encrypted in the database of the server. Mark every password and key as secret.
+
+A script can read every variable of its project, and a script can print it. Anyone who can deploy a script can therefore read them.
+
+The encryption key comes from `API_TOKEN_SECRET`, which the server keeps in `DATA_DIR/.api-token-secret`:
+
+- A backup contains the encrypted values **and** that key. Keep it as safe as the values themselves, and encrypt copies that leave your house.
+- If you change `API_TOKEN_SECRET`, secret variables cannot be read any more. Set them again.
+
+## Set variables with the API
 
 ```bash
-# From the CLI: --secret marks every pair in the call as secret
-# (--no-secret clears it; omitting both keeps the existing state)
-devicesdk env set API_KEY=abc123 --secret
-
-# With the REST API (or the devicesdk_env_set MCP tool), pass the `secret` flag
-# alongside `vars`: an array of keys, a boolean for all vars in the call, or a
-# per-key object such as {"API_KEY": true}. Updating a key without the flag
-# preserves its existing secret state.
-curl -X PUT "$HOST/v1/projects/my-project/env" \
-  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
-  -d '{"vars":{"API_KEY":"abc123","REGION":"eu-west"},"secret":["API_KEY"]}'
+curl -X PUT "https://devicesdk.local:8080/v1/projects/my-project/env" \
+  -H "Authorization: Bearer $DEVICESDK_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"vars": {"API_KEY": "abc123", "REGION": "eu-west"}, "secret": ["API_KEY"]}'
 ```
 
-`GET /v1/projects/:projectId/env` returns only `key`, `updated_at` and
-`secret`; values are never part of any response (secret or not). The same
-applies to MCP, CLI `--json` output coming from the server, and server logs.
-CLI `env list` shows a `SECRET` column with `yes`/`no`.
+`secret` is a list of names, `true` or `false` for all of them, or an object such as `{"API_KEY": true}`. Without it, a variable that exists stays as it is.
 
-The **Environment Variables** page of a project in the dashboard creates,
-updates and deletes keys; it transmits values write-only and never renders
-them.
+`GET` on the same path returns `key`, `updated_at` and `secret` of each variable.
 
-Secret values are encrypted with an HKDF-SHA256 key derived from the server's
-`API_TOKEN_SECRET` (persisted in `DATA_DIR/.api-token-secret`), with the
-project and variable key bound as AES-GCM associated data. Backups carry the
-encrypted database **and** that secret file - the key material needed to
-decrypt the ciphertexts - so a restore keeps secrets usable. The archive does
-not contain the plaintext values, but it does contain everything needed to
-recover them: treat every backup as sensitive and keep off-site copies
-encrypted with a passphrase. Rotating `API_TOKEN_SECRET` therefore invalidates
-existing secret env values too - set them again after rotating.
+## Related
 
-## Security notes
-
-- Variable **values are never returned** by the list API - they are only accessible inside the device script running on the server.
-- Secret values are encrypted at rest; backups contain ciphertext only, but also the server secret file that can decrypt them, so protect the archive like any other credential store.
-- Variables are stored at the project level; all devices in a project share the same set of variables.
-- Device-level overrides (different values per device) are not supported in the current version.
+- [`devicesdk env`](/cli/env/) - all the flags
+- [Post to Discord](/recipes/post-discord-webhook/) - a complete recipe

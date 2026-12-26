@@ -1,6 +1,6 @@
 ---
 title: "Error: plan_token_used"
-description: The MCP plan_token was already consumed.
+description: This MCP plan_token was already used; each token runs one action once.
 sidebar:
   label: plan_token_used
   order: 999
@@ -8,22 +8,18 @@ sidebar:
 
 ## What it means
 
-Plan tokens are single-use. The token was already claimed by an earlier
-`confirm: true` call (including a replayed request or the winning call of two
-parallel confirms); nothing was executed by this call. Consumption is atomic:
-two simultaneous confirms cannot both run.
+A `plan_token` works once, and an earlier call used this one. This call executed
+nothing.
+
+**Retry:** no. First check if the earlier call did what you wanted.
 
 ## How to fix it
 
-- If the earlier confirm succeeded, verify the result/device state instead of
-  repeating the action.
-- If you intend to execute the operation again, plan again with
-  `dry_run: true`, show the new plan to the user and confirm with the new
-  `plan_token`.
-- Do not replay a token in a retry loop.
+1. Check the result, for example with `devicesdk_device_status` or
+   `devicesdk_list_versions`.
+2. If the action did not happen, or you want to do it again, ask for a new plan,
+   show it to the user and confirm with the new token.
 
 ## Related
 
-- [`plan_token_required`](../plan_token_required/)
-- [`plan_token_invalid`](../plan_token_invalid/)
-- [`plan_token_expired`](../plan_token_expired/)
+- [How plans and confirmations work](/mcp/#confirm-an-action-dry_run-confirm-and-plan_token)

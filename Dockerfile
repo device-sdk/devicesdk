@@ -30,7 +30,7 @@ COPY --from=build /repo /repo
 # bubblewrap is deliberately NOT installed: a default Docker container blocks
 # unprivileged user namespaces, so the self-test would fail anyway. Without
 # bubblewrap (or on a host that allows userns), `auto` falls back to
-# deployed-script-only simulation; see docs/mcp.md.
+# deployed-script-only simulation; see apps/docs/src/content/docs/mcp.md.
 RUN cd apps/server \
 	&& bun build src/mcp/simulateChild.ts --target=bun --format=esm --outfile /out/simulateChild.js \
 	&& bun build src/runtime/scriptWorker.ts --target=bun --format=esm --outfile /out/scriptWorker.js \

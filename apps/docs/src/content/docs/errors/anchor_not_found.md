@@ -1,6 +1,6 @@
 ---
 title: "Error: anchor_not_found"
-description: The requested heading anchor does not exist on that docs page.
+description: devicesdk_docs_read got an anchor that is not a heading of the requested docs page.
 sidebar:
   label: anchor_not_found
   order: 999
@@ -8,37 +8,19 @@ sidebar:
 
 ## What it means
 
-`devicesdk_docs_read` was given a page path and an `anchor` (heading slug) that
-is not a section of that page. The page itself may exist; nothing was modified.
-The error `details.suggestions` may list close anchors when one is similar.
+The MCP tool `devicesdk_docs_read` found the page, but the page has no heading
+with that `anchor`.
+
+**Retry:** no. Use another anchor.
 
 ## How to fix it
 
-- Omit `anchor` to read the whole page (capped at 32,000 characters).
-- Use the `anchor` returned by `devicesdk_docs_search`, or list the sections
-  from the `devicesdk://docs/index` resource or the path's search result.
-- Pick from `details.suggestions` when present; headings are slugified (for
-  example `Backup and restore` becomes `backup-and-restore`).
-
-## Example
-
-```json
-{
-  "success": false,
-  "error": {
-    "code": "anchor_not_found",
-    "message": "No section \"backup\" in /cli/backup/",
-    "hint": "That heading anchor does not exist on the page. Use an anchor from devicesdk_docs_search, or read the whole page by omitting `anchor`.",
-    "docs": "https://docs.devicesdk.com/errors/anchor_not_found/",
-    "retryable": false
-  }
-}
-```
-
-Retry with `devicesdk_docs_read({ "path": "/cli/backup/" })` or
-`devicesdk_docs_read({ "path": "/cli/backup/", "anchor": "backup-create" })`.
+- Use an anchor from `details.suggestions` in the error, if there is one.
+- Read the whole page without `anchor`: `{ "path": "/cli/backup/" }`.
+- Find the section again with `devicesdk_docs_search` and use the `path` and
+  `anchor` from the result.
 
 ## Related
 
-- [`not_found`](../not_found/) - the page path itself does not exist.
-- [MCP guide](/mcp/#errors) - the tool error envelope.
+- [`not_found`](/errors/not_found/) - the page itself does not exist.
+- [MCP errors](/mcp/#errors)

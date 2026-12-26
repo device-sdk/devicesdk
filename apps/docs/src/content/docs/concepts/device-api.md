@@ -1,132 +1,139 @@
 ---
 title: Device API reference
-description: Every method on this.env.DEVICE - GPIO, PWM, I2C, SPI, UART, KV, watchdog, fail-safe
+description: Every method of this.env.DEVICE with its arguments, limits and boards - GPIO, PWM, servo, counters, I2C, SPI, UART, LEDs, sensors, KV, logs, state, watchdog, fail-safe, deep sleep.
 sidebar:
-  order: 25
+  order: 2
 ---
 
+`this.env.DEVICE` is how a [device script](/concepts/entrypoints/) controls its board. This page lists every method. Your editor shows the same descriptions, from `@devicesdk/core`.
 
-This is a single-page reference of every method on `this.env.DEVICE`. The same surface is documented in JSDoc on `node_modules/@devicesdk/core/dist/index.d.ts` - your editor will surface it on hover and in completions. Use this page when you want a flat overview rather than chasing types.
+The examples are lines from inside a method of your class, such as `onDeviceConnect`.
 
-> Pin numbering: every supported board exposes a virtual **pin 99** mapped to the onboard LED. Use it instead of chip-specific GPIOs to keep your code portable.
+## Rules for every command
+
+- **The board must be online.** Commands are not queued. When the board is offline, they fail with `Device not connected` or `No active session`.
+- **Some methods wait for the board, some do not.** Methods that read something return the answer. `configureCounter`, `configureFailsafe` and `deepSleep` also wait, until the board has accepted the command. The other methods that return `Promise<void>` finish when the command is sent.
+- **An error of the board** makes a method that waits throw `Device error: ...`. For a method that does not wait, it arrives in `onMessage` as a `command_error`, with `payload.command_type` and `payload.error`.
+- **The limit is 5 seconds.** A method that waits throws if the board has not answered by then.
+- **A wrong argument** throws before anything is sent, with code `invalid_argument` and a message that names the argument.
+- **A command that the firmware does not have** throws with code [`command_not_supported`](#command-capabilities).
+- The board forgets pins, buses, counters and the fail-safe when it restarts. Configure them in `onDeviceConnect`.
+
+Answers have the type `DeviceResponse`. Check `type` before you read `payload`, so that TypeScript knows its fields:
+
+```typescript
+const reading = await this.env.DEVICE.getTemperature();
+if (reading.type === "temperature_result") {
+  console.log(reading.payload.celsius);
+}
+```
+
+## Pin numbers
+
+A pin is its GPIO number, not its position on the board. The [hardware pages](/hardware/) list the pins of each board.
+
+Pin `99` is the **onboard LED** of every board. It works only with `setGpioState`: no PWM, and reading it does not give its state. On an ESP32 it needs firmware 1.1.0; with 1.0.0, use the GPIO number of the LED: `2` on most ESP32 boards, `8` on the ESP32-C3 and ESP32-C61 DevKits.
+
+ESP32 boards also refuse the pins of the flash memory and of the serial console (UART0), with `GPIO pin is reserved (flash/console)`.
 
 ## GPIO
 
-```typescript
-await this.env.DEVICE.setGpioState(pin: number, state: "high" | "low"): Promise<void>
-```
-
-Drive a GPIO output. Use `99` for the onboard LED. Pico W GPIOs are 0–22, 26–28; ESP32 ranges depend on chip - see the [Pico pinout](/hardware/pico-w/) and ESP32 hardware pages.
+### setGpioState
 
 ```typescript
-await this.env.DEVICE.getPinState(pin: number, mode: "analog" | "digital"): Promise<DeviceResponse>
+setGpioState(pin: number, state: "high" | "low"): Promise<void>
 ```
 
-Read once. Resolves with a `pin_state_update` event whose `payload.value` is `"high" | "low"` for digital reads or a number 0..4095 for analog (Pico ADC).
+Makes the pin an output and sets it.
 
 ```typescript
-await this.env.DEVICE.configureGpioInputMonitoring(
-  pin: number,
-  enable: boolean,
-  pull?: "up" | "down" | "none"
-): Promise<void>
+await this.env.DEVICE.setGpioState(5, "high");
 ```
 
-Subscribe to GPIO transitions. Each transition fires a `gpio_state_changed` event (handled in `onMessage`).
+### getPinState
+
+```typescript
+getPinState(pin: number, mode: "digital" | "analog"): Promise<DeviceResponse>
+```
+
+Reads a pin once. The answer is `pin_state_update`, with `payload.value`:
+
+- `"digital"`: `"high"` or `"low"`.
+- `"analog"`: a number from 0 to 4095, on a pin with an analog input: 26 to 28 on the Pico, 32 to 39 on the ESP32, 0 to 4 on the ESP32-C3, 1, 3, 4 and 5 on the ESP32-C61. Other pins give `0`, without an error.
+
+```typescript
+const reading = await this.env.DEVICE.getPinState(26, "analog");
+if (reading.type === "pin_state_update" && reading.payload.mode === "analog") {
+  console.log(`${((reading.payload.value / 4095) * 3.3).toFixed(2)} V`);
+}
+```
+
+### configureGpioInputMonitoring
+
+```typescript
+configureGpioInputMonitoring(pin: number, enable: boolean, pull?: "up" | "down" | "none"): Promise<void>
+```
+
+Watches an input. Each change arrives in `onMessage` as `gpio_state_changed`, with `payload.pin` and `payload.state`. There is no event for the state at the start: read it with `getPinState`.
+
+`pull` is the resistor inside the chip, `"up"` by default: right for a button between the pin and GND. Use `"down"` for a button to 3.3 V.
+
+```typescript
+await this.env.DEVICE.configureGpioInputMonitoring(4, true, "up");
+```
+
+An ESP32 looks at its inputs every 50 ms, so it misses shorter pulses. To count pulses, use a [counter](#counters).
 
 ## PWM
 
 ```typescript
-await this.env.DEVICE.setPwmState(pin: number, frequency: number, dutyCycle: number): Promise<void>
+setPwmState(pin: number, frequency: number, dutyCycle: number): Promise<void>
 ```
 
-`dutyCycle` is **0..1**, not 0..100. Typical frequencies: 1000–25000 Hz for LEDs, 50 Hz for hobby servos.
-
-## I2C
+`frequency` is in Hz, from 1 to 50,000,000. `dutyCycle` is from **0 to 1**, not a percentage: `0.5` is half. Typical frequencies are 1,000 to 25,000 for LEDs and motors.
 
 ```typescript
-await this.env.DEVICE.i2cConfigure(bus, sdaPin, sclPin, frequency?): Promise<void>
-await this.env.DEVICE.i2cScan(bus: number): Promise<DeviceResponse>           // → i2c_scan_result
-await this.env.DEVICE.i2cWrite(bus, address, data: string[]): Promise<void>
-await this.env.DEVICE.i2cRead(bus, address, bytesToRead, registerToRead?): Promise<DeviceResponse>
-                                                                                // → i2c_read_result
+await this.env.DEVICE.setPwmState(5, 1000, 0.5);
 ```
 
-Addresses are hex strings (`"0x3C"`); data is an array of single-byte hex strings (`["0xAE", "0xD5"]`). See the [I2C guide](/guides/using-i2c/) for batch writes and patterns.
-
-## SPI
-
-```typescript
-await this.env.DEVICE.spiConfigure(
-  bus, clkPin, mosiPin, misoPin, csPin, frequency, mode: 0 | 1 | 2 | 3
-): Promise<void>
-await this.env.DEVICE.spiTransfer(bus, data: string[]): Promise<DeviceResponse> // full-duplex
-await this.env.DEVICE.spiWrite(bus, data: string[]): Promise<void>
-await this.env.DEVICE.spiRead(bus, bytesToRead): Promise<DeviceResponse>
-```
-
-See the [SPI guide](/guides/using-spi/).
-
-## UART
-
-```typescript
-await this.env.DEVICE.uartConfigure(
-  port, txPin, rxPin, baudRate,
-  dataBits?: 5|6|7|8, stopBits?: 1|2, parity?: "none" | "even" | "odd"
-): Promise<void>
-await this.env.DEVICE.uartWrite(port, data: string[]): Promise<void>
-await this.env.DEVICE.uartRead(port, bytesToRead, timeoutMs?): Promise<DeviceResponse>
-```
-
-See the [UART guide](/guides/using-uart/).
-
-## Addressable LEDs (WS2812 / NeoPixel - Pico)
-
-```typescript
-await this.env.DEVICE.pioWs2812Configure(pin: number, numLeds: number): Promise<void>
-await this.env.DEVICE.pioWs2812Update(pixels: [number, number, number][]): Promise<void>
-```
-
-One `[r, g, b]` triplet per LED. Each channel is 0–255. See the [Addressable LEDs guide](/guides/addressable-leds/).
-
-## Watchdog
-
-```typescript
-await this.env.DEVICE.watchdogConfigure(timeoutMs: number, enable: boolean): Promise<void>
-await this.env.DEVICE.watchdogFeed(): Promise<void>
-```
-
-Once enabled, the watchdog cannot be disabled until reboot. Call `watchdogFeed` within `timeoutMs` or the chip hard-resets.
+- ESP32: up to four different frequencies at the same time.
+- Pico: the two pins of a pair (0 and 1, 2 and 3, ...) share one frequency.
 
 ## Servo
 
 ```typescript
-await this.env.DEVICE.setServo(pin: number, angle: number, options?: { minUs?: number; maxUs?: number }): Promise<void>
+setServo(pin: number, angle: number, options?: { minUs?: number; maxUs?: number }): Promise<void>
 ```
 
-Moves a hobby servo to an angle from 0 to 180, and holds it there. `await this.env.DEVICE.setPwmState(pin, 50, 0)` releases it.
+Moves a hobby servo to an angle from 0 to 180, and holds it there. `setPwmState(pin, 50, 0)` releases it.
 
-- If the servo does not reach the ends, or pushes against them, change the pulse at 0 and at 180 degrees with `minUs` and `maxUs` (544 and 2400 microseconds by default). A servo for 90 degrees often needs 1000 and 2000.
+```typescript
+await this.env.DEVICE.setServo(5, 90);
+```
+
+- If the servo does not reach the ends, or pushes against them, change the pulse at 0 and at 180 degrees with `minUs` and `maxUs`: 544 and 2400 microseconds by default, from 100 to 5000. A servo for 90 degrees often needs 1000 and 2000.
 - Give the servo its own 5 V supply, with GND connected to the board. From the 3V3 pin it can restart the board when it moves.
-- On the Pico, do not use the other pin of the pair (0 and 1, 2 and 3, ...) for PWM at another frequency.
+- On the Pico, do not use the other pin of the pair for PWM at another frequency.
 
 ## Counters
 
 ```typescript
-await this.env.DEVICE.configureCounter(pin: number, options?: {
+configureCounter(pin: number, options?: {
   edge?: "rising" | "falling" | "both"; // default "falling"
   pull?: "up" | "down" | "none";        // default "up"
-  debounceUs?: number;                  // default 0
+  debounceUs?: number;                  // default 0, up to 100000
   pinB?: number;                        // second pin of an encoder
 }): Promise<void>
-await this.env.DEVICE.readCounter(pin: number, options?: { reset?: boolean }): Promise<{ count: number; elapsedMs: number }>
+readCounter(pin: number, options?: { reset?: boolean }): Promise<{ count: number; elapsedMs: number }>
 ```
 
 Counts pulses on the board: flow meters, energy meters, rain gauges, fans. No pulse is lost while your script does something else or the server is away.
 
 ```typescript
+import { DeviceEntrypoint } from "@devicesdk/core";
+
 export class WaterMeter extends DeviceEntrypoint {
-  crons = { report: '* * * * *' };
+  crons = { report: "* * * * *" };
 
   async onDeviceConnect() {
     await this.env.DEVICE.configureCounter(4);
@@ -135,10 +142,10 @@ export class WaterMeter extends DeviceEntrypoint {
   async onCron() {
     const { count, elapsedMs } = await this.env.DEVICE.readCounter(4, { reset: true });
     // This sensor gives 450 pulses per litre.
-    await this.env.DEVICE.emitState('flow', (count / 450) * (60_000 / elapsedMs));
-    const total = ((await this.env.DEVICE.kv.get<number>('pulses')) ?? 0) + count;
-    await this.env.DEVICE.kv.put('pulses', total);
-    await this.env.DEVICE.emitState('litres', total / 450);
+    await this.env.DEVICE.emitState("flow", (count / 450) * (60_000 / elapsedMs));
+    const total = ((await this.env.DEVICE.kv.get<number>("pulses")) ?? 0) + count;
+    await this.env.DEVICE.kv.put("pulses", total);
+    await this.env.DEVICE.emitState("litres", total / 450);
   }
 }
 ```
@@ -150,19 +157,169 @@ export class WaterMeter extends DeviceEntrypoint {
 - Up to 8 counters. The limit is around 50,000 pulses per second for all of them together; it is for sensors, not for measuring fast signals.
 - The input must not be above 3.3 V. Many flow and energy meters have an open output, for which the default `pull: "up"` is right.
 
+## I2C
+
+### Configure the I2C bus
+
+There is no typed method for this: use [`sendCommand`](#raw-commands). `frequency` is in Hz and optional.
+
+```typescript
+await this.env.DEVICE.sendCommand({
+  type: "i2c_configure",
+  payload: { bus: 0, sda_pin: 4, scl_pin: 5, frequency: 400_000 },
+});
+```
+
+`bus` is `0` or `1`. On an ESP32 you must configure the bus before you use it. On a Pico, bus 0 is on pins 4 and 5 and bus 1 on pins 6 and 7, at 100 kHz, until you change it; only [some pairs of pins](/hardware/pico-w/) work.
+
+### i2cScan, i2cWrite and i2cRead
+
+```typescript
+i2cScan(bus: number): Promise<DeviceResponse>
+i2cWrite(bus: number, address: string, data: string[]): Promise<void>
+i2cRead(bus: number, address: string, bytesToRead: number, registerToRead?: string): Promise<DeviceResponse>
+```
+
+Addresses and bytes are hex strings: `"0x3C"`, and `["0xAE", "0xD5"]` with one byte per element.
+
+| Method | Answer |
+|---|---|
+| `i2cScan` | `i2c_scan_result` with `addresses_found: string[]` |
+| `i2cRead` | `i2c_read_result` with `data: string[]` |
+
+`registerToRead` is a byte that the board writes before it reads. The most for one read or write is 256 bytes.
+
+For common sensors, use a [ready-made driver](/guides/using-i2c/#sensor-drivers) (BME280, SHT3x, BH1750, ADS1115, INA219). The [I2C guide](/guides/using-i2c/) also covers displays and several writes in one command.
+
+## SPI
+
+```typescript
+spiConfigure(bus: number, clkPin: number, mosiPin: number, misoPin: number, csPin: number, frequency: number, mode: 0 | 1 | 2 | 3): Promise<void>
+spiTransfer(bus: number, data: string[]): Promise<DeviceResponse>
+spiWrite(bus: number, data: string[]): Promise<void>
+spiRead(bus: number, bytesToRead: number): Promise<DeviceResponse>
+```
+
+`frequency` is from 1 to 62,500,000 Hz. `spiTransfer` writes and reads at the same time and answers `spi_transfer_result`; `spiRead` answers `spi_read_result`. Both have `payload.data: string[]`. Read at most 256 bytes at a time.
+
+The ESP32-C3 has only bus `0`. On the ESP32-C61, SPI does not work: its onboard LED uses the only bus. See the [SPI guide](/guides/using-spi/).
+
+## UART
+
+```typescript
+uartConfigure(port: number, txPin: number, rxPin: number, baudRate: number, dataBits?: 5 | 6 | 7 | 8, stopBits?: 1 | 2, parity?: "none" | "even" | "odd"): Promise<void>
+uartWrite(port: number, data: string[]): Promise<void>
+uartRead(port: number, bytesToRead: number, timeoutMs?: number): Promise<DeviceResponse>
+```
+
+The defaults are 8 data bits, 1 stop bit and no parity. `baudRate` is from 50 to 5,000,000. `uartRead` answers `uart_read_result` with `data` and `bytes_read`, which can be fewer than you asked for. Read at most 256 bytes at a time, and keep `timeoutMs` below 5000: the script stops waiting after 5 seconds.
+
+On an ESP32, port `0` is the console of the firmware and cannot be used. See the [UART guide](/guides/using-uart/).
+
+## Addressable LEDs (WS2812 / NeoPixel)
+
+```typescript
+pioWs2812Configure(pin: number, numLeds: number): Promise<void>
+pioWs2812Update(pixels: [number, number, number][]): Promise<void>
+```
+
+`pixels` has one `[r, g, b]` per LED, each from 0 to 255. Configure the strip once, then update it with as many pixels as you configured.
+
+```typescript
+await this.env.DEVICE.pioWs2812Configure(2, 3);
+await this.env.DEVICE.pioWs2812Update([[255, 0, 0], [0, 255, 0], [0, 0, 255]]);
+```
+
+Works on the Pico W, Pico 2 W, ESP32-C3 and ESP32-C61, not on the classic ESP32. The most is 256 LEDs on a Pico and 291 on an ESP32. See the [Addressable LEDs guide](/guides/addressable-leds/).
+
+## Onboard temperature
+
+```typescript
+getTemperature(): Promise<DeviceResponse>
+```
+
+Reads the sensor inside the chip. The answer is `temperature_result` with `payload.celsius`. The chip warms itself, so it reads a few degrees above the room. The classic ESP32 has no such sensor: the call fails there.
+
+## 1-Wire (DS18B20)
+
+```typescript
+onewireSearch(pin: number): Promise<DeviceResponse>
+onewireReadTemperature(pin: number, rom?: string): Promise<DeviceResponse>
+```
+
+| Method | Answer |
+|---|---|
+| `onewireSearch` | `onewire_search_result` with `roms: string[]`, one code of 16 hex characters per sensor, up to 8 |
+| `onewireReadTemperature` | `onewire_temp_result` with `rom` and `celsius` |
+
+With one sensor on the pin, leave `rom` out. With several, pass the code of the one to read.
+
+- `pin` is from 0 to 28.
+- The data line needs a **4.7 kOhm resistor to 3V3**.
+- A read takes about 750 ms, and other commands to this board wait meanwhile. Read on a [cron](/concepts/cron-scheduling/), not in a fast loop.
+- On the ESP32-C61, 1-Wire uses UART port 1: do not use that port for something else.
+
+See the [DS18B20 recipe](/recipes/ds18b20-probe/).
+
+## DHT11 / DHT22
+
+```typescript
+dhtRead(pin: number, model: "dht11" | "dht22"): Promise<DeviceResponse>
+```
+
+Reads the temperature and the humidity of a DHT11 or DHT22 (AM2302) sensor. The answer is `dht_read_result` with `payload.celsius` and `payload.humidity_pct`.
+
+```typescript
+const reading = await this.env.DEVICE.dhtRead(4, "dht22");
+if (reading.type === "dht_read_result") {
+  console.log(`${reading.payload.celsius} C, ${reading.payload.humidity_pct} %`);
+}
+```
+
+- `pin` is from 0 to 28, with a 10 kOhm resistor to 3V3. Many sensor modules have it already.
+- A DHT11 gives whole degrees from 0 up. A DHT22 gives tenths and also negative temperatures.
+- Wait at least **2 seconds** between two reads of the same pin: the board refuses faster reads.
+- A read that arrives damaged fails with an error, not with a wrong value. Try again after 2 seconds.
+
+## KV state
+
+```typescript
+kv.get<T>(key: string): Promise<T | undefined>
+kv.put<T>(key: string, value: T): Promise<void>
+kv.delete(key: string): Promise<boolean>
+```
+
+Saves values of this device on the server. They survive reconnects, deploys and restarts, and work while the board is offline. A value is anything that JSON can hold. A key has up to 128 characters and a value up to 64 KB of JSON; `put` throws above that. `delete` returns `false` when the key did not exist.
+
+```typescript
+const starts = ((await this.env.DEVICE.kv.get<number>("starts")) ?? 0) + 1;
+await this.env.DEVICE.kv.put("starts", starts);
+```
+
+You can also [read and change the values from outside](/concepts/kv-inspector/) the script.
+
+## Logs and state events
+
+```typescript
+emitState(entityId: string, value: unknown): Promise<void>
+persistLog(level: string, message: string): Promise<void>
+```
+
+`emitState` publishes a value, such as a temperature, to the **State** page of the device, to Home Assistant and to the API, with its history. See [Emit state](/concepts/emit-state/).
+
+`persistLog` writes a line to the log of the device. You rarely need it: `console.log`, `info`, `warn`, `error` and `debug` do the same. The server keeps the last 1,000 lines of each device, for 24 hours.
+
 ## Fail-safe outputs
 
 ```typescript
-await this.env.DEVICE.configureFailsafe(timeoutMs: number, outputs: Record<number, "high" | "low">): Promise<void>
+configureFailsafe(timeoutMs: number, outputs: Record<number, "high" | "low">): Promise<void>
 ```
 
 An output keeps its last state when the board loses the server: a relay that was on stays on. With a fail-safe, the board sets the outputs that you choose by itself, after `timeoutMs` (1 second to one day) without a connection.
 
 ```typescript
-async onDeviceConnect() {
-  // Heater and pump off after 30 seconds without the server.
-  await this.env.DEVICE.configureFailsafe(30_000, { 4: "low", 5: "low" });
-}
+// Heater and pump off after 30 seconds without the server.
+await this.env.DEVICE.configureFailsafe(30_000, { 4: "low", 5: "low" });
 ```
 
 - Call it from `onDeviceConnect`. The board forgets it when it restarts. Until the script runs again, only a resistor on the pin can hold an output in a safe state.
@@ -171,108 +328,79 @@ async onDeviceConnect() {
 - When the server is back, the outputs stay as they are until your script sets them. The device log has a line saying that the fail-safe was used.
 - Up to 16 pins, including PWM pins, which stop their signal. A new call replaces the previous one, and `{}` turns it off.
 
-## Onboard temperature
+## Watchdog
 
 ```typescript
-await this.env.DEVICE.getTemperature(): Promise<DeviceResponse>   // → temperature_result
+watchdogConfigure(timeoutMs: number, enable: boolean): Promise<void>
+watchdogFeed(): Promise<void>
 ```
 
-Reads the chip's built-in sensor. Less accurate than an external sensor (BME280, DS18B20). The [Discord temperature recipe](/recipes/post-discord-webhook/) uses it.
+Restarts the board if your script does not call `watchdogFeed` in time. To turn outputs off when something fails, use the [fail-safe](#fail-safe-outputs) instead: a restart alone does not make them safe.
 
-## 1-Wire (DS18B20)
-
-```typescript
-await this.env.DEVICE.onewireSearch(pin: number): Promise<DeviceResponse>
-  // → onewire_search_result: { pin, roms: string[] }
-await this.env.DEVICE.onewireReadTemperature(pin: number, rom?: string): Promise<DeviceResponse>
-  // → onewire_temp_result: { pin, rom, celsius }
-```
-
-`onewireSearch` walks the bus and returns one 16-character uppercase hex ROM code per DS18B20 found, so several probes can share a single GPIO. Pass one of those codes as `rom` to address a specific probe; omit it and the firmware uses Skip ROM, which is only correct when exactly one device is on the bus. `pin` must be an integer in 0..28 on every platform.
-
-The data line needs a **4.7 kOhm pull-up to 3V3**. Each read blocks the device's worker for the 750 ms conversion, so poll on a cron rather than in a tight loop. On the ESP32 the bus is driven by the `espressif/onewire_bus` component - through the RMT peripheral on the ESP32 and ESP32-C3, and through the UART1 peripheral on the ESP32-C61 (which has no RMT; leave that UART port free there).
-
-## DHT11 / DHT22
-
-```typescript
-await this.env.DEVICE.dhtRead(pin: number, model: "dht11" | "dht22"): Promise<DeviceResponse>
-  // → dht_read_result: { pin, celsius, humidity_pct }
-```
-
-One command returns both temperature and humidity. DHT11 reports whole degrees and whole percent; DHT22 reports tenths and handles negative temperatures. The firmware enforces a **2 second minimum between reads on the same pin** and fails the command if you ask sooner - the sensors return corrupt frames when polled faster.
-
-The DHT frame is bit-banged on both platforms: on the Pico the ~5 ms frame runs on core 1 with interrupts disabled (core 0 keeps the network alive), and on the ESP32 only each individual bit pulse (~120 us) disables interrupts, with the worker task pinned off the WiFi core. A failed checksum surfaces as a `command_error` rather than a bogus reading. See the [DS18B20 recipe](/recipes/ds18b20-probe/).
-
-## KV state
-
-```typescript
-this.env.DEVICE.kv.get<T>(key: string): Promise<T | undefined>
-this.env.DEVICE.kv.put<T>(key: string, value: T): Promise<void>
-this.env.DEVICE.kv.delete(key: string): Promise<boolean>
-```
-
-Per-device key/value storage. Persists across reconnects, deploys, and reboots. Values are JSON-serialised. Keys are limited to 128 characters and serialized values to 64 KB; writes that exceed either limit throw and are not stored. See the [KV recipe](/recipes/persist-counter-kv/) and how to [read and change it from outside](/concepts/kv-inspector/).
-
-## Logs and state events
-
-```typescript
-this.env.DEVICE.persistLog(level: string, message: string): Promise<void>
-this.env.DEVICE.emitState(entityId: string, value: unknown): Promise<void>
-```
-
-`persistLog` writes a structured log entry visible in `devicesdk logs --tail` and the dashboard - but `console.log/info/warn/error` are captured automatically, so prefer those. `emitState` publishes telemetry to dashboard watchers and (if declared in `devicesdk.ts`) Home Assistant. See [Emit state](/concepts/emit-state/).
-
-Values published with `emitState` are stored by the server:
-
-- `GET /v1/projects/:projectId/devices/:deviceId/state` returns the last-known value per entity (`states[]` with `entity_id`, `value`, `source`, `updated_at`).
-- `GET /v1/projects/:projectId/devices/:deviceId/state/:entity` returns that entity's history, ascending by `created_at`. Query parameters:
-  - `since` / `until` - epoch ms bounds.
-  - `limit` - 1..2000 (default 500). **Without `since`** the response holds the most recent `limit` rows; **with `since`** it reads forward from that point.
-  - `cursor` - the opaque `next_cursor` from the previous page (a malformed cursor is `400 invalid_cursor`).
-  - `downsample` - target number of points; keeps the last real sample per time bucket, never averages.
-- Watchers receive the last-known values as `state` frames with `replay: true` on connect.
+- **ESP32**: `timeoutMs` is from 1,000 to 30,000. A script that cannot reach the board also cannot feed it, so the board restarts when the connection is away for longer than that. `enable: false` turns it off.
+- **Pico**: the firmware has its own watchdog, which it always feeds. Your value only changes its time, moved into 5,000 to 8,000 ms, and it cannot be turned off again. It restarts a firmware that hangs, not a board whose script stopped.
 
 ## Deep sleep
 
 ```typescript
-await this.env.DEVICE.deepSleep(seconds: number): Promise<void>
+deepSleep(seconds: number): Promise<void>
 ```
 
-Turns an ESP32 off for up to a week, to run on a battery. It then starts again, connects and runs `onDeviceConnect`. While it sleeps the device is not offline: it sends no alert and shows when it wakes up. See [Running on a battery](/guides/battery/).
+Turns an ESP32 off for 1 second to one week, to run on a battery. It then starts again, connects and runs `onDeviceConnect`. While it sleeps the device is not offline: it sends no alert and shows when it wakes up. The Pico does not have it. See [Running on a battery](/guides/battery/).
 
 ## Reboot
 
 ```typescript
-await this.env.DEVICE.reboot(): Promise<void>
+reboot(): Promise<void>
 ```
 
-Soft-reboot the device. Don't chain commands after this - there is no offline command queue, so commands sent while the device is not connected throw (void methods) or reject (response-awaiting methods). Handle the rejection or retry from a cron or `onDeviceConnect`.
+Restarts the board. It connects again by itself and `onDeviceConnect` runs. Do not send commands after it: they fail until the board is back.
 
-## Lower-level escape hatches
-
-When a typed wrapper doesn't yet exist, you can emit raw commands:
+## Raw commands
 
 ```typescript
-await this.env.DEVICE.sendCommand(command: Omit<DeviceCommand, "id">): Promise<void>
-await this.env.DEVICE.sendCommandAndWait<T>(command: Omit<T, "id">): Promise<DeviceResponse>
+sendCommand(command: { type: string; payload: object }): Promise<void>
+sendCommandAndWait(command: { type: string; payload: object }): Promise<DeviceResponse>
 ```
 
-Prefer the typed methods above whenever possible.
+Send a command by its name. You need them only for the three commands without a method:
 
-## Firmware version reporting
+| Command | Use |
+|---|---|
+| `i2c_configure` | [Choose the pins of an I2C bus](#configure-the-i2c-bus) |
+| `i2c_batch_write` | [Several I2C writes in one command](/guides/using-i2c/#batch-writes) |
+| `display_update` | OLED displays. Use the [`SSD1306` class](/recipes/oled-live-data/) instead |
 
-When a device connects, its firmware reports a semver `firmware_version` (e.g. `0.4.0`) and a `device_type` (e.g. `esp32c3`, `pico-w`) as part of the connection handshake. The server stores and exposes both: `devicesdk status` shows a FIRMWARE column, the dashboard device page shows a Firmware row, and the REST API returns `firmware_version` and `device_type` on the device object.
+The same names and payloads work outside a script, in `POST /v1/projects/:projectId/devices/:deviceId/command`, [`devicesdk inspect`](/cli/inspect/) and the [MCP](/mcp/) tool `devicesdk_send_command`.
 
 ## Command capabilities
 
-The handshake is also the capability contract. The first frame after the WebSocket opens is:
+Each firmware tells the server which commands it has when it connects. A command that is not in that list fails at once, in a script with code `command_not_supported`, and in the API with:
+
+```json
+{
+  "success": false,
+  "code": "command_not_supported",
+  "error": "Command 'pio_ws2812_configure' is not supported by esp32 firmware 1.0.0.",
+  "hint": "Reflash the device with a firmware release that implements 'pio_ws2812_configure' (devicesdk flash <device>) or use a target that supports it. The firmware announced: reboot, set_gpio_state, ...",
+  "docs": "https://docs.devicesdk.com/concepts/device-api/#command-capabilities"
+}
+```
+
+Either the firmware is old, and you [update it](/guides/updating-firmware/), or the board cannot do it. See the capabilities of a device, also while it is offline, in `GET /v1/projects/:projectId/devices/:deviceId/status`: `capabilities`, `firmware_version`, `device_type` and `limits`. No firmware has `set_pin_config`, although the types include it.
+
+> **Firmware too old**: a firmware that does not send this list is refused, with close code `4400` and a `firmware too old: reflash` line in the device log. [Flash the board](/cli/flash/) again with a cable.
+
+## The first message of the board
+
+This is for people who write their own firmware. The first message after the WebSocket opens must be:
 
 ```json
 {
   "type": "device_connected",
   "payload": {
     "protocol": 1,
-    "firmware_version": "0.4.0",
+    "firmware_version": "1.0.0+0000000001",
     "device_type": "esp32c61",
     "capabilities": ["reboot", "set_gpio_state", "get_pin_state", "i2c_scan"],
     "limits": { "max_frame_bytes": 4608, "max_command_payload_bytes": 4096 }
@@ -280,38 +408,14 @@ The handshake is also the capability contract. The first frame after the WebSock
 }
 ```
 
-- `protocol` is the wire protocol version the firmware speaks. A server that speaks a different version closes the connection instead of guessing.
-- `capabilities` lists exactly the command types that firmware implements. Each firmware derives the list from its own dispatch table, so it cannot drift from what the device actually runs. There is no platform-wide command list assumption: `pio_ws2812_*` exists only on Pico, `set_pin_config` is not implemented by any current firmware, and targets can gain or lose commands between releases.
-- `limits` is informational for now: the server stores and reports it but does not size or split frames from it yet.
-- `limits` and `telemetry` are bounded when serialized as UTF-8 JSON: `MAX_HANDSHAKE_LIMITS_BYTES` (1024 bytes) and `MAX_HANDSHAKE_TELEMETRY_BYTES` (2048 bytes). Known fields are always kept; unknown keys from newer firmware are kept only while they fit the byte budget and a bounded key count/depth, and excess unknown keys are dropped without rejecting the handshake. `limits` is what gets persisted and reported; `telemetry` is live-only and returned to clients while connected.
-
-The server persists the matrix (protocol, capabilities, limits) on the device, so `GET /v1/projects/<project>/devices/<device>/status` reports `protocol`, `capabilities` and `limits` even while the device is offline, and watchers receive them in the `status` event.
-
-Sending a command the firmware did not announce fails immediately, before any frame reaches the device, with an actionable error instead of the 5 second command timeout:
-
-```json
-{
-  "success": false,
-  "code": "command_not_supported",
-  "error": "Command 'pio_ws2812_configure' is not supported by esp32c61 firmware 0.4.0.",
-  "hint": "Reflash the device with a firmware release that implements 'pio_ws2812_configure' (devicesdk flash <device>) or use a target that supports it. The firmware announced: reboot, set_gpio_state, ...",
-  "docs": "https://docs.devicesdk.com/concepts/device-api/#command-capabilities"
-}
-```
-
-The same gate applies to `this.env.DEVICE.*` calls from a script: the error carries `code: "command_not_supported"` plus a `hint`. A socket that opens but never sends `device_connected` (or a reconnect that skips it) is not authorized by the previous handshake: commands fail with HTTP 503 `handshake_incomplete` until the device announces itself again.
-
-> Firmware that predates the capabilities handshake (no `protocol`/`capabilities` in the handshake) is **rejected** on connect with close code `4400` and a `firmware too old: reflash` line in the device log. There is no legacy compatibility mode: reflash the device once, and it keeps working.
-
-## WebSocket frame limit
-
-Both the server and `devicesdk dev` accept inbound WebSocket frames up to the shared `WS_MAX_PAYLOAD_BYTES` cap (64 KiB). Normal device frames stay below 2 KiB (256-byte hex read results and a 1.5 KiB handshake buffer); the worst known case, the Pico echoing an untruncated command id in a `command_error`, is still far below 64 KiB. The simulator can answer a 4096-byte read with ~29 KiB of hex data; 64 KiB leaves clear headroom for all of these while replacing Bun's 16 MiB and `ws`'s 100 MiB defaults. Outbound command frames are unchanged: they stay bounded by the 4096-byte command payload and the device's 4608-byte `max_frame_bytes`.
-
-- **Server (Bun):** a larger frame is never delivered to a message handler. Bun 1.3.14 closes the socket at transport level; the server `close` callback reports code `1006` with reason `Received too big message`, and the peer observes `1006` without a WebSocket close frame (not RFC 6455 `1009`).
-- **`devicesdk dev` (`ws`):** a larger frame makes `ws` reject the frame and close the client with `1009` (empty reason); the dev server and worker stay up for the next connection.
+- `protocol` must be the version of the server, now `1`. The server closes the connection on any other.
+- `capabilities` are the commands that the firmware has.
+- `limits` can have up to 1,024 bytes as JSON, and the optional `telemetry` up to 2,048. Fields above that are dropped.
+- Until this message arrives, commands fail with HTTP 503 [`handshake_incomplete`](/errors/handshake_incomplete/).
+- A message from the board can have up to 64 KiB. The server closes the connection on a larger one.
 
 ## Related
 
-- [Device entrypoints](/concepts/entrypoints/) - how methods on `DeviceEntrypoint` connect to this surface.
-- [Cookbook](/recipes/) - task-shaped recipes that use these methods.
-- [Error reference](/errors/) - what runtime errors look like.
+- [Device entrypoints](/concepts/entrypoints/) - the class that uses these methods
+- [Recipes](/recipes/) - short complete scripts
+- [Error reference](/errors/) - what each error code means

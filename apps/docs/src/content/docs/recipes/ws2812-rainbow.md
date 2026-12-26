@@ -1,22 +1,23 @@
 ---
 title: How do I drive a WS2812 strip with a rainbow effect?
-description: Configure the strip on the Pico's PIO, animate a slow hue shift via cron
+description: Animate a rainbow on a WS2812 (NeoPixel) strip with pioWs2812Configure, pioWs2812Update and a timer, with wiring and brightness limit.
 sidebar:
   order: 50
 ---
 
-
-WS2812 (NeoPixel) strips are addressable RGB LEDs. On the Pico, DeviceSDK drives them through the PIO peripheral; on ESP32 boards, the firmware uses the led_strip component. The script-side API is the same.
+A rainbow that moves along a strip of 30 WS2812 (NeoPixel) LEDs. It works on a Pico W, Pico 2 W, ESP32-C3 and ESP32-C61, but not on the classic ESP32.
 
 ## Wiring
 
-| WS2812 | Pico W |
-|---|---|
-| VCC | 5V (VBUS) for short strips, external supply for >8 LEDs |
-| GND | GND (shared with Pico GND if external supply) |
-| DIN | GP2 |
+For a Pico W:
 
-Strips with more than ~8 LEDs draw too much current to power from VBUS - give them their own 5V supply and tie grounds together.
+| Strip | Connect to |
+|---|---|
+| 5V | 5 V supply |
+| GND | GND of the supply and GND of the Pico |
+| DIN | GP2 (pin 4) |
+
+For up to 8 LEDs you can take the 5 V from the VBUS pin of the Pico. For more, use a separate supply: at the brightness of this recipe, 30 LEDs need less than 0.5 A, and at full white 1.8 A.
 
 ## `devicesdk.ts`
 
@@ -26,9 +27,9 @@ import { defineConfig } from "@devicesdk/cli";
 export default defineConfig({
   projectId: "rainbow-strip",
   devices: {
-    strip: {
+    main: {
       className: "Rainbow",
-      main: "./src/devices/strip.ts",
+      main: "./src/devices/main.ts",
       deviceType: "pico-w",
       wifi: { ssid: "YOUR_WIFI_SSID", password: "YOUR_WIFI_PASSWORD" },
     },
@@ -36,70 +37,78 @@ export default defineConfig({
 });
 ```
 
-## `src/devices/strip.ts`
+## `src/devices/main.ts`
 
 ```typescript
 import { DeviceEntrypoint } from "@devicesdk/core";
 
+const LED_PIN = 2;
 const NUM_LEDS = 30;
-const PIN = 2;
-
-function hsvToRgb(h: number, s: number, v: number): [number, number, number] {
-  // h: 0..360, s/v: 0..1
-  const c = v * s;
-  const x = c * (1 - Math.abs(((h / 60) % 2) - 1));
-  const m = v - c;
-  let [r, g, b] = [0, 0, 0];
-  if (h < 60) [r, g, b] = [c, x, 0];
-  else if (h < 120) [r, g, b] = [x, c, 0];
-  else if (h < 180) [r, g, b] = [0, c, x];
-  else if (h < 240) [r, g, b] = [0, x, c];
-  else if (h < 300) [r, g, b] = [x, 0, c];
-  else [r, g, b] = [c, 0, x];
-  return [
-    Math.round((r + m) * 255),
-    Math.round((g + m) * 255),
-    Math.round((b + m) * 255),
-  ];
-}
+const BRIGHTNESS = 0.2; // 0 to 1
+const FRAME_MS = 100;
 
 export class Rainbow extends DeviceEntrypoint {
-  // Update once a second - the hue offset advances each tick, the rainbow rolls.
-  crons = { tick: "* * * * *" };
+  private timer?: ReturnType<typeof setInterval>;
+  private offset = 0;
 
   async onDeviceConnect() {
-    await this.env.DEVICE.pioWs2812Configure(PIN, NUM_LEDS);
-    // Render once on boot so the strip lights even before the first cron.
-    await this.render(0);
+    await this.env.DEVICE.pioWs2812Configure(LED_PIN, NUM_LEDS);
+    clearInterval(this.timer);
+    this.timer = setInterval(() => {
+      this.draw().catch((error) => console.warn(`Frame skipped: ${error}`));
+    }, FRAME_MS);
+    console.log("Rainbow started");
   }
 
-  async onCron() {
-    const offset = (await this.env.DEVICE.kv.get<number>("offset")) ?? 0;
-    const next = (offset + 30) % 360; // shift 30° per tick
-    await this.env.DEVICE.kv.put("offset", next);
-    await this.render(next);
+  async onDeviceDisconnect() {
+    clearInterval(this.timer);
   }
 
-  private async render(offset: number) {
-    const pixels: [number, number, number][] = [];
-    for (let i = 0; i < NUM_LEDS; i++) {
-      const hue = (offset + (i * 360) / NUM_LEDS) % 360;
-      // Cap brightness at 0.2 so the strip doesn't blast eyes / draw too much current.
-      pixels.push(hsvToRgb(hue, 1, 0.2));
-    }
+  private async draw() {
+    this.offset = (this.offset + 5) % 360;
+    const pixels = Array.from({ length: NUM_LEDS }, (_, i) =>
+      hueToRgb((this.offset + (i * 360) / NUM_LEDS) % 360),
+    );
     await this.env.DEVICE.pioWs2812Update(pixels);
   }
 }
+
+/** Color of a hue from 0 to 360: 0 is red, 120 green, 240 blue. */
+function hueToRgb(hue: number): [number, number, number] {
+  const channel = (shift: number) => {
+    const k = (shift + hue / 60) % 6;
+    const level = 1 - Math.max(0, Math.min(k, 4 - k, 1));
+    return Math.round(level * 255 * BRIGHTNESS);
+  };
+  return [channel(5), channel(3), channel(1)];
+}
 ```
 
-## What this demonstrates
+## Deploy
 
-- `pioWs2812Configure` once per connect, `pioWs2812Update` per frame.
-- A small HSV→RGB helper - agents that hallucinate `hsv()` etc. instead should be reminded that the script runs server-side on your DeviceSDK server, no browser globals.
-- `crons = { tick: "* * * * *" }` for a once-per-minute animation. Faster animations need to be driven by the firmware's PWM/PIO state machine; the script can only update at cron tick rates.
-- Capping the brightness via the `v` channel (here 0.2) keeps the current draw and the literal wattage manageable.
+```bash
+devicesdk deploy
+devicesdk flash main   # only the first time, with the board on USB
+devicesdk logs --tail
+```
 
-## Going further
+The strip shows the rainbow as soon as the board connects, and it goes around once in about 7 seconds.
 
-- Tie the rainbow speed to a dial or potentiometer read via ADC.
-- Mirror state into a Home Assistant `light` entity - declare it under `ha.entities` in `devicesdk.ts`.
+## Change it
+
+- **Speed:** the `5` in `draw` is how far the colors move in each frame.
+- **Smoothness:** lower `FRAME_MS`. Each frame travels over your network, so stay above about 30 ms.
+- **Brightness:** `BRIGHTNESS`. Higher values need a stronger supply.
+
+The timer, and not a cron, makes the animation: a cron runs at most once a minute.
+
+## Problems
+
+- **Only the first LEDs light up.** `NUM_LEDS` is lower than the number on your strip.
+- **Nothing lights up.** Use the end of the strip marked DIN, and connect the GND of the supply to the board.
+- **The colors flicker.** Use a short data wire with a 330 ohm resistor. See [wiring](/guides/addressable-leds/#wiring).
+
+## Next steps
+
+- [Addressable LEDs](/guides/addressable-leds/) - limits for each board, and the onboard LED.
+- [Home Assistant](/guides/home-assistant/#supported-entity-types) - control the strip as a light, without a script for its colors.

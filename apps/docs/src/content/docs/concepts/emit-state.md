@@ -1,16 +1,19 @@
 ---
 title: Emit State
-description: Publish structured state values from a device script so the dashboard, Home Assistant, and other watchers see them as entity updates.
+description: Publish values such as a temperature with this.env.DEVICE.emitState, so that the dashboard, Home Assistant, alerts and the API can use them - names, limits, history and automatic values.
 sidebar:
-  order: 999
+  order: 4
 ---
 
+`emitState` publishes a value of your device under a name:
 
-## Overview
+```typescript
+await this.env.DEVICE.emitState("temperature", 21.5);
+```
 
-`this.env.DEVICE.emitState(entityId, value)` publishes a structured state update from a device script. Every subscriber on the device's [watch WebSocket](/guides/real-time-watch/) receives the value as a `state` event. The planned Home Assistant integration will use these events to update the matching entity in real time; the integration is not available yet, so today `emitState` is consumed by the dashboard and any direct watch subscriber.
+The server keeps the last value and its history. You see what `emitState` published in the **State** page of the device, with [`devicesdk state`](/cli/state/), with the [API](#read-the-values), in [Home Assistant](#show-a-value-in-home-assistant) and in [alerts by value](/guides/alerts/#alerts-by-value).
 
-Use `emitState` for anything you want exposed as an entity that isn't one of the built-in hardware signals (GPIO input, onboard temperature, analog reads, which are broadcast automatically).
+Use `emitState` for readings and results. For text, use `console.log`. For data that only the script needs, use [KV](/concepts/device-api/#kv-state).
 
 ## Signature
 
@@ -18,29 +21,57 @@ Use `emitState` for anything you want exposed as an entity that isn't one of the
 emitState(entityId: string, value: unknown): Promise<void>
 ```
 
-- `entityId` - matches the `entity_id` declared in your `devicesdk.ts` under `ha.entities`. Must be lowercase letters, digits, and underscores.
-- `value` - any JSON-serializable value. Numbers become sensor readings, strings become text states, booleans become binary sensor states.
+- `entityId` is a name of up to 128 characters: lowercase letters, digits, `_`, `.` and `-`, starting with a letter or a digit. For Home Assistant, use only lowercase letters, digits and `_`, start with a letter, and stay within 64 characters.
+- `value` is anything that JSON can hold. Charts and limits need a number.
 
-## Example: Soil moisture sensor
+## Example: soil moisture
 
 ```typescript
-// devicesdk.ts
+import { DeviceEntrypoint } from "@devicesdk/core";
+
+export class Planter extends DeviceEntrypoint {
+  crons = { measure: "*/10 * * * *" };
+
+  async onCron() {
+    const reading = await this.env.DEVICE.getPinState(26, "analog");
+    if (reading.type !== "pin_state_update" || reading.payload.mode !== "analog") return;
+    const percent = Math.round((reading.payload.value / 4095) * 100);
+    await this.env.DEVICE.emitState("soil_moisture", percent);
+  }
+}
+```
+
+Pin 26 is an analog input of the Pico. For other boards, see [getPinState](/concepts/device-api/#getpinstate).
+
+Check the result:
+
+```bash
+devicesdk state planter soil_moisture
+```
+
+## Show a value in Home Assistant
+
+Declare the value in `devicesdk.ts`, with `source: "user"` and the same `entity_id`, and deploy:
+
+```typescript
+import { defineConfig } from "@devicesdk/cli";
+
 export default defineConfig({
-  projectId: 'garden',
+  projectId: "garden",
   devices: {
-    'planter-1': {
-      entrypoint: 'Planter',
-      main: './src/devices/planter.ts',
-      deviceType: 'pico-w',
-      wifi: { ssid: 'HomeNet', password: 'secret' },
+    planter: {
+      main: "./src/devices/planter.ts",
+      className: "Planter",
+      deviceType: "pico-w",
+      wifi: { ssid: "HomeNet", password: "my-wifi-password" },
       ha: {
         entities: [
           {
-            entity_id: 'soil_moisture',
-            type: 'sensor',
-            name: 'Planter Moisture',
-            unit: '%',
-            source: 'user',
+            entity_id: "soil_moisture",
+            type: "sensor",
+            name: "Soil moisture",
+            unit: "%",
+            source: "user",
           },
         ],
       },
@@ -49,54 +80,40 @@ export default defineConfig({
 });
 ```
 
-```typescript
-// src/devices/planter.ts
-import { DeviceEntrypoint, type DeviceResponse } from '@devicesdk/core';
-import type { Env } from '../../devicesdk-env';
+The [Home Assistant guide](/guides/home-assistant/) has the other types, such as switches and numbers.
 
-export class Planter extends DeviceEntrypoint<Env> {
-  crons = { poll: '* * * * *' };
+## Automatic values
 
-  async onCron() {
-    // Read the moisture sensor on ADC pin 26
-    const reading = await this.env.DEVICE.getPinState(26, 'analog');
-    const raw = (reading.payload as { value: number }).value;
-    const percent = Math.round((raw / 4095) * 100);
+The server publishes these by itself when the board sends them:
 
-    // Publish to Home Assistant - appears on the "Planter Moisture" sensor
-    await this.env.DEVICE.emitState('soil_moisture', percent);
-  }
+| Reading | Name | `source` in `devicesdk.ts` |
+|---|---|---|
+| An input that you [monitor](/concepts/device-api/#configuregpioinputmonitoring) changes | `gpio_pin_4` | `gpio_state_changed` |
+| `getPinState(26, "analog")` | `gpio_pin_26_analog` | `pin_state_update` |
+| `getTemperature()` | `temperature` | `temperature_result` |
 
-  async onDeviceConnect() {}
-  async onDeviceDisconnect() {}
-  async onMessage(_message: DeviceResponse) {}
-}
-```
+They reach the dashboard and Home Assistant live, but have no saved history. To keep one, publish it with `emitState` under a name of your own.
 
-After `devicesdk deploy`, the `sensor.planter_moisture` entity in Home Assistant updates every minute with the new reading.
+## Read the values
 
-## When to use `emitState` vs. a hardware source
+- `GET /v1/projects/:projectId/devices/:deviceId/state` returns the last value of each name, in `states[]` with `entity_id`, `value`, `source` and `updated_at`.
+- `GET /v1/projects/:projectId/devices/:deviceId/state/:entity` returns the history of one name, oldest first.
 
-DeviceSDK already broadcasts structured state events for GPIO digital changes, analog reads, and the onboard temperature sensor. If your entity is backed by one of those, declare the matching `source` in `devicesdk.ts` and you do not need `emitState` at all.
+The history accepts these query parameters:
 
-Use `emitState` when:
+| Parameter | Meaning |
+|---|---|
+| `since`, `until` | Limits in time, in milliseconds since 1970 |
+| `limit` | Rows to return, 1 to 2000, default 500. Without `since` they are the newest rows; with `since`, the first ones after it |
+| `cursor` | `next_cursor` of the previous page |
+| `downsample` | About how many points you want. The server returns real values, never averages |
 
-- Reading an I2C / SPI / UART sensor (soil moisture, CO₂, IMU, power meters)
-- Computing a derived value (rolling average, state machine result)
-- Exposing KV state (last-known device setting, last reboot reason)
-- Anything else that isn't one of the built-in hardware sources
+To follow values as they change, use the [watch WebSocket](/guides/real-time-watch/). A program that connects gets the last values first, marked `replay: true`.
 
 ## Persistence and overhead
 
-`emitState` persists values in SQLite: the last-known value per entity (so a
-watcher that connects later still sees it) and a bounded history (7 days,
-10,000 rows per device; repeated values are coalesced to at most one row per
-second and deduplicated with a 5-minute heartbeat). At most 256 entities per
-device are persisted. Values larger than 4 KB or ids beyond that cap are still
-broadcast live to watchers but not stored; entity ids must be lowercase
-letters, digits, underscore, dot or dash.
+- The history keeps 7 days, and 10,000 values per device for all names together.
+- At most one value per second and name is saved. The same value again is saved only once every 5 minutes.
+- At most 256 names per device are saved, and values of up to 4 KB.
 
-On each write the value is broadcast to every active watcher. A watcher that
-connects later receives the stored last-known values as `state` frames with
-`replay: true`, followed by live updates. Read history with
-[`devicesdk state`](/cli/state/) or `GET /v1/projects/:projectId/devices/:deviceId/state/:entity`.
+Values above these limits still reach whoever is watching at that moment, but they are not saved.

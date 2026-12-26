@@ -1,125 +1,101 @@
 ---
 title: devicesdk deploy
-description: Deploy device scripts to the DeviceSDK server you run
+description: "Send device scripts to your server with devicesdk deploy, go back to an earlier version with devicesdk rollback, and deploy from GitHub Actions or GitLab CI"
 sidebar:
   order: 999
 ---
 
+`devicesdk deploy` sends the scripts of your project to your server. Connected devices restart with the new version within seconds. The scripts run on the server, so a deploy never needs a USB cable.
 
 ## Usage
 
 ```bash
-devicesdk deploy [flags]
-```
-
-## Flags
-
-- `--device <name>` - Deploy specific device only
-- `--message <text>` - Deployment message for version history
-- `--dry-run` - Preview deployment without actually deploying
-
-## Description
-
-The deploy command:
-1. Builds your device scripts
-2. Uploads them to your server
-3. Creates a new immutable version
-4. Makes it available to devices
-
-Your scripts run on the DeviceSDK server you host. Devices on your LAN connect to it over WebSocket.
-
-## Deployment Process
-
-When you deploy:
-
-1. **Build** - Code is compiled and optimized
-2. **Upload** - Scripts are sent to your server
-3. **Activate** - New version becomes active
-4. **Notify** - Connected devices reconnect to the new version
-5. **Publish entity declarations** - If any device defines `ha.entities` in `devicesdk.ts`, those declarations are uploaded so the [Home Assistant integration](/guides/home-assistant/) can discover them.
-
-## Examples
-
-Deploy all devices:
-```bash
 devicesdk deploy
-```
-
-Deploy specific device:
-```bash
-devicesdk deploy --device temperature-sensor
-```
-
-Deploy with message:
-```bash
-devicesdk deploy --message "Fix temperature reading bug"
-```
-
-Dry run (preview without deploying):
-```bash
+devicesdk deploy --device sensor-1 --message "Fix temperature drift"
 devicesdk deploy --dry-run
 ```
 
-## Version History
+You must be [logged in](/cli/login/), also for a dry run.
 
-Each deployment creates a new immutable version. View version history in the dashboard your server serves.
+## Flags
 
-### Deployment Messages
+| Flag | Description |
+|---|---|
+| `-d, --device <id>` | Deploy one device. Without it, all the devices of `devicesdk.ts` |
+| `-m, --message <text>` | Note shown in the version history |
+| `--dry-run` | Check and bundle, but don't upload |
+| `-c, --config <path>` | Path of `devicesdk.ts` |
+| `--skip-typecheck` | Don't check the types |
+| `--json` | Print a [JSON document](/cli/#machine-readable-output) |
 
-Add messages to track changes:
+## What happens in a deploy
+
+1. The CLI checks the types and bundles each script. A script can have up to 1 MB. If something fails here, nothing is uploaded and the exit code is `5`.
+2. It uploads the scripts. It creates the project if it doesn't exist. A deploy of the whole project also creates new devices; with `--device`, the device must exist already.
+3. The server saves each script as a new version and activates it.
+4. Connected devices restart to load it. A device that is offline gets it when it connects.
+5. The CLI uploads the [Home Assistant](/guides/home-assistant/) entities of the config, if there are any.
+
+If the new version fails in its first minute, the server goes back to the last one that worked. See [automatic rollback](/concepts/versioning/#automatic).
+
+Check the result:
+
 ```bash
-devicesdk deploy --message "Add humidity sensor support"
+devicesdk status
+devicesdk logs sensor-1
 ```
 
-These appear in your version history and help track what changed.
+## JSON output of deploy
 
-## Deployment Strategies
-
-### All-at-Once (Default)
-All devices get the new version immediately:
-```bash
-devicesdk deploy
+```json
+{
+  "ok": true,
+  "command": "deploy",
+  "data": {
+    "projectId": "greenhouse",
+    "versions": [
+      { "deviceId": "sensor-1", "versionId": "2f4c9a1e-...", "status": "updated", "deviceRebooted": true, "rebootReason": "..." }
+    ]
+  }
+}
 ```
 
-### Per-Device
-Deploy devices independently:
-```bash
-devicesdk deploy --device sensor-1
-devicesdk deploy --device sensor-2
-```
+`status` is `created` for the first version of a device. `data.entities` lists the uploaded Home Assistant entities, if there are any.
 
-### Staged Rollout
-Deploy to a subset of devices first, then expand (via the dashboard).
+When only some devices fail, the exit code is `6`, `error.code` is `deploy_partial_failure`, and `data.versions` lists the devices that were deployed.
 
 ## Rollback
 
-Need to revert? The CLI activates a previously uploaded version without
-re-uploading it:
+`devicesdk rollback <device>` activates an earlier version of the script. It uploads nothing, and a connected device restarts.
 
 ```bash
-# Return to the version created immediately before the currently deployed one
+# The version before the current one
 devicesdk rollback sensor-1
 
-# Activate a specific version (older or newer)
-devicesdk rollback sensor-1 --version <version-id>
+# A specific version, older or newer
+devicesdk rollback sensor-1 --version 2f4c9a1e-0000-4000-8000-000000000000
 ```
 
-`rollback` reads the project from `devicesdk.ts` (override with `--project` and
-`-c, --config`) and reports whether a connected device was rebooted to load the
-selected version. Without `--version`, it fails with an actionable hint when
-there is no version older than the current one - pass a version id from the
-dashboard's *Versions* page instead. With `--json` it writes the standard
-envelope (`data.versionId`, `data.previousVersionId`, `data.deviceRebooted`,
-`data.rebootReason`).
+| Flag | Description |
+|---|---|
+| `--version <id>` | Version to activate. Copy it from the **Versions** page in the dashboard |
+| `-p, --project <id>` | Project, instead of the one in `devicesdk.ts` |
+| `-c, --config <path>` | Path of `devicesdk.ts` |
+| `--json` | Print `projectId`, `deviceId`, `versionId`, `previousVersionId`, `deployedAt`, `deviceRebooted` and `rebootReason` |
 
-You can also roll back in the dashboard:
-1. View version history
-2. Select previous version
-3. Click "Rollback"
+It fails with `no_previous_version` when there is nothing older, `no_current_version` when the device never got a script, and `version_not_found` when that version does not exist.
 
-Devices reconnect to the previous version.
+You can also activate a version on the **Versions** page. A rollback doesn't change the firmware of the board.
 
-## CI/CD Integration
+## Deploy from CI
+
+The CI machine needs three things:
+
+- **Access to your server.** A hosted runner can't reach a server in your home network. Use a self-hosted runner, a VPN or a reverse proxy.
+- **A token** with the `read` and `write` scopes, from the **API Tokens** page of the dashboard.
+- **Trust in the certificate.** If the server uses its own CA, save `ca.pem` as a file and point `NODE_EXTRA_CA_CERTS` to it.
+
+The CLI also refuses a config that still has the sample Wi-Fi values.
 
 ### GitHub Actions
 
@@ -131,83 +107,50 @@ on:
 
 jobs:
   deploy:
-    runs-on: ubuntu-latest
+    runs-on: self-hosted
     steps:
-      - uses: actions/checkout@v3
-      
-      - name: Setup Node.js
-        uses: actions/setup-node@v3
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
         with:
-          node-version: '22'
-      
-      - name: Deploy
+          node-version: 22
+      - run: npm ci
+      - run: printf '%s' "$DEVICESDK_CA" > "$RUNNER_TEMP/ca.pem"
+        env:
+          DEVICESDK_CA: ${{ secrets.DEVICESDK_CA }}
+      - run: npx devicesdk deploy --message "$GITHUB_SHA"
         env:
           DEVICESDK_API_URL: ${{ secrets.DEVICESDK_API_URL }}
           DEVICESDK_TOKEN: ${{ secrets.DEVICESDK_TOKEN }}
-        run: npx @devicesdk/cli deploy --message "Deploy from CI"
+          NODE_EXTRA_CA_CERTS: ${{ runner.temp }}/ca.pem
 ```
+
+`DEVICESDK_CA` is the content of `ca.pem`. Leave that step and `NODE_EXTRA_CA_CERTS` out if the server has a publicly trusted certificate.
 
 ### GitLab CI
 
+Add `DEVICESDK_API_URL` and `DEVICESDK_TOKEN` as variables, and `NODE_EXTRA_CA_CERTS` as a variable of type File with the content of `ca.pem`.
+
 ```yaml
 deploy:
+  image: node:22
   script:
-    - npx @devicesdk/cli deploy --message "Deploy from CI"
+    - npm ci
+    - npx devicesdk deploy --message "$CI_COMMIT_SHA"
   only:
     - main
 ```
 
-## Environment Variables
+## Problems
 
-Set `DEVICESDK_TOKEN` for CI/CD:
+| Problem | What to do |
+|---|---|
+| Exit code `3` | Run `devicesdk login`, or create a new token |
+| Exit code `4` | Correct `devicesdk.ts`. The message names the field. See [the devicesdk.ts file](/cli/init/#the-devicesdkts-file) |
+| "Device not found" with `--device` | Run `devicesdk deploy` once without `--device`, or flash the device |
+| Exit code `5` | Fix the type or build errors. `devicesdk build` shows them too |
+| The device still runs the old version | Run `devicesdk status`. It may be offline, or the server may have gone back because the new version failed |
 
-```bash
-export DEVICESDK_API_URL="https://<server>:8080"
-export DEVICESDK_TOKEN="dsdk_…"
-devicesdk deploy
-```
+## Related
 
-Get your token from the dashboard your server serves, under the *Tokens* page.
-
-## Deployment Limits
-
-- Maximum script size: 1MB
-- Build timeout: 5 minutes
-- Concurrent deployments: 1 per project
-
-## Troubleshooting
-
-**Authentication failed?**
-
-Your session may have expired. Re-authenticate with:
-```bash
-devicesdk login
-```
-If using an API token, verify it's still valid in your dashboard's *Tokens* page.
-
-**Build fails?**
-
-Fix TypeScript errors before deploying:
-```bash
-npm run build
-```
-Common causes: missing imports, type errors in your entrypoint class, or an entrypoint name that doesn't match the exported class.
-
-**Deployment stuck?**
-
-Check the dashboard for deployment status and error details. If a deployment appears hung, try deploying again - only one deployment per project runs at a time, and the previous one will be superseded.
-
-**Need to rollback?**
-
-Run `devicesdk rollback <device>` to activate the version created before the
-currently deployed one, or pass `--version <version-id>` to pick a specific
-version. You can also open the device in the dashboard and select a previous
-version to redeploy.
-
-## Best Practices
-
-1. **Test locally first** - Validate your project before deploying
-2. **Add deployment messages** - Track what changed
-3. **Deploy incrementally** - Start with one device, expand gradually
-4. **Monitor after deploy** - Watch logs in dashboard
-5. **Have a rollback plan** - Know how to revert if needed
+- [Versioning](/concepts/versioning/) - versions, activation and automatic rollback
+- [`devicesdk test`](/cli/test/) - try a script before you deploy it

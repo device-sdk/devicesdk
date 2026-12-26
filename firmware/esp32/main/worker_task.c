@@ -299,7 +299,7 @@ static void set_error(worker_response_t *resp, const char *msg) {
 
 static void handle_gpio_set(const worker_command_t *cmd, worker_response_t *resp) {
     uint8_t pin = cmd->payload.gpio.pin;
-    if (devicesdk_hal_gpio_is_reserved(pin)) {
+    if (pin != DEVICESDK_PIN_ONBOARD_LED && devicesdk_hal_gpio_is_reserved(pin)) {
         set_error(resp, "GPIO pin is reserved (flash/console)");
         return;
     }

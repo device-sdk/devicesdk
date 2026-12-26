@@ -1,105 +1,93 @@
 ---
 title: Hardware Compatibility
-description: Supported microcontrollers and hardware platforms
+description: Compare the supported boards (Pico W, Pico 2 W, ESP32, ESP32-C3, ESP32-C61) by feature, pin limits, buses, LED and firmware updates.
 sidebar:
   order: 0
 ---
 
-
-DeviceSDK runs on low-cost WiFi-capable microcontrollers. Pick the board closest to your project and open its page for pinout, feature support, and flashing notes.
+DeviceSDK runs on five Wi-Fi boards. Use this page to choose one, then open its page for pins, limits and flashing.
 
 ## Supported boards
 
-- [**Raspberry Pi Pico W**](/hardware/pico-w/) - RP2040 dual Cortex-M0+, 2.4GHz WiFi. Full support.
-- [**Raspberry Pi Pico 2W**](/hardware/pico-2w/) - RP2350 dual Cortex-M33, 2.4GHz WiFi. Full support, Pico W pin-compatible.
-- [**ESP32**](/hardware/esp32/) - classic dual Xtensa LX6, 2.4GHz WiFi. Full support.
-- [**ESP32-C3**](/hardware/esp32-c3/) - single-core RISC-V, 2.4GHz WiFi. Full support.
-- [**ESP32-C61**](/hardware/esp32-c61/) - single-core RISC-V, 2.4GHz WiFi 6. Full support.
+- **[Raspberry Pi Pico W](/hardware/pico-w/)** RP2040 board with two I2C, two SPI and two UART buses, and support for LED strips.
+- **[Raspberry Pi Pico 2W](/hardware/pico-2w/)** RP2350 board with the same pins as the Pico W, a faster chip and more memory.
+- **[ESP32](/hardware/esp32/)** Classic dual-core board with the most pins and analog inputs, but no LED strips or chip temperature.
+- **[ESP32-C3](/hardware/esp32-c3/)** Small, cheap board that also comes with a built-in 0.42 inch OLED.
+- **[ESP32-C61](/hardware/esp32-c61/)** Wi-Fi 6 board, and the only one that updates its firmware over the network.
+- **[Support Matrix](/hardware/support-matrix/)** What was compiled, tested without hardware and tested on a real board.
 
-See the [support matrix](/hardware/support-matrix/) for what is compiled,
-host-tested and physically validated on each board.
+Which one to choose:
+
+- **Firmware updates without a USB cable:** ESP32-C61.
+- **A battery:** an ESP32 of any type. The Pico firmware has no [deep sleep](/guides/battery/).
+- **An LED strip:** any board except the classic ESP32.
+- **Two I2C buses, or two SPI buses:** Pico W or Pico 2 W.
+
+Other chips, such as the ESP32-S3, are not supported.
 
 ## Feature support matrix
 
-| Feature | Pico W | Pico 2W | ESP32 | ESP32-C3 | ESP32-C61 |
-|---|:-:|:-:|:-:|:-:|:-:|
-| GPIO digital I/O | ✅ | ✅ | ✅ | ✅ | ✅ |
-| GPIO input monitoring | ✅ | ✅ | ✅ | ✅ | ✅ |
-| PWM output | ✅ 16-bit | ✅ 16-bit | ✅ 13-bit LEDC | ✅ 13-bit LEDC | ✅ 13-bit LEDC |
-| ADC analog read | ✅ GP26–29 | ✅ GP26–29 | ✅ ADC1 only | ✅ ADC1 only | ✅ ADC1 only |
-| I2C master (2 buses) | ✅ | ✅ | ✅ | ✅ | ✅ 1 bus |
-| I2C batch write | ✅ | ✅ | ✅ | ✅ | ✅ |
-| OLED display (SSD1306/SH1106) | ✅ | ✅ | ✅ | ✅ | ✅ |
-| SPI master | ✅ SPI0/SPI1 | ✅ SPI0/SPI1 | ✅ SPI3 | ✅ SPI2 | ✅ SPI2 |
-| UART serial | ✅ 2 ports | ✅ 2 ports | ✅ 3 ports | ✅ 2 ports | ✅ 2 ports |
-| On-die temperature sensor | ✅ ADC ch4 | ✅ ADC ch4 | ✅ | ✅ | ✅ |
-| Watchdog timer | ✅ non-disablable | ✅ non-disablable | ✅ | ✅ | ✅ |
-| Addressable LEDs (WS2812) | ✅ PIO | ✅ PIO | ❌ | ✅ RMT | ✅ SPI backend |
-| Device reboot | ✅ | ✅ | ✅ | ✅ | ✅ |
-| Onboard LED | GP25 mono | GP25 mono | GPIO 2 mono | GPIO 8 WS2812 | GPIO 8 WS2812 |
+| Feature | Pico W, Pico 2 W | ESP32 | ESP32-C3 | ESP32-C61 |
+|---|---|---|---|---|
+| GPIO output, input and monitoring | Yes | Yes | Yes | Yes |
+| [PWM and servos](/concepts/device-api/#pwm) | Any GPIO | 8 pins at a time | 6 pins at a time | 6 pins at a time |
+| Analog input (0 to 4095) | GP26-GP28 | GPIO 32-39 | GPIO 0-4 | GPIO 1, 3, 4, 5 |
+| [I2C](/guides/using-i2c/) buses | 0 and 1 | 0 and 1 | 0 | 0 |
+| [SPI](/guides/using-spi/) buses | 0 and 1 | One at a time | 0 | See the [board page](/hardware/esp32-c61/#limits) |
+| [UART](/guides/using-uart/) ports | 0 and 1 | 1 and 2 | 1 | 1 and 2 |
+| [OLED display](/recipes/oled-live-data/) (SSD1306, SH1106) | Yes | Yes | Yes | Yes |
+| [LED strip](/guides/addressable-leds/) (WS2812) | Up to 256 LEDs | No | Up to 291 LEDs | Up to 291 LEDs |
+| [DS18B20 and DHT sensors](/recipes/ds18b20-probe/) | Yes | Yes | Yes | Yes |
+| [Pulse counters and encoders](/concepts/device-api/#counters) | Up to 8 | Up to 8 | Up to 8 | Up to 8 |
+| [Fail-safe outputs](/concepts/device-api/#fail-safe-outputs) | Up to 16 | Up to 16 | Up to 16 | Up to 16 |
+| Chip temperature | Yes | No | Yes | Yes |
+| Watchdog | 5 to 8 s, cannot be turned off | From 1 s | From 1 s | From 1 s |
+| [Deep sleep](/guides/battery/) | No | Yes | Yes | Yes |
+| [Wi-Fi setup from a phone](/guides/wifi-setup/) | No | Yes | Yes | Yes |
+| [Firmware updates over the network](/guides/updating-firmware/) | No, USB | No, USB | No, USB | Yes |
+| Onboard LED | Pin 99 | Pin 99 | Pin 99 | Pin 99 |
 
-"Simulated" features in the local simulator return mock responses without real hardware.
+A command that the firmware of a board does not have fails at once with [`command_not_supported`](/errors/command_not_supported/).
 
-## Requirements
+## Onboard LED
 
-- A supported board (any of the five above).
-- Stable 2.4GHz WiFi network that allows outbound WebSocket connections.
-- USB cable with data lines (not power-only).
-- For ESP32 family: Python 3 with `esptool` (`pip install esptool`).
+Pin `99`, exported as `OnboardLED` from `@devicesdk/core`, is the onboard LED of every board. On an ESP32 it needs firmware 1.1.0. On the classic ESP32 it is GPIO 2, where most of these boards have the LED; some have none.
 
-**Recommended for serious projects:** 256KB+ RAM, 2MB+ flash, 2.4GHz WiFi.
+After a restart the LED blinks once when the board starts, twice when it is on the Wi-Fi and three times when it is connected to your server.
 
-## Recommended accessories
+## What you need
 
-- Breadboard and jumper wires for prototyping.
-- Sensors (temperature, humidity, motion).
-- LEDs, buttons, and current-limiting / pull-up resistors.
+- A supported board.
+- A USB cable that carries data. Many charging cables do not.
+- A 2.4 GHz Wi-Fi network from which the board can reach your DeviceSDK server.
+- For an ESP32, `esptool` on the computer that flashes it (`pip install esptool`), or Chrome or Edge to [flash from the dashboard](/cli/flash/#flash-from-the-dashboard).
 
-## Flashing frequency
+All pins work at 3.3 V. A 5 V signal on an input can damage the board.
 
-Flashing installs the DeviceSDK firmware, device token and pinned-CA trust
-store onto a device. Device-script updates are deployed from the server.
-Firmware updates use signed OTA only on **8 MB ESP32 boards with the A/B layout**
-(the ESP32-C61 reference board); Pico and 4 MB ESP32 boards stay USB-only and are
-re-flashed with `devicesdk flash`. See the [OTA guide](/guides/ota-signing/) and
-[`devicesdk ota`](/cli/ota/).
+## When you need to flash
 
-See the [flash command reference](/cli/flash/) for end-to-end flashing instructions.
+Flash a board over USB once. After that, [`devicesdk deploy`](/cli/deploy/) updates your script over the network. A new firmware version needs USB again, except on the ESP32-C61.
 
 ## Troubleshooting
 
-### Device won't flash
+### The board does not flash
 
-**Pico:** Check the USB cable supports data (not power-only), hold BOOTSEL while plugging in, try a different USB port.
+- Use another USB cable or port. The cable must carry data.
+- **Pico:** hold BOOTSEL while you plug in the cable.
+- **ESP32:** see [serial port permissions](/cli/flash/#serial-port-permissions-linux) and [boot mode](/cli/flash/#boot-mode-manual-reset).
 
-**ESP32 family:** Install esptool (`pip install esptool`); on Linux add your user to the `dialout` group (`sudo usermod -a -G dialout $USER`, then log out/in). If you see "No serial data received", your board may not auto-reset - use manual boot mode and `--before no_reset` (see [flash docs](/cli/flash/)). Try the USB-JTAG port (`/dev/ttyACM0`) instead of the UART port (`/dev/ttyUSB0`), or lower the baud rate with `--baud 115200`.
+### The board does not connect
 
-### Device won't connect
+Count the blinks of the LED after a restart. One group of one blink means that it cannot join the Wi-Fi: check the name, the password and that the network is 2.4 GHz. If it also blinks twice, it has Wi-Fi but cannot reach the server: check the server address that you used in `devicesdk flash`.
 
-- Verify WiFi credentials.
-- Check the network allows outbound WebSocket traffic.
-- Confirm the firmware finished flashing before the device was unplugged.
+### A pin does nothing
 
-### GPIO not working
-
-- Confirm the pin number is correct for your specific board - onboard LED pins differ across boards.
-- Verify the pin is not reserved (e.g., WiFi module pins on Pico W).
-- Rule out hardware shorts.
-
-## Community-tested hardware
-
-Users have reported success with RP2040-based clones and Pico-compatible dev boards. These are not officially supported but often work. ESP32-S3 and other ESP32 variants are on the radar but not yet in the firmware.
-
-## Where to buy
-
-- [Raspberry Pi](https://www.raspberrypi.com/products/) - Pico W, Pico 2W.
-- [Espressif](https://www.espressif.com/en/products/devkits) - ESP32, ESP32-C3, ESP32-C61 dev boards.
-- [Adafruit](https://www.adafruit.com/), [SparkFun](https://www.sparkfun.com/), [Pimoroni](https://shop.pimoroni.com/) - resellers with starter kits.
-
-Typical prices: Pico W around $6–10 USD, ESP32-family dev boards $5–15 USD, full starter kits with sensors $20–40 USD.
+- Use the GPIO number, not the position of the pin on the board.
+- Check that the pin is not reserved on the page of your board.
+- Run `devicesdk logs --tail`. The board reports a refused pin as a `command_error`, which your script receives in `onMessage`.
 
 ## Next steps
 
-- [Your First Device](/first-device/) - build an entrypoint.
-- [Quickstart](/quickstart/) - flash and deploy in under 15 minutes.
-- [CLI Flash Command](/cli/flash/) - detailed flashing reference.
+- [Quickstart](/quickstart/) - flash a board and deploy a script.
+- [Cookbook](/recipes/) - complete examples with wiring.
+- [Device API reference](/concepts/device-api/) - every method that controls the hardware.

@@ -1,6 +1,6 @@
 ---
 title: "Error: conflict"
-description: The resource changed while the request was running; retry after re-reading.
+description: The request does not fit the current state of the resource (HTTP 409), for example because it already exists.
 sidebar:
   label: conflict
   order: 999
@@ -8,16 +8,31 @@ sidebar:
 
 ## What it means
 
-The server rejected the write because the resource is no longer in the state
-the request assumed (concurrent update, duplicate create, or a device that
-reconnected mid-operation). The request is safe to retry after re-reading.
+The request is valid, but the project, device or server is in a state that does
+not allow it. The usual reasons are:
+
+- You created a project or device that already exists.
+- Another person, agent or deploy changed the same thing at the same moment.
+- A firmware update or a backup is already running.
+
+`conflict` is the code of the MCP tools. The REST API answers HTTP `409`, often
+with a more specific code from the [error reference](/errors/).
+
+**Retry:** only after you read the current state. If the thing already exists,
+the same request always fails.
 
 ## How to fix it
 
-- Re-read the resource (`devicesdk_device_status`, list tools).
-- Retry once with the fresh state.
-- Avoid running two agents against the same device at the same time.
+1. Read `message`: it names the reason.
+2. Read the current state, for example with `devicesdk_list_devices` or:
+
+   ```bash
+   devicesdk status
+   ```
+
+3. If it already exists, use it or choose another name. If something is running,
+   wait until it ends and try again.
 
 ## Related
 
-- [`rate_limited`](../rate_limited/) - too many requests per token.
+- [`plan_state_changed`](/errors/plan_state_changed/) - the same problem between a plan and its confirmation.

@@ -313,7 +313,7 @@ More: https://docs.devicesdk.com/cli/test/`,
 			else console.error(`✗ Error: ${msg}`);
 			process.exit(EXIT.CONFIG_INVALID);
 		}
-		return testCommand(device, options);
+		return testCommand(device, { ...options, timeoutMs: options.timeout });
 	});
 
 program
@@ -354,7 +354,7 @@ program
 		`
 Without --version the command activates the version created immediately before
 the one currently deployed on the device. Use --version <id> to activate any
-version from the dashboard's Versions tab.
+version from the dashboard's Versions page.
 
 Examples:
   $ devicesdk rollback sensor-1

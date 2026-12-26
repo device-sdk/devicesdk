@@ -1,6 +1,6 @@
 ---
 title: "Error: plan_mismatch"
-description: The confirmed tool or arguments differ from the approved MCP plan.
+description: "The MCP call with confirm: true has other arguments, or another tool, than the plan that was approved."
 sidebar:
   label: plan_mismatch
   order: 999
@@ -8,22 +8,19 @@ sidebar:
 
 ## What it means
 
-The `plan_token` is valid for this caller and unused, but the `confirm: true`
-call does not match the plan: either it is a different tool or the action
-arguments (payload, script, entrypoint, version, target device, note, ...)
-differ from those hashed into the token at `dry_run`/plan time. Only
-`dry_run`, `confirm` and `plan_token` may differ between plan and confirm.
+A `plan_token` is valid only for the exact call that was planned. This call has
+another tool or other arguments. Nothing was executed.
+
+**Retry:** yes, with exactly the arguments of the plan. This error does not use up
+the token.
 
 ## How to fix it
 
-- Repeat the confirm call with exactly the arguments shown in the plan.
-- If the arguments genuinely changed, run `dry_run: true` with the new
-  arguments, show the new plan to the user and confirm with its new
-  `plan_token`.
-- Nothing was executed by the mismatched call.
+- Repeat the call with the arguments of the plan. Only `dry_run`, `confirm` and
+  `plan_token` may be different.
+- If you want the new arguments, ask for a new plan with them, show it to the user
+  and confirm with its token.
 
 ## Related
 
-- [`plan_state_changed`](../plan_state_changed/)
-- [`plan_token_invalid`](../plan_token_invalid/)
-- [`plan_token_used`](../plan_token_used/)
+- [How plans and confirmations work](/mcp/#confirm-an-action-dry_run-confirm-and-plan_token)

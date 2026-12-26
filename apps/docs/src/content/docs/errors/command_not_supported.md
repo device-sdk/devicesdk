@@ -1,6 +1,6 @@
 ---
 title: "Error: command_not_supported"
-description: The connected firmware did not announce this command in its handshake.
+description: The firmware on the device does not have the hardware command you sent (HTTP 400); nothing reached the device.
 sidebar:
   label: command_not_supported
   order: 999
@@ -8,20 +8,25 @@ sidebar:
 
 ## What it means
 
-The command type exists in the platform, but the connected firmware's
-`capabilities` list does not include it. The server rejects it immediately
-(`400`, MCP code `command_not_supported`) instead of waiting out the 5 second
-timeout. Nothing was sent to the device.
+DeviceSDK knows this command, but the firmware on the connected board did not
+list it in its `capabilities`. The server refused it at once and sent nothing to
+the device.
+
+**Retry:** no. The answer stays the same until the firmware changes.
 
 ## How to fix it
 
-- Read `capabilities` from `devicesdk_device_status` (or the `hint`, which
-  echoes the announced list) and use a supported command.
-- Some commands are board-specific: `pio_ws2812_*` is Pico-only, DHT/OneWire
-  need firmware built with those sensor drivers.
-- Reflash with a firmware release that implements the command.
+1. See which commands the device has. The `hint` of the error lists them, and so
+   does `capabilities` in the MCP tool `devicesdk_device_status`.
+2. Check that your board can do it. For example, `pio_ws2812_configure` and
+   `pio_ws2812_update` exist only on the Pico.
+3. If the board can do it, the firmware is old. Update it:
+
+   ```bash
+   devicesdk flash lamp
+   ```
 
 ## Related
 
-- [Device API: command capabilities](/concepts/device-api/#command-capabilities)
-- [`firmware_too_old`](../firmware_too_old/) - no capabilities at all.
+- [Command capabilities](/concepts/device-api/#command-capabilities)
+- [`firmware_too_old`](/errors/firmware_too_old/) - the firmware lists no commands at all.

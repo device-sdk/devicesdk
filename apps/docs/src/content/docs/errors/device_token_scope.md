@@ -1,6 +1,6 @@
 ---
 title: "Error: device_token_scope"
-description: A firmware credential was used outside the one device WebSocket it is bound to.
+description: The credential of a device was used for something other than connecting that one device (HTTP 401 or 403).
 sidebar:
   label: device_token_scope
   order: 999
@@ -8,37 +8,28 @@ sidebar:
 
 ## What it means
 
-The credential is a **device token**: firmware credentials are bound to exactly
-one `(project, device)` and carry only the `device` scope. They exist to open
-that device's WebSocket and nothing else. Any other route, another device's
-socket, or another project returns `403`:
+Each device has its own token inside its firmware. That token can only connect
+that one device. It was used for something else: another device, the REST API or
+MCP.
 
-```json
-{
-  "success": false,
-  "error": "Device tokens can only connect their own device WebSocket.",
-  "code": "device_token_scope",
-  "required": ["device"],
-  "hint": "Download this device's firmware again (or rotate its token) and reflash it. Account operations need a dashboard session, API token or CLI token.",
-  "docs": "https://docs.devicesdk.com/errors/device_token_scope/"
-}
-```
+The code is `device_token_scope` with HTTP `403`. A token that belongs to another
+device can also appear as `invalid_device_token` with HTTP `401`, which links to
+this page.
 
-A device token can never read projects, send hardware commands, download
-firmware, rotate tokens, join MCP or approve CLI/OAuth credentials.
+**Retry:** no. Use another credential.
 
-## Common causes and fixes
+## How to fix it
 
-- **The token was copied out of a firmware image and used as an API token.**
-  That is not supported; use a dashboard session, CLI token or API token.
-- **Firmware from another device/project was flashed.** Download this device's
-  firmware (or rotate its token and reflash) so it carries a token bound to the
-  right device.
-- **The token is stale.** Rotating or downloading firmware revokes the previous
-  token; a revoked value returns `401 invalid_token`, not this error.
+- **For your own requests**, use an API token. Create it on the **API Tokens**
+  page of the dashboard.
+- **If a device cannot connect**, it has the firmware of another device or an old
+  token. Flash it again with its own name:
+
+  ```bash
+  devicesdk flash lamp
+  ```
 
 ## Related
 
-- [Authentication and token scopes](/concepts/auth/)
-- [`insufficient_scope`](../insufficient_scope/)
-- [`token_scope_missing`](../token_scope_missing/)
+- [Device tokens](/concepts/auth/#device-tokens)
+- [`insufficient_scope`](/errors/insufficient_scope/) - an API token without the right scope.

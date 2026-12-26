@@ -1,41 +1,19 @@
 ---
 title: Rate Limits
-description: The auth brute-force rate limits on a self-hosted DeviceSDK server
+description: The request limits of a DeviceSDK server - login and token routes per IP address, MCP tools per token - what a 429 answer looks like, and how to change the MCP limits.
 sidebar:
-  order: 999
+  order: 9
 ---
 
+The server limits requests in two places: routes that someone could use to guess passwords, and [MCP tools](#mcp-rate-limits), which an agent could call in a loop. A request above the limit gets `429 Too Many Requests`.
 
-DeviceSDK is self-hosted: you run the server, so there are **no plan tiers, no per-message
-quotas, and no usage billing**. The only rate limiting the server applies is **brute-force
-protection on authentication endpoints**, to slow password and token-guessing attacks.
-
-Everything else - how many devices you connect, how many messages they send, how often your
-scripts run - is bounded only by the hardware you run the server on.
-
-## Authentication rate limits
-
-The server keeps an in-memory, per-IP, fixed-window limiter on the auth routes. Requests
-that exceed the window receive an HTTP `429 Too Many Requests` response.
-
-| Endpoint | Limit |
-|----------|-------|
-| Register (`/v1/auth/register`) | 10 per minute |
-| Login (`/v1/auth/login`) | 20 per minute |
-| CLI start auth (`/v1/cli/auth/start`) | 10 per minute |
-| CLI poll auth (`/v1/cli/auth/poll`) | 60 per minute |
-| CLI refresh token (`/v1/cli/auth/refresh`) | 10 per minute |
-
-The limiter is keyed by client IP and request path. Behind a reverse proxy, the server reads
-the standard `X-Forwarded-For` / `X-Real-IP` headers to identify the real client - make sure
-your proxy sets them.
+Nothing else is limited: not the messages of your devices, not your deploys, not the rest of the API.
 
 ## Handling 429 responses
 
-When you hit an auth limit, the response includes a `Retry-After` header indicating how many
-seconds to wait before retrying:
+The header `Retry-After` says how many seconds to wait. Wait that long and send the request again:
 
-```
+```http
 HTTP/1.1 429 Too Many Requests
 Retry-After: 12
 Content-Type: application/json
@@ -46,32 +24,54 @@ Content-Type: application/json
 }
 ```
 
-Wait for the duration in `Retry-After` before sending another request.
+## Limits per IP address
+
+These limits count per IP address and path, in windows of one minute. You cannot change them.
+
+| Route | Requests per minute |
+|----------|-------|
+| `POST /v1/auth/register` | 10 |
+| `POST /v1/auth/login` | 20 |
+| `POST /v1/auth/change-password` | 10 |
+| `DELETE /v1/user/me` | 10 |
+| `/v1/cli/auth/start` | 10 |
+| `/v1/cli/auth/poll` | 60 |
+| `/v1/cli/auth/refresh` | 10 |
+| `/oauth/register` | 10 |
+| `/oauth/token` | 30 |
+| `POST /v1/hooks/:webhookId` | 120 for each webhook |
+| `/v1/projects/:projectId/devices/:deviceId/ota` | 20 for each device |
+| `/v1/admin/ota/*` | 20 |
+| `/v1/admin/tls/standby/*` | 10 |
+| `POST /v1/admin/backup` | 6 |
+| `/v1/admin/alerts/test` | 6 |
+| `/v1/admin/backups` | 120 |
+
+### Behind a reverse proxy
+
+Without configuration, the server sees every request as coming from the proxy, so all users share one limit. Set `TRUST_PROXY=true`: the server then reads the address of the client from `X-Forwarded-For` or `X-Real-IP`. Do this only when the proxy always replaces those headers, because otherwise a client can invent an address. See [Self-hosting](/guides/self-hosting/#reverse-proxy-and-https).
 
 ## MCP rate limits
 
-The MCP server at `/mcp` has its own per-credential budgets, because an agent
-can call tools in a loop while you are not watching. The window is one minute
-and the key is the token row (or the account, for a dashboard session), so one
-noisy client never starves another token.
+The MCP server at `/mcp` counts per token, or per account when a browser session is used, in windows of one minute. One busy agent does not slow down another.
 
-| Bucket | Default | Environment variable |
+| What | Default per minute | Environment variable |
 |----------|-------|-------|
-| read tools | 120/min | `MCP_RATE_LIMIT_READ_PER_MIN` |
-| write tools | 30/min | `MCP_RATE_LIMIT_WRITE_PER_MIN` |
-| hardware tools | 20/min | `MCP_RATE_LIMIT_HARDWARE_PER_MIN` |
-| admin tools (token rotation) | 10/min | `MCP_RATE_LIMIT_ADMIN_PER_MIN` |
-| `/mcp` requests | 240/min | `MCP_RATE_LIMIT_REQUESTS_PER_MIN` |
+| Read tools | 120 | `MCP_RATE_LIMIT_READ_PER_MIN` |
+| Write tools | 30 | `MCP_RATE_LIMIT_WRITE_PER_MIN` |
+| Hardware tools | 20 | `MCP_RATE_LIMIT_HARDWARE_PER_MIN` |
+| Admin tools | 10 | `MCP_RATE_LIMIT_ADMIN_PER_MIN` |
+| All requests to `/mcp` | 240 | `MCP_RATE_LIMIT_REQUESTS_PER_MIN` |
 
-Set a variable to `0` to disable that bucket. A tool call over budget returns
-the standard MCP error envelope with code `rate_limited`, `retryable: true` and
-`details.retry_after_seconds`; a whole `/mcp` request returns HTTP `429` with a
-`Retry-After` header. See [the MCP guide](/mcp/#rate-limits).
+Set a variable to `0` to remove that limit.
+
+A tool above its limit returns the error [`rate_limited`](/errors/rate_limited/), with `retryable: true` and the seconds to wait in `details.retry_after_seconds`. A whole request above the limit gets HTTP `429` with `Retry-After`.
 
 ## Deployment limits
 
-Script deployments have one hard constraint:
+You can deploy as often as you like. One script can have up to 1 MiB, and the server keeps the last 20 [versions](/concepts/versioning/#limits) of each device.
 
-- **Maximum script size**: 1 MB per version
+## Related
 
-These are not rate limits - there's no cap on how frequently you deploy to your own server.
+- [Limits of a server](/concepts/architecture/#limits) - how many projects, devices and versions
+- [MCP](/mcp/) - connect an AI agent

@@ -1,35 +1,55 @@
 ---
 title: Actions and webhooks
-description: Call a device script method over HTTP, from the CLI or from a signed webhook
+description: Call a public method of a device script over HTTP, from the CLI, the dashboard, an MCP agent, or from another service with a signed webhook URL
 sidebar:
   order: 997
 ---
 
-Every public method you define on a device class can be called from outside the
-script: with an API token, from the CLI, or by a third party through a signed
-webhook.
+You can run a method of a device script from outside: from the dashboard, a terminal, your own program, or a service such as GitHub. Use it to switch a lamp on, change a setting or ask for a reading.
+
+Write a public method on the class and deploy it:
 
 ```typescript
 import { DeviceEntrypoint } from "@devicesdk/core";
 
 export class Lamp extends DeviceEntrypoint {
-	async setLevel(level: number) {
-		await this.env.DEVICE.setPwmState(16, 1000, level);
-		return { level };
-	}
+  async setLevel(level: number) {
+    await this.env.DEVICE.setPwmState(16, 1000, level);
+    return { level };
+  }
 }
 ```
 
-The rules are the same as for [inter-device calls](/guides/inter-device-communication/):
+Then call it:
 
-- Only methods defined on the device class itself can be called. Lifecycle hooks
-  (`onDeviceConnect`, `onMessage`, `onCron`, ...) cannot.
-- TypeScript's `private` is erased at build time, so a `private` method **is**
-  callable. Use `#name()` for a method that must stay internal.
-- The device can be offline. A method that only uses KV works; one that sends a
-  hardware command throws.
+```bash
+devicesdk call lamp setLevel 0.5
+```
+
+## Which methods can be called
+
+- Methods that you define on the device class. The lifecycle methods (`onDeviceConnect`, `onDeviceDisconnect`, `onMessage`, `onCron`) cannot be called.
+- A method marked `private` in TypeScript **can** be called, because `private` does not exist when the script runs. Name it `#method()` to keep it internal.
+- The device can be offline. The method then runs, but a command to the board fails with an error.
+
+The same rules apply to [calls between devices](/guides/inter-device-communication/).
+
+## From the dashboard
+
+The **Control** page of the device lists the methods. Enter the arguments, separated by commas, and click **Run**.
+
+## From the CLI
+
+```bash
+devicesdk call lamp setLevel 0.5
+devicesdk call lamp setColor '{"r":255,"g":0,"b":0}' --json
+```
+
+The first argument is the device, the second the method. Each argument after that is read as JSON; what is not valid JSON is passed as text. The command prints the value that the method returns. The project comes from `devicesdk.ts`, or from `--project`.
 
 ## Over HTTP
+
+The token needs the `write` scope.
 
 ```bash
 curl -X POST https://devicesdk.local:8080/v1/projects/home/devices/lamp/call/setLevel \
@@ -42,72 +62,80 @@ curl -X POST https://devicesdk.local:8080/v1/projects/home/devices/lamp/call/set
 { "success": true, "result": { "value": { "level": 0.5 } } }
 ```
 
-`GET .../devices/lamp/methods` lists the methods that you can call. In the dashboard, the
-**Control** page of the device has a button for each one.
-
-The token needs the `write` scope. `args` holds up to 16 positional arguments,
-the body is limited to 64 KiB, and the method has 30 seconds to finish.
+`args` is a list with up to 16 arguments, in order. `value` is what the method returned, or `null`. The body can have up to 64 KiB, and the method has 30 seconds.
 
 | Status | `code` | Meaning |
 |---|---|---|
-| `404` | `method_not_found` | No such method, or it is a lifecycle hook. |
-| `409` | `no_deployed_script` | Nothing is deployed to the device. |
-| `500` | `script_error` | The method threw; `error` has its message. |
-| `500` | `result_not_serializable` | The return value cannot be converted to JSON. |
+| `404` | `method_not_found` | There is no such method, or it is a lifecycle method. |
+| `409` | `no_deployed_script` | The device has no script. |
+| `413` | `body_too_large` | The body has more than 64 KiB. |
+| `500` | `script_error` | The method failed; `error` has its message. |
+| `500` | `result_not_serializable` | The value that it returned cannot be converted to JSON. |
 | `504` | `action_timeout` | No result after 30 seconds. The method may still be running. |
 
-## From the CLI
+`GET /v1/projects/home/devices/lamp/methods` lists the methods and their parameters (`read` scope).
 
-```bash
-devicesdk call lamp setLevel 0.5
-devicesdk call lamp setColor '{"r":255,"g":0,"b":0}' --json
-```
-
-Each argument is parsed as JSON, and passed as a string when it is not valid
-JSON.
+AI agents use the [MCP](/mcp/) tools `devicesdk_list_methods` and `devicesdk_call_method`.
 
 ## Webhooks
 
-A webhook is a URL that runs one method without an API token. Each request must
-be signed with the webhook's own secret:
+A webhook is a URL that runs one method. The caller does not need a token: it signs each request with the secret of the webhook. Use it for services that cannot send a DeviceSDK token.
+
+Create one for the method `onPush` of the device `doorbell`:
 
 ```bash
 devicesdk webhook create doorbell onPush
+```
+
+The command prints the URL and the secret. The secret is not shown again. You can also manage webhooks on the **Control** page of the device, or in the terminal:
+
+```bash
 devicesdk webhook list doorbell
 devicesdk webhook delete doorbell <webhook-id>
 ```
 
-You can also manage them in the **Control** page of the device.
+Creating and deleting needs an `admin` token, which `devicesdk login` gives you. A device can have 20 webhooks.
 
-The secret is shown once. Creating and deleting webhooks needs an `admin` token.
-
-The method receives a single argument with the parsed JSON `body` (or the raw
-text) and the request `headers`, without credentials and signatures:
+The method gets one argument, with the body and the headers of the request:
 
 ```typescript
-async onPush(event: { body: unknown; headers: Record<string, string> }) {
-	console.log(event.headers["x-github-event"], event.body);
+import { DeviceEntrypoint } from "@devicesdk/core";
+
+interface WebhookRequest {
+  body: unknown;
+  headers: Record<string, string>;
+}
+
+export class Doorbell extends DeviceEntrypoint {
+  async onPush(request: WebhookRequest) {
+    console.log(request.headers["x-github-event"], request.body);
+    await this.env.DEVICE.setGpioState(99, "high");
+  }
 }
 ```
 
-The response is the same as for a direct call.
+`body` is the parsed JSON, the text when it is not JSON, or `null` when it is empty. Header names are in lower case, and the headers with credentials or signatures are left out. The answer and the limits are the same as [over HTTP](#over-http), with at most 120 requests per minute from one address.
+
+The service must be able to reach your server and trust its certificate. For a service on the internet, use a [reverse proxy](/guides/self-hosting/#reverse-proxy-and-https) or a tunnel.
 
 ### Signing requests
 
-Send one of these headers:
+The request needs one of these headers:
 
 | Header | Signature |
 |---|---|
-| `X-DeviceSDK-Signature: t=<unix seconds>,v1=<hex>` | HMAC-SHA-256 of `<t>.<raw body>`. Requests more than 5 minutes old are rejected. |
-| `X-Hub-Signature-256: sha256=<hex>` | HMAC-SHA-256 of the raw body, as sent by GitHub and Gitea. It has no timestamp, so a captured request can be replayed. |
+| `X-DeviceSDK-Signature: t=<unix seconds>,v1=<hex>` | HMAC-SHA-256 of `<t>.<raw body>`. `t` must be within 5 minutes of the server clock. |
+| `X-Hub-Signature-256: sha256=<hex>` | HMAC-SHA-256 of the raw body, as GitHub and Gitea send it. It has no time, so someone who captures a request can send it again. |
+
+In GitHub, enter the URL and the secret of the webhook, and choose the content type `application/json`. To sign a request yourself:
 
 ```bash
+WEBHOOK_URL='https://devicesdk.local:8080/v1/hooks/<webhook-id>'
+SECRET='<secret>'
 BODY='{"on":true}'; T=$(date +%s)
 SIG=$(printf '%s.%s' "$T" "$BODY" | openssl dgst -sha256 -hmac "$SECRET" | awk '{print $NF}')
 curl -X POST "$WEBHOOK_URL" -H "Content-Type: application/json" \
   -H "X-DeviceSDK-Signature: t=$T,v1=$SIG" -d "$BODY"
 ```
 
-An unknown webhook and a wrong signature both return `401` with the code
-`invalid_signature`. The sender must be able to reach your server and trust its
-certificate, so an internet service needs a reverse proxy or tunnel in front.
+`401` with the code `invalid_signature` means that the webhook does not exist, the signature is wrong or `t` is too old.

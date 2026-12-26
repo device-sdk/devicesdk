@@ -25,7 +25,7 @@ describe("MCP tool contracts", () => {
 			"utf8",
 		);
 		const start = mcpDocs.indexOf("## Tools\n");
-		const end = mcpDocs.indexOf("\n## Docs search and reading", start);
+		const end = mcpDocs.indexOf("\n## Confirm an action", start);
 		expect(start).toBeGreaterThan(-1);
 		expect(end).toBeGreaterThan(start);
 		const listed = [

@@ -1,63 +1,73 @@
 ---
 title: Alerts
-description: Get a webhook or ntfy notification when a device goes offline, its script fails, a value crosses a limit or a backup fails
+description: Get a webhook or ntfy notification when a device goes offline, its script fails, a value crosses a limit or a backup fails - ALERT_* settings, rules by value, payload and signature
 sidebar:
   order: 998
 ---
 
-The server can notify you when a device stays offline, when it comes back, and
-when its script throws, when a [value crosses a limit](#alerts-by-value), or when the daily backup fails. Alerts are **off by default**: nothing leaves your
-server until you configure a target.
+The server can tell you when a device goes offline, when its script fails, when a [value crosses a limit](#alerts-by-value) or when the daily backup fails. It sends a notification to your phone with [ntfy](https://ntfy.sh), or a JSON request to a URL of yours.
+
+Alerts are off until you choose where to send them.
+
+## Set up alerts
+
+1. Install the ntfy app on your phone and subscribe to a topic with a name that nobody can guess. On `ntfy.sh`, anyone who knows the name can read the messages, which contain device names and error texts. You can also run your own ntfy server.
+2. Set the topic on the server and restart it:
+
+   ```yaml
+   environment:
+     ALERT_NTFY_URL: https://ntfy.sh/my-devices-x7k2m9q4
+   ```
+
+3. Send a test with an `admin` token:
+
+   ```bash
+   curl -X POST https://devicesdk.local:8080/v1/admin/alerts/test \
+     -H "Authorization: Bearer $DEVICESDK_TOKEN"
+   ```
+
+   ```json
+   {
+     "success": true,
+     "result": {
+       "deliveries": [{ "target": "ntfy", "ok": true, "status": 200, "error": null }]
+     }
+   }
+   ```
+
+   Without a target, the answer is `409` with the code `alerts_disabled`.
 
 ## Configuration
 
-Set at least one target on the server process and restart it:
+Environment variables of the server. Set `ALERT_NTFY_URL`, `ALERT_WEBHOOK_URL` or both.
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `ALERT_WEBHOOK_URL` | - | URL that receives a JSON `POST` per alert. |
-| `ALERT_WEBHOOK_SECRET` | - | Signs webhook requests (see below). |
-| `ALERT_NTFY_URL` | - | Full [ntfy](https://ntfy.sh) topic URL, e.g. `https://ntfy.sh/my-topic`. |
-| `ALERT_NTFY_TOKEN` | - | Access token for a protected ntfy topic. |
-| `ALERT_OFFLINE_DELAY_SECONDS` | `120` | How long a device must stay offline before it alerts. |
-| `ALERT_ERROR_COOLDOWN_SECONDS` | `3600` | Minimum time between two script-error alerts of the same device. |
-
-Topics on the public `ntfy.sh` server are readable by anyone who knows the
-name: pick an unguessable one or host ntfy yourself. Alerts contain project and
-device names and the script error text.
-
-Send a test alert with an admin token. The response reports each target:
-
-```bash
-curl -X POST https://devicesdk.local:8080/v1/admin/alerts/test \
-  -H "Authorization: Bearer $DEVICESDK_TOKEN"
-```
+| `ALERT_NTFY_URL` | - | URL of an ntfy topic, for example `https://ntfy.sh/my-topic`. |
+| `ALERT_NTFY_TOKEN` | - | Access token, for a protected topic. |
+| `ALERT_WEBHOOK_URL` | - | URL that receives a JSON `POST` for each alert. |
+| `ALERT_WEBHOOK_SECRET` | - | [Signs](#webhook-signature) those requests. |
+| `ALERT_OFFLINE_DELAY_SECONDS` | `120` | How long a device stays offline before the alert. Up to `604800` (a week). |
+| `ALERT_ERROR_COOLDOWN_SECONDS` | `3600` | Shortest time between two script-error alerts of the same device. Up to `604800`. |
 
 ## When an alert fires
 
-- **Offline**: once per outage, after the delay. Deploy reboots and short Wi-Fi
-  drops stay silent. A server restart neither loses nor repeats the alert. A
-  device that loses power is only detected after up to 60 seconds of silence,
-  and the delay starts then. A device in [deep sleep](/guides/battery/) alerts
-  only when it does not wake up in time.
-- **Back online**: only after an outage that alerted.
-- **Script error**: a failing handler, cron, load or timer callback. Further
-  errors of that device are dropped until the cooldown ends; all of them are
-  still in the device logs.
-- **Rollback**: a new script version failed right after its deploy and the server went back to the
-  [previous one](/concepts/versioning/#automatic).
-- **Backup failed**: the [daily backup](/guides/self-hosting/#daily-backup) or one of its copies
-  failed. At most once a day while it keeps failing.
+- **Offline**: once, after the device was offline for `ALERT_OFFLINE_DELAY_SECONDS`. The restart after a deploy and short Wi-Fi problems send nothing. When a device loses power, the server needs up to 60 seconds to notice, and the delay starts then. A device in [deep sleep](/guides/battery/) only counts as offline when it does not wake up in time.
+- **Back online**: only after an offline alert.
+- **Script error**: a method, a cron or a timer of the script failed, or the script does not load. More errors of the same device are not sent until the cooldown ends. They are all in the **Logs** page.
+- **Rollback**: a new script version failed right after its deploy, and the server went back to the [previous one](/concepts/versioning/#automatic).
+- **Value**: see [Alerts by value](#alerts-by-value).
+- **Backup failed**: the [daily backup](/guides/self-hosting/#daily-backup) or one of its copies failed. At most once a day.
 
-Failed deliveries are retried after 5 seconds, 30 seconds and 2 minutes for
-network errors, `408`, `429` and `5xx`. Redirects are not followed.
+A restart of the server does not lose or repeat offline and value alerts.
+
+If a target does not answer within 10 seconds, or answers `408`, `429` or `5xx`, the server tries again after 5 seconds, 30 seconds and 2 minutes. It does not follow redirects.
 
 ## Alerts by value
 
-Get an alert when a value crosses a limit, for example a temperature above 30 for 5 minutes. The
-script only has to send the value with
-[`emitState`](/concepts/emit-state/); the limit is not in the script, so you change it without a
-deploy. Add them in the **Alerts** page of the device, through [MCP](/mcp/), or with the API:
+Get an alert when a value crosses a limit, for example when it is above 30 degrees for 5 minutes. The script only sends the value with [`emitState`](/concepts/emit-state/). You can change the limit without a deploy.
+
+Add alerts on the **Alerts** page of the device, or with the API:
 
 ```bash
 curl -X POST https://devicesdk.local:8080/v1/projects/home/devices/shed/alerts \
@@ -68,23 +78,25 @@ curl -X POST https://devicesdk.local:8080/v1/projects/home/devices/shed/alerts \
 
 | Field | Meaning |
 |---|---|
-| `entity_id` | The name given to `emitState`, or `temperature` and `gpio_pin_<n>` for the readings of the board. |
-| `condition` | `above`, `below`, `equals` or `not_equals`. `above` and `below` need numbers. |
-| `value` | The limit: a number, a text or `true`/`false`. |
-| `for_seconds` | How long the condition must hold, up to a day. `0` alerts at once. |
-| `name` | Optional, shown in the alert instead of `entity_id`. |
+| `entity_id` | The name in `emitState`. For readings of the board: `temperature`, `gpio_pin_<n>` (`high` or `low`) or `gpio_pin_<n>_analog`. |
+| `condition` | `above`, `below`, `equals` or `not_equals`. |
+| `value` | The limit: a number, a text or `true`/`false`. `above` and `below` need a number. |
+| `for_seconds` | How long the condition must hold, 0 to 86400 (a day). Default `0`: alert at once. |
+| `name` | Optional. Shown in the alert instead of `entity_id`. |
 
-You get one alert when it starts and one when the value is back to normal. The return to normal
-waits for the same time, so a value that swings around the limit does not repeat the alert. While
-the device is offline nothing changes. A restart of the server neither loses nor repeats an alert.
+You get one alert when the condition starts and one when the value is back to normal. Both wait for `for_seconds`, so a value that moves around the limit does not send many alerts. While the device is offline, nothing changes.
 
-`GET .../alerts` lists the rules and which ones are `firing`; `DELETE .../alerts/<id>` removes one.
-A device can have 50.
+| Request | Scope | What it does |
+|---|---|---|
+| `GET /v1/projects/{project}/devices/{device}/alerts` | `read` | Lists the alerts. `firing` says which ones are active; `delivery` is `false` when the server has no target. |
+| `POST` on the same path | `write` | Adds one. A device can have 50. |
+| `DELETE` on the same path plus `/{id}` | `write` | Removes one. |
+
+The [MCP](/mcp/) tools are `devicesdk_list_alerts`, `devicesdk_create_alert` and `devicesdk_delete_alert`.
 
 ## Mute a device
 
-Turn on **Mute alerts** in the device's Settings page,
-or use the API:
+Turn on **Mute alerts** on the **Settings** page of the device and click **Save Changes**, or use the API:
 
 ```bash
 curl -X PUT https://devicesdk.local:8080/v1/projects/home/devices/shed \
@@ -93,7 +105,11 @@ curl -X PUT https://devicesdk.local:8080/v1/projects/home/devices/shed \
   -d '{"alerts_muted": true}'
 ```
 
+This stops every alert of that device, including those by value.
+
 ## Webhook payload
+
+The server sends this to `ALERT_WEBHOOK_URL`:
 
 ```json
 {
@@ -116,6 +132,6 @@ curl -X PUT https://devicesdk.local:8080/v1/projects/home/devices/shed \
 | `server.backup_failed` | `error`; `project` and `device` are `null` |
 | `test` | empty; `project` and `device` are `null` |
 
-With `ALERT_WEBHOOK_SECRET` set, each request carries
-`X-DeviceSDK-Signature: t=<unix seconds>,v1=<hex>`, an HMAC-SHA-256 of
-`<t>.<raw body>`. Compare it in constant time and reject old timestamps.
+### Webhook signature
+
+With `ALERT_WEBHOOK_SECRET`, each request has the header `X-DeviceSDK-Signature: t=<unix seconds>,v1=<hex>`. The hex value is the HMAC-SHA-256 of `<t>.<raw body>` with your secret. Calculate it again, compare the two in constant time, and refuse a `t` that is more than 5 minutes old.

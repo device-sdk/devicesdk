@@ -399,7 +399,7 @@
         <span class="text-zinc-400">One container, one port.</span>
       </h2>
       <p class="mt-6 text-zinc-500 max-w-xl mx-auto">
-        DeviceSDK ships as a single Docker image: server, dashboard, and firmware in one. Bring it up on a Raspberry Pi, a NUC, a NAS, or any Docker host. The first account you create becomes the admin.
+        DeviceSDK ships as a single Docker image: server, dashboard, and firmware in one. Bring it up on a Raspberry Pi, a NUC, a NAS, or any Docker host. Open it in the browser and create your account.
       </p>
       <div class="code-window terminal text-left mt-8 max-w-xl mx-auto">
         <div class="code-window-bar">
@@ -407,8 +407,8 @@
           <span class="code-window-title">Terminal</span>
         </div>
         <pre><code><span class="text-zinc-500">$</span> docker compose up -d
-<span class="text-emerald-400">&#10003;</span> DeviceSDK running at <span class="text-zinc-300">http://localhost:8080</span>
-<span class="text-zinc-500"># open it, create the first account → you're admin</span></code></pre>
+<span class="text-emerald-400">&#10003;</span> DeviceSDK running at <span class="text-zinc-300">https://devicesdk.local:8080</span>
+<span class="text-zinc-500"># open it and create your account</span></code></pre>
       </div>
       <a href="https://docs.devicesdk.com/quickstart/" class="mt-8 nudge inline-flex items-center text-emerald-500 font-medium hover:text-emerald-400 transition-colors text-sm">
         <span class="link-underline">Read the quickstart</span>

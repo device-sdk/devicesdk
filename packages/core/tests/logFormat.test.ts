@@ -9,6 +9,12 @@ describe("serializeLogArgs", () => {
 		);
 	});
 
+	test("shows the message of an Error", () => {
+		expect(serializeLogArgs(["failed", new TypeError("no pin")])).toBe(
+			'["failed","TypeError: no pin"]',
+		);
+	});
+
 	test("falls back to String() for circular values", () => {
 		const circular: Record<string, unknown> = {};
 		circular.self = circular;

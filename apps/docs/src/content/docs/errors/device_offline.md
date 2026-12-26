@@ -1,6 +1,6 @@
 ---
 title: "Error: device_offline"
-description: The device is not connected, so the command was not delivered.
+description: The device is not connected to the server, or is in deep sleep, so the command was not sent (HTTP 503).
 sidebar:
   label: device_offline
   order: 999
@@ -8,25 +8,29 @@ sidebar:
 
 ## What it means
 
-`devicesdk_send_command` (and any tool that needs the live WebSocket) found no
-open device connection. Nothing was sent to the hardware. Retrying is safe
-once the device reconnects.
+The server has no connection to the device right now. The command was not sent.
+
+**Retry:** yes, when the device is connected again.
 
 ## How to fix it
 
-1. `devicesdk_device_status` shows `connected`, `last_connected_at` and the
-   firmware version.
-2. Check the device's power, WiFi credentials and server URL; see the device
-   logs for reconnect attempts.
-3. If `sleeping_until` is set, the device is in deep sleep. Turn on `keepAwake`
-   with `devicesdk_update_device` and wait for it to wake up. See
-   [Running on a battery](/guides/battery/).
-4. Retry the call when `connected` is `true`.
+1. See if the device is connected and when it was last seen:
 
-If the device is connected but never announced capabilities, the code is
-`handshake_incomplete` instead.
+   ```bash
+   devicesdk status
+   ```
+
+2. If it shows as asleep, it is in deep sleep and comes back alone. To send it a
+   command, turn on **Keep awake** and wait until it wakes up. See
+   [Running on a battery](/guides/battery/#deploying-and-updating).
+3. Otherwise check its power and its Wi-Fi. If the Wi-Fi name or password
+   changed, see [Wi-Fi setup](/guides/wifi-setup/).
+4. If the address of the server changed or its token was rotated, flash it again
+   with `devicesdk flash <device>`.
+
+More causes are in [Troubleshooting](/resources/troubleshooting/).
 
 ## Related
 
-- [`handshake_incomplete`](../handshake_incomplete/) - socket open, no handshake.
-- [`device_timeout`](../device_timeout/) - connected, but no answer in 5 s.
+- [`handshake_incomplete`](/errors/handshake_incomplete/) - connected, but not ready.
+- [`device_timeout`](/errors/device_timeout/) - connected, but gave no answer.

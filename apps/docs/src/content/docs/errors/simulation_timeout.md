@@ -1,6 +1,6 @@
 ---
 title: "Error: simulation_timeout"
-description: The isolated simulation hit its hard wall-clock limit and was killed.
+description: devicesdk_simulate stopped the script because it did not finish in time (5 seconds, at most 15).
 sidebar:
   label: simulation_timeout
   order: 999
@@ -8,26 +8,20 @@ sidebar:
 
 ## What it means
 
-`devicesdk_simulate` runs the script in a separate child process with a hard
-timeout (5 seconds by default, `timeoutMs` up to 15 s). The process was
-SIGKILLed before it produced a report, which almost always means the script
-never yields: a synchronous `while (true)`, a blocking loop over hardware
-reads, or an `await` that never settles.
+The simulated script did not finish before the time limit and was stopped. The
+usual reason is a loop that never ends, or an `await` that never gets an answer.
+The server and your devices are not affected.
 
-Because the run happened in its own process, the DeviceSDK server stayed
-healthy; no device was touched and no database row was written.
+**Retry:** only after a change.
 
 ## How to fix it
 
-- Look for synchronous loops or very large computations in `onDeviceConnect`,
-  `onMessage`, `onCron` or the method you called.
-- Reduce the number of `steps` (each step has its own 2 s harness limit), and
-  replace long waits with a shorter message/tick sequence.
-- Raise `timeoutMs` (max 15000) only after ruling out a loop - a slower timeout
-  hides the bug without fixing it.
+1. Look for loops such as `while (true)` and replace them with
+   [crons](/concepts/cron-scheduling/). On a real device they block the script
+   too.
+2. Send fewer `steps`.
+3. If the script is only slow, raise `timeoutMs`, up to 15000.
 
 ## Related
 
-- [`simulation_failed`](../simulation_failed/) - the process crashed instead of
-  timing out.
-- [`device_timeout`](../device_timeout/) - a real device did not answer.
+- [`simulation_failed`](/errors/simulation_failed/) - the process stopped before the limit.

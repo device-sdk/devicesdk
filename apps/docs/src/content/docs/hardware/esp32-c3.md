@@ -1,111 +1,110 @@
 ---
 title: ESP32-C3
-description: Single-core RISC-V with 2.4GHz WiFi and WS2812 via RMT
+description: ESP32-C3 pins, reserved pins, buses, limits and flashing for DeviceSDK, and how to use boards with a built-in 0.42 inch OLED.
 sidebar:
   order: 999
 ---
 
-
-The ESP32-C3 is Espressif's budget single-core RISC-V chip - cheap, low-power, and still feature-complete for DeviceSDK. Unlike the classic [ESP32](/hardware/esp32/), the C3 has the RMT peripheral, which DeviceSDK uses to drive WS2812 addressable LED strips directly.
+The ESP32-C3 is a small and cheap single-core board. Unlike the classic [ESP32](/hardware/esp32/), it drives WS2812 LED strips and reads its own temperature. In `devicesdk.ts` its `deviceType` is `"esp32c3"`.
 
 ## Specs
 
-- **Chip**: ESP32-C3 (single-core RISC-V @ 160 MHz)
-- **RAM**: 400 KB SRAM
-- **Flash**: 4 MB typical
-- **WiFi**: 2.4 GHz 802.11 b/g/n
-- **Bluetooth**: BLE 5.0 (radio shared with WiFi; BLE not yet exposed in the SDK)
-- **GPIO**: 22 pins
-- **ADC**: 6 channels, 12-bit
-- **PWM**: 6 channels via LEDC, 13-bit
-- **I2C**: 1 controller (exposed as bus 0)
-- **SPI**: 3 controllers (one reserved for flash; SPI2 usable as master)
-- **UART**: 2 ports
+| | |
+|---|---|
+| Chip | ESP32-C3, one RISC-V core at 160 MHz |
+| Memory | 400 KB RAM, 4 MB flash on most boards |
+| Wi-Fi | 2.4 GHz |
+| Logic level | 3.3 V |
+| Firmware updates | USB only |
 
 ## Pin mapping
 
-Standard GPIO pin numbers. The ESP32-C3-DevKitM-1 reference board has its onboard WS2812 LED on **GPIO 8**.
+Use the GPIO number. On the ESP32-C3-DevKitM-1 the onboard LED is a WS2812 on GPIO 8, which you turn on and off as pin `99`:
 
 ```typescript
-import { OnboardLED } from "@devicesdk/core";
-
-// ESP32-C3-DevKitM-1 onboard WS2812 LED (virtual pin 99)
-await this.env.DEVICE.setGpioState(OnboardLED, "high"); // LED on
-await this.env.DEVICE.setGpioState(OnboardLED, "low");  // LED off
+await this.env.DEVICE.setGpioState(99, "high"); // onboard LED
+await this.env.DEVICE.setGpioState(4, "high"); // GPIO 4
 ```
 
-The ESP32 firmware exposes the onboard addressable LED as on/off only; the Pico-only `pioWs2812*` API is not available on ESP32 targets.
+| Pins | Use |
+|---|---|
+| 0, 1, 3-7, 10 | Free for your project |
+| 0-4 | Analog inputs |
+| 2, 8, 9 | Read by the chip when it starts. Avoid them for buttons and sensors |
+| 18, 19 | USB on many boards |
+| 20, 21 | Reserved for the serial port |
+| 12-17 | Reserved for the flash memory |
 
-Pin availability varies slightly by module - the DevKitM-1 exposes GPIO 0–10 and GPIO 18–21. Check your board's pinout diagram before wiring up peripherals.
+Not every board has all of them: check its pinout.
 
-### 0.42″ OLED variant
+## Feature support
 
-A common C3 board style (sold as "ESP32-C3 0.42 OLED", ESP32-C3-FN4 module) carries a built-in 72×40 SSD1306 OLED on the onboard I2C bus:
+- GPIO output, input and input monitoring
+- PWM and servos, up to 6 pins at a time
+- Analog input on GPIO 0-4
+- I2C, SPI (bus 0) and UART (port 1), one of each
+- OLED displays with an SSD1306 or SH1106 controller
+- WS2812 LED strips, up to 291 LEDs
+- DS18B20, DHT11 and DHT22 sensors
+- Pulse counters and encoders, up to 8
+- Fail-safe outputs, up to 16
+- [Deep sleep](/guides/battery/) and [Wi-Fi setup from a phone](/guides/wifi-setup/)
+- Chip temperature, watchdog and reboot
 
-- **Address**: `0x3C`
-- **SDA**: GPIO 5, **SCL**: GPIO 6 *(verify against your board's silkscreen - some variants swap these)*
-- **Controller RAM is 128-wide**; the glass sits at **column offset 28** on most FN4 boards. Pass `columnOffset: 28` when constructing the display driver - otherwise your pixels render into the non-visible RAM region or you'll see a 2–4 px noise stripe along the leftmost edge from stale RAM.
+It does not have firmware updates over the network.
 
-If you see a thin vertical noise stripe on the left after the screen is otherwise rendering correctly, your panel's window starts a couple of columns to the left of where you told the SDK. Try `columnOffset: 28` (most common), then `30`, then `32` - pick the value that keeps the stripe out of view *and* keeps your content centered. You can sanity-check by drawing a known mark at framebuffer x=0 (e.g. `display.drawVLine(0, 0, height)`) and confirming it lands exactly on the leftmost lit pixel of the glass.
+## Limits
+
+- **PWM.** Up to four different frequencies at the same time.
+- **Analog.** A read of a pin that is not an analog input returns `0` instead of an error.
+- **LED strip.** When you configure a strip on another pin, pin `99` stops working.
+- **I2C.** Configure the bus first. Without that, a scan finds nothing.
+- **Input monitoring.** The board looks at the pins every 50 ms and can miss a shorter pulse. Use a [counter](/concepts/device-api/#counters) for those.
+
+## Boards with a 0.42 inch OLED
+
+Some ESP32-C3 boards have a 72x40 OLED on I2C address `0x3C`, with SDA on GPIO 5 and SCL on GPIO 6. `SSD1306.esp32c3OledVariant()` has the right size and offset for it:
 
 ```typescript
-import { DeviceEntrypoint } from '@devicesdk/core';
-import { SSD1306 } from '@devicesdk/core/i2c';
+import { DeviceEntrypoint } from "@devicesdk/core";
+import { SSD1306 } from "@devicesdk/core/i2c";
 
-export class MyC3OledDevice extends DeviceEntrypoint {
-  // Preset bakes in width 72, height 40, columnOffset 28 for the 0.42" glass.
+export class OledBoard extends DeviceEntrypoint {
   private display = SSD1306.esp32c3OledVariant();
 
   async onDeviceConnect() {
     await this.env.DEVICE.sendCommand({
-      type: 'i2c_configure',
-      payload: { bus: 0, sda_pin: 5, scl_pin: 6, frequency: 400000 }
+      type: "i2c_configure",
+      payload: { bus: 0, sda_pin: 5, scl_pin: 6, frequency: 400_000 },
     });
     this.display.clear().drawText(0, 0, "Hello, C3!");
-    await this.env.DEVICE.sendCommand(this.display.toDisplayCommand({ init: true }));
+    await this.env.DEVICE.sendCommand(
+      this.display.toDisplayCommand({ init: true, compress: false }),
+    );
   }
 }
 ```
 
-## Feature support
+If the screen stays dark, swap `sda_pin` and `scl_pin`: some boards have them the other way around.
 
-- ✅ GPIO digital I/O
-- ✅ GPIO input monitoring (pull up/down/none)
-- ✅ PWM (LEDC, 13-bit, 6 channels)
-- ✅ ADC - **ADC1 only**, same WiFi constraint as classic ESP32
-- ✅ I2C master - 1 bus
-- ✅ I2C batch write
-- ✅ OLED display (SSD1306 / SH1106) via the drawing API in `@devicesdk/core`
-- ✅ SPI master (SPI2_HOST)
-- ✅ UART serial - 2 ports
-- ✅ 1-Wire (DS18B20) - multi-probe discovery by ROM code
-- ✅ DHT11 / DHT22 temperature + humidity
-- ✅ On-die temperature sensor
-- ✅ Watchdog timer
-- ✅ Addressable LEDs (WS2812) via the RMT peripheral
-- ✅ Device reboot
+If the image is shifted or has a stripe on the left, the panel starts at another column. Create the display with another `columnOffset`; the usual values are 28, 30 and 32:
 
-## Platform-specific notes
-
-- **RMT-backed WS2812.** The firmware branches on `SOC_RMT_SUPPORTED` in `firmware/esp32/main/hal.c` and selects the RMT backend for C3. Timing is hardware-accurate; no CPU bit-banging.
-- **Single core.** All tasks share one RISC-V core. Long-running operations in your script can delay WiFi handling - prefer short, awaited calls.
-- **ADC2 blocked on WiFi.** Same rule as classic ESP32 - stick to ADC1 channels.
-- **Pre-built artifact.** The release target is `esp32c3-4mb-client.bin` (bootloader offset `0x0`, 4 MB factory layout; no OTA). If `devicesdk flash` reports `Firmware for esp32c3 is not yet published`, the artifact has not been promoted yet - build from source in the meantime.
+```typescript
+private display = new SSD1306({ width: 72, height: 40, columnOffset: 30 });
+```
 
 ## Flashing
 
+Plug the board into USB and run the command with the name of the device in `devicesdk.ts`:
+
 ```bash
 pip install esptool
-devicesdk flash <device-id>
+devicesdk flash my-device
 ```
 
-The DevKitM-1 auto-resets via its USB-JTAG bridge - no boot button juggling. If you built custom hardware without the bridge, hold BOOT while plugging in USB.
+If the board does not answer, put it in [boot mode](/cli/flash/#boot-mode-manual-reset) by hand. On Linux your user needs [permission for the serial port](/cli/flash/#serial-port-permissions-linux).
 
-See the [flash command reference](/cli/flash/#esp32-flashing-process).
+## Next steps
 
-## Where to buy
-
-- [Espressif ESP32-C3-DevKitM-1](https://www.espressif.com/en/products/devkits) - reference board with onboard WS2812 on GPIO 8.
-- Resellers: [Adafruit](https://www.adafruit.com/), [SparkFun](https://www.sparkfun.com/), [Pimoroni](https://shop.pimoroni.com/).
-
-Typical price: **$5–10 USD** for a DevKitM-1.
+- [Show live data on an OLED](/recipes/oled-live-data/) - drawing text and updating the screen.
+- [Addressable LEDs](/guides/addressable-leds/) - colors on a WS2812 strip.

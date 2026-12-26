@@ -1,271 +1,177 @@
 ---
 title: Frequently Asked Questions
-description: Common questions about DeviceSDK
+description: Short answers about what DeviceSDK is, cost and privacy, running the server, accounts, supported boards, deploying and rolling back scripts, security, and Home Assistant.
 sidebar:
   order: 999
 ---
-
 
 ## General
 
 ### What is DeviceSDK?
 
-DeviceSDK is a self-hosted, open-source platform for building IoT applications with TypeScript. You write device scripts, deploy them to a server you run yourself, and your microcontrollers (ESP32/Pico) connect to that server over WebSocket. The whole stack ships as a single Docker image.
+DeviceSDK is a self-hosted, open-source platform for IoT devices. You write TypeScript, deploy it to a server that you run, and your ESP32 and Raspberry Pi Pico boards connect to that server and do what the script says.
 
-### How is this different from other IoT platforms?
+### Where does my script run, on the board or on the server?
 
-- **TypeScript-first** - Full TypeScript support, not just configuration
-- **Self-hosted** - One Bun server on your hardware; no cloud account, no vendor lock-in
-- **Open source** - AGPL-3.0; read, modify, and run the code yourself
-- **Developer-friendly** - Built-in simulator, modern tooling
-- **Your data stays yours** - everything lives under `DATA_DIR` on your machine
+On the server. The board runs a fixed firmware that connects to the server over Wi-Fi and executes commands such as "set pin 4 high". So you change a script without flashing the board again, a script can use the network and most npm libraries, and the board needs its connection to the server to work.
+
+### What happens when the server or the Wi-Fi is down?
+
+The board keeps its outputs as they are and tries to connect again until it can. If an output must not stay on, such as a heater, set a [fail-safe](/concepts/device-api/#fail-safe-outputs): the board then switches it by itself.
 
 ### Is DeviceSDK free?
 
-Yes. DeviceSDK is free and open source under the **AGPL-3.0** license. There are no plans, tiers, message quotas, or usage billing - you run the server on your own hardware and it's yours.
+Yes. It is open source under the AGPL-3.0 license. There are no paid plans.
 
-### Do I need to know any specific cloud platform?
+### Does the server send data to anybody?
 
-No. DeviceSDK runs anywhere Docker (or Bun) runs: a Raspberry Pi, a NUC, a NAS, or any Linux box.
+No. There is no telemetry. The server downloads firmware from GitHub Releases, and contacts other services only when you set them up, for example alerts, backups to S3 or your own scripts.
+
+### Do I need to know electronics?
+
+Not to begin: the [Quickstart](/quickstart/) needs only a board and a USB cable. The [recipes](/recipes/) show the wiring of each part.
 
 ## Running the server
 
-### Where does it run?
+### What do I need to run the server?
 
-Anywhere you can run the Docker image `ghcr.io/device-sdk/devicesdk` - Raspberry Pi, NUC, NAS, or a plain Docker host. It's a single Bun process listening on one port (default **8080**).
-
-### How do I start it?
-
-Save the following as `docker-compose.yml` (no repo clone needed):
-
-```yaml
-services:
-  devicesdk:
-    image: ghcr.io/device-sdk/devicesdk:latest
-    restart: unless-stopped
-    ports:
-      - "8080:8080"
-    volumes:
-      - ./data:/data
-    environment:
-      ALLOW_REGISTRATION: "true"
-```
-
-Then run:
-
-```bash
-mkdir -p data && sudo chown -R 1000:1000 data   # bind mount is root-owned by default
-docker compose up -d
-```
-
-The server then serves the REST API, the device and watcher WebSockets, and the dashboard UI all on `https://<server>:8080` (built-in TLS with a self-signed CA under `DATA_DIR/tls/`; trust `ca.pem` on clients).
+Any computer that is always on and runs Docker: a Raspberry Pi 4 or 5, a NUC, a NAS or a VPS. It is one container on one port (`8080`). See [Self-hosting](/guides/self-hosting/).
 
 ### Where is my data stored?
 
-All state lives under `DATA_DIR` (default `./data`, `/data` inside Docker):
+In one folder, `DATA_DIR` (`/data` in the container). It has the SQLite database, the deployed scripts, the firmware files, the TLS certificates and the signing keys. The server makes an encrypted [backup](/guides/self-hosting/#backup-and-restore) of it every day.
 
-- `devicesdk.sqlite` - the SQLite database (WAL mode)
-- `scripts/` - your deployed device script bundles
-- `firmwares/` - cached firmware images
+### How many devices can I have?
 
-It also holds `tls/` (CA/leaf keys) and the OTA signing keys (`.ota-signing-key*`). Back up that directory and you've backed up everything; because it contains secrets, encrypt off-site copies. Once OTA keys exist, the built-in `devicesdk backup create` requires a passphrase (`passphrase_required` otherwise).
+Up to 100 in each project, and 100 projects per account. In practice it depends on the computer that runs the server.
 
-### Does the server phone home?
+### Can I use the server from outside my home?
 
-No. There is no telemetry and no phone-home in the server. Any optional integration is opt-in via environment config.
+Yes, through a VPN or behind a [reverse proxy](/guides/self-hosting/#reverse-proxy-and-https) with a public certificate. Read the [security guide](/guides/security/) first.
 
-## Accounts & access
+## Accounts and access
 
 ### How do I sign in?
 
-The server uses local email/password accounts (hashed with argon2id). Open the dashboard at `https://<server>:8080` and register. The **first account you create becomes the admin**.
+Open `https://<server>:8080` and create an account with an e-mail and a password. There is no confirmation e-mail: the account exists only on your server.
 
 ### How do I stop others from registering?
 
-Set `ALLOW_REGISTRATION=false`. After the first admin account exists, this closes signups so no one else can register on your server.
+Create your account, then set `ALLOW_REGISTRATION=false` and restart the server. The first account can always be created, even with this setting.
 
-### How does the CLI authenticate?
+### Is there an administrator account?
 
-Point the CLI at your server and log in:
+No. All accounts have the same rights. Each one sees only its own projects, but every account can use the server-wide functions, such as backups and signing keys. Give accounts only to people you trust.
 
-```bash
-NODE_EXTRA_CA_CERTS=/path/to/ca.pem devicesdk login --host https://<server>:8080
-```
+### How does the CLI sign in?
 
-The server's built-in TLS CA is `DATA_DIR/tls/ca.pem`; copy it over a channel you already trust (e.g. scp/SSH), verify by comparing `openssl x509 -in <DATA_DIR>/tls/ca.pem -noout -fingerprint -sha256` on the server and on the received file, and point Node's `NODE_EXTRA_CA_CERTS` at it (or use a reverse proxy with a publicly trusted certificate). Credentials are stored at `~/.devicesdk/credentials.json`. For CI, set `DEVICESDK_TOKEN` (and `DEVICESDK_API_URL=https://<server>:8080`).
+`devicesdk login` finds the server on your network and asks you to approve the login in the browser. It must trust the certificate of the server first: see [Login](/cli/login/). In CI, use an [API token](/concepts/auth/) in `DEVICESDK_TOKEN` and the address in `DEVICESDK_API_URL`.
 
-## Supported Hardware
+## Hardware
 
-### What devices are supported?
+### What boards are supported?
 
-- Raspberry Pi Pico W
-- Raspberry Pi Pico 2W
-- ESP32 (classic)
-- ESP32-C3
-- ESP32-C61
+- Raspberry Pi Pico W and Pico 2 W
+- ESP32, ESP32-C3 and ESP32-C61
 
-See the [Hardware Compatibility](/hardware/) pages for per-board details.
+See [Hardware](/hardware/) for the pins and the differences.
 
-### Can I use Raspberry Pi (full computer)?
+### Can I try it without a board?
 
-The Pi (or any Linux box) is what you run the **server** on. The device scripts target microcontrollers, not Linux computers.
+Yes. `devicesdk dev` runs your script against a virtual board in the browser, and `devicesdk test` checks it in the terminal. See [Testing without hardware](/guides/testing/).
 
-### Can I request hardware support?
+### Can a Raspberry Pi be a device?
 
-Yes! Join our [Discord](https://discord.gg/WuNhbXGsBy) or open an issue on [GitHub](https://github.com/device-sdk/devicesdk/issues).
+No. A Raspberry Pi 4 or 5 can run the server. Devices are microcontrollers.
 
-## Development
+### Which Wi-Fi do boards need?
 
-### Do I need physical hardware to get started?
+A 2.4 GHz network without a login page. Boards do not see 5 GHz networks.
 
-No. The built-in simulator lets you test without hardware:
+## Scripts
 
-```bash
-devicesdk dev
-```
+### Which libraries can I use?
+
+Most npm packages: scripts run in Bun on your server, and the CLI puts the libraries into the bundle. Packages that need a compiled native part do not work. In the [dashboard editor](/guides/script-editor/) a script is one file, which can import only `@devicesdk/core`, its modules and Node.js modules.
 
 ### Can I use JavaScript instead of TypeScript?
 
-Yes, but TypeScript is recommended for better type safety and developer experience.
+Yes. TypeScript is better, because it finds wrong pins and payloads before you deploy.
 
-### What libraries can I use?
+### Can a script call other services?
 
-Device scripts run on your server, in Bun, each in its own thread. Most JavaScript/TypeScript libraries work. Keep scripts lightweight - they handle device events, not heavy batch computation.
+Yes, with `fetch`. Keep keys and passwords in [environment variables](/concepts/env-vars/), not in the code. See the recipe [Post to a Discord webhook](/recipes/post-discord-webhook/).
 
-### Can I use external APIs?
+### Can devices talk to each other?
 
-Yes! Call any HTTP API from your device scripts:
+Yes, if they are in the same project: `await this.env.DEVICES["lamp"].toggle()` runs the method `toggle` of the script of `lamp`. See [Inter-device communication](/guides/inter-device-communication/).
 
-```typescript
-await fetch('https://api.example.com/data');
-```
+### Can I run something on a schedule?
+
+Yes. Declare `crons` in the script, in UTC or in your time zone. See [Cron scheduling](/concepts/cron-scheduling/).
 
 ## Deployment
 
 ### How do I deploy a script?
 
-```bash
-devicesdk deploy
-```
-
-This uploads your built script bundle to your server, which stores it under `DATA_DIR/scripts/` as a new immutable version.
+Run `devicesdk deploy` in the folder of the project. It checks the types, builds every script and uploads it, and each device starts the new version. Use `--device <id>` for only one. You can also edit and deploy a script in the dashboard, on the **Script** page of the device.
 
 ### Can I rollback a deployment?
 
-Yes for scripts: from the CLI run `devicesdk rollback <device>` to activate the version created before the currently deployed one, or `devicesdk rollback <device> --version <id>` to activate a specific version (you can also rollback via the dashboard). That only changes the deployed script. Firmware OTA rollback is separate and automatic: a newly installed 8 MB ESP32 firmware image rolls back to the previous slot if the server does not confirm it (`ota_commit`) within about 10 minutes of boot; OTA itself never downgrades (sign a higher build to roll forward).
+Yes. `devicesdk rollback <device>` goes back to the version before, and `--version <id>` to any other one. The **Versions** page of the device does the same. If a new version fails in its first minute, the server [goes back by itself](/concepts/versioning/#automatic).
 
-### How many devices can I have?
+### Can I deploy from CI?
 
-There's no built-in limit - you're bound only by your own hardware.
-
-### Can I deploy from CI/CD?
-
-Yes. Point the CLI at your server and use a token:
+Yes, with a token that has the `read` and `write` scopes:
 
 ```bash
-DEVICESDK_API_URL=https://<server>:8080 DEVICESDK_TOKEN=xxx devicesdk deploy
+export DEVICESDK_API_URL=https://devicesdk.example.com
+export DEVICESDK_TOKEN=<token>
+npx @devicesdk/cli deploy --message "$(git rev-parse --short HEAD)"
 ```
+
+If the server uses its own certificate, also set `NODE_EXTRA_CA_CERTS` to the path of its `ca.pem`.
+
+### Do I need to flash the board for each change?
+
+No. You flash it once. After that a deploy changes only the script on the server. For new firmware, see [Updating firmware](/guides/updating-firmware/).
 
 ## Security
 
-### How do connections work?
+### Are the connections encrypted?
 
-- Devices connect to your server over WebSocket with pinned-CA TLS (`wss://<server>:8080`); firmware verifies the server certificate against the CA in its trust store (not the leaf) and has no plaintext fallback. Plaintext requires an explicit development build and `DEVICESDK_ALLOW_PLAINTEXT=1` on the server.
-- API access requires authentication tokens.
-- Device credentials are unique per device and provisioned at flash time into NVS (patched USB image); NVS is unencrypted, so physical/UART access can read them. Rotating a device token requires downloading and reflashing its firmware.
+Yes. The server uses HTTPS and WSS from the first start, with its own certificate authority. Flashing writes that authority to the board, so the board connects only to your server.
 
-### Who can run scripts on my server?
+### Can I run scripts from people I do not trust?
 
-Anyone with a dashboard account. DeviceSDK is single-tenant by design - all accounts on your server are trusted operators who can deploy and modify any device script. If you want stricter separation, run separate server instances. Within a project, devices can call each other's public methods (same-project RPC).
+No. Scripts have the full rights of the server process. Each one runs in its own thread, which protects the others from a crash, not from harmful code.
 
-### Can I expose the server beyond my LAN?
+### What can somebody with my board find out?
 
-Yes. Production servers already serve HTTPS/WSS directly with a self-signed DeviceSDK CA that devices pin. For a publicly trusted certificate or standard ports 80/443, put it behind a reverse proxy/TLS terminator and follow [reverse proxy mode](/guides/self-hosting/#reverse-proxy-and-https-tls).
+The Wi-Fi password and the token of that device: they are not encrypted in its flash memory. Rotate the token if you lose a board. See the [security guide](/guides/security/).
 
-## Connectivity
-
-### Does my network need special configuration?
-
-For a LAN install, devices just need to reach your server's host and port over WiFi. Make sure your WiFi is 2.4GHz (5GHz is not supported) and that nothing on the network blocks the server's port.
-
-### What if my device loses connection?
-
-Devices automatically reconnect with exponential backoff. Your `onDeviceConnect` is called again after reconnection.
-
-### Can devices communicate with each other?
-
-Yes! Devices in the same project can call methods on each other with full type safety:
-
-```typescript
-import type { Env } from '../../devicesdk-env';
-
-export class Sensor extends DeviceEntrypoint<Env> {
-  async onMessage(message: DeviceResponse) {
-    // Call a method on another device - fully typed with autocomplete
-    const result = await this.env.DEVICES['light-controller'].turnOn();
-    console.info('Light status:', result.status);
-  }
-}
-```
-
-The CLI generates `devicesdk-env.d.ts` with types for all devices in your project. Methods that only use KV storage work even when the target device's hardware is offline. See the [Inter-Device Communication Guide](/guides/inter-device-communication/) for a full walkthrough.
-
-## Features
-
-### Can I send notifications?
-
-Yes. Call any notification service from your device scripts:
-
-- Email (Resend, SendGrid, etc.)
-- SMS (Twilio)
-- Push notifications
-- Discord/Slack webhooks
+## Integrations
 
 ### Can I integrate with Home Assistant?
 
-Yes. The [Home Assistant integration](/guides/home-assistant/) shows your devices as sensors, switches and lights, and can run methods of your scripts.
+Yes. The [integration](/guides/home-assistant/) shows your devices as sensors, switches, lights and numbers, and can call methods of your scripts.
+
+### Can I get notifications?
+
+Yes. The server can send [alerts](/guides/alerts/) to a webhook or ntfy when a device goes offline, a script fails or a value crosses a limit. For anything else, call the service from your script.
+
+### Can an AI agent use DeviceSDK?
+
+Yes. Each server has an [MCP server](/mcp/) at `/mcp` with tools to write, simulate, deploy and debug scripts. See [Agent setup](/agent-setup/).
 
 ### Is there a mobile app?
 
-Not yet. The web dashboard is mobile-friendly.
+No. The dashboard works on a phone.
 
-## Support
+## Help
 
-### How do I get help?
+### Where do I get help or report a bug?
 
-1. Check this FAQ and the [documentation](/)
-2. Join the [Discord community](https://discord.gg/WuNhbXGsBy)
-3. Open an issue on [GitHub](https://github.com/device-sdk/devicesdk/issues)
-
-### Where do I report bugs?
-
-- GitHub issues for bugs and feature requests
-- Discord for community help
-
-## Roadmap
-
-### What's coming next?
-
-- **Agent-first revamp** in progress (MCP tools, CLI JSON, docs and firmware robustness).
-- Home Assistant: installation through HACS and, later, an official add-on that runs the server.
-- DNS-SD service-type discovery (`_devicesdk._tcp`) beyond the current mDNS A record.
-- Remaining product features (KV inspector, Prometheus `/metrics`).
-
-Already shipped: backup/restore (`devicesdk backup` + offline restore), built-in pinned-CA
-HTTPS/WSS, and signed OTA on 8 MB ESP32 boards (Pico and 4 MB boards stay USB-only).
-
-See the full [roadmap](https://github.com/device-sdk/devicesdk/blob/main/ROADMAP.md) for details.
-
-### Can I influence the roadmap?
-
-Yes! Share feedback in Discord or via GitHub issues. It's open source - pull requests welcome.
-
-### Is DeviceSDK open source?
-
-Yes - the entire platform is open source under AGPL-3.0. See our [GitHub](https://github.com/device-sdk/devicesdk/issues).
-
-## Still Have Questions?
-
-- [Join Discord](https://discord.gg/WuNhbXGsBy) for community help
-- [Open a GitHub issue](https://github.com/device-sdk/devicesdk/issues) for bugs or features
-- Check our [troubleshooting guide](/resources/troubleshooting/)
+- [Troubleshooting](/resources/troubleshooting/) and the [error reference](/errors/)
+- [Discord](https://discord.gg/WuNhbXGsBy) for questions
+- [GitHub issues](https://github.com/device-sdk/devicesdk/issues) for bugs and ideas. The [roadmap](https://github.com/device-sdk/devicesdk/blob/main/ROADMAP.md) shows what is planned.

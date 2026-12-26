@@ -71,7 +71,7 @@ export default class TemperatureMonitor extends DeviceEntrypoint {
     if (result.type !== 'temperature_result') return;
 
     const celsius = Math.round(result.payload.celsius * 10) / 10;
-    // Shows up in the State tab, with its history
+    // Shows up on the State page, with its history
     await this.env.DEVICE.emitState('chip_temperature', celsius);
     console.info(\`Temperature: \${celsius}°C\`);
   }

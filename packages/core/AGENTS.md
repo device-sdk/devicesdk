@@ -6,12 +6,12 @@ DeviceSDK code - your training data may be stale.
 ## What this package is
 
 `@devicesdk/core` is the public TypeScript surface for DeviceSDK device
-scripts. It contains **type definitions only** - no runtime. The runtime is
-provided by the DeviceSDK platform when your script is deployed.
+scripts: types, the `DeviceEntrypoint` base class, drivers for I2C sensors and
+displays, and a test harness. The server provides `this.env` when your script is
+deployed.
 
-A device script extends `DeviceEntrypoint` and runs **in-process on your
-self-hosted DeviceSDK server**, *not* on the microcontroller and *not* in
-Node.js.
+A device script extends `DeviceEntrypoint` and runs **on your self-hosted
+DeviceSDK server**, in its own thread, *not* on the microcontroller.
 
 ## Public exports (canonical names)
 
@@ -25,6 +25,7 @@ import {
   type EnvVarsInterface,   // shape of `this.env.VARS`
   type UserWorkerEnv,      // shape of `this.env`
   type HaEntityDeclaration, // declarable HA entities in `devicesdk.ts`
+  OnboardLED,              // virtual pin 99, the onboard LED
   ENV_VAR_KEY_REGEX,       // env var key validator
 } from "@devicesdk/core";
 
@@ -84,14 +85,20 @@ export default defineConfig({
   - `spiConfigure / spiTransfer / spiWrite / spiRead`
   - `uartConfigure / uartWrite / uartRead`
   - `getTemperature()` (onboard sensor)
-  - `pioWs2812Configure / pioWs2812Update` (Pico)
+  - `onewireSearch(pin)`, `onewireReadTemperature(pin, rom?)` (DS18B20)
+  - `dhtRead(pin, "dht11"|"dht22")`
+  - `configureCounter(pin, options?)`, `readCounter(pin, options?)` (pulses, encoders)
+  - `setServo(pin, angle 0..180)`
+  - `configureFailsafe(...)` - what outputs do when the connection is lost
+  - `deepSleep(seconds)` (ESP32)
+  - `pioWs2812Configure / pioWs2812Update`
   - `watchdogConfigure / watchdogFeed`
   - `configureGpioInputMonitoring(pin, enable, "up"|"down"|"none")`
   - `emitState(entityId, value)` - push real-time state to dashboard / HA
   - `reboot()`
   - `kv.get<T>(key) / kv.put(key, value) / kv.delete(key)`
   - `persistLog(level, message)`
-- `this.env.VARS.get(key)` / `getAll()` - project-scoped secrets.
+- `this.env.VARS.get(key)` / `getAll()` - project environment variables.
 - `this.env.DEVICES["other-slug"].method(...)` - typed RPC to other devices in
   the same project. The CLI generates types from `devicesdk.ts` on each build.
   Note: RPC invocations run outside the per-device serialized event queue (a
@@ -105,10 +112,10 @@ export default defineConfig({
 
 - **Virtual pin 99 = onboard LED** on every supported board. Use it instead of
   hardcoding chip-specific GPIOs.
-- Pico W: GPIOs 0–22, 26–28; ADC on 26, 27, 28.
+- Pico W: GPIOs 0-22, 26-28; ADC on 26, 27, 28.
 - ESP32-C3 DevKitM-1: onboard LED is WS2812 on GPIO 8 (use pin 99 for
   portability).
-- ESP32-C61 DevKitC-1: onboard LED is WS2812 on GPIO 5 (use pin 99).
+- ESP32-C61 DevKitC-1: onboard LED is WS2812 on GPIO 8 (use pin 99).
 
 ## Common mistakes
 
@@ -116,13 +123,14 @@ export default defineConfig({
   narrow on `message.type`.
 - ❌ `setPwmState(pin, 1000, 50)` (50% duty) → ✅ `setPwmState(pin, 1000, 0.5)`
   - `dutyCycle` is **0..1**, not a percent.
-- ❌ `import fs from "node:fs"` - the runtime is not Node. Use `fetch`,
-  `this.env.DEVICE.kv`, or `this.env.VARS`.
+- ❌ Storing data with `node:fs` - the files would be on the server. Use
+  `this.env.DEVICE.kv` for data and `this.env.VARS` for secrets.
 - ❌ `entrypoint: "MyDevice"` in `devicesdk.ts` → ✅ `className: "MyDevice"`.
   The field was renamed.
 - ❌ Returning a value from `onMessage` - its return type is
   `void | Promise<void>`. To respond to the device, call `this.env.DEVICE.*`.
-- ❌ Long `for` / `while` loops in a hook - the runtime budgets CPU per event.
+- ❌ Long `for` / `while` loops in a hook - a script that blocks its thread for
+  10 seconds is stopped and restarted.
   Use `crons = { ... }` for periodic work.
 - ❌ Hardcoding I2C bytes as `["0xAEDA"]` (one element with two bytes) → ✅
   `["0xAE", "0xDA"]` (one element per byte).

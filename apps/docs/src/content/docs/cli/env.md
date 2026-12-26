@@ -1,65 +1,61 @@
 ---
 title: devicesdk env
-description: Manage project-scoped environment variables from the CLI
+description: "Set, list and remove the environment variables of a project with devicesdk env set, env list and env unset, including encrypted secrets"
 sidebar:
   order: 999
 ---
 
-`devicesdk env` manages project-scoped environment variables. Values are never returned by the API or printed by `env list` or `env set`; read them inside a device script with `await this.env.VARS.get("KEY")`. See the [environment variables guide](/concepts/env-vars/) for limits, naming rules and when changes take effect.
+`devicesdk env` manages the environment variables of a project, such as API keys. All the devices of the project can read them with `await this.env.VARS.get("API_KEY")`. See [Environment variables](/concepts/env-vars/) for the limits.
 
-All subcommands accept `--json` and `-p, --project <id>` (overrides `devicesdk.ts`) plus `-c, --config <path>`.
+No command shows a value again after you set it. A connected device gets a change when it reconnects or restarts; a deploy restarts it.
+
+These flags work in the three subcommands:
+
+| Flag | Description |
+|---|---|
+| `-p, --project <id>` | Project, instead of the one in `devicesdk.ts` |
+| `-c, --config <path>` | Path of `devicesdk.ts` |
+| `--json` | Print a [JSON document](/cli/#machine-readable-output) |
 
 ## `env set`
 
-Set one or more variables from `KEY=VALUE` pairs:
-
-```bash
-devicesdk env set DISCORD_WEBHOOK=https://discord.com/api/webhooks/... API_KEY=abc123
-devicesdk env set API_KEY=abc123 --json
-```
-
-Mark variables as secret with `--secret` (encrypted at rest on the server), or
-clear the flag with `--no-secret`:
+Set one or more variables:
 
 ```bash
 devicesdk env set API_KEY=abc123 --secret
-devicesdk env set API_KEY=new-value --no-secret
+devicesdk env set TARGET=22 DEBUG=true
 ```
 
-The flags apply to every variable in that call. Without either flag, new keys
-are non-secret and existing keys keep their current secret state. The `--json`
-output includes `projectId`, `count`, `keys` and `secretKeys` - never values.
-If the server does not report `secret_keys`, `secretKeys` is `null` and human
-output says the secret state is unknown instead of guessing; run `env list` to
-check the current flags.
+A name has capital letters, digits and `_`, starts with a letter, and has up to 64 characters.
+
+`--secret` encrypts the values on the server, and `--no-secret` stops doing so. The flag applies to all the variables of the command. Without a flag, a new variable is not secret, and an existing one stays as it is.
+
+With `--json`, `data` has `projectId`, `count`, `keys` and `secretKeys`, the names that are secret.
+
+> The value stays in the history of your shell. For a sensitive value, use the dashboard.
 
 ## `env list`
 
-List variable keys with their `SECRET` flag and update time; values are never shown:
+List the names, whether each one is secret, and when it changed:
 
 ```bash
 devicesdk env list
-devicesdk env list --project my-project --json
+devicesdk env list --project greenhouse --json
 ```
 
-`--json` returns `vars[]` with `key`, `updatedAt` and `secret` - never values.
+With `--json`, `data` has `projectId` and `vars`, each with `key`, `updatedAt` and `secret`.
 
 ## `env unset`
 
-Remove one variable by key:
+Remove one variable:
 
 ```bash
-devicesdk env unset DISCORD_WEBHOOK
-devicesdk env unset DISCORD_WEBHOOK --json
+devicesdk env unset API_KEY
 ```
 
-Changes are picked up by the device on the next reconnect or reboot; a deploy restarts connected devices and picks them up.
-
-Values are always write-only: the CLI never prints or persists a stored value.
-The dashboard's project settings and the REST API / MCP `devicesdk_env_set`
-also accept the `secret` flag.
+With `--json`, `data` has `projectId`, `key` and `deleted`.
 
 ## Related
 
-- [Environment variables](/concepts/env-vars/)
-- [CLI command index](/cli/)
+- [Environment variables](/concepts/env-vars/) - limits, secrets and use in a script
+- [`.dev.vars`](/cli/dev/#environment-variables-in-the-simulator) - values for the simulator and the tests

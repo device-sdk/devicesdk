@@ -1,123 +1,82 @@
 ---
 title: OTA signing and trust keys
-description: Understand the server-generated OTA signing keys, canonical manifests, trust history, attestation and backup rules
+description: "How DeviceSDK signs and verifies firmware updates: the keys on your server, build attestation, the steps of an install, and how to back up or recover the keys"
 sidebar:
   order: 6
 ---
 
-DeviceSDK signs OTA releases with an ECDSA P-256 key that lives on your server.
-The device firmware pins the public keys in its NVS trust store; the USB
-download patches the initial slots.
+Devices only install firmware that your own server signed. This page explains the keys, what is checked, and how to keep the keys safe. To just update your devices, read [Updating firmware](/guides/updating-firmware/).
 
-## Keys
+## The keys on your server
 
-On first boot the server creates:
+At its first start the server creates two ECDSA P-256 key pairs in its data directory:
 
-- `.ota-signing-key` (PKCS#8, mode 0600): the active signing key.
-- `.ota-signing-key.pub`: its SPKI public key.
-- `.ota-signing-key.standby` plus `.ota-signing-key.standby.pub`: a cold standby pair.
+| File | Purpose |
+|---|---|
+| `.ota-signing-key`, `.ota-signing-key.pub` | Active key: signs the releases |
+| `.ota-signing-key.standby`, `.ota-signing-key.standby.pub` | Standby key: a reserve, in case you lose the active one |
 
-`key_id` is the first 8 bytes of SHA-256 over the SPKI DER, hex encoded. Export
-the standby private key once with `devicesdk ota export-standby`; it is
-encrypted with your passphrase (scrypt + AES-256-GCM). The server does **not**
-delete its copy until the CLI has written the file and proved it decrypts, then
-confirms the export. The private key is removed only after that confirmation,
-so a lost response or failed local write is repeatable. A rejected
-confirmation returns `409` with `mismatch`, `expired`, `locked` or `no_pending`;
-disk errors return `500` instead of being reported as a proof mismatch. Keep the exported blob
-offline with the passphrase.
+When you flash a board over USB, the public keys are written to it. The device then rejects updates signed by any other key.
 
-A backup that contains `.ota-signing-key` **must** be encrypted. After the
-first boot creates signing keys, unencrypted backups fail with 400
-`passphrase_required`; use `--passphrase-file` (or the REST `passphrase`
-field). The backup also carries the TLS CA/leaf material under `tls/` and the
-SQLite trust/OTA history. Restore is offline on the server host (`bun run restore`).
+A key is identified by its `key_id`: the first 8 bytes of the SHA-256 of the public key, in hexadecimal. `devicesdk ota keys` shows both.
 
-## Canonical documents
+## Keep the keys safe
 
-Signing reads a private 0600 snapshot of the cached artifact, hashes and
-attests that copy, and signs its digest; concurrent signs for one target are
-serialized. Builds older than the highest signed build are refused (roll
-forward with a new build sequence).
+**Make encrypted backups.** A [backup](/cli/backup/) contains the signing keys, so the server refuses to make one without a passphrase.
 
-`ota_manifest` and `trust_update` are signed as exact canonical JSON (fixed
-field order, no extra fields, no whitespace). The signature is DER-encoded
-ECDSA P-256/SHA-256. The shared vectors in
-`firmware/esp32/test/vectors/ota_signing_vectors.json` are verified by both the
-TypeScript tests and the host mbedTLS gtest.
-
-## Admin flow
+**Move the standby key offline.** Export it once, and keep the file with its passphrase in another place:
 
 ```bash
-devicesdk ota keys
 devicesdk ota export-standby --passphrase-file ~/.ota-pass --out ./standby.json
-devicesdk ota sign esp32c61-8mb
-devicesdk ota releases
-devicesdk ota trust
 ```
 
-Signing verifies the cached artifact's size and SHA-256, that `build` did not
-jump more than +1000 over the highest signed build, and the GitHub build
-attestation: it must have been issued to `.github/workflows/firmware-esp32.yml`
-on `refs/heads/main` (the release tag `firmware-esp32@v*` is created by a later
-job in the same run). The server fetches the attestation from GitHub and checks
-it against the Sigstore trust root itself, so it needs internet access to sign
-but no `gh` and no GitHub account. It fails closed when GitHub or Sigstore
-cannot be reached.
+The server deletes its copy only after the CLI proves that it can decrypt the file. If the command fails before that, run it again.
 
-Attestations are produced by `actions/attest-build-provenance` (pinned by
-commit in the firmware workflow) in the build job. The release job publishes the
-**same bytes** it downloads from that build artifact (sidecars and
-`SHA256SUMS` included). **Releases published before that workflow change have
-no attestation and cannot be signed**; rebuild/publish the firmware first.
+## Sign a release
 
-## Installing (OTA)
+```bash
+devicesdk ota sign esp32c61-8mb
+devicesdk ota releases
+```
 
-For the everyday steps, see [Updating firmware](/guides/updating-firmware/).
+The server signs the firmware image it downloaded, after these checks:
 
-OTA is available only on **ESP32 boards with the 8 MB A/B layout** (`ota_0`/`ota_1`).
-4 MB ESP32 boards and Pico are USB-only (`devicesdk flash`) and never advertise the
-`ota` capability. The device must include the pinned-CA trust store and its config
-in NVS (seeded by a current USB firmware image); OTA images are unpatched release
-artifacts and never overwrite NVS config.
+1. The size and the SHA-256 of the image are the expected ones.
+2. The build is not older than the highest build it signed, and not more than 1000 above it.
+3. GitHub has a build attestation for that image, issued to the workflow `firmware-esp32.yml` of DeviceSDK on the `main` branch. The server verifies it against the Sigstore root.
 
-1. Publish a firmware release with a higher `BUILD_SEQ` and its GitHub build
-   attestation (the firmware workflow on `refs/heads/main`). Releases without
-   attestation cannot be signed.
-2. Sign the cached app image:
-   `devicesdk ota sign esp32c61-8mb`
-   (admin; checks size, SHA-256, build limits and attestation; signs the canonical
-   manifest with the active ECDSA P-256 key).
-3. `devicesdk ota update <project> [device]` is a dry run. Add `--yes` (hardware
-   scope + `confirm:true`; an explicit `--build` requires admin) to send a signed
-   `ota_begin` offer. The server validates the `ota` capability and 8 MB flash,
-   selects a signed manifest newer than `build_seq` and `>= min_build`, and records
-   one active attempt (15-minute TTL; one per device, a second gets `409
-   ota_in_progress`).
-4. The device closes its WebSocket, downloads the app over HTTPS using its pinned
-   CA, device token and `X-OTA-Nonce`, verifies signature, SHA-256, image
-   `build_seq` and anti-downgrade/min_build checks, writes the inactive slot and
-   reboots. A dropped download can retry the same nonce up to five requests while
-   the attempt is active.
-5. On reconnect the server sends `ota_commit` (bound to the nonce); the device
-   marks the image valid and raises its build floor. Without a commit within about
-   10 minutes of boot it rolls back to the previous slot, even when it never
-   obtained an IP or never connected; a panicking image is rolled back by the
-   bootloader. Track the attempt with
-   `devicesdk ota status <project> <device>` (or `devicesdk_device_ota_status`).
+The server needs internet access for the third check, but no GitHub account. If GitHub or Sigstore don't answer, or the release has no attestation, nothing is signed.
 
-There is no OTA downgrade: sign a new build with a higher `build_seq`
-(roll-forward) or reflash over USB. **Script rollback** is separate:
-`devicesdk rollback <device>` activates an older deployed script version on the
-current firmware.
+The signature covers a small JSON document, the manifest: target, version, build, oldest build that can install it, size, SHA-256 and `key_id`.
 
-Trust/CA rotation: the signed `trust_update` history is listed by
-`devicesdk ota trust` and the trust block is patched into USB firmware images;
-online rotation of the active signing key or CA through `trust_update` is not yet
-wired end to end in this release (see `plans/016-agent-first-revamp.md` remaining
-work). If the active key is not part of the latest trust document, signing and
-OTA/ESP32 firmware routes answer `503 ota_unavailable` until the matching
-`.ota-signing-key` is restored from its encrypted backup/standby or a trust
-document includes it. Unreadable or corrupt key files make startup fail loudly
-(restore from the encrypted backup). Pico/UF2 firmware downloads do not carry a
-`TRUST_BLOCK` and are never blocked by the trust state.
+## What happens in an install
+
+1. The server sends a signed offer to the device. Each device has one update at a time: a second one fails with `ota_in_progress`. The offer is valid for 15 minutes.
+2. The device disconnects and downloads the image over HTTPS. It only trusts the CA of your server. If the download is interrupted, it can request it again, up to 5 requests in total.
+3. The device checks the signature, the SHA-256 and the build. It refuses a build that is not newer than its own.
+4. It writes the image next to the current one and restarts.
+5. When it connects again, the server confirms the update. Without this confirmation within about 10 minutes, or if the firmware crashes, the device goes back to the previous image.
+
+Follow it with `devicesdk ota status <project> <device>`.
+
+The Wi-Fi settings and the device token are not part of the image, so an update doesn't change them.
+
+## Going back to older firmware
+
+You can't install an older build over the network. Flash the board [over USB](/cli/flash/). [`devicesdk rollback`](/cli/deploy/#rollback) only changes the script.
+
+## Problems with the keys
+
+| Problem | What to do |
+|---|---|
+| Signing and firmware downloads for ESP32 answer `503 ota_unavailable` | The active key is not one the devices trust. Restore the right `.ota-signing-key` from a backup |
+| The server doesn't start because a key file can't be read | Restore the data directory from an encrypted [backup](/guides/self-hosting/#backup-and-restore) |
+
+These problems don't affect the firmware of Pico boards.
+
+**Limit:** there is no way yet to replace the active key or the CA on devices over the network. After you change one, flash the devices over USB. `devicesdk ota trust` shows the signed history of trusted keys.
+
+## Related
+
+- [`devicesdk ota`](/cli/ota/) - all the commands and flags
+- [TLS with a pinned CA](/guides/self-hosting/#tls-with-a-pinned-ca) - the certificates that devices trust

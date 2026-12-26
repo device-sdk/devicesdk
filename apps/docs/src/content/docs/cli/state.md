@@ -1,70 +1,38 @@
 ---
 title: devicesdk state
-description: Read persisted entity state (last-known values, history) or stream state updates from a device
+description: "Read the values a script publishes with emitState from the terminal with devicesdk state: latest value, history with --since, or live with --tail"
 sidebar:
   order: 999
 ---
 
-
-# devicesdk state
-
-Read the entity state a device publishes with `this.env.DEVICE.emitState(entityId, value)`:
-the last-known value per entity, one entity's history, or a live stream.
-
-`emitState` values are stored on the server - the latest value per entity plus a
-bounded history (7 days / 10,000 rows per device, whichever comes first, with
-repeated values coalesced). Hardware auto-states such as `gpio_state_changed`
-or `temperature_result` are broadcast live but **not** persisted; see
-[Emit State](/concepts/emit-state/).
+`devicesdk state` shows the values that a script publishes with `this.env.DEVICE.emitState(entity, value)`: the latest of each entity, the history of one, or a live stream.
 
 ## Usage
 
 ```bash
-devicesdk state [device-id] [entity] [options]
+devicesdk state                                    # latest values, the only device of devicesdk.ts
+devicesdk state sensor-1                           # latest values of one device
+devicesdk state sensor-1 temperature --since 24h   # history of one entity
+devicesdk state sensor-1 --tail                    # live
 ```
 
-## Arguments
+The server keeps the history for 7 days, up to 10,000 rows per device. Events of the hardware, such as `gpio_state_changed`, appear with `--tail` but are not stored. See [Emit State](/concepts/emit-state/).
 
-| Argument | Description |
-|---|---|
-| `device-id` | Device slug. Defaults to the single device in `devicesdk.ts` |
-| `entity` | Entity id (e.g. `temperature`). Omit for last-known values |
+## Flags
 
-## Options
-
-| Option | Description |
-|---|---|
-| `-p, --project <id>` | Project id (overrides `devicesdk.ts`) |
-| `-e, --entity <name>` | Entity id as a flag instead of the positional argument |
-| `-s, --since <when>` | History at or after this point: `30m`, `24h`, `7d`, an ISO date, or epoch milliseconds. Without it the command shows the most recent rows |
-| `-n, --limit <n>` | History rows to fetch (default `100`, max `2000`). Without `--since` these are the newest rows, still printed oldest-first |
-| `-f, --tail` | Stream state values as the device emits them (Ctrl-C to stop) |
-| `-c, --config <path>` | Path to `devicesdk.ts` |
-| `--json` | Machine-readable output (NDJSON while `--tail` is active) |
-
-## Examples
-
-**Latest value per entity:**
-```bash
-devicesdk state
-devicesdk state sensor-1
-```
-
-**One entity's history (last 24 hours):**
-```bash
-devicesdk state sensor-1 temperature --since 24h
-devicesdk state sensor-1 temperature --since 2026-12-01 --limit 2000
-```
-
-**Live stream:**
-```bash
-devicesdk state sensor-1 --tail
-devicesdk state sensor-1 --tail --entity temperature --json | jq
-```
+| Flag | Description | Default |
+|---|---|---|
+| `-e, --entity <name>` | Entity to read. Same as the second argument | all |
+| `-s, --since <when>` | Start of the history: `45s`, `30m`, `24h`, `7d`, an ISO date or epoch milliseconds | the newest rows |
+| `-n, --limit <n>` | Maximum number of history rows, up to `2000`. They are printed from the oldest to the newest | `100` |
+| `-f, --tail` | Show the values as they arrive, until you press Ctrl-C. Ignores `--since` and `--limit` | off |
+| `-p, --project <id>` | Project, instead of the one in `devicesdk.ts` | |
+| `-c, --config <path>` | Path of `devicesdk.ts` | [searched](/cli/#which-project-and-device-a-command-uses) |
+| `--json` | Print JSON | off |
 
 ## JSON output
 
-One-shot mode writes the standard CLI envelope:
+The latest values:
 
 ```json
 {
@@ -80,16 +48,17 @@ One-shot mode writes the standard CLI envelope:
 }
 ```
 
-History mode adds `entity` and `nextCursor` (the REST API also accepts
-`until`, `cursor` and `downsample`; the CLI exposes `--since`/`--limit`).
-Control characters and ANSI escape sequences in device-supplied strings are
-stripped before display. `--tail --json` streams one `{"event":"state", ...}`
-object per line, with `replay: true` on the last-known values replayed when the
-watch socket connects; `--since`/`--limit` are ignored in tail mode (a warning
-says so).
+The history of an entity also has `entity` and `nextCursor` in `data`. To read further back or to get averages, use `until`, `cursor` and `downsample` in the [REST API](/concepts/emit-state/#persistence-and-overhead).
+
+With `--tail`, each value is one event. The latest values come first, with `"replay": true`:
+
+```json
+{ "event": "state", "entity_id": "temperature", "value": 21.6, "source": "user", "replay": false }
+```
+
+A stream that can't continue ends with a `state_session_error` event and exit code `1`.
 
 ## Related
 
-- [Emit State](/concepts/emit-state/) - publishing values from a script
-- [REST API](/concepts/device-api/) - `GET .../state` and `GET .../state/:entity`
-- [devicesdk logs](/cli/logs/) - log output, including the same script errors
+- [Emit State](/concepts/emit-state/) - publish values from a script
+- [`devicesdk logs`](/cli/logs/) - what the script printed

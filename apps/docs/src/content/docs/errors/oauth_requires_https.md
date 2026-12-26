@@ -1,6 +1,6 @@
 ---
 title: "Error: oauth_requires_https"
-description: OAuth and MCP discovery are disabled over plain HTTP on a non-loopback host.
+description: OAuth login for MCP clients does not work over plain HTTP, except on localhost (HTTP 403); use HTTPS or an API token.
 sidebar:
   label: oauth_requires_https
   order: 999
@@ -8,46 +8,25 @@ sidebar:
 
 ## What it means
 
-OAuth 2.1 and the MCP authorization spec require HTTPS for the authorization
-server (only `localhost` is exempt). This server is being reached over plain
-HTTP on a LAN host, so it refuses the OAuth/MCP discovery and protocol
-surfaces:
+An MCP client tried to log in through the browser, but it reached the server over
+plain HTTP. The server allows this login only over HTTPS or on `localhost`.
 
-```json
-{
-  "success": false,
-  "error": "OAuth and MCP discovery require HTTPS. This server is being reached over plain HTTP.",
-  "code": "oauth_requires_https",
-  "hint": "Use an API token with scopes in `Authorization: Bearer <token>` (create one on the dashboard's Tokens page; read+write is the default), or serve this server over HTTPS (reverse proxy, Tailscale, or a certificate on the server).",
-  "docs": "https://docs.devicesdk.com/guides/self-hosting/#mcp-over-the-lan-static-token-or-https"
-}
-```
+A DeviceSDK server uses HTTPS unless you turned it off with `TLS_ENABLED=0`.
 
-Affected paths: `/.well-known/oauth-authorization-server`,
-`/.well-known/oauth-protected-resource` (and its `/mcp` form),
-`/oauth/register`, `/oauth/authorize`, `/oauth/token`.
-
-Related behaviour: a `401` from `/mcp` over plain HTTP advertises only `Bearer`
-(no `resource_metadata` pointer), so MCP clients do not try to discover an
-authorization server that will refuse them.
+**Retry:** no, not at the same address.
 
 ## How to fix it
 
-- **Use a static scoped API token** (the normal HTTP LAN path): create one on
-  the dashboard's **Tokens** page and send it as
-  `Authorization: Bearer <token>`. `devicesdk init` writes this into `.mcp.json`
-  for HTTP hosts.
-- **Serve the server over HTTPS**: put it behind a reverse proxy (Caddy, nginx,
-  Traefik), Tailscale, or a certificate on the server, and set
-  `TRUST_PROXY=true` plus `SECURE_COOKIES=true` when a proxy terminates TLS and
-  sends `X-Forwarded-Proto: https`.
-- **Use `localhost`** for local development - loopback is exempt from the HTTPS
-  requirement.
+- **Use the HTTPS address**, for example `https://devicesdk.local:8080/mcp`, and
+  [trust the certificate](/agent-setup/#trust-the-certificate) of the server.
+- **Or use an API token.** It also works over plain HTTP. See
+  [Use an API token](/agent-setup/#use-an-api-token).
+- **Behind a reverse proxy** with HTTPS, set `TRUST_PROXY=true` so the server
+  knows that the outside connection is secure.
 
-There is no environment variable to force OAuth over insecure HTTP.
+No setting allows OAuth over plain HTTP.
 
 ## Related
 
-- [Authentication and token scopes](/concepts/auth/)
-- [MCP](/mcp/)
-- [Self-hosting guide](/guides/self-hosting/)
+- [OAuth requires HTTPS](/concepts/auth/#oauth-requires-https)
+- [Self-hosting](/guides/self-hosting/)

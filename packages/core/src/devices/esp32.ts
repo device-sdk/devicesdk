@@ -19,13 +19,11 @@ export { OnboardLED } from "../index.js";
 
 /**
  * Safe-to-use GPIOs on the classic ESP32 (DevKitC). Excludes pins reserved
- * for flash (6–11), strapping pins that are unsafe at boot (0, 2, 12, 15),
+ * for flash (6–11) and for the serial port (1, 3), strapping pins that are unsafe at boot (0, 2, 12, 15),
  * and input-only pins (34–39 are listed separately as {@link Esp32InputOnlyPin}).
  * Pin 99 is the virtual onboard-LED pin.
  */
 export type Esp32GpioPin =
-	| 1
-	| 3
 	| 4
 	| 5
 	| 13
@@ -52,8 +50,8 @@ export type Esp32AdcPin = 32 | 33 | 34 | 35 | 36 | 37 | 38 | 39;
 
 /**
  * Safe GPIOs on ESP32-C3 (DevKitM-1). The onboard WS2812 LED is on GPIO 8 -
- * use {@link OnboardLED} (pin 99) for portable code; setting GPIO 8 directly
- * doesn't drive the LED. Pin 99 is the virtual onboard-LED pin.
+ * use {@link OnboardLED} (pin 99) for portable code. Excludes the pins of the
+ * serial port (20, 21).
  */
 export type Esp32C3GpioPin =
 	| 0
@@ -69,17 +67,15 @@ export type Esp32C3GpioPin =
 	| 10
 	| 18
 	| 19
-	| 20
-	| 21
 	| 99;
 
 /** ADC-capable GPIOs on ESP32-C3. */
 export type Esp32C3AdcPin = 0 | 1 | 2 | 3 | 4;
 
 /**
- * Safe GPIOs on ESP32-C61 (DevKitC-1). The onboard WS2812 LED is on GPIO 5 -
- * use {@link OnboardLED} (pin 99) for portable code. Pin 99 is the virtual
- * onboard-LED pin.
+ * Safe GPIOs on ESP32-C61 (DevKitC-1). The onboard WS2812 LED is on GPIO 8 -
+ * use {@link OnboardLED} (pin 99) for portable code. Excludes the pins of the
+ * serial port (10, 11) and of the flash (15-17, 19-21).
  */
 export type Esp32C61GpioPin =
 	| 0
@@ -92,22 +88,14 @@ export type Esp32C61GpioPin =
 	| 7
 	| 8
 	| 9
-	| 10
-	| 11
 	| 12
 	| 13
 	| 14
-	| 15
-	| 16
-	| 17
 	| 18
-	| 19
-	| 20
-	| 21
 	| 22
 	| 23
 	| 24
 	| 99;
 
 /** ADC-capable GPIOs on ESP32-C61. */
-export type Esp32C61AdcPin = 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7;
+export type Esp32C61AdcPin = 1 | 3 | 4 | 5;

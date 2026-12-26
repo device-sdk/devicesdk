@@ -1,55 +1,49 @@
 ---
 title: devicesdk build
-description: Bundle device scripts and regenerate inter-device RPC types
+description: "Typecheck and bundle device scripts with devicesdk build, and regenerate the devicesdk-env.d.ts types: flags, output, common errors"
 sidebar:
   order: 999
 ---
 
+`devicesdk build` typechecks and bundles your device scripts without sending them anywhere. You rarely need it: [`deploy`](/cli/deploy/), [`test`](/cli/test/) and [`dev`](/cli/dev/) bundle the scripts themselves. Use it in CI, to look at the bundle, or to refresh the types after you add a device.
 
 ## Usage
 
 ```bash
-devicesdk build [flags]
+devicesdk build
+devicesdk build --device thermostat --minify
 ```
 
 ## Flags
 
-- `-d, --device <id>` - Build only one device.
-- `-o, --outdir <path>` - Output directory (default: `.devicesdk/build`).
-- `--minify` - Minify the output.
-- `--sourcemap` - Generate source maps.
-- `-c, --config <path>` - Path to the `devicesdk.ts` config file.
+| Flag | Description | Default |
+|---|---|---|
+| `-d, --device <id>` | Build one device | all devices |
+| `-o, --outdir <path>` | Output directory | `.devicesdk/build` |
+| `--minify` | Make the output smaller | off |
+| `--sourcemap` | Create source maps | off |
+| `-c, --config <path>` | Path of `devicesdk.ts` | [searched](/cli/#which-project-and-device-a-command-uses) |
+| `--skip-typecheck` | Don't check the types | off |
+| `--json` | Print a [JSON document](/cli/#machine-readable-output) | off |
 
-## Description
+## What it does
 
-`devicesdk build` does two things:
+1. Writes `devicesdk-env.d.ts` next to `devicesdk.ts`. It has the types of your devices, so your editor completes `this.env.DEVICES["sensor-1"].method()`.
+2. Checks the types with the `typescript` package of your project. If the package is missing, the check is skipped with a warning.
+3. Bundles the `main` file of each device into `<outdir>/<device-id>.js`, as an ES module.
 
-1. **Generates `devicesdk-env.d.ts`** alongside `devicesdk.ts`. This file contains type-safe inter-device RPC types based on the device map in `devicesdk.ts` - so `await this.env.DEVICES["sensor-1"].method()` autocompletes correctly. Re-run `build` after any change to the `devices` block.
-2. **Bundles each device's `main` file** with esbuild (ESM, ES2022 target) into `.devicesdk/build/<device-id>.js`. Bundles must be under 1 MB.
-
-`devicesdk dev` and `devicesdk deploy` both run `build` automatically; you only need to call it explicitly when you want to inspect the output or pre-warm the type generation in CI.
+A bundle can have up to 1 MB. The command exits with code `5` when the typecheck or a bundle fails.
 
 ## Common errors
 
-- **`Class "X" must be exported as a named export`** - your device file has `export default class X`. Change to `export class X`.
-- **`Main file not found`** - the `main` path in `devicesdk.ts` is wrong. The path is relative to `devicesdk.ts` itself.
-- **`Script exceeds maximum size of 1MB`** - the bundle is too large. Remove unnecessary deps and check that you're not bundling Node-only packages.
-
-## Examples
-
-```bash
-# Build all devices
-devicesdk build
-
-# Build just one
-devicesdk build --device thermostat --minify
-
-# Build to a custom location
-devicesdk build --outdir dist/ --sourcemap
-```
+| Error | Fix |
+|---|---|
+| `Class "X" must be exported as a named export` | Write `export class X`, not `export default class X` |
+| `Main file not found` | Correct `main` in `devicesdk.ts`. The path is relative to that file |
+| `Script exceeds maximum size of 1MB` | Remove dependencies you don't need, or use `--minify` |
+| `Typecheck failed` | Fix the lines it lists. With `--json` they are in `error.details.diagnostics` |
 
 ## Related
 
-- [`devicesdk deploy`](/cli/deploy/) - push the build to your server.
-- [`devicesdk dev`](/cli/dev/) - run the simulator (calls `build` internally).
-- [Device entrypoints](/concepts/entrypoints/) - what your `main` file should look like.
+- [Device entrypoints](/concepts/entrypoints/) - what a device script looks like
+- [The devicesdk.ts file](/cli/init/#the-devicesdkts-file) - `main`, `className` and the other fields

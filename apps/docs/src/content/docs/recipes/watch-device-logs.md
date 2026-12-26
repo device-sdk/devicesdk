@@ -1,75 +1,86 @@
 ---
 title: How do I watch a device's state and logs in real time?
-description: Stream live logs and structured state via devicesdk logs --tail or the watch WebSocket
+description: Follow the logs, state and connection of a device live with devicesdk logs --tail, or from your own program over the watch WebSocket.
 sidebar:
   order: 100
 ---
 
+Use `devicesdk logs --tail` to follow a device in the terminal. To use its logs, values and connection in your own program, connect to the watch WebSocket.
 
-DeviceSDK exposes a single WebSocket endpoint that delivers connection status, logs, and structured state events for a device. The CLI's `devicesdk logs` is a thin wrapper; the dashboard uses the same endpoint; you can call it directly from any HTTP client too.
+## In the terminal
 
-## From the CLI
-
-```bash
-# Replay the last 50 entries, then exit
-devicesdk logs my-project sensor-1
-
-# Stream live entries (Ctrl-C to stop)
-devicesdk logs my-project sensor-1 --tail
-
-# Stream as NDJSON for piping into jq, ndjson tools, etc.
-devicesdk logs my-project sensor-1 --tail --json | jq 'select(.entry.level == "error")'
-```
-
-If you're inside a project directory, `devicesdk.ts` provides the project + device defaults - you can omit positionals:
+In the folder of a project with one device:
 
 ```bash
 devicesdk logs --tail
 ```
 
-## From a script (Node, Bun, Deno)
+Anywhere else, or with more devices, name the project and the device:
 
-The watch endpoint is `wss://<server>:8080/v1/projects/:projectId/devices/:deviceId/watch` on your DeviceSDK server (pinned-CA TLS by default; use `ws://` only on an explicit plaintext development server). Authenticate with a Bearer token (CLI token, API token, or session cookie):
-
-```typescript
-import WebSocket from "ws";
-
-const token = process.env.DEVICESDK_TOKEN!;
-const ws = new WebSocket(
-  `wss://<server>:8080/v1/projects/my-project/devices/sensor-1/watch?backfillLimit=100`,
-  { headers: { Authorization: `Bearer ${token}` } },
-);
-
-ws.on("message", (raw) => {
-  const frame = JSON.parse(raw.toString());
-  // frame.event is one of "log", "status", "state", "history_complete"
-  if (frame.event === "log") {
-    console.log(`[${frame.data.level}] ${frame.data.message}`);
-  } else if (frame.event === "status") {
-    console.log(frame.data.connected ? "device online" : "device offline");
-  } else if (frame.event === "state") {
-    console.log(`state: ${frame.data.entity_id} = ${frame.data.value}`);
-  }
-});
+```bash
+devicesdk logs my-project my-device --tail
 ```
 
-## Frame types
+It shows the last 50 lines and then each new one, until you press Ctrl-C. Some variations:
 
-| `event` | When | `data` shape |
+```bash
+devicesdk logs my-project my-device                        # last 50 lines, then exit
+devicesdk logs my-project my-device --tail --level error   # only errors
+devicesdk logs my-project my-device --tail --json          # one JSON object per line
+```
+
+In the dashboard, the same is on the **Logs** and **State** pages of the device.
+
+## In your own program
+
+Your program needs an [API token](/concepts/auth/#creating-a-scoped-api-token) with the `read` scope. This one is for Node.js and uses the `ws` package (`npm install ws`). Save it as `watch.mjs`:
+
+```javascript
+import WebSocket from "ws";
+
+const server = "wss://devicesdk.local:8080";
+const socket = new WebSocket(
+  `${server}/v1/projects/my-project/devices/my-device/watch?backfillLimit=20`,
+  { headers: { Authorization: `Bearer ${process.env.DEVICESDK_TOKEN}` } },
+);
+
+socket.on("message", (raw) => {
+  const { event, data } = JSON.parse(raw.toString());
+  if (event === "status") console.log(data.connected ? "online" : "offline");
+  if (event === "log") console.log(`[${data.level}] ${data.message}`);
+  if (event === "state") {
+    console.log(`${data.entity_id} = ${JSON.stringify(data.value)}`);
+  }
+});
+socket.on("error", (error) => console.error(error.message));
+socket.on("close", () => console.log("Disconnected"));
+```
+
+Your server has its own certificate authority by default, so Node.js needs its certificate, the file `tls/ca.pem` in the data folder of the server:
+
+```bash
+NODE_EXTRA_CA_CERTS=./ca.pem DEVICESDK_TOKEN=dsdk_... node watch.mjs
+```
+
+You should see `online` or `offline` at once, then the last 20 log lines, and then everything new. The program does not reconnect by itself: connect again when the socket closes.
+
+## Messages
+
+Each message is a JSON object with an `event` and its `data`:
+
+| `event` | When | Main fields of `data` |
 |---|---|---|
-| `log` | Every `console.log/info/warn/error` call from the script, plus `persistLog` calls. Replayed history is also delivered as `log` frames with `replay: true`. | `{ id, level, message, created_at }` |
-| `status` | Whenever the device connects or disconnects. | `{ connected, connectedSince }` |
-| `state` | Whenever the script calls `this.env.DEVICE.emitState(entityId, value)`. | `{ entity_id, value, timestamp }` |
-| `history_complete` | Marker that the initial backfill is done; live frames follow. | `{}` |
+| `status` | At the start, and when the device connects, disconnects or falls asleep | `connected`, `connectedSince`, `sleepingUntil`, `lastError` |
+| `log` | For each log line | `id`, `level`, `message`, `created_at` |
+| `state` | When a value is published with `emitState`, and when a watched pin, an analog input or the chip temperature is read | `entity_id`, `value`, `source` |
+| `history_complete` | After the old log lines, if you asked for them | |
 
-## Common patterns
+At the start, the old log lines and the last value of each entity arrive too. Those messages have `"replay": true`. Times are in milliseconds since 1970.
 
-- **Triage a flaky device.** `devicesdk logs <project> <device> --tail` and look for `command_error` frames in the log stream.
-- **Hook into your own monitoring.** Connect to the watch WebSocket from a long-running worker; forward `state` frames to a database or alerting tool.
-- **Build a custom dashboard.** Same WebSocket, same auth - render whatever you want.
+The `message` of a `console.log` is a JSON list with its arguments: `console.log("Fan", "on")` arrives as `["Fan","on"]`. The lines that the server itself writes are plain text.
 
-## Related
+## Next steps
 
-- [Real-time watch guide](/guides/real-time-watch/) - full WebSocket protocol reference.
-- [`emitState`](/concepts/emit-state/) - how to push custom state into the stream.
-- [`devicesdk logs`](/cli/logs/) - the CLI command reference.
+- [Real-time watch](/guides/real-time-watch/) - the full reference of this connection.
+- [Emit state](/concepts/emit-state/) - publish your own values.
+- [`devicesdk logs`](/cli/logs/) - all the options of the command.

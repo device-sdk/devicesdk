@@ -1,96 +1,94 @@
 ---
 title: Prometheus metrics
-description: Scrape DeviceSDK server metrics safely from /metrics
+description: Turn on GET /metrics with METRICS_TOKEN, scrape it with Prometheus over HTTPS, and look up every devicesdk_* metric
 sidebar:
   order: 999
 ---
 
-DeviceSDK can expose aggregate server metrics in Prometheus text exposition
-format `0.0.4` at `GET /metrics`. The endpoint is **disabled by default** and
-returns `404` unless a dedicated metrics token is configured.
+The server can give [Prometheus](https://prometheus.io) its numbers: how many devices are connected, messages, script errors, firmware updates and backups. Use it if you already run Prometheus or Grafana. For a notification when something fails, [alerts](/guides/alerts/) are simpler.
 
-## Configuration
+## Turn on /metrics
 
-Set one of these on the server process (environment or systemd
-`EnvironmentFile`, mode `0600`):
+`GET /metrics` answers `404` until you set a token for it.
+
+1. Create a token:
+
+   ```bash
+   openssl rand -hex 32
+   ```
+
+2. Set it on the server and restart it:
+
+   ```yaml
+   environment:
+     METRICS_TOKEN: "the token"
+   ```
+
+3. Check it:
+
+   ```bash
+   curl --cacert devicesdk-ca.pem -H "Authorization: Bearer $METRICS_TOKEN" \
+     https://devicesdk.local:8080/metrics
+   ```
+
+`devicesdk-ca.pem` is the [CA of your server](/guides/self-hosting/#trust-the-ca-on-your-computers).
 
 | Variable | Meaning |
 |---|---|
-| `METRICS_TOKEN` | Dedicated bearer token that unlocks `/metrics`. Takes precedence over the file. |
-| `METRICS_TOKEN_FILE` | Path to a file containing the token (trailing whitespace trimmed). Useful with Docker/systemd secrets. An unreadable configured file fails boot. |
+| `METRICS_TOKEN` | The token. It cannot contain spaces. |
+| `METRICS_TOKEN_FILE` | A file with the token, used when `METRICS_TOKEN` is empty. The server does not start if it cannot read the file. An empty file leaves the metrics off. |
 
-Use a long random value, e.g. `openssl rand -hex 32`. The token **must not
-contain spaces/whitespace** (a value with whitespace is rejected at boot; outer
-whitespace from a token file is trimmed). The token is never logged. No user
-account, API token or OAuth scope can access `/metrics`; when enabled it
-accepts **only** `Authorization: Bearer <token>`, compared in constant time.
-Missing or wrong credentials get `401` with
-`WWW-Authenticate: Bearer realm="metrics"`. A blank `METRICS_TOKEN` falls back
-to `METRICS_TOKEN_FILE`; an empty token file leaves metrics disabled (`404`).
+This token only opens `/metrics`, and no other token does: API tokens, CLI tokens and sessions get `401`.
 
-The rendered response is cached per server process for **10 seconds** after a
-successful authentication, so repeated scrapes and bursts cannot block the
-event loop with repeated SQLite/backup scans. Metrics can therefore lag by up
-to 10 seconds.
+## Scrape it with Prometheus
 
-### Network and firewall
-
-`/metrics` is served by the **same listener/port** as the API. No new port is
-opened and, in this reference installation, no firewall rule is changed. Scrape
-it only over loopback (`127.0.0.1:<port>`) or through a reverse proxy that
-enforces authentication/TLS. Do not publish `/metrics` directly on a public or
-untrusted interface; the metrics token is a bearer secret.
-
-## Example scrape
-
-On the same host as the server, point Prometheus at loopback. Keep the token in
-a file readable only by the Prometheus user (`0600`):
+Put the token and the CA of the server in files that Prometheus can read:
 
 ```yaml
-# /etc/prometheus/prometheus.yml
+# prometheus.yml
 scrape_configs:
   - job_name: devicesdk
+    scheme: https
     metrics_path: /metrics
-    scheme: http
     static_configs:
-      - targets: ["127.0.0.1:8080"]
+      - targets: ["devicesdk.local:8080"]
     authorization:
       type: Bearer
       credentials_file: /etc/prometheus/devicesdk-metrics-token
+    tls_config:
+      ca_file: /etc/prometheus/devicesdk-ca.pem
 ```
 
-If Prometheus runs elsewhere, scrape a TLS reverse proxy in front of the server
-that requires its own authentication and forwards only `/metrics`; do not
-expose the metrics token over plaintext.
+The target must be a name or address in the certificate of the server. On the same computer, `localhost:8080` works too.
+
+`/metrics` uses the same port as the rest of the server. The answer is kept for 10 seconds, so a shorter scrape interval gives no newer values.
 
 ## Metrics
 
-All series are global aggregates. There are **no labels with user, project or
-device identifiers** (avoiding high cardinality and PII); the only label is the
-constant build version on `devicesdk_build_info`.
+The numbers are for the whole server. No metric has the name of a user, project or device.
 
 | Metric | Type | Meaning |
 |---|---|---|
-| `devicesdk_build_info{version="..."}` | gauge | Build info, always `1`. |
-| `devicesdk_devices_total` | gauge | Registered devices. |
-| `devicesdk_devices_connected` | gauge | Devices currently connected. |
-| `devicesdk_devices_with_error` | gauge | Devices with a recorded last script error. |
-| `devicesdk_messages_in`, `devicesdk_messages_out` | gauge | Messages in/out across the retained usage window (up to 7 days). |
-| `devicesdk_bytes_in`, `devicesdk_bytes_out` | gauge | Bytes in/out across the retained usage window. |
-| `devicesdk_cron_fires` | gauge | Cron executions in the retained usage window. |
-| `devicesdk_connected_seconds` | gauge | Accumulated connected device seconds in the retained window. |
-| `devicesdk_error_logs` | gauge | Error-level device log lines currently retained (up to 24 hours). |
-| `devicesdk_ota_requests_total` | counter | Recorded OTA attempts. |
-| `devicesdk_ota_successes_total` | counter | OTA attempts committed. |
-| `devicesdk_ota_failures_total` | counter | OTA attempts failed or rolled back. |
-| `devicesdk_ota_active` | gauge | OTA attempts offered/downloading/verifying. |
-| `devicesdk_backups_last_success_timestamp_seconds` | gauge | Unix timestamp of the newest normal backup, or `0`. |
-| `devicesdk_backup_failures_total` | counter | Backup creation failures since the server process started. |
+| `devicesdk_build_info{version="..."}` | gauge | Always `1`; the label has the server version. |
+| `devicesdk_devices_total` | gauge | Devices that exist. |
+| `devicesdk_devices_connected` | gauge | Devices connected now. A device in deep sleep is not connected. |
+| `devicesdk_devices_with_error` | gauge | Devices with a last script error. |
+| `devicesdk_messages_in`, `devicesdk_messages_out` | gauge | Messages from and to devices in the last 7 days. |
+| `devicesdk_bytes_in`, `devicesdk_bytes_out` | gauge | Bytes from and to devices in the last 7 days. |
+| `devicesdk_cron_fires` | gauge | Cron runs in the last 7 days. |
+| `devicesdk_connected_seconds` | gauge | Seconds connected, all devices together, in the last 7 days. |
+| `devicesdk_error_logs` | gauge | Stored log lines with the level `error`, at most 24 hours old. |
+| `devicesdk_ota_requests_total` | counter | Firmware updates offered to devices. |
+| `devicesdk_ota_successes_total` | counter | Updates that succeeded. |
+| `devicesdk_ota_failures_total` | counter | Updates that failed or were rolled back. |
+| `devicesdk_ota_active` | gauge | Updates in progress. |
+| `devicesdk_backups_last_success_timestamp_seconds` | gauge | Unix time of the newest backup, daily or by hand. `0` when there is none. |
+| `devicesdk_backup_failures_total` | counter | Backups or copies that failed since the server started. |
 
-The usage gauges sum the rows still retained in `device_usage` (the janitor
-prunes older buckets), so they are windowed totals rather than lifetime
-counters. The `devicesdk_ota_*_total` series are derived from `ota_attempts`
-rows, so deleting a device can make them decrease/reset like a counter reset;
-PromQL `rate()`/`increase()` handle counter resets automatically. Backup
-failure counts reset on server restart; the last-success timestamp comes from
-the backup sidecar metadata under `DATA_DIR/backups`.
+The metrics "in the last 7 days" go down when old data is deleted. Read them as they are and do not use `rate()`. The `_ota_` counters go down when you delete a device; `rate()` and `increase()` handle that.
+
+For example, this is true when there was no backup for two days:
+
+```promql
+time() - devicesdk_backups_last_success_timestamp_seconds > 2 * 86400
+```

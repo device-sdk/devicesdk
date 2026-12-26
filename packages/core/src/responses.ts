@@ -207,6 +207,15 @@ export interface GpioStateChanged extends BaseResponse {
 	};
 }
 
+/** Comes from a pin prepared with `configureButton`. */
+export interface ButtonEvent extends BaseResponse {
+	type: "button_event";
+	payload: {
+		pin: number;
+		event: "click" | "double_click" | "long_press";
+	};
+}
+
 export interface TemperatureResult extends BaseResponse {
 	type: "temperature_result";
 	payload: {
@@ -288,6 +297,7 @@ export type DeviceResponse =
 	| CommandAck
 	| CommandError
 	| GpioStateChanged
+	| ButtonEvent
 	| TemperatureResult
 	| SpiTransferResult
 	| SpiReadResult
@@ -311,6 +321,7 @@ export type CommandResponseTypeMap = {
 	i2c_batch_write: CommandAck;
 	display_update: CommandAck;
 	configure_gpio_input_monitoring: CommandAck;
+	configure_button: CommandAck;
 	get_temperature: TemperatureResult;
 	watchdog_configure: CommandAck;
 	watchdog_feed: CommandAck;

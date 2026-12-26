@@ -167,6 +167,7 @@ describe("useSimulator - shared defaults and capabilities", () => {
 				height: 64,
 				segments: [],
 			},
+			configure_button: { pin: 4 },
 			configure_gpio_input_monitoring: { pin: 4, enable: true, pull: "up" },
 			reboot: {},
 			get_temperature: {},

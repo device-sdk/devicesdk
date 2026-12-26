@@ -315,11 +315,12 @@ export function parseCommand(input: string): ParseResult | ParseError {
 		};
 	}
 
-	// monitor <pin> [pull]
-	if (cmd === "monitor") {
+	// monitor <pin> [pull], button <pin> [pull]
+	if (cmd === "monitor" || cmd === "button") {
 		const pin = parseInt(parts[1], 10);
 		if (Number.isNaN(pin)) return { error: `Invalid pin number: ${parts[1]}` };
-		const payload: Record<string, unknown> = { pin, enable: true };
+		const payload: Record<string, unknown> =
+			cmd === "button" ? { pin } : { pin, enable: true };
 		if (parts[2] !== undefined) {
 			const pull = parts[2].toLowerCase();
 			if (pull !== "up" && pull !== "down" && pull !== "none") {
@@ -329,7 +330,9 @@ export function parseCommand(input: string): ParseResult | ParseError {
 			}
 			payload.pull = pull;
 		}
-		return { command: { type: "configure_gpio_input_monitoring", payload } };
+		const type =
+			cmd === "button" ? "configure_button" : "configure_gpio_input_monitoring";
+		return { command: { type, payload } };
 	}
 
 	// reboot
@@ -684,6 +687,7 @@ Available commands:
   i2c read <bus> <addr> <bytes> [reg]     Read bytes from I2C device
   i2c write <bus> <addr> <data...>        Write bytes to I2C device
   monitor <pin> [up|down|none]            Enable GPIO input monitoring
+  button <pin> [up|down|none]             Report clicks and long presses
   temperature (or temp)                   Read on-die temperature sensor
   sleep <seconds>                         Deep sleep (ESP32)
   servo <pin> <angle>                     Move a servo (0 to 180)

@@ -180,6 +180,25 @@ static bool parse_byte_data(const picojson::array& arr, uint8_t* out, size_t cap
     return true;
 }
 
+// `out` gets the default when the field is not there.
+static bool parse_optional_ms(const picojson::object& payload, const char* name, int min, int max,
+                              int default_ms, uint16_t* out) {
+    auto it = payload.find(name);
+    double value = default_ms;
+    if (it != payload.end()) {
+        if (!it->second.is<double>()) return false;
+        value = it->second.get<double>();
+        if (value < min || value > max || value != (double)(int)value) return false;
+    }
+    *out = (uint16_t)value;
+    return true;
+}
+
+static std::string parse_optional_string(const picojson::object& payload, const char* name) {
+    auto it = payload.find(name);
+    return it != payload.end() && it->second.is<std::string>() ? it->second.get<std::string>() : "";
+}
+
 void handle_websocket_message(const picojson::value& v) {
     if (!v.is<picojson::object>()) return;
     const picojson::object& obj = v.get<picojson::object>();
@@ -319,49 +338,49 @@ void handle_websocket_message(const picojson::value& v) {
             send_error("Missing pin or mode parameter");
         }
     }
-    // === CONFIGURE GPIO INPUT MONITORING ===
-    else if (type == "configure_gpio_input_monitoring") {
+    // === CONFIGURE GPIO INPUT MONITORING, CONFIGURE BUTTON ===
+    else if (type == "configure_gpio_input_monitoring" || type == "configure_button") {
+        bool button = type == "configure_button";
         auto pin_it = payload.find("pin");
         auto enable_it = payload.find("enable");
-        auto pull_it = payload.find("pull");
-
-        if (pin_it != payload.end() && pin_it->second.is<double>() &&
-            enable_it != payload.end() && enable_it->second.is<bool>()) {
-
-            double pin_val = pin_it->second.get<double>();
-            uint8_t pin;
-            if (!parse_pin_value(pin_val, true, &pin)) {
-                send_error("Pin not usable on this board");
-                return;
-            }
-            bool enable = enable_it->second.get<bool>();
-
-            if (enable) {
-                cmd.type = CMD_GPIO_CONFIGURE_INPUT;
-                cmd.payload.gpio.pin = pin;
-
-                // Parse pull configuration
-                cmd.payload.gpio.pull = WORKER_PULL_UP;  // Default
-                if (pull_it != payload.end() && pull_it->second.is<std::string>()) {
-                    const std::string& pull_str = pull_it->second.get<std::string>();
-                    if (pull_str == "up") {
-                        cmd.payload.gpio.pull = WORKER_PULL_UP;
-                    } else if (pull_str == "down") {
-                        cmd.payload.gpio.pull = WORKER_PULL_DOWN;
-                    } else if (pull_str == "none") {
-                        cmd.payload.gpio.pull = WORKER_PULL_NONE;
-                    }
-                }
-
-                queue_command(&cmd);
-            } else {
-                cmd.type = CMD_GPIO_DISABLE_MONITORING;
-                cmd.payload.gpio.pin = pin;
-                queue_command(&cmd);
-            }
-        } else {
+        bool has_enable = enable_it != payload.end() && enable_it->second.is<bool>();
+        if (pin_it == payload.end() || !pin_it->second.is<double>() || (!button && !has_enable)) {
             send_error("Invalid pin or enable parameter");
+            return;
         }
+        uint8_t pin;
+        // The onboard LED (99) is no input.
+        if (!parse_pin_value(pin_it->second.get<double>(), false, &pin)) {
+            send_error("Pin not usable on this board");
+            return;
+        }
+        if (!button && !enable_it->second.get<bool>()) {
+            cmd.type = CMD_GPIO_DISABLE_MONITORING;
+            cmd.payload.gpio.pin = pin;
+            queue_command(&cmd);
+            return;
+        }
+
+        input_payload_t* input = &cmd.payload.input;
+        input->config = {};
+        input->config.pin = pin;
+        input->config.events = button ? INPUT_BUTTON_EVENTS : INPUT_LEVEL_EVENTS;
+        if (!parse_optional_ms(payload, "debounce_ms", 0, MAX_DEBOUNCE_MS, DEFAULT_DEBOUNCE_MS,
+                               &input->config.debounce_ms) ||
+            !parse_optional_ms(payload, "double_click_ms", 0, MAX_DOUBLE_CLICK_MS,
+                               DEFAULT_DOUBLE_CLICK_MS, &input->config.double_click_ms) ||
+            !parse_optional_ms(payload, "long_press_ms", MIN_LONG_PRESS_MS, MAX_LONG_PRESS_MS,
+                               DEFAULT_LONG_PRESS_MS, &input->config.long_press_ms)) {
+            send_error("Invalid debounce_ms, double_click_ms or long_press_ms");
+            return;
+        }
+        const std::string pull = parse_optional_string(payload, "pull");
+        const std::string pressed = parse_optional_string(payload, "pressed");
+        input->pull = pull == "down" ? WORKER_PULL_DOWN
+                      : pull == "none" ? WORKER_PULL_NONE : WORKER_PULL_UP;
+        input->config.pressed_high = pressed.empty() ? pull == "down" : pressed == "high";
+        cmd.type = button ? CMD_BUTTON_CONFIGURE : CMD_GPIO_CONFIGURE_INPUT;
+        queue_command(&cmd);
     }
     // === I2C CONFIGURE ===
     else if (type == "i2c_configure") {

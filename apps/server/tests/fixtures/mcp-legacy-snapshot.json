@@ -2376,6 +2376,7 @@
 								"i2c_batch_write",
 								"display_update",
 								"configure_gpio_input_monitoring",
+								"configure_button",
 								"reboot",
 								"get_temperature",
 								"watchdog_configure",
@@ -3181,7 +3182,7 @@
 						},
 						"capabilities": {
 							"description": "Command types the simulated firmware implements. Defaults to all; others fail with command_not_supported.",
-							"maxItems": 31,
+							"maxItems": 32,
 							"type": "array",
 							"items": {
 								"type": "string",
@@ -3197,6 +3198,7 @@
 									"i2c_batch_write",
 									"display_update",
 									"configure_gpio_input_monitoring",
+									"configure_button",
 									"reboot",
 									"get_temperature",
 									"watchdog_configure",

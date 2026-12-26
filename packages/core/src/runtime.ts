@@ -105,6 +105,23 @@ export interface ServoOptions {
 	maxUs?: number;
 }
 
+export interface ButtonOptions {
+	/** Resistor inside the chip. `"up"` (default) for a button to GND, `"down"` for one to 3.3 V. */
+	pull?: "up" | "down" | "none";
+	/** Level of a pressed button. Default: `"high"` with `pull: "down"`, otherwise `"low"`. */
+	pressed?: "high" | "low";
+	/** Ignore changes shorter than this, from 0 to 1000. Default: 10. */
+	debounceMs?: number;
+	/**
+	 * Longest time between the two clicks, up to 2000. Default: 300. A click
+	 * arrives only after this time; with `0` it arrives at once, and there are no
+	 * double clicks.
+	 */
+	doubleClickMs?: number;
+	/** How long to hold for a long press, from 100 to 30000. Default: 600. */
+	longPressMs?: number;
+}
+
 /**
  * The hardware-control surface for the current device, exposed as `this.env.DEVICE`.
  *
@@ -245,6 +262,7 @@ export interface DeviceSenderInterface {
 	 *
 	 * @param pull Internal pull resistor: `"up"` for buttons against ground,
 	 *   `"down"` for buttons against 3.3V, `"none"` to leave floating (rare).
+	 * @param debounceMs Ignore changes shorter than this, from 0 to 1000. Default: 10.
 	 * @example
 	 * await this.env.DEVICE.configureGpioInputMonitoring(20, true, "up");
 	 */
@@ -252,7 +270,20 @@ export interface DeviceSenderInterface {
 		pin: number,
 		enable: boolean,
 		pull?: "up" | "down" | "none",
+		debounceMs?: number,
 	): Promise<void>;
+
+	/**
+	 * Watch a push button. Clicks, double clicks and long presses arrive in
+	 * `onMessage` as `button_event`. To stop, call
+	 * `configureGpioInputMonitoring(pin, false)`.
+	 *
+	 * @example
+	 * await this.env.DEVICE.configureButton(20);
+	 * // in onMessage:
+	 * if (message.type === "button_event" && message.payload.event === "click") {}
+	 */
+	configureButton(pin: number, options?: ButtonOptions): Promise<void>;
 
 	/**
 	 * Read the device's onboard temperature sensor. Resolves with a

@@ -1,6 +1,7 @@
 import type { DeviceCommand, DeviceCommandType } from "../commands.js";
 import type { DeviceResponse } from "../responses.js";
 import type {
+	ButtonOptions,
 	CounterOptions,
 	CounterReading,
 	DeviceSenderInterface,
@@ -127,10 +128,29 @@ export class EngineDeviceSender implements DeviceSenderInterface {
 		pin: number,
 		enable: boolean,
 		pull: "up" | "down" | "none" = "up",
+		debounceMs?: number,
 	): Promise<void> {
 		await this.sendCommand({
 			type: "configure_gpio_input_monitoring",
-			payload: { pin, enable, pull },
+			payload: { pin, enable, pull, debounce_ms: debounceMs },
+		});
+	}
+
+	async configureButton(
+		pin: number,
+		options: ButtonOptions = {},
+	): Promise<void> {
+		// The board can refuse a pin: this must not fail silently.
+		await this.sendCommandAndWait({
+			type: "configure_button",
+			payload: {
+				pin,
+				pull: options.pull ?? "up",
+				pressed: options.pressed,
+				debounce_ms: options.debounceMs,
+				double_click_ms: options.doubleClickMs,
+				long_press_ms: options.longPressMs,
+			},
 		});
 	}
 

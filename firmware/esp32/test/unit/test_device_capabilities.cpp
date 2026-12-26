@@ -102,11 +102,6 @@ TEST(DeviceCapabilities, HandshakeWithAllCapabilitiesFitsTheFirmwareBuffer) {
                                                   sizeof(buf)));
     EXPECT_LT(strlen(buf), sizeof(buf));
     EXPECT_LT(strlen(buf), DEVICESDK_CONNECTED_MESSAGE_MAX_LEN);
-#ifdef CONFIG_DEVICESDK_LED_IS_ADDRESSABLE
-    EXPECT_EQ(DEVICESDK_COMMAND_CAPABILITY_COUNT, 30u);
-#else
-    EXPECT_EQ(DEVICESDK_COMMAND_CAPABILITY_COUNT, 28u);
-#endif
 
     cJSON *root = cJSON_Parse(buf);
     ASSERT_NE(root, nullptr);

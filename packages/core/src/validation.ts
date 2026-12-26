@@ -26,6 +26,10 @@ export const I2C_BYTE_RE = /^0x[0-9A-Fa-f]{1,2}$/;
 export const FAILSAFE_MIN_MS = 1_000;
 export const FAILSAFE_MAX_MS = 86_400_000;
 export const FAILSAFE_MAX_OUTPUTS = 16;
+export const DEBOUNCE_MAX_MS = 1_000;
+export const DOUBLE_CLICK_MAX_MS = 2_000;
+export const LONG_PRESS_MIN_MS = 100;
+export const LONG_PRESS_MAX_MS = 30_000;
 export const DEEP_SLEEP_MAX_SECONDS = 604_800;
 export const COUNTER_MAX_DEBOUNCE_US = 100_000;
 export const ONEWIRE_ROM_RE = /^[0-9A-F]{16}$/;
@@ -50,6 +54,18 @@ function isIntegerIn(value: unknown, min: number, max: number): boolean {
 		(value as number) >= min &&
 		(value as number) <= max
 	);
+}
+
+function validateOptionalMs(
+	payload: Record<string, unknown>,
+	field: string,
+	min: number,
+	max: number,
+): void {
+	const value = payload[field];
+	if (value !== undefined && !isIntegerIn(value, min, max)) {
+		fail(field, value, `an integer in ${min}..${max}`, DEVICE_DOCS);
+	}
 }
 
 export function validatePin(pin: unknown, docs = DEVICE_DOCS): void {
@@ -304,7 +320,23 @@ export function validateDeviceCommandPayload(
 			}
 			return;
 		case "configure_gpio_input_monitoring":
+		case "configure_button":
 			validatePin(payload.pin);
+			validateOptionalMs(payload, "debounce_ms", 0, DEBOUNCE_MAX_MS);
+			validateOptionalMs(payload, "double_click_ms", 0, DOUBLE_CLICK_MAX_MS);
+			validateOptionalMs(
+				payload,
+				"long_press_ms",
+				LONG_PRESS_MIN_MS,
+				LONG_PRESS_MAX_MS,
+			);
+			if (
+				payload.pressed !== undefined &&
+				payload.pressed !== "high" &&
+				payload.pressed !== "low"
+			) {
+				fail("pressed", payload.pressed, '"high" or "low"', DEVICE_DOCS);
+			}
 			if (
 				payload.pull !== undefined &&
 				payload.pull !== "up" &&

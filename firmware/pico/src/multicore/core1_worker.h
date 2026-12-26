@@ -22,8 +22,4 @@ void core1_set_connected(bool connected);
 // True once after the fail-safe outputs were set, for the next handshake
 bool core1_take_failsafe_applied(void);
 
-// GPIO monitoring functions (called from Core 1)
-void core1_add_monitored_pin(uint8_t pin);
-void core1_remove_monitored_pin(uint8_t pin);
-
 #endif // CORE1_WORKER_H

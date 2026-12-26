@@ -1,5 +1,6 @@
 #include "worker_task.h"
 #include "hal.h"
+#include "input_watch.h"
 #include <string.h>
 #include <stdio.h>
 
@@ -21,18 +22,6 @@ extern QueueHandle_t response_queue;
 extern QueueHandle_t gpio_notification_queue;
 #endif
 
-// GPIO monitoring state
-#define MAX_MONITORED_PINS 32
-
-typedef struct {
-    uint8_t pin;
-    bool active;
-    bool last_state;
-    bool has_initial_reading;
-} monitored_pin_t;
-
-static monitored_pin_t s_monitored_pins[MAX_MONITORED_PINS];
-static int s_monitored_pin_count = 0;
 static uint32_t s_response_queue_drops = 0;
 
 static failsafe_t s_failsafe;
@@ -94,8 +83,6 @@ static void handle_led_strip_update(const worker_command_t *cmd, worker_response
 static void handle_reboot(const worker_command_t *cmd, worker_response_t *resp);
 
 void worker_task_init(void) {
-    memset(s_monitored_pins, 0, sizeof(s_monitored_pins));
-    s_monitored_pin_count = 0;
     memset(s_framebuffer, 0, sizeof(s_framebuffer));
     s_framebuffer_size = 0;
     memset(&s_failsafe, 0, sizeof(s_failsafe));
@@ -121,6 +108,7 @@ worker_response_t worker_execute_command(const worker_command_t *cmd) {
             handle_gpio_get_analog(cmd, &resp);
             break;
         case CMD_GPIO_CONFIGURE_INPUT:
+        case CMD_BUTTON_CONFIGURE:
             handle_gpio_configure_input(cmd, &resp);
             break;
         case CMD_GPIO_DISABLE_MONITORING:
@@ -215,29 +203,6 @@ worker_response_t worker_execute_command(const worker_command_t *cmd) {
 }
 
 #ifndef UNIT_TEST
-static void poll_gpio_pins(void) {
-    for (int i = 0; i < s_monitored_pin_count; i++) {
-        if (!s_monitored_pins[i].active) continue;
-
-        uint8_t pin = s_monitored_pins[i].pin;
-        bool current_state = devicesdk_hal_get_gpio_digital(pin);
-
-        if (!s_monitored_pins[i].has_initial_reading) {
-            s_monitored_pins[i].last_state = current_state;
-            s_monitored_pins[i].has_initial_reading = true;
-            continue;
-        }
-
-        if (current_state != s_monitored_pins[i].last_state) {
-            gpio_notification_t notification;
-            notification.pin = pin;
-            notification.state = current_state;
-            xQueueSend(gpio_notification_queue, &notification, 0);
-            s_monitored_pins[i].last_state = current_state;
-        }
-    }
-}
-
 static void set_failsafe_outputs(void) {
     ESP_LOGW(TAG, "No server for %lu ms: setting the fail-safe outputs",
              (unsigned long)s_failsafe.config.timeout_ms);
@@ -252,7 +217,7 @@ void worker_task_entry(void *pvParameters) {
     (void)pvParameters;
     ESP_LOGI(TAG, "Worker task started");
 
-    int64_t last_gpio_poll_us = esp_timer_get_time();
+    int64_t last_failsafe_poll_us = esp_timer_get_time();
 
     while (1) {
         worker_command_t cmd;
@@ -273,11 +238,9 @@ void worker_task_entry(void *pvParameters) {
             }
         }
 
-        // Poll GPIO pins every 50ms
         int64_t now_us = esp_timer_get_time();
-        if (now_us - last_gpio_poll_us >= 50000) {
-            last_gpio_poll_us = now_us;
-            poll_gpio_pins();
+        if (now_us - last_failsafe_poll_us >= 50000) {
+            last_failsafe_poll_us = now_us;
             if (failsafe_poll(&s_failsafe, ws_link_is_connected(), now_ms())) {
                 set_failsafe_outputs();
             }
@@ -337,53 +300,31 @@ static void handle_gpio_get_analog(const worker_command_t *cmd, worker_response_
 }
 
 static void handle_gpio_configure_input(const worker_command_t *cmd, worker_response_t *resp) {
-    uint8_t pin = cmd->payload.gpio.pin;
+    uint8_t pin = cmd->payload.input.config.pin;
     if (devicesdk_hal_gpio_is_reserved(pin)) {
         set_error(resp, "GPIO pin is reserved (flash/console)");
         return;
     }
     gpio_pull_t pull;
-    switch (cmd->payload.gpio.pull) {
+    switch (cmd->payload.input.pull) {
         case WORKER_PULL_UP: pull = GPIO_PULL_UP; break;
         case WORKER_PULL_DOWN: pull = GPIO_PULL_DOWN; break;
         default: pull = GPIO_PULL_NONE; break;
     }
     devicesdk_hal_configure_gpio_input(pin, pull);
-
-    // Add to monitored pins list
-    bool found = false;
-    for (int i = 0; i < s_monitored_pin_count; i++) {
-        if (s_monitored_pins[i].pin == pin) {
-            s_monitored_pins[i].active = true;
-            s_monitored_pins[i].has_initial_reading = false;
-            found = true;
-            break;
-        }
+    if (!input_watch_set(&cmd->payload.input.config)) {
+        set_error(resp, "Too many watched pins");
+        return;
     }
-    if (!found && s_monitored_pin_count < MAX_MONITORED_PINS) {
-        s_monitored_pins[s_monitored_pin_count].pin = pin;
-        s_monitored_pins[s_monitored_pin_count].active = true;
-        s_monitored_pins[s_monitored_pin_count].has_initial_reading = false;
-        s_monitored_pin_count++;
-    }
-
     resp->status = RESPONSE_SUCCESS;
     resp->data.gpio.pin = pin;
 }
 
 static void handle_gpio_disable_monitoring(const worker_command_t *cmd, worker_response_t *resp) {
-    uint8_t pin = cmd->payload.gpio.pin;
-
-    // Stop polling this pin; a later configure (enable) reactivates it.
-    for (int i = 0; i < s_monitored_pin_count; i++) {
-        if (s_monitored_pins[i].pin == pin) {
-            s_monitored_pins[i].active = false;
-            break;
-        }
-    }
-
+    const input_config_t none = {.pin = cmd->payload.gpio.pin};
+    input_watch_set(&none);
     resp->status = RESPONSE_SUCCESS;
-    resp->data.gpio.pin = pin;
+    resp->data.gpio.pin = none.pin;
 }
 
 static void handle_pwm_set(const worker_command_t *cmd, worker_response_t *resp) {

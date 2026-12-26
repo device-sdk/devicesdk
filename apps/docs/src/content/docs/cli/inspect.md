@@ -46,6 +46,7 @@ Pins are GPIO numbers. Bytes are written as `0x1A`.
 |---|---|
 | `gpio read <pin>` | Read a digital pin |
 | `gpio write <pin> high\|low` | Set a digital output |
+| `button <pin> [up\|down\|none]` | Report the clicks and long presses of a button |
 | `monitor <pin> [up\|down\|none]` | Report the changes of an input to the script and the logs, with this pull resistor |
 | `adc read <pin>` | Read an analog pin |
 | `temperature` or `temp` | Read the temperature sensor of the chip |

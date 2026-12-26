@@ -71,7 +71,7 @@ if (reading.type === "pin_state_update" && reading.payload.mode === "analog") {
 ### configureGpioInputMonitoring
 
 ```typescript
-configureGpioInputMonitoring(pin: number, enable: boolean, pull?: "up" | "down" | "none"): Promise<void>
+configureGpioInputMonitoring(pin: number, enable: boolean, pull?: "up" | "down" | "none", debounceMs?: number): Promise<void>
 ```
 
 Watches an input. Each change arrives in `onMessage` as `gpio_state_changed`, with `payload.pin` and `payload.state`. There is no event for the state at the start: read it with `getPinState`.
@@ -82,7 +82,36 @@ Watches an input. Each change arrives in `onMessage` as `gpio_state_changed`, wi
 await this.env.DEVICE.configureGpioInputMonitoring(4, true, "up");
 ```
 
-An ESP32 looks at its inputs every 50 ms, so it misses shorter pulses. To count pulses, use a [counter](#counters).
+A change counts when the level is stable for `debounceMs`, from 0 to 1,000 and 10 by default, so the contacts of a button do not report one press twice. The board looks at the pin every 5 ms. To count faster pulses, use a [counter](#counters). To stop, call it with `enable: false`.
+
+### configureButton
+
+```typescript
+configureButton(pin: number, options?: {
+  pull?: "up" | "down" | "none",
+  pressed?: "high" | "low",
+  debounceMs?: number,
+  doubleClickMs?: number,
+  longPressMs?: number,
+}): Promise<void>
+```
+
+Watches a push button. `onMessage` gets a `button_event`, with `payload.pin` and `payload.event`: `"click"`, `"double_click"` or `"long_press"`. Needs firmware 1.1.0.
+
+```typescript
+await this.env.DEVICE.configureButton(4);
+
+// in onMessage:
+if (message.type === "button_event" && message.payload.event === "click") {
+  // ...
+}
+```
+
+- `pull` works as above. `pressed` is the level of a pressed button: `"high"` with `pull: "down"`, otherwise `"low"`.
+- `doubleClickMs` is the longest time between two clicks, 300 by default. A single click arrives only after this time. With `0` it arrives at once, and there are no double clicks.
+- `longPressMs` is 600 by default. The event arrives while the button is still pressed.
+
+A pin is either a button or a monitored input: the last call wins. To stop, call `configureGpioInputMonitoring(pin, false)`.
 
 ## PWM
 

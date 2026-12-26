@@ -98,6 +98,26 @@ describe("engine device sender", () => {
 		expect(sent[0].expectsResponse).toBe(true);
 	});
 
+	test("configureButton sends its options and waits for the board", async () => {
+		const { sender, sent } = makeSender();
+		await sender.configureButton(9, { doubleClickMs: 0, longPressMs: 1000 });
+		expect(sent[0]).toMatchObject({
+			command: {
+				type: "configure_button",
+				payload: {
+					pin: 9,
+					pull: "up",
+					double_click_ms: 0,
+					long_press_ms: 1000,
+				},
+			},
+			expectsResponse: true,
+		});
+		await expect(sender.configureButton(9, { longPressMs: 1 })).rejects.toThrow(
+			/invalid long_press_ms/,
+		);
+	});
+
 	test("counters have defaults for a contact to GND", async () => {
 		const { sender, sent } = makeSender();
 		await sender.configureCounter(4);

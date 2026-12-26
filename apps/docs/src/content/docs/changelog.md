@@ -31,12 +31,14 @@ These pages describe the newest code, so they can mention features that your ser
 - [Crons in your time zone](/concepts/cron-scheduling/) with `CRON_TZ=Europe/Lisbon 0 8 * * *`.
 - [Drivers for I2C sensors](/guides/using-i2c/): BME280, BMP280, SHT3x, BH1750, ADS1115 and INA219.
 - [Fail-safe outputs](/concepts/device-api/#fail-safe-outputs): the board switches an output off by itself when it loses the server.
+- [Buttons](/concepts/device-api/#configurebutton): clicks, double clicks and long presses. Watched inputs react faster and ignore the noise of the contacts.
 - [Servos](/concepts/device-api/#servo), and [counters](/concepts/device-api/#counters) for flow meters, energy meters and encoders.
 - [Deep sleep](/guides/battery/) for an ESP32 on a battery.
 - `SSD1306` turns off old pixels without `compress: false`, and [`NextionDisplay`](/guides/using-nextion/) sets colors and reads values.
 
 ### Firmware
 
+- Commands and events arrive in about 30 ms, in place of 100 to 400 ms, because the Wi-Fi radio stays on.
 - [Change the Wi-Fi of an ESP32 from a phone](/guides/wifi-setup/).
 - UART with even or odd parity, SPI on the ESP32-C61, and on the Pico `configureGpioInputMonitoring(pin, false)` stops the events of a pin.
 - ESP32: pin `99` turns on the LED of the board, PWM works again (in 1.0.0 the pin stayed low), pins can have different PWM frequencies, there is much more free memory, and the board no longer restarts when the server is away for more than 30 seconds.

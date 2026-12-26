@@ -7,6 +7,7 @@
 
 #include "device_capabilities.h"
 #include "failsafe.h"
+#include "gpio_input.h"
 #include "pulse_counter.h"
 
 // Maximum sizes for variable-length data in commands
@@ -48,6 +49,7 @@ typedef enum {
     CMD_GPIO_GET_ANALOG,
     CMD_GPIO_CONFIGURE_INPUT,
     CMD_GPIO_DISABLE_MONITORING,
+    CMD_BUTTON_CONFIGURE,
 
     // PWM commands
     CMD_PWM_SET,
@@ -121,6 +123,12 @@ typedef struct {
     worker_gpio_state_t state;
     worker_gpio_pull_t pull;
 } gpio_payload_t;
+
+// Watched input: monitoring or a button
+typedef struct {
+    input_config_t config;
+    worker_gpio_pull_t pull;
+} input_payload_t;
 
 // PWM command payload
 typedef struct {
@@ -277,6 +285,7 @@ typedef struct {
 // Union of all payloads
 typedef union {
     gpio_payload_t gpio;
+    input_payload_t input;
     pwm_payload_t pwm;
     i2c_configure_payload_t i2c_configure;
     i2c_scan_payload_t i2c_scan;

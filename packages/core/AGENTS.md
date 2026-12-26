@@ -93,7 +93,8 @@ export default defineConfig({
   - `deepSleep(seconds)` (ESP32)
   - `pioWs2812Configure / pioWs2812Update`
   - `watchdogConfigure / watchdogFeed`
-  - `configureGpioInputMonitoring(pin, enable, "up"|"down"|"none")`
+  - `configureGpioInputMonitoring(pin, enable, "up"|"down"|"none", debounceMs?)`
+  - `configureButton(pin, options?)` - `button_event` messages: click, double_click, long_press
   - `emitState(entityId, value)` - push real-time state to dashboard / HA
   - `reboot()`
   - `kv.get<T>(key) / kv.put(key, value) / kv.delete(key)`

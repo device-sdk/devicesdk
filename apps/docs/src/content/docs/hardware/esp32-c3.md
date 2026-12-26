@@ -39,7 +39,7 @@ Not every board has all of them: check its pinout.
 
 ## Feature support
 
-- GPIO output, input and input monitoring
+- GPIO output, input, input monitoring and buttons
 - PWM and servos, up to 6 pins at a time
 - Analog input on GPIO 0-4
 - I2C, SPI (bus 0) and UART (port 1), one of each
@@ -59,7 +59,7 @@ It does not have firmware updates over the network.
 - **Analog.** A read of a pin that is not an analog input returns `0` instead of an error.
 - **LED strip.** When you configure a strip on another pin, pin `99` stops working.
 - **I2C.** Configure the bus first. Without that, a scan finds nothing.
-- **Input monitoring.** The board looks at the pins every 50 ms and can miss a shorter pulse. Use a [counter](/concepts/device-api/#counters) for those.
+- **Input monitoring.** The board looks at the pins every 5 ms and ignores changes shorter than 10 ms. Use a [counter](/concepts/device-api/#counters) for those.
 
 ## Boards with a 0.42 inch OLED
 

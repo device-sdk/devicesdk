@@ -76,6 +76,7 @@ Runs for each message of the board that no command is waiting for:
 | `message.type` | When |
 |---|---|
 | `gpio_state_changed` | An input that you monitor changed: `payload.pin`, `payload.state` |
+| `button_event` | A click, double click or long press on a [button](/concepts/device-api/#configurebutton): `payload.pin`, `payload.event` |
 | `command_error` | The board refused a command that did not wait: `payload.command_type`, `payload.error` |
 | `command_ack` | The board did a command that did not wait: `payload.command_type` |
 

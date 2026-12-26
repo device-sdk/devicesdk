@@ -132,10 +132,10 @@ typedef struct {
     response_data_t data;
 } worker_response_t;
 
-// GPIO state changed notification (for autonomous GPIO monitoring)
+// Something happened on a watched input
 typedef struct {
     uint8_t pin;
-    bool state;  // true = high, false = low
+    uint8_t event;  // One input_event_t
 } gpio_notification_t;
 
 #endif // RESPONSE_QUEUE_H

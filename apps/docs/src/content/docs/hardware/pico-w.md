@@ -64,7 +64,7 @@ CS can be any free pin. The firmware does not check the pins of SPI and UART: wi
 
 ## Feature support
 
-- GPIO output, input and input monitoring
+- GPIO output, input, input monitoring and buttons
 - PWM and servos on any free GPIO
 - Analog input on GP26, GP27 and GP28
 - I2C, SPI and UART, two of each
@@ -80,7 +80,7 @@ It does not have deep sleep, Wi-Fi setup from a phone or firmware updates over t
 ## Limits
 
 - **PWM pairs.** The two pins of a pair (0 and 1, 2 and 3, and so on) share one frequency. Their duty cycles are independent.
-- **Input monitoring.** The board looks at the pins every 50 ms and can miss a shorter pulse. Use a [counter](/concepts/device-api/#counters) for those.
+- **Input monitoring.** The board looks at the pins every 5 ms and ignores changes shorter than 10 ms. Use a [counter](/concepts/device-api/#counters) for those.
 - **Watchdog.** The timeout is between 5 and 8 seconds: a lower value becomes 5 s, one from 8 to 10 s becomes 8 s, and a higher one fails. It stays on until the board restarts.
 - **I2C speed.** From 1 kHz to 1 MHz, 100 kHz by default.
 

@@ -12,6 +12,7 @@ export const SIMULATOR_COMMAND_CAPABILITIES: readonly DeviceCommandType[] = [
 	"set_pin_config",
 	"get_pin_state",
 	"configure_gpio_input_monitoring",
+	"configure_button",
 	"display_update",
 	"i2c_configure",
 	"i2c_scan",

@@ -126,6 +126,22 @@ export type ConfigureGpioInputMonitoringCommand = Command<
 		pin: number;
 		enable: boolean;
 		pull?: "up" | "down" | "none";
+		/** A change counts after the level is stable for this long. */
+		debounce_ms?: number;
+	}
+>;
+
+export type ConfigureButtonCommand = Command<
+	"configure_button",
+	{
+		pin: number;
+		pull?: "up" | "down" | "none";
+		/** Level of a pressed button. By default the opposite of `pull`. */
+		pressed?: "high" | "low";
+		debounce_ms?: number;
+		/** 0 reports each click at once, without double clicks. */
+		double_click_ms?: number;
+		long_press_ms?: number;
 	}
 >;
 
@@ -316,6 +332,7 @@ export const DEVICE_COMMAND_TYPES = [
 	"i2c_batch_write",
 	"display_update",
 	"configure_gpio_input_monitoring",
+	"configure_button",
 	"reboot",
 	"get_temperature",
 	"watchdog_configure",
@@ -361,6 +378,7 @@ export type DeviceCommand =
 	| DisplayUpdateCommand
 	| RebootCommand
 	| ConfigureGpioInputMonitoringCommand
+	| ConfigureButtonCommand
 	| GetTemperatureCommand
 	| WatchdogConfigureCommand
 	| WatchdogFeedCommand

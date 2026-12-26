@@ -149,6 +149,31 @@ TEST_F(WebSocketHandlerTest, ConfigureGpioInputMonitoringPullDown) {
     EXPECT_TRUE(handle_websocket_message(msg));
 }
 
+TEST_F(WebSocketHandlerTest, ConfigureButton) {
+    test_reset_last_queued_command();
+    handle_websocket_message("{\"type\":\"configure_button\",\"payload\":{\"pin\":15}}");
+    const worker_command_t *last = test_get_last_queued_command();
+    ASSERT_NE(last, nullptr);
+    EXPECT_EQ(last->type, CMD_BUTTON_CONFIGURE);
+    EXPECT_EQ(last->payload.input.pull, WORKER_PULL_UP);
+    EXPECT_FALSE(last->payload.input.config.pressed_high);
+    EXPECT_EQ(last->payload.input.config.events, INPUT_BUTTON_EVENTS);
+    EXPECT_EQ(last->payload.input.config.long_press_ms, DEFAULT_LONG_PRESS_MS);
+
+    test_reset_last_queued_command();
+    handle_websocket_message("{\"type\":\"configure_button\",\"payload\":{\"pin\":15,\"pull\":\"none\","
+                             "\"pressed\":\"high\",\"double_click_ms\":0}}");
+    last = test_get_last_queued_command();
+    ASSERT_NE(last, nullptr);
+    EXPECT_EQ(last->payload.input.pull, WORKER_PULL_NONE);
+    EXPECT_TRUE(last->payload.input.config.pressed_high);
+    EXPECT_EQ(last->payload.input.config.double_click_ms, 0);
+
+    test_reset_last_queued_command();
+    handle_websocket_message("{\"type\":\"configure_button\",\"payload\":{\"pin\":15,\"long_press_ms\":5}}");
+    EXPECT_EQ(test_get_last_queued_command(), nullptr);
+}
+
 TEST_F(WebSocketHandlerTest, I2cConfigure) {
     const char *msg = "{\"type\":\"i2c_configure\",\"id\":\"msg-7\","
                       "\"payload\":{\"bus\":0,\"sda_pin\":21,\"scl_pin\":22,\"frequency\":400000}}";

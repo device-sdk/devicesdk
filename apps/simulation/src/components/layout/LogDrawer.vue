@@ -13,6 +13,7 @@ function badgeInfo(
 	switch (commandType) {
 		case "set_gpio_state":
 		case "configure_gpio_input_monitoring":
+		case "configure_button":
 			return { label: "GPIO", classes: "bg-yellow-100 text-yellow-800" };
 		case "set_pwm_state":
 			return { label: "PWM", classes: "bg-purple-100 text-purple-800" };

@@ -127,6 +127,12 @@ static bool parse_json_integer(const cJSON *obj, int min, int max, int *out) {
     return true;
 }
 
+// Leaves `out` alone when the field is not there.
+static bool parse_optional_integer(const cJSON *payload, const char *name, int min, int max, int *out) {
+    const cJSON *obj = cJSON_GetObjectItem(payload, name);
+    return obj == NULL || parse_json_integer(obj, min, max, out);
+}
+
 static int hex_nibble(char c) {
     if (c >= '0' && c <= '9') return c - '0';
     if (c >= 'A' && c <= 'F') return c - 'A' + 10;
@@ -327,47 +333,51 @@ bool handle_websocket_message_json(cJSON *json) {
         cmd.payload.pwm.duty_cycle = (float)duty_obj->valuedouble;
         queue_command(&cmd);
     }
-    // === CONFIGURE GPIO INPUT MONITORING ===
-    else if (strcmp(type, "configure_gpio_input_monitoring") == 0) {
+    // === CONFIGURE GPIO INPUT MONITORING, CONFIGURE BUTTON ===
+    else if (strcmp(type, "configure_gpio_input_monitoring") == 0 ||
+             strcmp(type, "configure_button") == 0) {
         REQUIRE_PAYLOAD();
-        cJSON *pin_obj = cJSON_GetObjectItem(payload, "pin");
+        bool button = strcmp(type, "configure_button") == 0;
         cJSON *enable_obj = cJSON_GetObjectItem(payload, "enable");
-
-        if (!cJSON_IsNumber(pin_obj) || !cJSON_IsBool(enable_obj)) {
+        int pin = 0;
+        if (!parse_json_integer(cJSON_GetObjectItem(payload, "pin"), 0, 255, &pin) ||
+            (!button && !cJSON_IsBool(enable_obj))) {
             send_command_error(msg_id, "Invalid pin or enable parameter");
             goto done;
         }
-
-        int pin_value = 0;
-        if (!parse_json_integer(pin_obj, 0, 255, &pin_value)) {
-            send_command_error(msg_id, "Invalid pin number");
+        if (!button && !cJSON_IsTrue(enable_obj)) {
+            cmd.type = CMD_GPIO_DISABLE_MONITORING;
+            cmd.payload.gpio.pin = (uint8_t)pin;
+            queue_command(&cmd);
             goto done;
         }
-        uint8_t pin = (uint8_t)pin_value;
-        bool enable = cJSON_IsTrue(enable_obj);
 
-        if (enable) {
-            cmd.type = CMD_GPIO_CONFIGURE_INPUT;
-            cmd.payload.gpio.pin = pin;
-
-            // Parse pull configuration
-            cmd.payload.gpio.pull = WORKER_PULL_UP;  // Default
-            cJSON *pull_obj = cJSON_GetObjectItem(payload, "pull");
-            if (cJSON_IsString(pull_obj)) {
-                if (strcmp(pull_obj->valuestring, "down") == 0) {
-                    cmd.payload.gpio.pull = WORKER_PULL_DOWN;
-                } else if (strcmp(pull_obj->valuestring, "none") == 0) {
-                    cmd.payload.gpio.pull = WORKER_PULL_NONE;
-                }
-            }
-            queue_command(&cmd);
-        } else {
-            // Disable monitoring: queue a command so the worker stops polling
-            // this pin and the server gets a monitoring_disabled ack.
-            cmd.type = CMD_GPIO_DISABLE_MONITORING;
-            cmd.payload.gpio.pin = pin;
-            queue_command(&cmd);
+        const char *pull = cJSON_GetStringValue(cJSON_GetObjectItem(payload, "pull"));
+        const char *pressed = cJSON_GetStringValue(cJSON_GetObjectItem(payload, "pressed"));
+        int debounce_ms = DEFAULT_DEBOUNCE_MS;
+        int double_click_ms = DEFAULT_DOUBLE_CLICK_MS;
+        int long_press_ms = DEFAULT_LONG_PRESS_MS;
+        if (!parse_optional_integer(payload, "debounce_ms", 0, MAX_DEBOUNCE_MS, &debounce_ms) ||
+            !parse_optional_integer(payload, "double_click_ms", 0, MAX_DOUBLE_CLICK_MS, &double_click_ms) ||
+            !parse_optional_integer(payload, "long_press_ms", MIN_LONG_PRESS_MS, MAX_LONG_PRESS_MS,
+                                    &long_press_ms)) {
+            send_command_error(msg_id, "Invalid debounce_ms, double_click_ms or long_press_ms");
+            goto done;
         }
+        cmd.type = button ? CMD_BUTTON_CONFIGURE : CMD_GPIO_CONFIGURE_INPUT;
+        cmd.payload.input.pull = WORKER_PULL_UP;
+        if (pull && strcmp(pull, "down") == 0) cmd.payload.input.pull = WORKER_PULL_DOWN;
+        if (pull && strcmp(pull, "none") == 0) cmd.payload.input.pull = WORKER_PULL_NONE;
+        cmd.payload.input.config = (input_config_t){
+            .pin = (uint8_t)pin,
+            .events = button ? INPUT_BUTTON_EVENTS : INPUT_LEVEL_EVENTS,
+            .pressed_high = pressed ? strcmp(pressed, "high") == 0
+                                    : cmd.payload.input.pull == WORKER_PULL_DOWN,
+            .debounce_ms = (uint16_t)debounce_ms,
+            .double_click_ms = (uint16_t)double_click_ms,
+            .long_press_ms = (uint16_t)long_press_ms,
+        };
+        queue_command(&cmd);
     }
     // === I2C CONFIGURE ===
     else if (strcmp(type, "i2c_configure") == 0) {

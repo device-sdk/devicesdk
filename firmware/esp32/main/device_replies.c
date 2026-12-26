@@ -77,6 +77,13 @@ void device_replies_send_responses(void) {
                     cJSON_AddStringToObject(payload_obj, "status", "monitoring_enabled");
                     break;
 
+                case CMD_BUTTON_CONFIGURE:
+                    cJSON_AddStringToObject(response, "type", "command_ack");
+                    cJSON_AddStringToObject(payload_obj, "command", "configure_button");
+                    cJSON_AddNumberToObject(payload_obj, "pin", resp.data.gpio.pin);
+                    cJSON_AddStringToObject(payload_obj, "status", "success");
+                    break;
+
                 case CMD_GPIO_DISABLE_MONITORING:
                     cJSON_AddStringToObject(response, "type", "command_ack");
                     cJSON_AddStringToObject(payload_obj, "command", "configure_gpio_input_monitoring");
@@ -351,9 +358,11 @@ void device_replies_send_gpio_changes(void) {
         cJSON *msg = cJSON_CreateObject();
         cJSON *payload_obj = cJSON_CreateObject();
 
-        cJSON_AddStringToObject(msg, "type", "gpio_state_changed");
+        bool level = notification.event & INPUT_LEVEL_EVENTS;
+        cJSON_AddStringToObject(msg, "type", level ? "gpio_state_changed" : "button_event");
         cJSON_AddNumberToObject(payload_obj, "pin", notification.pin);
-        cJSON_AddStringToObject(payload_obj, "state", notification.state ? "high" : "low");
+        cJSON_AddStringToObject(payload_obj, level ? "state" : "event",
+                                input_event_name(notification.event));
         cJSON_AddItemToObject(msg, "payload", payload_obj);
 
         char *json_str = cJSON_PrintUnformatted(msg);

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { type ButtonConfig, createButtonDetector } from "@/lib/buttonEvents";
 import { onMounted, onUnmounted, watch } from "vue";
 import InspectorPanel from "@/components/layout/InspectorPanel.vue";
 import LogDrawer from "@/components/layout/LogDrawer.vue";
@@ -40,12 +41,30 @@ watch(availableDevices, (devices) => {
 	simulator.availableDevices = [...devices];
 });
 
+const buttons = new WeakMap<ButtonConfig, (level: "high" | "low") => void>();
+
 // Forward digital-input pin state changes to the firmware when monitoring is enabled.
 const stopDigitalWatch = pinState.onDigitalChange((gpio, _old, next) => {
 	if (simulator.connectionStatus !== "connected") return;
 	const s = pinState.get(gpio);
 	if (s.mode !== "digital_input") return;
 	if (!s.monitoring?.enabled) return;
+	const { button } = s.monitoring;
+	if (button) {
+		let detector = buttons.get(button);
+		if (!detector) {
+			detector = createButtonDetector(button, (event) =>
+				sendEvent({
+					type: "button_event",
+					id: crypto.randomUUID(),
+					payload: { pin: gpio, event },
+				}),
+			);
+			buttons.set(button, detector);
+		}
+		detector(next);
+		return;
+	}
 	sendEvent({
 		type: "gpio_state_changed",
 		id: crypto.randomUUID(),

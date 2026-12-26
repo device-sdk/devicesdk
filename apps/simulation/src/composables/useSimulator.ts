@@ -99,6 +99,21 @@ export function useSimulator() {
 				return defaultCommandResponse(command);
 			}
 
+			case "configure_button": {
+				const { pin, pull = "up", pressed } = command.payload;
+				pinState.setMonitoring(pin, {
+					enabled: true,
+					pull,
+					button: {
+						pressed: pressed ?? (pull === "down" ? "high" : "low"),
+						doubleClickMs: command.payload.double_click_ms ?? 300,
+						longPressMs: command.payload.long_press_ms ?? 600,
+					},
+				});
+				simulator.addLog(`GPIO ${pin} is a button`, "configure_button");
+				return defaultCommandResponse(command);
+			}
+
 			case "display_update": {
 				latestDisplayUpdate.value = command;
 				simulator.addLog(

@@ -22,6 +22,7 @@ const char *const DEVICESDK_COMMAND_CAPABILITIES[] = {
     "get_pin_state",
     "set_pwm_state",
     "configure_gpio_input_monitoring",
+    "configure_button",
     "i2c_configure",
     "i2c_scan",
     "i2c_write",

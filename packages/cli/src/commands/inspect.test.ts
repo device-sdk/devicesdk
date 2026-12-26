@@ -203,6 +203,14 @@ describe("failsafe command", () => {
 	});
 });
 
+describe("button command", () => {
+	it("builds the payload", () => {
+		expect(parseCommand("button 9 down")).toEqual({
+			command: { type: "configure_button", payload: { pin: 9, pull: "down" } },
+		});
+	});
+});
+
 describe("counter and servo commands", () => {
 	it("builds the payloads", () => {
 		expect(parseCommand("counter start 4 rising 5000")).toEqual({

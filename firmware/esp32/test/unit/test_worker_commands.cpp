@@ -86,8 +86,9 @@ TEST_F(WorkerCommandTest, GpioGetAnalog) {
 
 TEST_F(WorkerCommandTest, GpioConfigureInput) {
     worker_command_t cmd = make_cmd(CMD_GPIO_CONFIGURE_INPUT);
-    cmd.payload.gpio.pin = 15;
-    cmd.payload.gpio.pull = WORKER_PULL_UP;
+    cmd.payload.input.config.pin = 15;
+    cmd.payload.input.config.events = INPUT_LEVEL_EVENTS;
+    cmd.payload.input.pull = WORKER_PULL_UP;
 
     worker_response_t resp = worker_execute_command(&cmd);
 

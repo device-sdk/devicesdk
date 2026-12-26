@@ -1,6 +1,6 @@
 ---
 title: How do I toggle an LED with a button?
-description: Wire a button to GP20, react to gpio_state_changed with configureGpioInputMonitoring, toggle the onboard LED and remember its state in KV.
+description: Wire a button to GP20, react to its clicks with configureButton, toggle the onboard LED and remember its state in KV.
 sidebar:
   order: 20
 ---
@@ -16,7 +16,7 @@ For a Pico W:
 | One leg | GP20 (pin 26) |
 | Other leg | GND |
 
-No resistor is needed: the script turns on the pull-up resistor inside the chip. The pin reads `high` when the button is free and `low` when it is pressed.
+No resistor is needed: the script turns on the pull-up resistor inside the chip.
 
 ## `devicesdk.ts`
 
@@ -46,26 +46,17 @@ import {
 } from "@devicesdk/core";
 
 const BUTTON_PIN = 20;
-const DEBOUNCE_MS = 200;
 
 export class ButtonToggle extends DeviceEntrypoint {
-  private lastPress = 0;
-
   async onDeviceConnect() {
-    await this.env.DEVICE.configureGpioInputMonitoring(BUTTON_PIN, true, "up");
+    await this.env.DEVICE.configureButton(BUTTON_PIN, { doubleClickMs: 0 });
     const on = (await this.env.DEVICE.kv.get<boolean>("on")) ?? false;
     await this.env.DEVICE.setGpioState(OnboardLED, on ? "high" : "low");
   }
 
   async onMessage(message: DeviceResponse) {
-    if (message.type !== "gpio_state_changed") return;
-    if (message.payload.pin !== BUTTON_PIN) return;
-    if (message.payload.state !== "low") return; // released
-
-    // A button can bounce and report one press twice.
-    const now = Date.now();
-    if (now - this.lastPress < DEBOUNCE_MS) return;
-    this.lastPress = now;
+    if (message.type !== "button_event") return;
+    if (message.payload.event !== "click") return;
 
     const on = !((await this.env.DEVICE.kv.get<boolean>("on")) ?? false);
     await this.env.DEVICE.setGpioState(OnboardLED, on ? "high" : "low");
@@ -83,12 +74,12 @@ devicesdk flash main   # only the first time, with the board on USB
 devicesdk logs --tail
 ```
 
-Each press toggles the LED and writes `LED on` or `LED off` to the log.
+`doubleClickMs: 0` makes the click arrive at once, because this script does not use double clicks. Each click toggles the LED and writes `LED on` or `LED off` to the log.
 
 ## Problems
 
 - **Nothing happens.** Check that the button is on GP20 and GND. Many buttons have four legs, connected in pairs: use two diagonal ones.
-- **Short presses are missed.** The board looks at the pin every 50 ms. Hold the button a little longer.
+- **The script fails with `command_not_supported`.** The board has old firmware: [update it](/guides/updating-firmware/).
 - **On a classic ESP32** use GPIO 2 instead of `OnboardLED`, which it does not have.
 
 ## Next steps

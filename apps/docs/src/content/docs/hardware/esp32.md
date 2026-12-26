@@ -38,7 +38,7 @@ Not every board has all of them: check its pinout. Pin `99` is the same as GPIO 
 
 ## Feature support
 
-- GPIO output, input and input monitoring
+- GPIO output, input, input monitoring and buttons
 - PWM and servos, up to 8 pins at a time
 - Analog input on GPIO 32-39
 - I2C, two buses
@@ -63,7 +63,7 @@ It does not have:
 - **Analog.** A read of a pin that is not an analog input returns `0` instead of an error.
 - **SPI.** Buses 0 and 1 use the same hardware, so configure only one.
 - **I2C.** Configure the bus first. Without that, a scan finds nothing.
-- **Input monitoring.** The board looks at the pins every 50 ms and can miss a shorter pulse. Use a [counter](/concepts/device-api/#counters) for those.
+- **Input monitoring.** The board looks at the pins every 5 ms and ignores changes shorter than 10 ms. Use a [counter](/concepts/device-api/#counters) for those.
 
 ## Flashing
 

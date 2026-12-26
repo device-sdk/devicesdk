@@ -178,14 +178,6 @@ static uint32_t free_heap_bytes() {
     return (uint32_t)(mi.fordblks > 0 ? mi.fordblks : 0);
 }
 
-void send_gpio_state_notification(uint8_t pin, bool state) {
-    char json[256];
-    snprintf(json, sizeof(json),
-        "{\"type\":\"gpio_state_changed\",\"payload\":{\"pin\":%d,\"state\":\"%s\"}}",
-        pin, state ? "high" : "low");
-    ws_send_response(json);
-}
-
 // Process responses from Core 1 and send via WebSocket
 static void process_worker_responses() {
     worker_response_t resp;
@@ -230,6 +222,13 @@ static void process_worker_responses() {
                     payload["pin"] = picojson::value((double)resp.data.gpio.pin);
                     payload["status"] = picojson::value(
                         resp.original_cmd == CMD_GPIO_DISABLE_MONITORING ? "monitoring_disabled" : "monitoring_enabled");
+                    break;
+                }
+                case CMD_BUTTON_CONFIGURE: {
+                    response["type"] = picojson::value("command_ack");
+                    payload["command"] = picojson::value("configure_button");
+                    payload["pin"] = picojson::value((double)resp.data.gpio.pin);
+                    payload["status"] = picojson::value("success");
                     break;
                 }
                 case CMD_PWM_SET: {
@@ -474,7 +473,12 @@ static void process_gpio_notifications() {
     gpio_notification_t notification;
 
     while (queue_try_remove(&g_gpio_notification_queue, &notification)) {
-        send_gpio_state_notification(notification.pin, notification.state);
+        bool level = notification.event & INPUT_LEVEL_EVENTS;
+        char json[128];
+        snprintf(json, sizeof(json), "{\"type\":\"%s\",\"payload\":{\"pin\":%d,\"%s\":\"%s\"}}",
+                 level ? "gpio_state_changed" : "button_event", notification.pin,
+                 level ? "state" : "event", input_event_name(notification.event));
+        ws_send_response(json);
     }
 }
 
@@ -536,6 +540,8 @@ int main() {
     blink(1); // 1. Boot blink (CYW43 must be initialized first for LED control)
 
     cyw43_arch_enable_sta_mode();
+    // With the radio asleep between messages, commands and events arrive late.
+    cyw43_wifi_pm(&cyw43_state, CYW43_NONE_PM);
 
     char wifi_ssid[sizeof(WIFI_SSID)] = {};
     char wifi_password[sizeof(WIFI_PASSWORD)] = {};

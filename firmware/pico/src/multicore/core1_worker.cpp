@@ -1,4 +1,5 @@
 #include "core1_worker.h"
+#include "input_watch.h"
 #include "shared_buffers.h"
 #include "hal.h"
 #include "../commands/sensor_commands.h"
@@ -6,13 +7,7 @@
 #include "hardware/watchdog.h"
 #include <string.h>
 #include <stdio.h>
-#include <map>
 #include <vector>
-
-// Local state for GPIO monitoring
-static std::map<uint8_t, bool> s_monitored_pins;
-static std::map<uint8_t, bool> s_gpio_states;
-static uint32_t s_last_gpio_poll_time = 0;
 
 static failsafe_t s_failsafe;
 static volatile bool s_connected = false;
@@ -23,12 +18,9 @@ static std::vector<uint8_t> s_framebuffer;
 
 // Forward declarations
 static worker_response_t execute_command(const worker_command_t* cmd);
-static void poll_gpio_pins(void);
 
 void core1_worker_init(void) {
-    s_monitored_pins.clear();
-    s_gpio_states.clear();
-    s_last_gpio_poll_time = 0;
+    input_watch_init();
     memset(&s_failsafe, 0, sizeof(s_failsafe));
 }
 
@@ -50,16 +42,8 @@ static void set_failsafe_outputs(void) {
     s_failsafe_applied = true;
 }
 
-void core1_add_monitored_pin(uint8_t pin) {
-    s_monitored_pins[pin] = true;
-}
-
-void core1_remove_monitored_pin(uint8_t pin) {
-    s_monitored_pins.erase(pin);
-    s_gpio_states.erase(pin);
-}
-
 void core1_entry(void) {
+    uint32_t last_failsafe_poll = 0;
     while (true) {
         worker_command_t cmd;
 
@@ -69,36 +53,14 @@ void core1_entry(void) {
             queue_add_blocking(&g_response_queue, &response);
         }
 
-        // Poll GPIO pins every 50ms
         uint32_t now = to_ms_since_boot(get_absolute_time());
-        if (now - s_last_gpio_poll_time >= 50) {
-            s_last_gpio_poll_time = now;
-            poll_gpio_pins();
+        if (now - last_failsafe_poll >= 50) {
+            last_failsafe_poll = now;
             if (failsafe_poll(&s_failsafe, s_connected, now)) set_failsafe_outputs();
         }
 
         // Small sleep to prevent busy-waiting
         sleep_us(100);
-    }
-}
-
-static void poll_gpio_pins(void) {
-    for (auto& entry : s_monitored_pins) {
-        uint8_t pin = entry.first;
-        bool current_state = hal_get_gpio_digital(pin);
-
-        auto it = s_gpio_states.find(pin);
-        if (it != s_gpio_states.end() && it->second != current_state) {
-            // State changed - send notification
-            gpio_notification_t notification;
-            notification.pin = pin;
-            notification.state = current_state;
-            queue_try_add(&g_gpio_notification_queue, &notification);
-            s_gpio_states[pin] = current_state;
-        } else if (it == s_gpio_states.end()) {
-            // First read - just store state
-            s_gpio_states[pin] = current_state;
-        }
     }
 }
 
@@ -139,23 +101,28 @@ static void handle_gpio_get_analog(const worker_command_t* cmd, worker_response_
 }
 
 static void handle_gpio_configure_input(const worker_command_t* cmd, worker_response_t* resp) {
-    uint8_t pin = cmd->payload.gpio.pin;
+    uint8_t pin = cmd->payload.input.config.pin;
     gpio_pull_t pull;
-    switch (cmd->payload.gpio.pull) {
+    switch (cmd->payload.input.pull) {
         case WORKER_PULL_UP: pull = GPIO_PULL_UP; break;
         case WORKER_PULL_DOWN: pull = GPIO_PULL_DOWN; break;
         default: pull = GPIO_PULL_NONE; break;
     }
     hal_configure_gpio_input(pin, pull);
-    core1_add_monitored_pin(pin);
+    if (!input_watch_set(&cmd->payload.input.config)) {
+        set_error(resp, "Too many watched pins");
+        return;
+    }
     resp->status = RESPONSE_SUCCESS;
     resp->data.gpio.pin = pin;
 }
 
 static void handle_gpio_disable_monitoring(const worker_command_t* cmd, worker_response_t* resp) {
-    core1_remove_monitored_pin(cmd->payload.gpio.pin);
+    input_config_t none = {};
+    none.pin = cmd->payload.gpio.pin;
+    input_watch_set(&none);
     resp->status = RESPONSE_SUCCESS;
-    resp->data.gpio.pin = cmd->payload.gpio.pin;
+    resp->data.gpio.pin = none.pin;
 }
 
 static void handle_pwm_set(const worker_command_t* cmd, worker_response_t* resp) {
@@ -673,6 +640,7 @@ static worker_response_t execute_command(const worker_command_t* cmd) {
             handle_gpio_get_analog(cmd, &resp);
             break;
         case CMD_GPIO_CONFIGURE_INPUT:
+        case CMD_BUTTON_CONFIGURE:
             handle_gpio_configure_input(cmd, &resp);
             break;
         case CMD_GPIO_DISABLE_MONITORING:

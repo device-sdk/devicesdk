@@ -857,6 +857,11 @@ export class DeviceSession {
 		this.feed.attach(ws, options);
 	}
 
+	/** Closes the watchers of an account that lost its access. */
+	closeWatchers(userId: string): void {
+		this.feed.close(userId);
+	}
+
 	detachWatcher(ws: RuntimeSocket): void {
 		this.feed.detach(ws);
 	}

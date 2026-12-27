@@ -20,13 +20,14 @@ import {
 } from "../../foundation/otaTrust";
 import { patchPicoTrustBlock } from "../../foundation/picoTrustPatch";
 import { validateUf2Structure } from "../../foundation/picoUf2Checksum";
+import { resolveProjectAndDevice } from "../../foundation/projectDeviceResolve";
 import {
 	ensureTlsMaterial,
 	serverCaDers,
 	trustCaDers,
 } from "../../foundation/tlsCerts";
 import { buildTrustRecord, patchTrustBlock } from "../../foundation/trustBlock";
-import type { AppContext, tableProjects } from "../../types";
+import type { AppContext } from "../../types";
 
 // These are the build-time patch placeholder strings baked into firmware binaries
 // (firmware/esp32/main/config.h and firmware/pico/CMakeLists.txt). They are NOT
@@ -91,8 +92,6 @@ export class DownloadFirmware extends BaseRoute {
 	};
 
 	public async handle(c: AppContext) {
-		const user = c.get("user");
-		const qb = c.get("qb");
 		const data = await this.getValidatedData<typeof this.schema>();
 		const { projectId, deviceId } = data.params;
 		const { ssid = "", pass = "" } = data.body;
@@ -115,37 +114,9 @@ export class DownloadFirmware extends BaseRoute {
 			);
 		}
 
-		// Validate project exists and belongs to user
-		const project = await qb
-			.fetchOne<tableProjects>({
-				tableName: "projects",
-				where: {
-					conditions: ["user_id = ?1", "project_slug = ?2"],
-					params: [user.id, projectId],
-				},
-			})
-			.execute()
-			.then((p) => p.results);
-
-		if (!project) {
-			return c.json({ success: false, error: "Project not found" }, 404);
-		}
-
-		// Validate device exists and belongs to the project
-		const device = await qb
-			.fetchOne<{ id: string }>({
-				tableName: "devices",
-				where: {
-					conditions: ["device_slug = ?1", "project_id = ?2"],
-					params: [deviceId, project.id],
-				},
-			})
-			.execute()
-			.then((p) => p.results);
-
-		if (!device) {
-			return c.json({ success: false, error: "Device not found" }, 404);
-		}
+		const resolved = await resolveProjectAndDevice(c, projectId, deviceId);
+		if (resolved instanceof Response) return resolved;
+		const { project, device } = resolved;
 
 		// Prepare the replacement credential now (the raw value must be patched
 		// into the image) but only persist/revoke it once the image is fully
@@ -355,7 +326,13 @@ export class DownloadFirmware extends BaseRoute {
 
 			// The image is ready: swap the credential atomically and cut any
 			// live socket running on the revoked one.
-			commitDeviceTokenRotation(c, user.id, project.id, device.id, material);
+			commitDeviceTokenRotation(
+				c,
+				project.user_id,
+				project.id,
+				device.id,
+				material,
+			);
 			c.env.DEVICE.disconnect(project.id, device.id);
 
 			const headers: Record<string, string> = {

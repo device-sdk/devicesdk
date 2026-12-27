@@ -19,6 +19,10 @@ import type { Scope } from "./scopes";
  *   needs `admin`.
  * - `public` marks the handful of pre-auth routes so the table stays a
  *   complete inventory rather than a partial one.
+ *
+ * In a project that is shared with the caller, the same table decides what the
+ * role allows (`resolveProject`): `view` the `read` routes, `edit` also `write`
+ * and `hardware`, the owner all of them.
  */
 export type RoutePolicy = Scope | "public";
 
@@ -87,6 +91,14 @@ export const ROUTE_SCOPES: readonly RouteScopeRule[] = [
 	{ method: "PUT", path: "/v1/projects/:projectId", policy: "write" },
 	{ method: "DELETE", path: "/v1/projects/:projectId", policy: "admin" },
 	{ method: "GET", path: "/v1/projects/:projectId/metrics", policy: "read" },
+	{ method: "GET", path: "/v1/projects/:projectId/members", policy: "read" },
+	// Gives another account access. A member may also delete their own row.
+	{ method: "PUT", path: "/v1/projects/:projectId/members", policy: "admin" },
+	{
+		method: "DELETE",
+		path: "/v1/projects/:projectId/members/:userId",
+		policy: "admin",
+	},
 
 	// --- Env vars -----------------------------------------------------------
 	{ method: "GET", path: "/v1/projects/:projectId/env", policy: "read" },

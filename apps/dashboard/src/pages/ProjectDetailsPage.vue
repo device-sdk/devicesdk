@@ -18,8 +18,11 @@
           <div>
             <h1 class="page-title">{{ project.name || project.project_slug }}</h1>
             <p class="page-subtitle">{{ project.description || project.project_slug }}</p>
+            <p v-if="!isOwner" class="page-subtitle">
+              Shared by {{ project.owner_email }}<template v-if="!canEdit">. You can only view it</template>.
+            </p>
           </div>
-          <q-btn unelevated color="primary" label="Add Device" icon="add" @click="showAddDeviceDialog = true" />
+          <q-btn v-if="canEdit" unelevated color="primary" label="Add Device" icon="add" @click="showAddDeviceDialog = true" />
         </header>
 
         <div class="stats">
@@ -55,7 +58,7 @@
       <template v-else-if="activeTab === 'devices'">
         <header class="page-header">
           <h1 class="page-title">Devices</h1>
-          <q-btn unelevated color="primary" label="Add Device" icon="add" @click="showAddDeviceDialog = true" />
+          <q-btn v-if="canEdit" unelevated color="primary" label="Add Device" icon="add" @click="showAddDeviceDialog = true" />
         </header>
         <ProjectDevicesTable :project-id="projectId" :devices="devices" @add="showAddDeviceDialog = true" />
       </template>
@@ -73,7 +76,7 @@
         <header class="page-header"><h1 class="page-title">Project Settings</h1></header>
 
         <div class="stack">
-          <q-form class="card" @submit="updateProject">
+          <q-form v-if="canEdit" class="card" @submit="updateProject">
             <div class="card__body stack">
               <div>
                 <h2 class="card__title">Project Details</h2>
@@ -89,7 +92,9 @@
             </div>
           </q-form>
 
-          <div class="card card--danger">
+          <ProjectMembersCard :key="projectId" :project-id="projectId" @left="router.push('/projects')" />
+
+          <div v-if="isOwner" class="card card--danger">
             <div class="card__body">
               <h2 class="card__title">Delete Project</h2>
               <p class="card__text">
@@ -143,11 +148,13 @@ import { ref, computed, onMounted, onUnmounted, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { useQuasar } from 'quasar';
 import { projectService, type Project } from '@/services/api.service';
+import { provideProjectRole } from '@/composables/useProjectRole';
 import { formatDate } from '@/lib/time';
 import EmptyState from '@/components/EmptyState.vue';
 import ProjectDevicesTable from '@/components/ProjectDevicesTable.vue';
 import CreateDeviceDialog from '@/components/CreateDeviceDialog.vue';
 import ProjectMetricsPanel from '@/components/metrics/ProjectMetricsPanel.vue';
+import ProjectMembersCard from '@/components/ProjectMembersCard.vue';
 import ProjectPanel from '@/components/panel/ProjectPanel.vue';
 import EnvVarsPanel from '@/components/EnvVarsPanel.vue';
 import ProjectFirmwarePanel from '@/components/ProjectFirmwarePanel.vue';
@@ -158,6 +165,7 @@ const $q = useQuasar();
 
 const projectId = ref(route.params.projectId as string);
 const project = ref<Project | null>(null);
+const { canEdit, isOwner } = provideProjectRole(computed(() => project.value?.role));
 const loading = ref(true);
 const loadError = ref<string | null>(null);
 const activeTab = computed(() => (route.params.tab as string) || 'overview');

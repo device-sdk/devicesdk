@@ -267,9 +267,14 @@ export class WatcherSim {
 	private ws: WebSocket;
 	events: Array<{ event: string; data?: unknown; replay?: boolean }> = [];
 	private waiters: Array<() => void> = [];
+	/** The code that the socket closes with. */
+	readonly closed: Promise<number>;
 
 	constructor(ws: WebSocket) {
 		this.ws = ws;
+		this.closed = new Promise((resolve) => {
+			ws.addEventListener("close", ({ code }) => resolve(code));
+		});
 		ws.addEventListener("message", (evt) => {
 			try {
 				this.events.push(JSON.parse(String(evt.data)));
@@ -326,6 +331,10 @@ export class WatcherSim {
 			if (hit) return hit;
 		}
 		throw new Error("timed out waiting for watcher event");
+	}
+
+	isOpen(): boolean {
+		return this.ws.readyState === WebSocket.OPEN;
 	}
 
 	close(): void {

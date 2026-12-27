@@ -4,7 +4,8 @@ import { z } from "zod";
 import { BaseRoute } from "../../foundation/baseRoute";
 import { RESOURCE_LIMITS } from "../../foundation/consts";
 import { encryptEnvValue } from "../../foundation/envSecrets";
-import type { AppContext, tableProjects } from "../../types";
+import { resolveProject } from "../../foundation/projectDeviceResolve";
+import type { AppContext } from "../../types";
 
 const MAX_VALUE_BYTES = 4096;
 
@@ -70,8 +71,6 @@ export class SetEnvVars extends BaseRoute {
 	};
 
 	public async handle(c: AppContext) {
-		const user = c.get("user");
-		const qb = c.get("qb");
 		const data = await this.getValidatedData<typeof this.schema>();
 		const { projectId } = data.params;
 		const { vars, secret: secretInput } = data.body;
@@ -104,20 +103,8 @@ export class SetEnvVars extends BaseRoute {
 			}
 		}
 
-		const project = await qb
-			.fetchOne<tableProjects>({
-				tableName: "projects",
-				where: {
-					conditions: ["user_id = ?1", "project_slug = ?2"],
-					params: [user.id, projectId],
-				},
-			})
-			.execute()
-			.then((p) => p.results);
-
-		if (!project) {
-			return c.json({ success: false, error: "Project not found" }, 404);
-		}
+		const project = await resolveProject(c, projectId);
+		if (project instanceof Response) return project;
 
 		if (entries.length === 0) {
 			return c.json({

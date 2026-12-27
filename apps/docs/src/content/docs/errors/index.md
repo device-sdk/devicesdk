@@ -42,6 +42,7 @@ In the REST API, `code`, `hint` and `docs` are not always present. Without a
 | [`invalid_cli_token`](/errors/invalid_cli_token/) | 401 | The CLI login ended | No |
 | [`token_scope_missing`](/errors/token_scope_missing/) | 401 | Old token without scopes | No |
 | [`insufficient_scope`](/errors/insufficient_scope/) | 403 | The token does not have the scope | No |
+| [`insufficient_role`](/errors/insufficient_scope/#insufficient_role) | 403 | You can only view this shared project, or only its owner can do this | No |
 | [`session_required`](/errors/insufficient_scope/#session_required) | 403 | Only a dashboard login can approve this | No |
 | [`device_token_scope`](/errors/device_token_scope/) | 403 | The token of a device used for something else | No |
 | [`invalid_device_token`](/errors/device_token_scope/) | 401 | The token belongs to no device, or to another one | No |

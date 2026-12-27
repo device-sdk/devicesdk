@@ -1,12 +1,8 @@
 import { contentJson } from "chanfana";
 import { z } from "zod";
 import { BaseRoute } from "../../foundation/baseRoute";
-import type {
-	AppContext,
-	tableDeviceScripts,
-	tableDevices,
-	tableProjects,
-} from "../../types";
+import { resolveProjectAndDevice } from "../../foundation/projectDeviceResolve";
+import type { AppContext, tableDeviceScripts } from "../../types";
 
 export class GetVersion extends BaseRoute {
 	public schema = {
@@ -42,42 +38,13 @@ export class GetVersion extends BaseRoute {
 	};
 
 	public async handle(c: AppContext) {
-		const user = c.get("user");
 		const qb = c.get("qb");
 		const data = await this.getValidatedData<typeof this.schema>();
 		const { projectId, deviceId, versionId } = data.params;
 
-		// Validate project exists and belongs to user
-		const project = await qb
-			.fetchOne<tableProjects>({
-				tableName: "projects",
-				where: {
-					conditions: ["user_id = ?1", "project_slug = ?2"],
-					params: [user.id, projectId],
-				},
-			})
-			.execute()
-			.then((p) => p.results);
-
-		if (!project) {
-			return c.json({ success: false, error: "Project not found" }, 404);
-		}
-
-		// Validate device exists
-		const device = await qb
-			.fetchOne<tableDevices>({
-				tableName: "devices",
-				where: {
-					conditions: ["project_id = ?1", "device_slug = ?2"],
-					params: [project.id, deviceId],
-				},
-			})
-			.execute()
-			.then((d) => d.results);
-
-		if (!device) {
-			return c.json({ success: false, error: "Device not found" }, 404);
-		}
+		const resolved = await resolveProjectAndDevice(c, projectId, deviceId);
+		if (resolved instanceof Response) return resolved;
+		const { project, device } = resolved;
 
 		// Validate version exists
 		const version = await qb
@@ -97,7 +64,7 @@ export class GetVersion extends BaseRoute {
 
 		// Fetch script content from R2
 		const r2 = c.env.SCRIPTS;
-		const scriptKey = `${user.id}/${projectId}/${deviceId}/${versionId}.js`;
+		const scriptKey = `${project.user_id}/${projectId}/${deviceId}/${versionId}.js`;
 		const scriptObject = await r2.get(scriptKey);
 
 		if (!scriptObject) {

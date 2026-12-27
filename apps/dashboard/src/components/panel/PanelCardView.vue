@@ -62,6 +62,7 @@
 import { useQuasar } from 'quasar';
 import { computed, onUnmounted, ref, watch } from 'vue';
 import PanelChart from '@/components/panel/PanelChart.vue';
+import { useProjectRole } from '@/composables/useProjectRole';
 import {
   cardDevices,
   cardSeries,
@@ -80,6 +81,7 @@ const props = defineProps<{
   devices: string[];
   editing?: boolean;
 }>();
+const { canEdit } = useProjectRole();
 
 /** A script that does not report the new value gets the old one shown again. */
 const PENDING_MS = 5000;
@@ -103,7 +105,7 @@ const problem = computed(() => {
   if (devices.some((device) => !props.devices.includes(device))) return 'No such device';
   return devices.every((device) => props.feeds[device]?.online === false) ? 'Offline' : null;
 });
-const disabled = computed(() => props.editing || problem.value !== null);
+const disabled = computed(() => props.editing || !canEdit.value || problem.value !== null);
 
 const clearPending = () => {
   clearTimeout(timer);

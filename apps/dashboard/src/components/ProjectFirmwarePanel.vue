@@ -4,15 +4,14 @@
       <div class="fill">
         <h1 class="page-title">Firmware</h1>
         <p class="page-subtitle">
-          New firmware arrives with each server update. ESP32 boards with 8 MB of flash update over
-          the network and go back to the previous version if the new one can't connect. Other boards
-          update over USB.
+          New firmware arrives with each server update. ESP32 boards update over the network and go
+          back to the previous version if the new one can't connect. Pico boards update over USB.
         </p>
       </div>
       <div class="page-actions">
         <q-btn outline label="Refresh" :loading="loading" @click="load" />
         <q-btn
-          v-if="updatable.length > 0"
+          v-if="canEdit && updatable.length > 0"
           unelevated
           color="primary"
           :label="updatable.length === 1 ? 'Update 1 device' : `Update all ${updatable.length} devices`"
@@ -55,7 +54,7 @@
           </q-td>
           <q-td key="actions" :props="props">
             <q-btn
-              v-if="props.row.state === 'update_available'"
+              v-if="canEdit && props.row.state === 'update_available'"
               outline
               dense
               label="Update"
@@ -94,12 +93,14 @@ import EmptyState from '@/components/EmptyState.vue';
 import ErrorNote from '@/components/ErrorNote.vue';
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useQuasar } from 'quasar';
+import { useProjectRole } from '@/composables/useProjectRole';
 import { firmwareService, type DeviceFirmware } from '@/services/api.service';
 import { attemptProblem, formatVersion, updatePhase } from '@/lib/firmwareState';
 
 const POLL_MS = 3000;
 
 const props = defineProps<{ projectId: string }>();
+const { canEdit } = useProjectRole();
 const $q = useQuasar();
 
 const devices = ref<DeviceFirmware[]>([]);

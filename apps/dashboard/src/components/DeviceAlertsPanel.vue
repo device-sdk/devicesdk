@@ -18,7 +18,7 @@
       </div>
     </div>
 
-    <q-form class="card q-mb-lg" @submit="add">
+    <q-form v-if="canEdit" class="card q-mb-lg" @submit="add">
       <div class="card__body form-line">
         <q-input
           v-model.trim="form.entity"
@@ -70,6 +70,7 @@
           {{ rule.firing ? 'Alerting' : 'Normal' }}
         </span>
         <q-btn
+          v-if="canEdit"
           flat
           round
           dense
@@ -89,6 +90,7 @@
 import EmptyState from '@/components/EmptyState.vue';
 import ErrorNote from '@/components/ErrorNote.vue';
 import { computed, onMounted, ref } from 'vue';
+import { useProjectRole } from '@/composables/useProjectRole';
 import { formatDate } from '@/lib/time';
 import { parseValue } from '@/lib/parseValue';
 import {
@@ -99,6 +101,7 @@ import {
 } from '@/services/api.service';
 
 const props = defineProps<{ projectId: string; deviceId: string }>();
+const { canEdit } = useProjectRole();
 
 const CONDITIONS: { label: string; value: AlertCondition }[] = [
   { label: 'above', value: 'above' },

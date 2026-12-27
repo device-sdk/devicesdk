@@ -30,7 +30,7 @@ type App = Hono<{ Bindings: Env; Variables: Variables }>;
  * Stable socket adapter - hono may hand a fresh WSContext wrapper to each
  * event callback, so sessions key identity off this closure-scoped object.
  */
-function makeStableSocket(): {
+function makeStableSocket(userId?: string): {
 	sock: RuntimeSocket;
 	bind: (ws: {
 		send(d: string): void;
@@ -43,6 +43,7 @@ function makeStableSocket(): {
 	} | null = null;
 	return {
 		sock: {
+			userId,
 			send: (d) => inner?.send(d),
 			close: (c, r) => inner?.close(c, r),
 		},
@@ -85,7 +86,6 @@ export function registerDeviceWsRoutes(app: App): void {
 			}
 
 			const ctx = c as unknown as AppContext;
-			const user = c.get("user");
 			const qb = c.get("qb");
 			const { projectId, deviceId } = c.req.param();
 			const auth = c.get("auth");
@@ -128,7 +128,7 @@ export function registerDeviceWsRoutes(app: App): void {
 				"wsConnect" as never,
 				{
 					meta: {
-						userId: user.id,
+						userId: project.user_id,
 						projectId: project.id,
 						deviceId: device.id,
 						// Slugs locate the script blob (UUIDs do not appear in keys).
@@ -238,7 +238,7 @@ export function registerDeviceWsRoutes(app: App): void {
 			const ctx = c.get("wsWatch" as never) as WatchContext;
 			const hub = (c.env as Env).DEVICE;
 			const session = hub.get(ctx.projectUuid, ctx.deviceUuid);
-			const { sock, bind } = makeStableSocket();
+			const { sock, bind } = makeStableSocket(c.get("user").id);
 			return {
 				onOpen(_evt, ws) {
 					bind(ws);

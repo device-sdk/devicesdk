@@ -1,7 +1,11 @@
 import { contentJson } from "chanfana";
 import { z } from "zod";
 import { BaseRoute } from "../../foundation/baseRoute";
-import type { AppContext, tableDevices, tableProjects } from "../../types";
+import {
+	projectRoleSchema,
+	resolveProject,
+} from "../../foundation/projectDeviceResolve";
+import type { AppContext, tableDevices } from "../../types";
 
 export class GetProject extends BaseRoute {
 	public schema = {
@@ -25,6 +29,8 @@ export class GetProject extends BaseRoute {
 							name: z.string().nullable(),
 							description: z.string().nullable(),
 							created_at: z.number(),
+							role: projectRoleSchema,
+							owner_email: z.string(),
 							device_count: z.number(),
 							devices: z.array(
 								z.object({
@@ -47,25 +53,12 @@ export class GetProject extends BaseRoute {
 	};
 
 	public async handle(c: AppContext) {
-		const user = c.get("user");
 		const qb = c.get("qb");
 		const data = await this.getValidatedData<typeof this.schema>();
 		const { projectId } = data.params;
 
-		const project = await qb
-			.fetchOne<tableProjects>({
-				tableName: "projects",
-				where: {
-					conditions: ["user_id = ?1", "project_slug = ?2"],
-					params: [user.id, projectId],
-				},
-			})
-			.execute()
-			.then((p) => p.results);
-
-		if (!project) {
-			return c.json({ success: false, error: "Project not found" }, 404);
-		}
+		const project = await resolveProject(c, projectId);
+		if (project instanceof Response) return project;
 
 		// Fetch devices for this project - the `connected` column is kept up-to-date
 		// by the Durable Object on connect/disconnect, so no DO round-trips are needed.
@@ -89,6 +82,8 @@ export class GetProject extends BaseRoute {
 					name: project.name || null,
 					description: project.description || null,
 					created_at: project.created_at,
+					role: project.role,
+					owner_email: project.owner_email,
 					device_count: devices.length,
 					devices: devices.map((d) => ({
 						device_id: d.device_slug,

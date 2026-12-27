@@ -5,6 +5,7 @@ import { confirmationPlan } from "./actionPlans";
 import { scopedDescription } from "./catalog";
 import { TOOL_ANNOTATIONS, TOOL_OUTPUT_SCHEMAS } from "./contracts";
 import { errorEnvelope, errorResult, toolResultFromLoopback } from "./errors";
+import { type PlanControls, planControls, planGate } from "./planGate";
 import {
 	deviceIdParam,
 	planTokenParam,
@@ -285,6 +286,120 @@ export function registerProjectTools(
 					["v1", "projects", projectId, "panel"],
 					{ body: { cards } },
 				),
+		),
+	);
+
+	server.registerTool(
+		"devicesdk_list_members",
+		{
+			title: TOOL_ANNOTATIONS.devicesdk_list_members.title,
+			description: scopedDescription(
+				"devicesdk_list_members",
+				"List the people of a project: the owner and the accounts it is shared with, " +
+					"with their role (`owner`, `edit` or `view`).",
+			),
+			inputSchema: z.object({ projectId: projectIdParam }),
+			outputSchema: TOOL_OUTPUT_SCHEMAS.devicesdk_list_members,
+			annotations: TOOL_ANNOTATIONS.devicesdk_list_members,
+		},
+		guarded(
+			"devicesdk_list_members",
+			async ({ projectId }: { projectId: string }) =>
+				call("devicesdk_list_members", "GET", [
+					"v1",
+					"projects",
+					projectId,
+					"members",
+				]),
+		),
+	);
+
+	server.registerTool(
+		"devicesdk_share_project",
+		{
+			title: TOOL_ANNOTATIONS.devicesdk_share_project.title,
+			description: scopedDescription(
+				"devicesdk_share_project",
+				"Share a project with another account of this server, or change the role that it " +
+					"has. `view` sees everything and changes nothing. `edit` also deploys scripts " +
+					"and controls the devices. Only the owner of the project can share it.",
+			),
+			inputSchema: z.object({
+				projectId: projectIdParam,
+				email: z.email().describe("The email that the person signs in with."),
+				role: z.enum(["view", "edit"]),
+			}),
+			outputSchema: TOOL_OUTPUT_SCHEMAS.devicesdk_share_project,
+			annotations: TOOL_ANNOTATIONS.devicesdk_share_project,
+		},
+		guarded(
+			"devicesdk_share_project",
+			async ({
+				projectId,
+				email,
+				role,
+			}: {
+				projectId: string;
+				email: string;
+				role: string;
+			}) =>
+				call(
+					"devicesdk_share_project",
+					"PUT",
+					["v1", "projects", projectId, "members"],
+					{ body: { email, role } },
+				),
+		),
+	);
+
+	server.registerTool(
+		"devicesdk_remove_member",
+		{
+			title: TOOL_ANNOTATIONS.devicesdk_remove_member.title,
+			description: scopedDescription(
+				"devicesdk_remove_member",
+				"Stop sharing a project with an account. With your own id, leave a project that " +
+					"is shared with you. Needs `confirm: true` with the plan_token from the plan.",
+			),
+			inputSchema: z.object({
+				projectId: projectIdParam,
+				userId: z
+					.string()
+					.regex(/^[A-Za-z0-9_-]{1,64}$/)
+					.describe("The user_id from devicesdk_list_members."),
+				...planControls,
+			}),
+			outputSchema: TOOL_OUTPUT_SCHEMAS.devicesdk_remove_member,
+			annotations: TOOL_ANNOTATIONS.devicesdk_remove_member,
+		},
+		guarded(
+			"devicesdk_remove_member",
+			async ({
+				projectId,
+				userId,
+				...controls
+			}: { projectId: string; userId: string } & PlanControls) => {
+				const gate = await planGate(
+					helpers,
+					"devicesdk_remove_member",
+					controls,
+					{
+						args: { projectId, userId },
+						state: null,
+						effects: [
+							"The person loses access to the project at once. Their account and own projects stay.",
+						],
+					},
+				);
+				if (gate) return gate;
+				return call("devicesdk_remove_member", "DELETE", [
+					"v1",
+					"projects",
+					projectId,
+					"members",
+					userId,
+				]);
+			},
 		),
 	);
 

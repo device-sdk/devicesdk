@@ -8,7 +8,7 @@
           larger than {{ maxValueBytes }} bytes are cut here and cannot be edited.
         </p>
       </div>
-      <q-btn unelevated color="primary" label="Add key" icon="add" @click="openEditor()" />
+      <q-btn v-if="canEdit" unelevated color="primary" label="Add key" icon="add" @click="openEditor()" />
     </header>
 
     <q-form class="toolbar" @submit="applyPrefix">
@@ -64,6 +64,7 @@
               @click="openValue(props.row)"
             />
             <q-btn
+              v-if="canEdit"
               flat
               round
               dense
@@ -73,6 +74,7 @@
               @click="openEditor(props.row)"
             />
             <q-btn
+              v-if="canEdit"
               flat
               round
               dense
@@ -163,11 +165,13 @@ import EmptyState from '@/components/EmptyState.vue';
 import ErrorNote from '@/components/ErrorNote.vue';
 import { onMounted, onUnmounted, ref, watch } from 'vue';
 import { useQuasar } from 'quasar';
+import { useProjectRole } from '@/composables/useProjectRole';
 import { kvService, type KvEntry } from '@/services/api.service';
 import { formatDate, relativeTime } from '@/lib/time';
 import { formatKvValue, kvPreview } from '@/lib/formatKvValue';
 
 const props = defineProps<{ projectId: string; deviceId: string }>();
+const { canEdit } = useProjectRole();
 const $q = useQuasar();
 
 const entries = ref<KvEntry[]>([]);

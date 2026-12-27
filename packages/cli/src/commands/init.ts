@@ -318,7 +318,7 @@ When the user says "the device", clarify whether they mean the *script*
 | \`devicesdk deploy\` | Push the build to your DeviceSDK server |
 | \`devicesdk rollback <device>\` | Roll back to the previous deployed version (or \`--version <id>\`) |
 | \`devicesdk flash <device>\` | Flash matching firmware onto a connected board |
-| \`devicesdk ota update <project> <device>\` | Send a signed OTA offer to an 8 MB ESP32 board (dry run unless \`--yes\`; \`--build\` needs admin) |
+| \`devicesdk ota update <project> <device>\` | Send a signed OTA offer to an ESP32 board (dry run unless \`--yes\`; \`--build\` needs admin) |
 | \`devicesdk backup create/list/download/verify\` | Full server backups (restore is offline on the server host) |
 | \`devicesdk tls status\` | Verify the server TLS chain and pin its CA fingerprint (TOFU; only from a host that already trusts DATA_DIR/tls/ca.pem) |
 | \`devicesdk logs <device> --tail\` | Stream live logs (project from devicesdk.ts) |
@@ -462,7 +462,7 @@ API Tokens page, or restart the OAuth flow and grant it on the consent screen
 | \`devicesdk_ota_releases\` | admin | List signed OTA manifests |
 | \`devicesdk_ota_trust\` | admin | List signed trust_update history |
 | \`devicesdk_ota_sign\` | admin | Sign a cached release after attestation/sha256 checks (needs confirm) |
-| \`devicesdk_device_ota\` | hardware | Send a signed OTA offer to one connected 8 MB ESP32 (needs confirm; explicit build needs admin) |
+| \`devicesdk_device_ota\` | hardware | Send a signed OTA offer to one connected ESP32 (needs confirm; explicit build needs admin) |
 | \`devicesdk_tls_status\` | admin | TLS CA fingerprint, leaf SANs and pinned-CA mode |
 | \`devicesdk_device_ota_status\` | read | Latest OTA attempt for one device |
 | \`devicesdk_call_method\` | write | Call a public method of the deployed script |
@@ -474,6 +474,9 @@ API Tokens page, or restart the OAuth flow and grant it on the consent screen
 | \`devicesdk_kv_delete\` | write | Delete one DEVICE.kv entry |
 | \`devicesdk_get_panel\` | read | Cards of the panel page of a project |
 | \`devicesdk_set_panel\` | write | Replace those cards: values, charts and controls |
+| \`devicesdk_list_members\` | read | People of a project and their roles |
+| \`devicesdk_share_project\` | admin | Let another account view or edit a project |
+| \`devicesdk_remove_member\` | admin | Stop sharing a project with an account (needs confirm) |
 | \`devicesdk_list_alerts\` | read | Alerts by value of a device, and which are firing |
 | \`devicesdk_create_alert\` | write | Alert when a value crosses a limit (needs no script change) |
 | \`devicesdk_delete_alert\` | write | Delete an alert by value |
@@ -506,8 +509,8 @@ token (an explicit build also needs admin).
 Without confirm they return the plan. Plan tokens expire after 5 minutes, are
 bound to the credential, tool, exact arguments and the state seen by the
 plan, and are consumed once: if the state changed or arguments differ, run
-\`dry_run\` again and show the fresh plan. OTA is only available on 8 MB ESP32
-boards (A/B layout); 4 MB boards and Pico are USB-only.
+\`dry_run\` again and show the fresh plan. OTA is only available on ESP32
+boards; Pico is USB-only.
 \`confirm\`/\`dry_run\`/\`plan_token\` are a UX guard, not a security control:
 the real control is the token scope, enforced per route. Before uploading a
 script, call \`devicesdk_check_script\`, then \`devicesdk_simulate\` with the new

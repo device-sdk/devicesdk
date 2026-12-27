@@ -1,6 +1,6 @@
 ---
 title: Security guide
-description: What protects a DeviceSDK server and what does not - accounts without roles, ALLOW_REGISTRATION, token scopes, scripts with full server access, device credentials, and a checklist
+description: What protects a DeviceSDK server and what does not - accounts without a server administrator, ALLOW_REGISTRATION, token scopes, scripts with full server access, device credentials, and a checklist
 sidebar:
   order: 6
 ---
@@ -13,8 +13,8 @@ The most important rule: only give an account, or a token with the `write` scope
 
 Accounts are local: an email address and a password, stored on your server. The password is stored as an argon2id hash. There is no external login service.
 
-- **There are no roles.** No account is a special administrator, not even the first one.
-- **Each account sees only its own projects**, devices and tokens in the dashboard and the API.
+- **There is no server administrator.** No account is a special administrator, not even the first one.
+- **Each account sees only its own projects**, and those that other people [share](/guides/sharing/) with it to view or to edit.
 - **Every account can use the admin functions of the whole server**: create and download backups, sign firmware and manage the keys of the server. A backup contains the data of all accounts.
 - **Every account can deploy scripts, and [a script can do anything on the server](#script-trust-model).**
 

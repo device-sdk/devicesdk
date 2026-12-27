@@ -1,11 +1,8 @@
 import { contentJson } from "chanfana";
 import { z } from "zod";
 import { BaseRoute } from "../../foundation/baseRoute";
-import type {
-	AppContext,
-	tableProjectEnvVars,
-	tableProjects,
-} from "../../types";
+import { resolveProject } from "../../foundation/projectDeviceResolve";
+import type { AppContext, tableProjectEnvVars } from "../../types";
 
 export class ListEnvVars extends BaseRoute {
 	public schema = {
@@ -43,25 +40,12 @@ export class ListEnvVars extends BaseRoute {
 	};
 
 	public async handle(c: AppContext) {
-		const user = c.get("user");
 		const qb = c.get("qb");
 		const data = await this.getValidatedData<typeof this.schema>();
 		const { projectId } = data.params;
 
-		const project = await qb
-			.fetchOne<tableProjects>({
-				tableName: "projects",
-				where: {
-					conditions: ["user_id = ?1", "project_slug = ?2"],
-					params: [user.id, projectId],
-				},
-			})
-			.execute()
-			.then((p) => p.results);
-
-		if (!project) {
-			return c.json({ success: false, error: "Project not found" }, 404);
-		}
+		const project = await resolveProject(c, projectId);
+		if (project instanceof Response) return project;
 
 		const { results: rows } = await qb
 			.fetchAll<tableProjectEnvVars>({

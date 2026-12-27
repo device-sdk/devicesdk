@@ -67,6 +67,16 @@ export interface User {
   };
 }
 
+export type ProjectRole = 'owner' | 'edit' | 'view';
+
+export interface ProjectMember {
+  user_id: string;
+  email: string;
+  name: string | null;
+  role: ProjectRole;
+  created_at: number;
+}
+
 export interface Project {
   id: string;
   project_slug: string;
@@ -75,6 +85,8 @@ export interface Project {
   created_at: number;
   updated_at?: number;
   device_count?: number;
+  role: ProjectRole;
+  owner_email: string;
   devices?: DeviceSummary[];
 }
 
@@ -86,6 +98,8 @@ export interface DeviceSummary {
 }
 
 export interface Device {
+  /** What the user may do in the project. */
+  role: ProjectRole;
   id: string;
   device_id: string;
   name?: string | null;
@@ -499,6 +513,28 @@ export const kvService = {
 interface CardBase {
   title?: string;
 }
+
+export const memberService = {
+  async list(projectId: string): Promise<ProjectMember[]> {
+    const data = await api.call<ApiResponse<{ members: ProjectMember[] }>>(
+      `/v1/projects/${projectId}/members`,
+    );
+    if (!data.success) throw new Error('Failed to fetch the people of the project');
+    return data.result.members;
+  },
+
+  /** Shares the project, or changes the role of a person. */
+  async set(projectId: string, email: string, role: 'view' | 'edit'): Promise<void> {
+    await api.call(`/v1/projects/${projectId}/members`, {
+      method: 'PUT',
+      body: JSON.stringify({ email, role }),
+    });
+  },
+
+  async remove(projectId: string, userId: string): Promise<void> {
+    await api.call(`/v1/projects/${projectId}/members/${userId}`, { method: 'DELETE' });
+  },
+};
 
 /** A card of the Panel page of a project. */
 export type PanelCard =

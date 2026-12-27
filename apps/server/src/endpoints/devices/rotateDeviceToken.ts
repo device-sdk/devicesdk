@@ -42,7 +42,6 @@ export class RotateDeviceToken extends BaseRoute {
 	};
 
 	public async handle(c: AppContext) {
-		const user = c.get("user");
 		const data = await this.getValidatedData<typeof this.schema>();
 		const { projectId, deviceId } = data.params;
 
@@ -50,7 +49,12 @@ export class RotateDeviceToken extends BaseRoute {
 		if (resolved instanceof Response) return resolved;
 		const { project, device } = resolved;
 
-		const issued = await rotateDeviceToken(c, user.id, project.id, device.id);
+		const issued = await rotateDeviceToken(
+			c,
+			project.user_id,
+			project.id,
+			device.id,
+		);
 		// A credential that was just revoked must not keep its socket open.
 		c.env.DEVICE.disconnect(project.id, device.id);
 

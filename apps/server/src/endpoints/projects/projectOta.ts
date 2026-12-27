@@ -4,22 +4,14 @@ import { BaseRoute } from "../../foundation/baseRoute";
 import { otaUnavailableResponse } from "../../foundation/otaAvailability";
 import { listCachedAppImages } from "../../foundation/otaImage";
 import { describeOtaDevice, offerOta } from "../../foundation/otaUpdate";
-import type { AppContext, tableDevices, tableProjects } from "../../types";
+import { resolveProject } from "../../foundation/projectDeviceResolve";
+import type { AppContext, tableDevices } from "../../types";
 
 const params = z.object({ projectId: z.string().min(1).max(36) });
 
 async function loadProject(c: AppContext, slug: string) {
-	const project = await c.env.qb
-		.fetchOne<tableProjects>({
-			tableName: "projects",
-			where: {
-				conditions: ["user_id = ?1", "project_slug = ?2"],
-				params: [c.get("user").id, slug],
-			},
-		})
-		.execute()
-		.then((r) => r.results);
-	if (!project) return null;
+	const project = await resolveProject(c, slug);
+	if (project instanceof Response) return project;
 	const listed = await c.env.qb
 		.fetchAll<tableDevices>({
 			tableName: "devices",
@@ -96,9 +88,7 @@ export class GetProjectOta extends BaseRoute {
 	public async handle(c: AppContext) {
 		const data = await this.getValidatedData<typeof this.schema>();
 		const found = await loadProject(c, data.params.projectId);
-		if (!found) {
-			return c.json({ success: false, error: "Project not found" }, 404);
-		}
+		if (found instanceof Response) return found;
 		const releases = await listCachedAppImages(c.env.config.firmwaresDir);
 		const devices = await Promise.all(
 			found.devices.map((device) => describeOtaDevice(c.env, device, releases)),
@@ -160,9 +150,7 @@ export class UpdateProjectOta extends BaseRoute {
 		if (blocked) return blocked;
 		const data = await this.getValidatedData<typeof this.schema>();
 		const found = await loadProject(c, data.params.projectId);
-		if (!found) {
-			return c.json({ success: false, error: "Project not found" }, 404);
-		}
+		if (found instanceof Response) return found;
 		const wanted = data.body.device_ids && new Set(data.body.device_ids);
 		const devices = wanted
 			? found.devices.filter((device) => wanted.has(device.device_slug))

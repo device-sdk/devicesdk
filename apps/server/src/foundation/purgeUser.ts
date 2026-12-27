@@ -80,6 +80,9 @@ export async function purgeUserData(env: Env, userId: string): Promise<void> {
 		}
 	}
 
+	// Projects of other people that were shared with this account.
+	env.DEVICE.closeWatchers(userId);
+
 	// Blob deletion is best-effort and runs after the DB commit; a leftover
 	// blob is harmless and cannot resurrect the account.
 	for (const project of projects.results) {

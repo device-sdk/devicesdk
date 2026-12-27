@@ -1,6 +1,7 @@
 import { contentJson } from "chanfana";
 import { z } from "zod";
 import { BaseRoute } from "../../foundation/baseRoute";
+import { resolveProject } from "../../foundation/projectDeviceResolve";
 import {
 	fetchProjectSeries,
 	type MetricsWindow,
@@ -8,7 +9,7 @@ import {
 	type UsageBucket,
 	WINDOWS,
 } from "../../foundation/usageMetrics";
-import type { AppContext, tableDevices, tableProjects } from "../../types";
+import type { AppContext, tableDevices } from "../../types";
 import { usageBucketSchema, usageTotalsSchema, usageToWire } from "./shared";
 
 export class GetProjectMetrics extends BaseRoute {
@@ -53,26 +54,13 @@ export class GetProjectMetrics extends BaseRoute {
 	};
 
 	public async handle(c: AppContext) {
-		const user = c.get("user");
 		const qb = c.get("qb");
 		const data = await this.getValidatedData<typeof this.schema>();
 		const { projectId } = data.params;
 		const window = data.query.window as MetricsWindow;
 
-		const project = await qb
-			.fetchOne<tableProjects>({
-				tableName: "projects",
-				where: {
-					conditions: ["user_id = ?1", "project_slug = ?2"],
-					params: [user.id, projectId],
-				},
-			})
-			.execute()
-			.then((p) => p.results);
-
-		if (!project) {
-			return c.json({ success: false, error: "Project not found" }, 404);
-		}
+		const project = await resolveProject(c, projectId);
+		if (project instanceof Response) return project;
 
 		const devicesResult = await qb
 			.fetchAll<tableDevices>({

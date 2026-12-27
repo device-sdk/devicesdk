@@ -3,12 +3,8 @@ import { z } from "zod";
 import { BaseRoute } from "../../foundation/baseRoute";
 import { triggerDeviceReboot } from "../../foundation/deviceReboot";
 import { logger } from "../../foundation/logger";
-import type {
-	AppContext,
-	tableDeviceScripts,
-	tableDevices,
-	tableProjects,
-} from "../../types";
+import { resolveProjectAndDevice } from "../../foundation/projectDeviceResolve";
+import type { AppContext, tableDeviceScripts } from "../../types";
 
 export class DeployVersion extends BaseRoute {
 	public schema = {
@@ -45,42 +41,13 @@ export class DeployVersion extends BaseRoute {
 	};
 
 	public async handle(c: AppContext) {
-		const user = c.get("user");
 		const qb = c.get("qb");
 		const data = await this.getValidatedData<typeof this.schema>();
 		const { projectId, deviceId, versionId } = data.params;
 
-		// Find the project
-		const project = await qb
-			.fetchOne<tableProjects>({
-				tableName: "projects",
-				where: {
-					conditions: ["user_id = ?1", "project_slug = ?2"],
-					params: [user.id, projectId],
-				},
-			})
-			.execute()
-			.then((p) => p.results);
-
-		if (!project) {
-			return c.json({ success: false, error: "Project not found" }, 404);
-		}
-
-		// Find the device
-		const device = await qb
-			.fetchOne<tableDevices>({
-				tableName: "devices",
-				where: {
-					conditions: ["project_id = ?1", "device_slug = ?2"],
-					params: [project.id, deviceId],
-				},
-			})
-			.execute()
-			.then((d) => d.results);
-
-		if (!device) {
-			return c.json({ success: false, error: "Device not found" }, 404);
-		}
+		const resolved = await resolveProjectAndDevice(c, projectId, deviceId);
+		if (resolved instanceof Response) return resolved;
+		const { project, device } = resolved;
 
 		// Verify the version exists
 		const version = await qb
@@ -104,7 +71,7 @@ export class DeployVersion extends BaseRoute {
 		let script: string;
 		try {
 			const scriptObj = await r2.get(
-				`${user.id}/${projectId}/${deviceId}/${versionId}.js`,
+				`${project.user_id}/${projectId}/${deviceId}/${versionId}.js`,
 			);
 			if (!scriptObj) {
 				return c.json(
@@ -116,7 +83,10 @@ export class DeployVersion extends BaseRoute {
 			script = await scriptObj.text();
 
 			// Update latest.js with this version's script
-			await r2.put(`${user.id}/${projectId}/${deviceId}/latest.js`, script);
+			await r2.put(
+				`${project.user_id}/${projectId}/${deviceId}/latest.js`,
+				script,
+			);
 		} catch (err) {
 			logger.error(err as Error, "Unhandled error");
 			return c.json(

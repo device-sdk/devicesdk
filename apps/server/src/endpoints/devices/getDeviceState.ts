@@ -1,8 +1,9 @@
 import { contentJson } from "chanfana";
 import { z } from "zod";
 import { BaseRoute } from "../../foundation/baseRoute";
+import { resolveProjectAndDevice } from "../../foundation/projectDeviceResolve";
 import { fetchLatestStates } from "../../runtime/stateStore";
-import type { AppContext, tableDevices, tableProjects } from "../../types";
+import type { AppContext } from "../../types";
 
 /**
  * GET /v1/projects/:projectId/devices/:deviceId/state
@@ -48,40 +49,13 @@ export class GetDeviceState extends BaseRoute {
 	};
 
 	public async handle(c: AppContext) {
-		const user = c.get("user");
 		const qb = c.get("qb");
 		const data = await this.getValidatedData<typeof this.schema>();
 		const { projectId, deviceId } = data.params;
 
-		const project = await qb
-			.fetchOne<tableProjects>({
-				tableName: "projects",
-				where: {
-					conditions: ["user_id = ?1", "project_slug = ?2"],
-					params: [user.id, projectId],
-				},
-			})
-			.execute()
-			.then((p) => p.results);
-
-		if (!project) {
-			return c.json({ success: false, error: "Project not found" }, 404);
-		}
-
-		const device = await qb
-			.fetchOne<tableDevices>({
-				tableName: "devices",
-				where: {
-					conditions: ["project_id = ?1", "device_slug = ?2"],
-					params: [project.id, deviceId],
-				},
-			})
-			.execute()
-			.then((d) => d.results);
-
-		if (!device) {
-			return c.json({ success: false, error: "Device not found" }, 404);
-		}
+		const resolved = await resolveProjectAndDevice(c, projectId, deviceId);
+		if (resolved instanceof Response) return resolved;
+		const { project, device } = resolved;
 
 		const states = fetchLatestStates(qb.db, device.id).flatMap((row) => {
 			let value: unknown;

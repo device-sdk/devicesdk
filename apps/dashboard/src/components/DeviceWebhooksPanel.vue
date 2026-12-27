@@ -9,7 +9,7 @@
       with the secret of the webhook.
     </p>
 
-    <q-form class="form-line q-mb-md" @submit="create">
+    <q-form v-if="isOwner" class="form-line q-mb-md" @submit="create">
       <q-select
         v-model="method"
         :options="methods"
@@ -59,6 +59,7 @@
             @click="copy(urlOf(webhook.path))"
           />
           <q-btn
+            v-if="isOwner"
             flat
             round
             dense
@@ -80,10 +81,12 @@ import EmptyState from '@/components/EmptyState.vue';
 import ErrorNote from '@/components/ErrorNote.vue';
 import { onMounted, ref } from 'vue';
 import { copyToClipboard, useQuasar } from 'quasar';
+import { useProjectRole } from '@/composables/useProjectRole';
 import { relativeTime } from '@/lib/time';
 import { webhookService, type DeviceWebhook } from '@/services/api.service';
 
 const props = defineProps<{ projectId: string; deviceId: string; methods: string[] }>();
+const { isOwner } = useProjectRole();
 const $q = useQuasar();
 
 const webhooks = ref<DeviceWebhook[]>([]);

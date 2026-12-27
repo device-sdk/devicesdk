@@ -2,7 +2,11 @@
   <section>
     <h2 class="section-title">Methods</h2>
     <p class="section-text">
-      Run a public method of the deployed script. Separate the arguments with commas.
+      {{
+        canEdit
+          ? 'Run a public method of the deployed script. Separate the arguments with commas.'
+          : 'The public methods of the deployed script. You can only view this project.'
+      }}
     </p>
 
     <ErrorNote v-if="error">{{ error }}</ErrorNote>
@@ -16,7 +20,7 @@
       >
         <span class="font-mono method__name">{{ method.name }}</span>
         <q-input
-          v-if="method.params"
+          v-if="canEdit && method.params"
           v-model="args[method.name]"
           outlined
           class="fill"
@@ -25,8 +29,9 @@
           :aria-label="`Arguments of ${method.name}`"
           autocomplete="off"
         />
-        <span v-else class="fill" />
+        <span v-else class="fill font-mono text-muted">{{ method.params }}</span>
         <q-btn
+          v-if="canEdit"
           outline
           label="Run"
           type="submit"
@@ -57,10 +62,12 @@
 import EmptyState from '@/components/EmptyState.vue';
 import ErrorNote from '@/components/ErrorNote.vue';
 import { onMounted, ref } from 'vue';
+import { useProjectRole } from '@/composables/useProjectRole';
 import { parseArguments } from '@/lib/parseValue';
 import { methodService, type DeviceMethod } from '@/services/api.service';
 
 const props = defineProps<{ projectId: string; deviceId: string }>();
+const { canEdit } = useProjectRole();
 const emit = defineEmits<{ loaded: [names: string[]] }>();
 
 const methods = ref<DeviceMethod[]>([]);

@@ -46,6 +46,13 @@ The scopes of a token cannot be changed, so get a new one:
 | `hardware` | Send commands to a device, download and update its firmware |
 | `admin` | Delete projects and devices, and manage tokens, webhooks and backups. Includes the other three. |
 
+## insufficient_role
+
+The project belongs to another person, who shares it with you. With view access you
+cannot change anything, and only the owner can delete, share, or manage webhooks and
+device tokens. Another token does not help: ask the owner. See
+[Sharing a project](/guides/sharing/#what-each-role-can-do).
+
 ## session_required
 
 The pages that approve a CLI or MCP login answer `session_required` when you

@@ -58,7 +58,7 @@
                     <q-item clickable :to="`/projects/${project.project_slug}/settings`">
                       <q-item-section>Settings</q-item-section>
                     </q-item>
-                    <q-item clickable class="text-negative" @click="confirmDelete(project)">
+                    <q-item v-if="project.role === 'owner'" clickable class="text-negative" @click="confirmDelete(project)">
                       <q-item-section>Delete</q-item-section>
                     </q-item>
                   </q-list>
@@ -68,7 +68,8 @@
             <p class="project-card__text">{{ project.description }}</p>
             <div class="project-card__foot">
               <span>{{ project.device_count === 1 ? '1 device' : `${project.device_count || 0} devices` }}</span>
-              <span>Created {{ relativeTime(project.created_at) }}</span>
+              <span v-if="project.role === 'owner'">Created {{ relativeTime(project.created_at) }}</span>
+              <span v-else class="ellipsis">Shared by {{ project.owner_email }}</span>
             </div>
           </article>
         </div>

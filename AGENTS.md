@@ -223,6 +223,14 @@ image never 404s on first boot.
   token. `foundation/auth.ts`'s `mcpAuth` wrapper adds a `WWW-Authenticate`
   header on 401s so MCP clients discover
   `/.well-known/oauth-protected-resource` automatically.
+- **Sharing**: `project_members` gives another account the role `view` or `edit`
+  in a project. Every handler finds its project with `resolveProject` /
+  `resolveProjectAndDevice` (`foundation/projectDeviceResolve.ts`), which also
+  checks the role against the scope of the route: `view` has the `read` routes,
+  `edit` also `write` and `hardware`, only the owner has `admin`. Never query
+  `projects` by `user_id` in an endpoint. Script files and device tokens belong
+  to the owner (`project.user_id`), not to the caller. The dashboard hides
+  controls with `useProjectRole()`.
 - **Actions/webhooks**: `foundation/deviceActions.ts` runs a public script
   method for an HTTP caller (`POST .../call/:method`, scope `write`) through
   the same `handleRemoteCall` path as inter-device RPC. `endpoints/webhooks/`

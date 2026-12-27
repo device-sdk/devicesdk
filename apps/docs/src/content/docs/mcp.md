@@ -107,6 +107,9 @@ for a [confirmation](#confirm-an-action-dry_run-confirm-and-plan_token).
 | --- | --- | --- | --- |
 | `devicesdk_get_panel` | `read` | no | The cards of the [Panel](/guides/panels/) page of a project. |
 | `devicesdk_set_panel` | `write` | no | Replace those cards: values, charts and controls. |
+| `devicesdk_list_members` | `read` | no | The people of a [shared project](/guides/sharing/) and their roles. |
+| `devicesdk_share_project` | `admin` | no | Let another account view or edit a project. |
+| `devicesdk_remove_member` | `admin` | always | Stop sharing a project with an account. |
 | `devicesdk_list_alerts` | `read` | no | The [alerts by value](/guides/alerts/#alerts-by-value) of a device, and which ones are firing. |
 | `devicesdk_create_alert` | `write` | no | Alert when a value crosses a limit, for example temperature above 30 for 5 minutes. |
 | `devicesdk_delete_alert` | `write` | no | Delete an alert by value. |

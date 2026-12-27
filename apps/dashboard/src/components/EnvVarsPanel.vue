@@ -10,7 +10,7 @@
       </div>
     </header>
 
-    <q-form class="card q-mb-lg" @submit="saveVar">
+    <q-form v-if="canEdit" class="card q-mb-lg" @submit="saveVar">
       <div class="card__body form-line">
         <q-input
           v-model.trim="formKey"
@@ -70,8 +70,10 @@
             {{ relativeTime(props.row.updated_at) }}
           </q-td>
           <q-td key="actions" :props="props">
-            <q-btn flat round dense icon="edit" aria-label="Edit key" @click="editKey(props.row)" />
-            <q-btn flat round dense icon="delete" aria-label="Delete key" @click="removeKey(props.row.key)" />
+            <template v-if="canEdit">
+              <q-btn flat round dense icon="edit" aria-label="Edit key" @click="editKey(props.row)" />
+              <q-btn flat round dense icon="delete" aria-label="Delete key" @click="removeKey(props.row.key)" />
+            </template>
           </q-td>
         </q-tr>
       </template>
@@ -90,10 +92,12 @@ import EmptyState from '@/components/EmptyState.vue';
 import ErrorNote from '@/components/ErrorNote.vue';
 import { onMounted, ref } from 'vue';
 import { useQuasar } from 'quasar';
+import { useProjectRole } from '@/composables/useProjectRole';
 import { envVarService, type EnvVarSummary } from '@/services/api.service';
 import { relativeTime } from '@/lib/time';
 
 const props = defineProps<{ projectId: string }>();
+const { canEdit } = useProjectRole();
 const $q = useQuasar();
 
 const MASK = '••••••••';

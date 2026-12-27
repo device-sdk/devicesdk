@@ -225,6 +225,26 @@ describe("device tools", () => {
 		expect(after.result.webhooks).toEqual([]);
 	});
 
+	test("a project is shared, listed and no longer shared", async () => {
+		const { user } = await srv.register();
+		const shared = await tool("devicesdk_share_project", {
+			projectId: "proj",
+			email: user.email,
+			role: "edit",
+		});
+		expect(shared.result).toMatchObject({ user_id: user.id, role: "edit" });
+		const people = await tool("devicesdk_list_members", { projectId: "proj" });
+		expect(people.result.members).toMatchObject([
+			{ role: "owner" },
+			{ email: user.email, role: "edit" },
+		]);
+		const { done } = await confirmed("devicesdk_remove_member", {
+			projectId: "proj",
+			userId: user.id,
+		});
+		expect(done.result).toEqual({ deleted: true, user_id: user.id });
+	});
+
 	test("update_device mutes the alerts", async () => {
 		await tool("devicesdk_update_device", { ...DEVICE, alertsMuted: true });
 		const device = await srv.get("/v1/projects/proj/devices/dev", { token });

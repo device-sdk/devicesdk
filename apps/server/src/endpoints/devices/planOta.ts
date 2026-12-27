@@ -2,8 +2,9 @@ import { z } from "zod";
 import { BaseRoute } from "../../foundation/baseRoute";
 import { otaUnavailableResponse } from "../../foundation/otaAvailability";
 import { offerOta } from "../../foundation/otaUpdate";
+import { resolveProjectAndDevice } from "../../foundation/projectDeviceResolve";
 import { hasScope } from "../../foundation/scopes";
-import type { AppContext, tableDevices, tableProjects } from "../../types";
+import type { AppContext } from "../../types";
 
 export class PlanDeviceOta extends BaseRoute {
 	public schema = {
@@ -49,32 +50,10 @@ export class PlanDeviceOta extends BaseRoute {
 		const { projectId, deviceId } = data.params;
 		const body = data.body ?? {};
 		const user = c.get("user");
-		const qb = c.env.qb;
 
-		const project = await qb
-			.fetchOne<tableProjects>({
-				tableName: "projects",
-				where: {
-					conditions: ["user_id = ?1", "project_slug = ?2"],
-					params: [user.id, projectId],
-				},
-			})
-			.execute()
-			.then((p) => p.results);
-		if (!project)
-			return c.json({ success: false, error: "Project not found" }, 404);
-		const device = await qb
-			.fetchOne<tableDevices>({
-				tableName: "devices",
-				where: {
-					conditions: ["project_id = ?1", "device_slug = ?2"],
-					params: [project.id, deviceId],
-				},
-			})
-			.execute()
-			.then((d) => d.results);
-		if (!device)
-			return c.json({ success: false, error: "Device not found" }, 404);
+		const resolved = await resolveProjectAndDevice(c, projectId, deviceId);
+		if (resolved instanceof Response) return resolved;
+		const { project, device } = resolved;
 
 		if (body.build !== undefined) {
 			const scopes = c.get("auth").scopes;

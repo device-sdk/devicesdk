@@ -105,6 +105,18 @@ export class DeviceFeed {
 		);
 	}
 
+	close(userId: string): void {
+		for (const ws of this.watchers) {
+			if (ws.userId !== userId) continue;
+			this.detach(ws);
+			try {
+				ws.close(1008, "Access removed");
+			} catch {
+				/* already closed */
+			}
+		}
+	}
+
 	attach(
 		ws: RuntimeSocket,
 		options: { backfillLimit?: number; backfillLevel?: string },

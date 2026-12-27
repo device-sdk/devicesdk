@@ -20,7 +20,7 @@ function actionTarget(
 	{ project, device }: { project: tableProjects; device: tableDevices },
 ): ActionTarget {
 	return {
-		userId: c.get("user").id,
+		userId: project.user_id,
 		projectId: project.id,
 		projectSlug: project.project_slug,
 		deviceId: device.id,

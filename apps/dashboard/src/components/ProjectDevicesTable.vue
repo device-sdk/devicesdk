@@ -33,8 +33,8 @@
 
   <div v-else class="card">
     <EmptyState icon="memory" title="No devices yet">
-      Add your first device to get started
-      <template #actions>
+      <template v-if="canEdit">Add your first device to get started</template>
+      <template v-if="canEdit" #actions>
         <q-btn unelevated color="primary" label="Add Device" @click="$emit('add')" />
       </template>
     </EmptyState>
@@ -45,10 +45,12 @@
 import { useRouter } from 'vue-router';
 import EmptyState from '@/components/EmptyState.vue';
 import StatusBadge from '@/components/StatusBadge.vue';
+import { useProjectRole } from '@/composables/useProjectRole';
 import { relativeTime } from '@/lib/time';
 import type { DeviceSummary } from '@/services/api.service';
 
 const props = defineProps<{ projectId: string; devices: DeviceSummary[] }>();
+const { canEdit } = useProjectRole();
 defineEmits<{ add: [] }>();
 
 const router = useRouter();

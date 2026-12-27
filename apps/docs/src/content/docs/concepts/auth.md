@@ -9,7 +9,7 @@ Every request to the API needs a credential: a dashboard session or a **token** 
 
 ## Accounts
 
-You sign in to the dashboard with an email and a password, stored on your server. There are no roles: every account can do the same things, and sees only its own projects, devices and tokens.
+You sign in to the dashboard with an email and a password, stored on your server. Each account sees only its own projects and tokens, and the projects that other people [share](/guides/sharing/) with it.
 
 Anyone who reaches the server can create an account, until you set `ALLOW_REGISTRATION=false`. The first account can always be created.
 
@@ -81,6 +81,7 @@ To revoke a token, delete it in the same page or with `DELETE /v1/tokens/:tokenI
 Create a token that has the scope. For an MCP client that uses OAuth, connect it again and approve the scope. MCP tools return the same information in their result.
 
 - **`403 session_required`**: the page that approves a CLI login or an app needs a browser where you are signed in, not a token.
+- **`403 insufficient_role`**: the project is [shared](/guides/sharing/) with you, but your role does not allow this. No token of yours changes that: ask the owner.
 - **`404`** for something that exists: it belongs to another account.
 
 ## Device tokens

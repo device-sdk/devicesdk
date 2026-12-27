@@ -5,6 +5,11 @@ import { CreateProject } from "./createProject";
 import { DeleteProject } from "./deleteProject";
 import { GetProject } from "./getProject";
 import { ListProjects } from "./listProjects";
+import {
+	ListProjectMembers,
+	RemoveProjectMember,
+	SetProjectMember,
+} from "./projectMembers";
 import { GetProjectOta, UpdateProjectOta } from "./projectOta";
 import { GetProjectPanel, SetProjectPanel } from "./projectPanel";
 import { UpdateProject } from "./updateProject";
@@ -19,5 +24,8 @@ projectsRouter.get("/:projectId/ota", GetProjectOta);
 projectsRouter.post("/:projectId/ota", UpdateProjectOta);
 projectsRouter.get("/:projectId/panel", GetProjectPanel);
 projectsRouter.put("/:projectId/panel", SetProjectPanel);
+projectsRouter.get("/:projectId/members", ListProjectMembers);
+projectsRouter.put("/:projectId/members", SetProjectMember);
+projectsRouter.delete("/:projectId/members/:userId", RemoveProjectMember);
 projectsRouter.put("/:projectId", UpdateProject);
 projectsRouter.delete("/:projectId", DeleteProject);

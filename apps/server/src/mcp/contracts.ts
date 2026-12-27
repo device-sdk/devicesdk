@@ -67,6 +67,8 @@ const projectShape = z
 		description: z.string().nullable().optional(),
 		created_at: num,
 		updated_at: num,
+		role: z.string().optional(),
+		owner_email: z.string().optional(),
 	})
 	.passthrough();
 
@@ -85,7 +87,7 @@ const deviceShape = z
 	})
 	.passthrough();
 
-const deletedShape = (key: "project_slug" | "device_id") =>
+const deletedShape = (key: "project_slug" | "device_id" | "user_id") =>
 	z
 		.object({ deleted: z.boolean().optional(), [key]: z.string() })
 		.passthrough();
@@ -124,6 +126,16 @@ const webhookShape = z
 
 const panelShape = z
 	.object({ cards: z.array(z.object({ type: z.string() }).passthrough()) })
+	.passthrough();
+
+const memberShape = z
+	.object({
+		user_id: z.string(),
+		email: z.string(),
+		name: z.string().nullable(),
+		role: z.string(),
+		created_at: num,
+	})
 	.passthrough();
 
 const alertRuleShape = z
@@ -757,6 +769,11 @@ export const TOOL_OUTPUT_SCHEMAS = {
 	),
 	devicesdk_get_panel: ok(panelShape),
 	devicesdk_set_panel: ok(panelShape),
+	devicesdk_list_members: ok(
+		z.object({ members: z.array(memberShape) }).passthrough(),
+	),
+	devicesdk_share_project: ok(memberShape),
+	devicesdk_remove_member: okOrPlan(deletedShape("user_id")),
 	devicesdk_list_alerts: ok(
 		z
 			.object({ rules: z.array(alertRuleShape), delivery: z.boolean() })
@@ -1010,6 +1027,9 @@ export const TOOL_ANNOTATIONS = {
 	devicesdk_get_panel: readTool("Get the project panel"),
 	// DEST: replaces every card.
 	devicesdk_set_panel: writeTool("Set the project panel", true),
+	devicesdk_list_members: readTool("List the people of a project"),
+	devicesdk_share_project: writeTool("Share a project", false),
+	devicesdk_remove_member: writeTool("Stop sharing a project", true),
 	devicesdk_list_alerts: readTool("List alerts by value"),
 	devicesdk_create_alert: writeTool("Create an alert by value", false, false),
 	devicesdk_delete_alert: writeTool("Delete an alert by value", true),

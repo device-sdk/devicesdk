@@ -28,7 +28,7 @@
             <h1 class="page-title">{{ device.name || device.device_id }}</h1>
             <p class="page-subtitle">{{ device.description || device.device_id }}</p>
           </div>
-          <div class="page-actions">
+          <div v-if="canEdit" class="page-actions">
             <q-btn outline label="Edit Device" @click="showEditDialog = true" />
             <q-btn outline label="Change Wi-Fi" @click="showWifiDialog = true" />
             <q-btn outline label="Flash Firmware" @click="showFlashDialog = true" />
@@ -88,7 +88,7 @@
             </div>
             <div v-if="device.current_version_id" class="card__footer">
               <router-link :to="`${devicePath}/versions`" class="text-muted">All versions</router-link>
-              <q-btn outline dense label="Edit script" :to="`${devicePath}/script`" />
+              <q-btn outline dense :label="canEdit ? 'Edit script' : 'View script'" :to="`${devicePath}/script`" />
             </div>
           </section>
         </div>
@@ -135,8 +135,9 @@
 
       <template v-else-if="activeTab === 'script'">
         <header class="page-header items-center">
-          <h1 class="page-title">Script Editor</h1>
+          <h1 class="page-title">{{ canEdit ? 'Script Editor' : 'Script' }}</h1>
           <q-select
+            v-if="canEdit"
             v-model="selectedTemplate"
             :options="scriptTemplates"
             display-value="Load Template"
@@ -151,9 +152,9 @@
 
         <div class="card">
           <div class="script-editor">
-            <CodeEditor :key="deviceId" v-model="scriptContent" :check="checkScript" />
+            <CodeEditor :key="deviceId" v-model="scriptContent" :check="checkScript" :readonly="!canEdit" />
           </div>
-          <div class="card__footer">
+          <div v-if="canEdit" class="card__footer">
             <q-input
               v-model="deployMessage"
               outlined
@@ -214,7 +215,7 @@
               </q-td>
               <q-td key="actions" :props="props">
                 <q-btn
-                  v-if="!props.row.is_current"
+                  v-if="canEdit && !props.row.is_current"
                   flat
                   round
                   dense
@@ -245,7 +246,8 @@
       <template v-else>
         <header class="page-header"><h1 class="page-title">Device Settings</h1></header>
 
-        <div class="stack">
+        <p v-if="!canEdit" class="section-text">You can only view this project.</p>
+        <div v-else class="stack">
           <q-form class="card" @submit="updateDevice">
             <div class="card__body stack">
               <h2 class="card__title">Device Details</h2>
@@ -278,7 +280,7 @@
             </div>
           </q-form>
 
-          <div class="card card--danger">
+          <div v-if="isOwner" class="card card--danger">
             <div class="card__body">
               <h2 class="card__title">Delete Device</h2>
               <p class="card__text">
@@ -389,6 +391,7 @@ import DeviceKvPanel from '@/components/DeviceKvPanel.vue';
 import DeviceMethodsPanel from '@/components/DeviceMethodsPanel.vue';
 import DeviceWebhooksPanel from '@/components/DeviceWebhooksPanel.vue';
 import DeviceMetricsPanel from '@/components/metrics/DeviceMetricsPanel.vue';
+import { provideProjectRole } from '@/composables/useProjectRole';
 import { useScriptEditor } from '@/composables/useScriptEditor';
 import { scriptTemplates } from '@/lib/scriptTemplates';
 import { formatDate, relativeTime } from '@/lib/time';
@@ -405,6 +408,7 @@ const $q = useQuasar();
 const projectId = ref(route.params.projectId as string);
 const deviceId = ref(route.params.deviceId as string);
 const device = ref<Device | null>(null);
+const { canEdit, isOwner } = provideProjectRole(computed(() => device.value?.role));
 const loading = ref(true);
 const loadError = ref<string | null>(null);
 const connected = ref(false);

@@ -3,7 +3,8 @@ import { z } from "zod";
 import { BaseRoute } from "../../foundation/baseRoute";
 import { RESOURCE_LIMITS } from "../../foundation/consts";
 import { enforceResourceLimit } from "../../foundation/limits";
-import type { AppContext, tableDevices, tableProjects } from "../../types";
+import { resolveProject } from "../../foundation/projectDeviceResolve";
+import type { AppContext, tableDevices } from "../../types";
 
 const deviceSlugRegex = /^[a-z][a-z0-9-]{0,31}$/;
 
@@ -53,7 +54,6 @@ export class CreateDevice extends BaseRoute {
 	};
 
 	public async handle(c: AppContext) {
-		const user = c.get("user");
 		const qb = c.get("qb");
 		const data = await this.getValidatedData<typeof this.schema>();
 		const { projectId } = data.params;
@@ -71,21 +71,8 @@ export class CreateDevice extends BaseRoute {
 			);
 		}
 
-		// Find the project
-		const project = await qb
-			.fetchOne<tableProjects>({
-				tableName: "projects",
-				where: {
-					conditions: ["user_id = ?1", "project_slug = ?2"],
-					params: [user.id, projectId],
-				},
-			})
-			.execute()
-			.then((p) => p.results);
-
-		if (!project) {
-			return c.json({ success: false, error: "Project not found" }, 404);
-		}
+		const project = await resolveProject(c, projectId);
+		if (project instanceof Response) return project;
 
 		// Check if device already exists
 		const existingDevice = await qb

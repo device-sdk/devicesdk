@@ -36,7 +36,6 @@ export class DeleteDevice extends BaseRoute {
 	};
 
 	public async handle(c: AppContext) {
-		const user = c.get("user");
 		const data = await this.getValidatedData<typeof this.schema>();
 		const { projectId, deviceId } = data.params;
 
@@ -75,7 +74,7 @@ export class DeleteDevice extends BaseRoute {
 			),
 			c.env.DB.prepare(
 				"DELETE FROM tokens WHERE user_id = ? AND managed = 1 AND description = ?",
-			).bind(user.id, tokenDescription),
+			).bind(project.user_id, tokenDescription),
 			c.env.DB.prepare("DELETE FROM devices WHERE id = ?").bind(device.id),
 		]);
 
@@ -83,7 +82,7 @@ export class DeleteDevice extends BaseRoute {
 		// at 1000 keys, so follow the cursor until every page is drained.
 		try {
 			const r2 = c.env.SCRIPTS;
-			const prefix = `${user.id}/${projectId}/${deviceId}/`;
+			const prefix = `${project.user_id}/${projectId}/${deviceId}/`;
 			let cursor: string | undefined;
 			do {
 				const listed = await r2.list({ prefix, cursor });

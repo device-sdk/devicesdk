@@ -5,7 +5,7 @@
         <h1 class="page-title">Panel</h1>
         <p class="page-subtitle">Values, charts and controls of the devices in this project.</p>
       </div>
-      <div v-if="loaded && cards.length > 0" class="page-actions">
+      <div v-if="canEdit && loaded && cards.length > 0" class="page-actions">
         <template v-if="editing">
           <q-btn outline icon="add" label="Add Card" @click="openDialog()" />
           <q-btn unelevated color="primary" label="Done" @click="editing = false" />
@@ -20,7 +20,7 @@
     <div v-else-if="loaded && cards.length === 0" class="card">
       <EmptyState icon="overview" title="No cards yet">
         Put the values and controls that you use every day on one page.
-        <template #actions>
+        <template v-if="canEdit" #actions>
           <q-btn unelevated color="primary" icon="add" label="Add Card" @click="openDialog()" />
         </template>
       </EmptyState>
@@ -97,10 +97,12 @@ import ErrorNote from '@/components/ErrorNote.vue';
 import PanelCardDialog from '@/components/panel/PanelCardDialog.vue';
 import PanelCardView from '@/components/panel/PanelCardView.vue';
 import PanelDeviceFeed from '@/components/panel/PanelDeviceFeed.vue';
+import { useProjectRole } from '@/composables/useProjectRole';
 import { cardDevices, cardTitle, type DeviceFeed } from '@/lib/panelCards';
 import { panelService, type PanelCard } from '@/services/api.service';
 
 const props = defineProps<{ projectId: string; devices: string[] }>();
+const { canEdit } = useProjectRole();
 
 const cards = ref<PanelCard[]>([]);
 const feeds = ref<Record<string, DeviceFeed>>({});

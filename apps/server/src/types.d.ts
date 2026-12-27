@@ -72,6 +72,9 @@ export type tableProjects = {
 	updated_at?: number;
 };
 
+/** What an account may do in a project. `owner` is the account that made it. */
+export type ProjectRole = "owner" | "edit" | "view";
+
 export type tableProjectVersions = {
 	id: string;
 	project_id: string;

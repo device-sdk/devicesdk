@@ -1,7 +1,8 @@
 import { contentJson } from "chanfana";
 import { z } from "zod";
 import { BaseRoute } from "../../foundation/baseRoute";
-import type { AppContext, tableDevices, tableProjects } from "../../types";
+import { resolveProject } from "../../foundation/projectDeviceResolve";
+import type { AppContext, tableDevices } from "../../types";
 
 export class ListDevices extends BaseRoute {
 	public schema = {
@@ -52,27 +53,13 @@ export class ListDevices extends BaseRoute {
 	};
 
 	public async handle(c: AppContext) {
-		const user = c.get("user");
 		const qb = c.get("qb");
 		const data = await this.getValidatedData<typeof this.schema>();
 		const { projectId } = data.params;
 		const { page, per_page } = data.query;
 
-		// Find the project
-		const project = await qb
-			.fetchOne<tableProjects>({
-				tableName: "projects",
-				where: {
-					conditions: ["user_id = ?1", "project_slug = ?2"],
-					params: [user.id, projectId],
-				},
-			})
-			.execute()
-			.then((p) => p.results);
-
-		if (!project) {
-			return c.json({ success: false, error: "Project not found" }, 404);
-		}
+		const project = await resolveProject(c, projectId);
+		if (project instanceof Response) return project;
 
 		const devicesResult = await qb
 			.fetchAll<tableDevices>({

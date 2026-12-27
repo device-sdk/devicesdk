@@ -1,7 +1,10 @@
 import { contentJson } from "chanfana";
 import { z } from "zod";
 import { BaseRoute } from "../../foundation/baseRoute";
-import { resolveProjectAndDevice } from "../../foundation/projectDeviceResolve";
+import {
+	projectRoleSchema,
+	resolveProjectAndDevice,
+} from "../../foundation/projectDeviceResolve";
 import type { AppContext } from "../../types";
 
 export class GetDevice extends BaseRoute {
@@ -30,6 +33,7 @@ export class GetDevice extends BaseRoute {
 							last_connected_at: z.number().nullable(),
 							firmware_version: z.string().nullable(),
 							device_type: z.string().nullable(),
+							role: projectRoleSchema,
 							alerts_muted: z.boolean(),
 							auto_rollback: z.boolean(),
 							keep_awake: z.boolean(),
@@ -64,6 +68,7 @@ export class GetDevice extends BaseRoute {
 				last_connected_at: device.last_connected_at || null,
 				firmware_version: device.firmware_version ?? null,
 				device_type: device.device_type ?? null,
+				role: resolved.project.role,
 				alerts_muted: Boolean(device.alerts_muted),
 				auto_rollback: Boolean(device.auto_rollback),
 				keep_awake: Boolean(device.keep_awake),

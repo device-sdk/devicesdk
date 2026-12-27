@@ -2,7 +2,8 @@ import { contentJson } from "chanfana";
 import { z } from "zod";
 import { BaseRoute } from "../../foundation/baseRoute";
 import { logger } from "../../foundation/logger";
-import type { AppContext, tableProjects } from "../../types";
+import { resolveProject } from "../../foundation/projectDeviceResolve";
+import type { AppContext } from "../../types";
 
 export class DeleteProject extends BaseRoute {
 	public schema = {
@@ -34,26 +35,11 @@ export class DeleteProject extends BaseRoute {
 	};
 
 	public async handle(c: AppContext) {
-		const user = c.get("user");
-		const qb = c.get("qb");
 		const data = await this.getValidatedData<typeof this.schema>();
 		const { projectId } = data.params;
 
-		// Find the project
-		const project = await qb
-			.fetchOne<tableProjects>({
-				tableName: "projects",
-				where: {
-					conditions: ["user_id = ?1", "project_slug = ?2"],
-					params: [user.id, projectId],
-				},
-			})
-			.execute()
-			.then((p) => p.results);
-
-		if (!project) {
-			return c.json({ success: false, error: "Project not found" }, 404);
-		}
+		const project = await resolveProject(c, projectId);
+		if (project instanceof Response) return project;
 
 		// Collect live device ids before the transaction deletes them, so the
 		// in-memory sessions can be destroyed after the DB commit.
@@ -88,7 +74,10 @@ export class DeleteProject extends BaseRoute {
 			statements.push(
 				c.env.DB.prepare(
 					"DELETE FROM tokens WHERE user_id = ? AND managed = 1 AND description = ?",
-				).bind(user.id, `${project.id}:${device.id} authentication token`),
+				).bind(
+					project.user_id,
+					`${project.id}:${device.id} authentication token`,
+				),
 			);
 		}
 		statements.push(
@@ -107,7 +96,7 @@ export class DeleteProject extends BaseRoute {
 		// project at its device/version limits holds well over one page).
 		try {
 			const r2 = c.env.SCRIPTS;
-			const prefix = `${user.id}/${projectId}/`;
+			const prefix = `${project.user_id}/${projectId}/`;
 			let cursor: string | undefined;
 			do {
 				const listed = await r2.list({ prefix, cursor });

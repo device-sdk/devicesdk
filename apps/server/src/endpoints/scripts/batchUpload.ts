@@ -9,14 +9,10 @@ import {
 import { triggerDeviceReboot } from "../../foundation/deviceReboot";
 import { enforceResourceLimit } from "../../foundation/limits";
 import { logger } from "../../foundation/logger";
+import { resolveProject } from "../../foundation/projectDeviceResolve";
 import { pruneOldVersions } from "../../foundation/scriptPruning";
 import { validateUserScript } from "../../foundation/scriptValidator";
-import type {
-	AppContext,
-	tableDeviceScripts,
-	tableDevices,
-	tableProjects,
-} from "../../types";
+import type { AppContext, tableDeviceScripts, tableDevices } from "../../types";
 
 const deviceSlugRegex = /^[a-z][a-z0-9-]{0,31}$/;
 
@@ -116,7 +112,6 @@ export class BatchUploadScripts extends BaseRoute {
 	};
 
 	public async handle(c: AppContext) {
-		const user = c.get("user");
 		const qb = c.get("qb");
 		const data = await this.getValidatedData<typeof this.schema>();
 		const { projectId } = data.params;
@@ -185,21 +180,8 @@ export class BatchUploadScripts extends BaseRoute {
 			);
 		}
 
-		// Find the project
-		const project = await qb
-			.fetchOne<tableProjects>({
-				tableName: "projects",
-				where: {
-					conditions: ["user_id = ?1", "project_slug = ?2"],
-					params: [user.id, projectId],
-				},
-			})
-			.execute()
-			.then((p) => p.results);
-
-		if (!project) {
-			return c.json({ success: false, error: "Project not found" }, 404);
-		}
+		const project = await resolveProject(c, projectId);
+		if (project instanceof Response) return project;
 
 		// Get existing devices for this project
 		const existingDevicesResult = await qb
@@ -291,13 +273,13 @@ export class BatchUploadScripts extends BaseRoute {
 				// /{userId}/{projectSlug}/{deviceSlug}/{versionId}.js
 				try {
 					await r2.put(
-						`${user.id}/${projectId}/${deviceSlug}/${versionId}.js`,
+						`${project.user_id}/${projectId}/${deviceSlug}/${versionId}.js`,
 						data.script,
 					);
 					// Write latest.js so getScript can return the currently
 					// deployed script.
 					await r2.put(
-						`${user.id}/${projectId}/${deviceSlug}/latest.js`,
+						`${project.user_id}/${projectId}/${deviceSlug}/latest.js`,
 						data.script,
 					);
 				} catch (err) {
@@ -314,7 +296,7 @@ export class BatchUploadScripts extends BaseRoute {
 					c.env.DB,
 					c.env.SCRIPTS,
 					device,
-					user.id,
+					project.user_id,
 					projectId,
 					deviceSlug,
 					RESOURCE_LIMITS.maxScriptVersionsPerDevice,

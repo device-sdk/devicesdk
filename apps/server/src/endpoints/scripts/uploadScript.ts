@@ -8,18 +8,14 @@ import {
 } from "../../foundation/consts";
 import { triggerDeviceReboot } from "../../foundation/deviceReboot";
 import { logger } from "../../foundation/logger";
+import { resolveProjectAndDevice } from "../../foundation/projectDeviceResolve";
 import { pruneOldVersions } from "../../foundation/scriptPruning";
 import {
 	pickEntrypoint,
 	scanScript,
 	validateUserScript,
 } from "../../foundation/scriptValidator";
-import type {
-	AppContext,
-	tableDeviceScripts,
-	tableDevices,
-	tableProjects,
-} from "../../types";
+import type { AppContext, tableDeviceScripts, tableDevices } from "../../types";
 
 export class UploadScript extends BaseRoute {
 	public schema = {
@@ -83,12 +79,15 @@ export class UploadScript extends BaseRoute {
 		const data = await this.getValidatedData<typeof this.schema>();
 		const { projectId, deviceId } = data.params;
 
+		const resolved = await resolveProjectAndDevice(c, projectId, deviceId);
+		if (resolved instanceof Response) return resolved;
+		const { project, device } = resolved;
+
 		const script = data.body.script;
 		const message = data.body.message || null;
 
 		const entrypoint =
-			data.body.entrypoint ??
-			(await defaultEntrypoint(c, user.id, projectId, deviceId, script));
+			data.body.entrypoint ?? (await defaultEntrypoint(c, device, script));
 		if (!entrypoint) {
 			return c.json(
 				{
@@ -126,38 +125,6 @@ export class UploadScript extends BaseRoute {
 			);
 		}
 
-		// Find the project
-		const project = await qb
-			.fetchOne<tableProjects>({
-				tableName: "projects",
-				where: {
-					conditions: ["user_id = ?1", "project_slug = ?2"],
-					params: [user.id, projectId],
-				},
-			})
-			.execute()
-			.then((p) => p.results);
-
-		if (!project) {
-			return c.json({ success: false, error: "Project not found" }, 404);
-		}
-
-		// Find the device
-		const device = await qb
-			.fetchOne<tableDevices>({
-				tableName: "devices",
-				where: {
-					conditions: ["project_id = ?1", "device_slug = ?2"],
-					params: [project.id, deviceId],
-				},
-			})
-			.execute()
-			.then((d) => d.results);
-
-		if (!device) {
-			return c.json({ success: false, error: "Device not found" }, 404);
-		}
-
 		const versionId = crypto.randomUUID();
 		const r2 = c.env.SCRIPTS;
 
@@ -167,11 +134,14 @@ export class UploadScript extends BaseRoute {
 		// /{userId}/{projectSlug}/{deviceSlug}/{versionId}.js
 		try {
 			await r2.put(
-				`${user.id}/${projectId}/${deviceId}/${versionId}.js`,
+				`${project.user_id}/${projectId}/${deviceId}/${versionId}.js`,
 				script,
 			);
 			// Write latest.js so getScript can return the currently deployed script.
-			await r2.put(`${user.id}/${projectId}/${deviceId}/latest.js`, script);
+			await r2.put(
+				`${project.user_id}/${projectId}/${deviceId}/latest.js`,
+				script,
+			);
 		} catch (err) {
 			logger.error(err as Error, "Unhandled error");
 			return c.json({ success: false, error: "Failed to store script" }, 500);
@@ -186,7 +156,7 @@ export class UploadScript extends BaseRoute {
 			c.env.DB,
 			c.env.SCRIPTS,
 			device,
-			user.id,
+			project.user_id,
 			projectId,
 			deviceId,
 			RESOURCE_LIMITS.maxScriptVersionsPerDevice,
@@ -257,22 +227,16 @@ export class UploadScript extends BaseRoute {
 /** Picks the class when the caller (the dashboard editor) names none. */
 async function defaultEntrypoint(
 	c: AppContext,
-	userId: string,
-	projectSlug: string,
-	deviceSlug: string,
+	device: tableDevices,
 	script: string,
 ): Promise<string | null> {
 	const scan = scanScript(script);
 	// Let the validation report the syntax errors.
 	if (!scan.ok) return "default";
 	const deployed = await c.env.DB.prepare(
-		`SELECT s.entrypoint AS entrypoint
-		 FROM device_scripts s
-		 JOIN devices d ON d.current_version_id = s.version_id AND d.id = s.device_id
-		 JOIN projects p ON p.id = d.project_id
-		 WHERE p.user_id = ?1 AND p.project_slug = ?2 AND d.device_slug = ?3`,
+		"SELECT entrypoint FROM device_scripts WHERE version_id = ? AND device_id = ?",
 	)
-		.bind(userId, projectSlug, deviceSlug)
+		.bind(device.current_version_id ?? null, device.id)
 		.first<{ entrypoint: string }>();
 	return pickEntrypoint(scan.exports, deployed?.entrypoint);
 }

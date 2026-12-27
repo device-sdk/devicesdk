@@ -35,7 +35,6 @@ export class RevokeDeviceToken extends BaseRoute {
 	};
 
 	public async handle(c: AppContext) {
-		const user = c.get("user");
 		const data = await this.getValidatedData<typeof this.schema>();
 		const { projectId, deviceId } = data.params;
 
@@ -43,7 +42,12 @@ export class RevokeDeviceToken extends BaseRoute {
 		if (resolved instanceof Response) return resolved;
 		const { project, device } = resolved;
 
-		const changes = await revokeDeviceTokens(c, user.id, project.id, device.id);
+		const changes = await revokeDeviceTokens(
+			c,
+			project.user_id,
+			project.id,
+			device.id,
+		);
 		c.env.DEVICE.disconnect(project.id, device.id);
 
 		return c.json({ success: true, result: { revoked: changes > 0 } }, 200);

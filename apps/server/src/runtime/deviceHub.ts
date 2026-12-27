@@ -105,6 +105,13 @@ export class DeviceHub {
 		return session;
 	}
 
+	/** Ends the live views of an account, in one project or in all of them. */
+	closeWatchers(userId: string, projectId = ""): void {
+		for (const [key, session] of this.sessions) {
+			if (key.startsWith(projectId)) session.closeWatchers(userId);
+		}
+	}
+
 	/**
 	 * Permanently drops the in-memory session for a device that no longer
 	 * exists: closes its device/watcher sockets, clears timers, fails pending

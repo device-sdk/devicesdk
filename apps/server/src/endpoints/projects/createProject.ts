@@ -3,6 +3,7 @@ import { z } from "zod";
 import { BaseRoute } from "../../foundation/baseRoute";
 import { RESOURCE_LIMITS } from "../../foundation/consts";
 import { enforceResourceLimit } from "../../foundation/limits";
+import { findProject } from "../../foundation/projectDeviceResolve";
 import type { AppContext, tableProjects } from "../../types";
 
 const projectSlugRegex = /^[a-z][a-z0-9-]{0,31}$/;
@@ -66,20 +67,18 @@ export class CreateProject extends BaseRoute {
 			);
 		}
 
-		// Check if project already exists
-		const existingProject = await qb
-			.fetchOne<tableProjects>({
-				tableName: "projects",
-				where: {
-					conditions: ["user_id = ?1", "project_slug = ?2"],
-					params: [user.id, projectSlug],
+		const existing = findProject(c.env.qb.db, user.id, projectSlug);
+		if (existing) {
+			return c.json(
+				{
+					success: false,
+					error:
+						existing.role === "owner"
+							? "Project already exists"
+							: "A project with this slug is shared with you. Choose another slug.",
 				},
-			})
-			.execute()
-			.then((p) => p.results);
-
-		if (existingProject) {
-			return c.json({ success: false, error: "Project already exists" }, 409);
+				409,
+			);
 		}
 
 		// Enforce project count limit

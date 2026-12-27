@@ -18,6 +18,8 @@ export interface DeviceMeta {
 
 /** Minimal socket surface the runtime needs (satisfied by hono's WSContext). */
 export interface RuntimeSocket {
+	/** The account behind a watcher, to close it when it loses access. */
+	userId?: string;
 	send(data: string): void;
 	close(code?: number, reason?: string): void;
 }

@@ -10,7 +10,7 @@ export class PlanDeviceOta extends BaseRoute {
 		tags: ["Devices"],
 		summary: "Send a signed OTA install offer",
 		description:
-			"Validates the device's ota capability, 8 MB flash layout and build_seq, " +
+			"Validates the device's ota capability and build_seq, " +
 			"selects a signed manifest newer than the running build and records an " +
 			"attempt. `confirm:true` is required to send the ota_begin offer to the " +
 			"connected device (without it this is a dry run); `build` requires admin. " +

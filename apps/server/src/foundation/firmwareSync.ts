@@ -1,6 +1,7 @@
 import esp32Manifest from "@devicesdk/firmware-esp32/package.json";
 import picoManifest from "@devicesdk/firmware-pico/package.json";
 import type { FsBlobStore } from "../storage/fsBlobStore";
+import { ESP32_RELEASES, OTA_TARGETS } from "./esp32Releases";
 
 const FIRMWARE_REPO_DEFAULT = "device-sdk/devicesdk";
 
@@ -23,21 +24,15 @@ export const FIRMWARE_FAMILIES: readonly FirmwareFamily[] = [
 		// names from releases before the matrix. Missing assets are skipped so
 		// a release that only has one of the two shapes still syncs.
 		assets: [
-			"esp32-4mb-client.bin",
-			"esp32-4mb.json",
-			"esp32-4mb-client.bin.json",
-			"esp32c3-4mb-client.bin",
-			"esp32c3-4mb.json",
-			"esp32c3-4mb-client.bin.json",
-			"esp32c61-8mb-client.bin",
-			"esp32c61-8mb.json",
-			"esp32c61-8mb-client.bin.json",
-			"esp32c61-8mb-app.bin",
-			"esp32c61-8mb-app.bin.json",
+			...OTA_TARGETS.flatMap((target) => [
+				`${target}-client.bin`,
+				`${target}.json`,
+				`${target}-client.bin.json`,
+				`${target}-app.bin`,
+				`${target}-app.bin.json`,
+			]),
 			"SHA256SUMS",
-			"esp32-client.bin",
-			"esp32c61-client.bin",
-			"esp32c3-client.bin",
+			...Object.keys(ESP32_RELEASES).map((type) => `${type}-client.bin`),
 		],
 	},
 	{
@@ -58,11 +53,10 @@ function markerKey(family: string): string {
  * app image and SHA256SUMS may be absent; one name per group may not.
  */
 const REQUIRED_GROUPS: Record<string, readonly (readonly string[])[]> = {
-	esp32: [
-		["esp32-4mb-client.bin", "esp32-client.bin"],
-		["esp32c3-4mb-client.bin", "esp32c3-client.bin"],
-		["esp32c61-8mb-client.bin", "esp32c61-client.bin"],
-	],
+	esp32: Object.entries(ESP32_RELEASES).map(([type, size]) => [
+		`${type}-${size}-client.bin`,
+		`${type}-client.bin`,
+	]),
 	pico: [["devicesdk-pico-w-client.uf2"], ["devicesdk-pico2-w-client.uf2"]],
 };
 

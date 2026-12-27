@@ -169,9 +169,7 @@ export function firmwareTargets(): ResourcePayload {
 				family: family.family,
 				firmware_version: family.version,
 				image_asset: asset,
-				...(flashSize !== null
-					? { flash_size_mb: flashSize, ota: flashSize >= 8 }
-					: {}),
+				...(flashSize !== null ? { flash_size_mb: flashSize, ota: true } : {}),
 				// The platform vocabulary; a device's actual subset is what its
 				// firmware announces in the handshake (status.capabilities).
 				commands: [...DEVICE_COMMAND_TYPES],

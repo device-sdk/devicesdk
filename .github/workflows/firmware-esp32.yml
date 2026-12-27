@@ -245,11 +245,15 @@ jobs:
           name: devicesdk-esp32-firmware
           path: |
             firmware/esp32/dist/esp32-4mb-client.bin
+            firmware/esp32/dist/esp32-4mb-app.bin
             firmware/esp32/dist/esp32-4mb.json
             firmware/esp32/dist/esp32-4mb-client.bin.json
+            firmware/esp32/dist/esp32-4mb-app.bin.json
             firmware/esp32/dist/esp32c3-4mb-client.bin
+            firmware/esp32/dist/esp32c3-4mb-app.bin
             firmware/esp32/dist/esp32c3-4mb.json
             firmware/esp32/dist/esp32c3-4mb-client.bin.json
+            firmware/esp32/dist/esp32c3-4mb-app.bin.json
             firmware/esp32/dist/esp32c61-8mb-client.bin
             firmware/esp32/dist/esp32c61-8mb-app.bin
             firmware/esp32/dist/esp32c61-8mb.json
@@ -291,7 +295,9 @@ jobs:
         with:
           subject-path: |
             firmware-dist/esp32-4mb-client.bin
+            firmware-dist/esp32-4mb-app.bin
             firmware-dist/esp32c3-4mb-client.bin
+            firmware-dist/esp32c3-4mb-app.bin
             firmware-dist/esp32c61-8mb-client.bin
             firmware-dist/esp32c61-8mb-app.bin
 
@@ -351,13 +357,13 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           # A release counts as published only once it carries every asset
-          # uploaded by publish-release (3 merged + 1 app + 3 label sidecars +
-          # 4 artifact sidecars + SHA256SUMS = 12). Keep this in sync with the
+          # uploaded by publish-release (3 merged + 3 apps + 3 label sidecars +
+          # 6 artifact sidecars + SHA256SUMS = 16). Keep this in sync with the
           # `assets` array in the publish step below.
           version=$(python3 -c "import json; print(json.load(open('package.json'))['version'])")
           echo "version=$version" >> "$GITHUB_OUTPUT"
           assets=$(gh release view "firmware-esp32@v$version" --json assets -q '.assets | length' 2>/dev/null || echo 0)
-          if [ "$assets" -ge 12 ]; then
+          if [ "$assets" -ge 16 ]; then
             echo "publish=false" >> "$GITHUB_OUTPUT"
           else
             echo "publish=true" >> "$GITHUB_OUTPUT"
@@ -418,11 +424,15 @@ jobs:
           # One list for both branches; keep in sync with needs-release above.
           assets=(
             firmware-dist/esp32-4mb-client.bin
+            firmware-dist/esp32-4mb-app.bin
             firmware-dist/esp32-4mb.json
             firmware-dist/esp32-4mb-client.bin.json
+            firmware-dist/esp32-4mb-app.bin.json
             firmware-dist/esp32c3-4mb-client.bin
+            firmware-dist/esp32c3-4mb-app.bin
             firmware-dist/esp32c3-4mb.json
             firmware-dist/esp32c3-4mb-client.bin.json
+            firmware-dist/esp32c3-4mb-app.bin.json
             firmware-dist/esp32c61-8mb-client.bin
             firmware-dist/esp32c61-8mb-app.bin
             firmware-dist/esp32c61-8mb.json

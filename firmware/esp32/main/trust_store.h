@@ -84,13 +84,6 @@ bool devicesdk_trust_store_parse_padded(
 size_t devicesdk_trust_store_serialize(
     const devicesdk_trust_store_t *store, uint8_t *buf, size_t cap);
 
-/** Whether a store fits a profile (4 MB boards use a reduced profile). */
-bool devicesdk_trust_store_fits(
-    const devicesdk_trust_store_t *store,
-    uint8_t max_keys,
-    uint8_t max_cas,
-    uint16_t max_ca_bytes);
-
 /**
  * Selects the newer of two NVS blobs. A valid CRC is mandatory; on an equal
  * trust_seq the first slot wins (stable boot choice).

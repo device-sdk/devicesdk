@@ -40,24 +40,22 @@ ESP_TARGETS: list[dict[str, Any]] = [
 		"target": "esp32",
 		"size": "4mb",
 		"flash_size": 4 * 1024 * 1024,
-		"layout": "factory-4mb",
+		"layout": "ota-4mb",
 		"bootloader_offset": 0x1000,
-		"app_offset": 0x10000,
-		"slot_bytes": 0x1F0000,
-		"csv": "partitions-4mb-factory.csv",
-		"has_app": False,
+		"app_offset": 0x20000,
+		"slot_bytes": 0x1E0000,
+		"csv": "partitions-4mb-ota.csv",
 	},
 	{
 		"label": "esp32c3-4mb",
 		"target": "esp32c3",
 		"size": "4mb",
 		"flash_size": 4 * 1024 * 1024,
-		"layout": "factory-4mb",
+		"layout": "ota-4mb",
 		"bootloader_offset": 0x0,
-		"app_offset": 0x10000,
-		"slot_bytes": 0x1F0000,
-		"csv": "partitions-4mb-factory.csv",
-		"has_app": False,
+		"app_offset": 0x20000,
+		"slot_bytes": 0x1E0000,
+		"csv": "partitions-4mb-ota.csv",
 	},
 	{
 		"label": "esp32c61-8mb",
@@ -69,25 +67,22 @@ ESP_TARGETS: list[dict[str, Any]] = [
 		"app_offset": 0x20000,
 		"slot_bytes": 0x300000,
 		"csv": "partitions-8mb-ota.csv",
-		"has_app": True,
 	},
 ]
 
 EXPECTED_ESP_FILES = sorted(
 	[
-		"esp32-4mb-client.bin",
-		"esp32-4mb.json",
-		"esp32-4mb-client.bin.json",
-		"esp32c3-4mb-client.bin",
-		"esp32c3-4mb.json",
-		"esp32c3-4mb-client.bin.json",
-		"esp32c61-8mb-client.bin",
-		"esp32c61-8mb-app.bin",
-		"esp32c61-8mb.json",
-		"esp32c61-8mb-client.bin.json",
-		"esp32c61-8mb-app.bin.json",
-		"SHA256SUMS",
+		f"{target['label']}{suffix}"
+		for target in ESP_TARGETS
+		for suffix in (
+			"-client.bin",
+			"-app.bin",
+			".json",
+			"-client.bin.json",
+			"-app.bin.json",
+		)
 	]
+	+ ["SHA256SUMS"]
 )
 
 PICO_TARGETS: list[dict[str, Any]] = [
@@ -108,10 +103,13 @@ EXPECTED_PICO_FILES = sorted(item["name"] for item in PICO_TARGETS)
 
 # Exact layouts from plans/017 D4.
 EXPECTED_PARTITIONS = {
-	"partitions-4mb-factory.csv": [
-		("nvs", "data", "nvs", 0x9000, 0x6000),
-		("phy_init", "data", "phy", 0xF000, 0x1000),
-		("factory", "app", "factory", 0x10000, 0x1F0000),
+	"partitions-4mb-ota.csv": [
+		("nvs", "data", "nvs", 0x9000, 0x8000),
+		("otadata", "data", "ota", 0x11000, 0x2000),
+		("phy_init", "data", "phy", 0x13000, 0x1000),
+		("ota_0", "app", "ota_0", 0x20000, 0x1E0000),
+		("ota_1", "app", "ota_1", 0x200000, 0x1E0000),
+		("coredump", "data", "coredump", 0x3E0000, 0x20000),
 	],
 	"partitions-8mb-ota.csv": [
 		("nvs", "data", "nvs", 0x9000, 0x8000),
@@ -957,7 +955,7 @@ def validate_esp(repo: Path, dist: Path, reporter: Reporter, workflow_file: Path
 			f"ESP dist files differ from expected 12 artifacts\n"
 			f"  actual:   {actual_files}\n  expected: {expected}"
 		)
-	reporter.check("esp", "dist contains the 12 expected release assets", True)
+	reporter.check("esp", "dist contains the expected release assets", True)
 
 	# Compare the build output with both asset lists in the ESP workflow.
 	if not workflow_file.is_file():
@@ -1009,7 +1007,7 @@ def validate_esp(repo: Path, dist: Path, reporter: Reporter, workflow_file: Path
 		)
 	reporter.check(
 		"esp",
-		"workflow upload + publish asset lists match the 12 build assets",
+		"workflow upload + publish asset lists match the build assets",
 		True,
 		f"count={len(expected)}",
 	)
@@ -1073,7 +1071,7 @@ def validate_esp(repo: Path, dist: Path, reporter: Reporter, workflow_file: Path
 		binary_entries = parse_partition_binary(pt_bytes, f"{label}@{pt_off:#x}")
 		validate_partition_layout(csv_entries, expected_entries, target["flash_size"], label)
 		validate_partition_layout(binary_entries, expected_entries, target["flash_size"], label)
-		app_entry = next(e for e in csv_entries if e[1] == "app" and e[0] in ("factory", "ota_0"))
+		app_entry = next(e for e in csv_entries if e[1] == "app" and e[0] == "ota_0")
 		if app_entry[3] != target["app_offset"]:
 			raise CheckFailure(
 				f"{label}: app offset 0x{app_entry[3]:x} != expected 0x{target['app_offset']:x}"
@@ -1092,31 +1090,23 @@ def validate_esp(repo: Path, dist: Path, reporter: Reporter, workflow_file: Path
 		if not project_name:
 			raise CheckFailure(f"{label}: esp_app_desc project_name is empty")
 
-		# If there is a standalone app artifact (8 MB OTA), validate identity and gate.
-		app_image = None
-		if target["has_app"]:
-			app_image = dist_file_bytes[app_path.name]
-			app_version, app_project = parse_esp_app_desc(app_image, 0, app_path.name)
-			if app_version != version_expected or not app_project:
-				raise CheckFailure(
-					f"{label}: app artifact desc mismatch: version={app_version!r} project={app_project!r}"
-				)
-			embedded = merged[target["app_offset"] : target["app_offset"] + len(app_image)]
-			if embedded != app_image:
-				raise CheckFailure(
-					f"{label}: merged app region does not equal {app_path.name}"
-				)
-			if len(merged) != target["app_offset"] + len(app_image):
-				raise CheckFailure(
-					f"{label}: merged image has trailing bytes after the app "
-					f"({len(merged)} != 0x{target['app_offset']:x}+{len(app_image)})"
-				)
-		else:
-			# For factory layouts, the app image starts at app_offset and extends
-			# to the end of the merged bin.
-			app_image = merged[target["app_offset"] :]
-			if len(app_image) < 32 or app_image[0] != 0xE9:
-				raise CheckFailure(f"{label}: no app image found at merged app offset")
+		# The standalone app image is the one inside the merged file.
+		app_image = dist_file_bytes[app_path.name]
+		app_version, app_project = parse_esp_app_desc(app_image, 0, app_path.name)
+		if app_version != version_expected or not app_project:
+			raise CheckFailure(
+				f"{label}: app artifact desc mismatch: version={app_version!r} project={app_project!r}"
+			)
+		embedded = merged[target["app_offset"] : target["app_offset"] + len(app_image)]
+		if embedded != app_image:
+			raise CheckFailure(
+				f"{label}: merged app region does not equal {app_path.name}"
+			)
+		if len(merged) != target["app_offset"] + len(app_image):
+			raise CheckFailure(
+				f"{label}: merged image has trailing bytes after the app "
+				f"({len(merged)} != 0x{target['app_offset']:x}+{len(app_image)})"
+			)
 
 		slot_bytes = target["slot_bytes"]
 		limit = slot_bytes * 90 // 100
@@ -1152,21 +1142,19 @@ def validate_esp(repo: Path, dist: Path, reporter: Reporter, workflow_file: Path
 			raise CheckFailure(
 				f"{label}: {copy_sidecar.name} differs from {sidecar_path.name}"
 			)
-		if target["has_app"]:
-			app_sidecar_path = dist / f"{label}-app.bin.json"
-			app_sidecar = load_json(app_sidecar_path)
-			app_expected = dict(primary_expected)
-			app_expected["kind"] = "app"
-			if app_sidecar != app_expected:
-				raise CheckFailure(
-					f"{label}: sidecar {app_sidecar_path.name} mismatch\n"
-					f"  actual:   {app_sidecar}\n  expected: {app_expected}"
-				)
+		app_sidecar_path = dist / f"{label}-app.bin.json"
+		app_sidecar = load_json(app_sidecar_path)
+		app_expected = dict(primary_expected)
+		app_expected["kind"] = "app"
+		if app_sidecar != app_expected:
+			raise CheckFailure(
+				f"{label}: sidecar {app_sidecar_path.name} mismatch\n"
+				f"  actual:   {app_sidecar}\n  expected: {app_expected}"
+			)
 
 		# Marker / placeholder uniqueness in every ESP image.
 		binary_checks: list[tuple[str, bytes]] = [(merged_path.name, merged)]
-		if target["has_app"]:
-			binary_checks.append((app_path.name, app_image))
+		binary_checks.append((app_path.name, app_image))
 		for binary_name, binary in binary_checks:
 			marker_hits = count_occurrences(binary, CFG_MARKER)
 			if len(marker_hits) != 1:

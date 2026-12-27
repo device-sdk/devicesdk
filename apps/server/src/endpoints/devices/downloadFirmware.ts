@@ -7,11 +7,8 @@ import {
 	commitDeviceTokenRotation,
 	prepareDeviceToken,
 } from "../../foundation/deviceToken";
-import {
-	ESP32_APP_OFFSET_FACTORY,
-	ESP32_APP_OFFSET_OTA,
-	recalculateEsp32Checksum,
-} from "../../foundation/esp32ImageChecksum";
+import { recalculateEsp32Checksum } from "../../foundation/esp32ImageChecksum";
+import { ESP32_RELEASES } from "../../foundation/esp32Releases";
 import { logger } from "../../foundation/logger";
 import { otaUnavailableResponse } from "../../foundation/otaAvailability";
 import { derToPem } from "../../foundation/otaCrypto";
@@ -71,10 +68,8 @@ export class DownloadFirmware extends BaseRoute {
 							pass: z.string().max(63).optional(),
 							host: z.string().optional(),
 							device_type: z.enum(DEVICE_TYPES),
-							// Physical flash size of the board being flashed. The
-							// 8 MB variant carries the A/B OTA layout; 4 MB boards
-							// use the factory-only image. Unknown values fall back
-							// to 4 MB (safe: no OTA, layout works on both).
+							// Flash layout of the image. Each chip has one published
+							// layout; another value gives an error.
 							flash_size: z
 								.number()
 								.int()
@@ -160,66 +155,36 @@ export class DownloadFirmware extends BaseRoute {
 		const material = await prepareDeviceToken(c, project.id, device.id);
 
 		const deviceType = data.body.device_type;
-		// Published ESP32 variants (plans/017): 4 MB boards keep the factory
-		// layout; only the C61 has the 8 MB A/B OTA layout. Other combinations
-		// are not published and must not silently serve a mismatched image.
-		const ESP32_VARIANTS: Record<
-			string,
-			{ size: "4mb" | "8mb"; bytes: number }[]
-		> = {
-			esp32: [{ size: "4mb", bytes: 4_194_304 }],
-			esp32c3: [{ size: "4mb", bytes: 4_194_304 }],
-			esp32c61: [{ size: "8mb", bytes: 8_388_608 }],
-		};
-		const requestedBytes = data.body.flash_size;
-		const variants = ESP32_VARIANTS[deviceType] ?? [];
-		let variant = variants[0];
-		let sizeLabel = variant?.size ?? "4mb";
-		let appOffset = ESP32_APP_OFFSET_FACTORY;
-		let firmwareKey: string;
-		let legacyKey: string | null = null;
-		let filename: string;
-		if (deviceType.startsWith("esp32")) {
-			const wanted = requestedBytes
-				? variants.find((entry) => entry.bytes === requestedBytes)
-				: variant;
-			if (!wanted) {
-				return c.json(
-					{
-						success: false,
-						error: `No ESP32 firmware is published for ${deviceType} with ${Math.round(
-							(requestedBytes ?? 0) / (1024 * 1024),
-						)} MB of flash.`,
-						code: "FLASH_SIZE_NOT_SUPPORTED",
-						device_type: deviceType,
-						hint:
-							deviceType === "esp32c61"
-								? "The C61 release uses the 8 MB A/B OTA layout; flash with --flash-size 8."
-								: "This target is published for 4 MB boards only; flash with --flash-size 4.",
-					},
-					400,
-				);
-			}
-			variant = wanted;
-			sizeLabel = variant.size;
-			appOffset =
-				sizeLabel === "8mb" ? ESP32_APP_OFFSET_OTA : ESP32_APP_OFFSET_FACTORY;
-			firmwareKey = `${deviceType}-${sizeLabel}-client.bin`;
-			// The legacy name (no size) only ever carried the 4 MB factory image,
-			// so it may back the 4 MB variant — with its 0x10000 app offset.
-			legacyKey = sizeLabel === "4mb" ? `${deviceType}-client.bin` : null;
-			filename = `${deviceType}-${sizeLabel}-client.bin`;
-		} else {
-			firmwareKey = `devicesdk-${deviceType}-client.uf2`;
-			filename = "devicesdk-client.uf2";
+		const release = ESP32_RELEASES[deviceType];
+		const sizeLabel = release ?? "4mb";
+		const requestedMb = data.body.flash_size
+			? data.body.flash_size / (1024 * 1024)
+			: null;
+		if (release && requestedMb !== null && release !== `${requestedMb}mb`) {
+			const mb = release.replace("mb", "");
+			return c.json(
+				{
+					success: false,
+					error: `No ESP32 firmware is published for ${deviceType} with ${requestedMb} MB of flash.`,
+					code: "FLASH_SIZE_NOT_SUPPORTED",
+					device_type: deviceType,
+					hint: `The ${deviceType} firmware uses the ${mb} MB layout; flash with --flash-size ${mb}.`,
+				},
+				400,
+			);
 		}
+		const firmwareKey = release
+			? `${deviceType}-${release}-client.bin`
+			: `devicesdk-${deviceType}-client.uf2`;
+		// Releases from before the sized names only had 4 MB images.
+		const legacyKey = release === "4mb" ? `${deviceType}-client.bin` : null;
+		let filename = release ? firmwareKey : "devicesdk-client.uf2";
 
 		let object = await c.env.FIRMWARES.get(firmwareKey);
 		if (!object && legacyKey) {
 			object = await c.env.FIRMWARES.get(legacyKey);
 			if (object) {
-				filename = `${deviceType}-client.bin`;
-				appOffset = ESP32_APP_OFFSET_FACTORY;
+				filename = legacyKey;
 			}
 		}
 		if (!object) {
@@ -330,7 +295,7 @@ export class DownloadFirmware extends BaseRoute {
 					bytes,
 					buildTrustRecord(trust.trust_seq, trust.otaKeysDer, trust.casDer),
 				);
-				await recalculateEsp32Checksum(bytes, appOffset);
+				await recalculateEsp32Checksum(bytes);
 			}
 
 			// Validate UF2 block structure after patching credentials.

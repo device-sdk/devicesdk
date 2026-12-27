@@ -1,5 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import { recalculateEsp32Checksum } from "../../src/foundation/esp32ImageChecksum";
+import {
+	findEsp32AppOffset,
+	recalculateEsp32Checksum,
+} from "../../src/foundation/esp32ImageChecksum";
 import { validateUf2Structure } from "../../src/foundation/picoUf2Checksum";
 
 const APP_OFFSET = 0x10000;
@@ -82,7 +85,7 @@ describe("recalculateEsp32Checksum", () => {
 		const checksumOffset = APP_OFFSET + alignedSize - 1;
 		bytes[checksumOffset] = 0x55;
 
-		await recalculateEsp32Checksum(bytes);
+		await recalculateEsp32Checksum(bytes, APP_OFFSET);
 
 		expect(bytes[checksumOffset]).toBe(expectedChecksum(segments));
 	});
@@ -97,7 +100,7 @@ describe("recalculateEsp32Checksum", () => {
 		const checksumOffset = APP_OFFSET + alignedSize - 1;
 		const hashOffset = checksumOffset + 1;
 
-		await recalculateEsp32Checksum(bytes);
+		await recalculateEsp32Checksum(bytes, APP_OFFSET);
 
 		// Checksum byte correct.
 		expect(bytes[checksumOffset]).toBe(expectedChecksum(segments));
@@ -114,7 +117,7 @@ describe("recalculateEsp32Checksum", () => {
 	test("checksum changes when patched data changes (idempotent recompute)", async () => {
 		const segments = [[1, 1, 1, 1]];
 		const bytes = buildEsp32Image({ segments, hashAppended: false });
-		await recalculateEsp32Checksum(bytes);
+		await recalculateEsp32Checksum(bytes, APP_OFFSET);
 		const imageSize = HEADER_SIZE + 8 + 4;
 		const alignedSize = Math.ceil((imageSize + 1) / 16) * 16;
 		const checksumOffset = APP_OFFSET + alignedSize - 1;
@@ -123,13 +126,15 @@ describe("recalculateEsp32Checksum", () => {
 		// Flip a data byte, recompute - checksum must follow.
 		const dataStart = APP_OFFSET + HEADER_SIZE + 8;
 		bytes[dataStart] ^= 0xff;
-		await recalculateEsp32Checksum(bytes);
+		await recalculateEsp32Checksum(bytes, APP_OFFSET);
 		expect(bytes[checksumOffset]).toBe(first ^ 0xff);
 	});
 
 	test("throws when the buffer is too small to hold the app header", async () => {
 		const bytes = new Uint8Array(APP_OFFSET); // exactly APP_OFFSET => <= guard
-		await expect(recalculateEsp32Checksum(bytes)).rejects.toThrow(/too small/i);
+		await expect(recalculateEsp32Checksum(bytes, APP_OFFSET)).rejects.toThrow(
+			/too small/i,
+		);
 	});
 
 	test("throws on a bad ESP image magic byte", async () => {
@@ -138,7 +143,9 @@ describe("recalculateEsp32Checksum", () => {
 			hashAppended: false,
 		});
 		bytes[APP_OFFSET] = 0x00; // corrupt magic
-		await expect(recalculateEsp32Checksum(bytes)).rejects.toThrow(/magic/i);
+		await expect(recalculateEsp32Checksum(bytes, APP_OFFSET)).rejects.toThrow(
+			/magic/i,
+		);
 	});
 
 	test("throws when a segment header runs past the buffer end", async () => {
@@ -148,7 +155,7 @@ describe("recalculateEsp32Checksum", () => {
 		});
 		// Claim two segments but the buffer only holds one segment's worth.
 		bytes[APP_OFFSET + 1] = 5;
-		await expect(recalculateEsp32Checksum(bytes)).rejects.toThrow(
+		await expect(recalculateEsp32Checksum(bytes, APP_OFFSET)).rejects.toThrow(
 			/extends beyond binary/i,
 		);
 	});
@@ -244,5 +251,25 @@ describe("recalculateEsp32Checksum at the 8 MB OTA app offset", () => {
 		expect(bytes[checksumOffset]).toBe(expectedChecksum(segments));
 		// And the factory offset was not used by mistake.
 		expect(bytes[0x10000]).toBe(0x00);
+	});
+});
+
+describe("findEsp32AppOffset", () => {
+	test("reads the first app of the partition table", () => {
+		const bytes = new Uint8Array(0x9000);
+		const view = new DataView(bytes.buffer);
+		for (const [index, type, offset] of [
+			[0, 1, 0x9000],
+			[1, 0, 0x20000],
+			[2, 0, 0x200000],
+		] as const) {
+			view.setUint16(0x8000 + index * 32, 0x50aa, true);
+			view.setUint8(0x8002 + index * 32, type);
+			view.setUint32(0x8004 + index * 32, offset, true);
+		}
+		expect(findEsp32AppOffset(bytes)).toBe(0x20000);
+		expect(() => findEsp32AppOffset(new Uint8Array(0x9000))).toThrow(
+			/no partition table/,
+		);
 	});
 });

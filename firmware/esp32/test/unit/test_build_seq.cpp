@@ -75,7 +75,9 @@ TEST(BuildSeq, OtaOfferMatchesTheSignedManifest) {
 
 TEST(BuildSeq, OtaTargetMustMatchTheCompiledDeviceType) {
     EXPECT_TRUE(devicesdk_ota_target_supported("esp32c61-8mb", "esp32c61"));
-    EXPECT_TRUE(devicesdk_ota_target_supported("esp32-8mb", "esp32"));
+    EXPECT_TRUE(devicesdk_ota_target_supported("esp32-4mb", "esp32"));
+    EXPECT_FALSE(devicesdk_ota_target_supported("esp32c3-4mb", "esp32"));
+    EXPECT_FALSE(devicesdk_ota_target_supported("esp32-16mb", "esp32"));
     EXPECT_FALSE(devicesdk_ota_target_supported("esp32-8mb", "esp32c61"));
     EXPECT_FALSE(devicesdk_ota_target_supported("esp32c61", "esp32c61"));
     EXPECT_FALSE(devicesdk_ota_target_supported("", "esp32c61"));

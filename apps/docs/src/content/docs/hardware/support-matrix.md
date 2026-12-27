@@ -28,7 +28,7 @@ The tests on the ESP32-C61 covered the encrypted connection and firmware updates
 | Board | Encrypted connection (TLS) | Firmware updates over the network |
 |---|---|---|
 | ESP32-C61 (8 MB) | Tested on the board | Tested on the board |
-| ESP32, ESP32-C3 (4 MB) | Compiled and tested without hardware | Not available, USB only |
+| ESP32, ESP32-C3 (4 MB) | Compiled and tested without hardware | Compiled. The 4 MB layout was tested on an ESP32-C61 |
 | Pico W, Pico 2 W | Compiled and tested without hardware | Not available, USB only |
 
 ### What each column means
@@ -85,6 +85,10 @@ Still not exercised on hardware anywhere: ESP32 and ESP32-C3 (heap, TLS, OTA),
 Pico TLS/radio, changing Wi-Fi SSID on a second AP, and physical power loss
 during NVS/OTA writes. All C61 resilience results above come from one C61 8 MB
 board; they do not cover 4 MB boards or Pico.
+
+The 4 MB layout (two slots of 1.9 MB) was tested on the same C61 on 2026-12-27:
+updates into the second slot and back into the first, and the return to the
+previous firmware after an image that crashes at the start.
 
 ## Related
 

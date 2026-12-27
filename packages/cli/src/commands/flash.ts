@@ -29,7 +29,7 @@ interface FlashOptions {
 	port?: string;
 	baud?: number;
 	before?: string;
-	/** Physical flash size in MB: 4 = factory-only image, 8 = A/B OTA image. */
+	/** Flash layout in MB: 4 or 8. */
 	flashSize?: number;
 	json?: boolean;
 }
@@ -37,8 +37,7 @@ interface FlashOptions {
 const FLASH_DOCS = "https://docs.devicesdk.com/cli/flash/";
 
 /**
- * Published ESP32 flash-size variants (plans/017): 4 MB factory layout for
- * esp32/esp32c3, 8 MB A/B OTA for esp32c61. Returns null for anything else so
+ * Published ESP32 flash layouts: 4 MB for esp32/esp32c3, 8 MB for esp32c61. Returns null for anything else so
  * the caller can fail with a clear message before downloading.
  */
 export function flashSizeFor(
@@ -209,7 +208,7 @@ export default async function flash(
 					`Invalid --flash-size ${options.flashSize}: expected 4 or 8 (MB).`,
 					"invalid_flash_size",
 					{
-						hint: "Use --flash-size 4 for factory-layout boards or 8 for the C61 A/B OTA layout.",
+						hint: "Leave --flash-size out to use the layout of the chip.",
 						docs: FLASH_DOCS,
 					},
 				);

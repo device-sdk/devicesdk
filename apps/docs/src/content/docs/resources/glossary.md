@@ -30,7 +30,7 @@ The words that these pages use, in two groups. Each one links to the page that e
 | **Flash** | To write the firmware to a board over USB, with its Wi-Fi, server address and token. [Flash](/cli/flash/) |
 | **KV** | Key-value storage of a device on the server. It keeps values between restarts of the script. [KV](/concepts/kv-inspector/) |
 | **MCP** | The protocol that lets AI agents use your server through tools, at `/mcp`. [MCP server](/mcp/) |
-| **OTA** | A firmware update over Wi-Fi. It works on ESP32 boards with 8 MB of flash. [Updating firmware](/guides/updating-firmware/) |
+| **OTA** | A firmware update over Wi-Fi. It works on ESP32 boards. [Updating firmware](/guides/updating-firmware/) |
 | **Project** | A group of devices that can call each other and share environment variables. |
 | **RPC** | A call from the script of one device to a method of another, through `this.env.DEVICES`. [Inter-device communication](/guides/inter-device-communication/) |
 | **Scope** | What a token may do: `read`, `write`, `hardware` or `admin`. [Authentication](/concepts/auth/) |

@@ -37,7 +37,7 @@ uint32_t devicesdk_build_seq_floor_load(void);
 /** Raises the floor to max(floor, build_seq); commit only from an OTA commit. */
 bool devicesdk_build_seq_floor_commit(uint32_t build_seq);
 
-/** True when the signed manifest target matches "<device_type>-8mb". */
+/** True when the signed manifest target matches "<device_type>-4mb" or "-8mb". */
 bool devicesdk_ota_target_supported(const char *manifest_target,
                                     const char *device_type);
 

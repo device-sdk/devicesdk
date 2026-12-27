@@ -48,27 +48,7 @@ function withTrustBlock(bytes: Uint8Array): Uint8Array {
  * recalculateEsp32Checksum can still walk the structure.
  */
 function buildEsp32Blob(): Uint8Array {
-	const payload = enc.encode(PLACEHOLDERS);
-	const dataLen = payload.length;
-	const imageSize = HEADER_SIZE + 8 + dataLen;
-	const alignedSize = Math.ceil((imageSize + 1) / 16) * 16;
-	// hash_appended = 1 → exercise the SHA256 recompute path on download.
-	const total = APP_OFFSET + alignedSize + 32;
-
-	const bytes = new Uint8Array(total);
-	for (let i = 0; i < APP_OFFSET; i++) bytes[i] = i & 0xff;
-	bytes[APP_OFFSET] = ESP_IMAGE_MAGIC;
-	bytes[APP_OFFSET + 1] = 1; // one segment
-	bytes[APP_OFFSET + 23] = 1; // hash appended
-
-	const segOff = APP_OFFSET + HEADER_SIZE;
-	bytes[segOff + 3] = 0x40; // load addr (arbitrary, non-zero high byte)
-	bytes[segOff + 4] = dataLen & 0xff;
-	bytes[segOff + 5] = (dataLen >> 8) & 0xff;
-	bytes[segOff + 6] = (dataLen >> 16) & 0xff;
-	bytes[segOff + 7] = (dataLen >> 24) & 0xff;
-	bytes.set(payload, segOff + 8);
-	return withTrustBlock(bytes);
+	return buildEsp32BlobAt(APP_OFFSET);
 }
 
 function buildEsp32BlobAt(appOffset: number): Uint8Array {
@@ -78,6 +58,10 @@ function buildEsp32BlobAt(appOffset: number): Uint8Array {
 	const alignedSize = Math.ceil((imageSize + 1) / 16) * 16;
 	const total = appOffset + alignedSize + 32;
 	const bytes = new Uint8Array(total);
+	// Partition table with only the app.
+	const table = new DataView(bytes.buffer, 0x8000, 32);
+	table.setUint16(0, 0x50aa, true);
+	table.setUint32(4, appOffset, true);
 	bytes[appOffset] = ESP_IMAGE_MAGIC;
 	bytes[appOffset + 1] = 1;
 	bytes[appOffset + 23] = 1;
@@ -645,7 +629,6 @@ describe("firmware download: flash-size variants", () => {
 		const out = new Uint8Array(await res.arrayBuffer());
 		const text = new TextDecoder("latin1").decode(out);
 		expect(text).not.toContain(OLD_TOKEN);
-		// Factory offset holds filler; the app stayed at 0x20000.
 		expect(out[0x20000]).toBe(ESP_IMAGE_MAGIC);
 	});
 

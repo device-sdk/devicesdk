@@ -4,8 +4,8 @@
 Usage: check-sdkconfig.py <sdkconfig> <4mb|8mb>
 
 Enforces the plans/017 security posture: no secure boot, no flash encryption and
-no eFuse anti-rollback in any variant; bootloader rollback and the task-WDT
-panic only where they exist (8 MB OTA layout).
+no eFuse anti-rollback; bootloader rollback and the task-WDT panic in every
+variant.
 """
 import sys
 
@@ -66,25 +66,17 @@ for key, value in sorted(values.items()):
             f"{key}={value} is a test-only fault injection and must stay disabled in release/CI images"
         )
 
-if size == "8mb":
-    require("CONFIG_ESPTOOLPY_FLASHSIZE", '"8MB"')
-    require("CONFIG_PARTITION_TABLE_CUSTOM_FILENAME", '"partitions-8mb-ota.csv"')
-    require("CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE", "y")
-    require("CONFIG_ESP_TASK_WDT_PANIC", "y")
-    require("CONFIG_ESP_COREDUMP_ENABLE_TO_FLASH", "y")
-    require("CONFIG_DEVICESDK_HEAP_MIN_FREE", "32000")
-    require("CONFIG_DEVICESDK_HEAP_MIN_LARGEST", "28000")
-    require("CONFIG_DEVICESDK_HEAP_OTA_MIN_LARGEST", "18432")
-    require("CONFIG_DEVICESDK_HEAP_FRAG_MAX_FAILURES", "3")
-else:
-    require("CONFIG_ESPTOOLPY_FLASHSIZE", '"4MB"')
-    require("CONFIG_PARTITION_TABLE_CUSTOM_FILENAME", '"partitions-4mb-factory.csv"')
-    require("CONFIG_DEVICESDK_HEAP_MIN_FREE", "24000")
-    require("CONFIG_DEVICESDK_HEAP_MIN_LARGEST", "20000")
-    require("CONFIG_DEVICESDK_HEAP_OTA_MIN_LARGEST", "16000")
-    require("CONFIG_DEVICESDK_HEAP_FRAG_MAX_FAILURES", "0")
-    if values.get("CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE") == "y":
-        errors.append("4 MB factory layout must not enable bootloader rollback")
+require("CONFIG_ESPTOOLPY_FLASHSIZE", f'"{size.upper()}"')
+require("CONFIG_PARTITION_TABLE_CUSTOM_FILENAME", f'"partitions-{size}-ota.csv"')
+require("CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE", "y")
+require("CONFIG_ESP_TASK_WDT_PANIC", "y")
+require("CONFIG_ESP_COREDUMP_ENABLE_TO_FLASH", "y")
+# Only the C61 is measured; the other chips have more RAM.
+measured = values.get("CONFIG_IDF_TARGET") == '"esp32c61"'
+require("CONFIG_DEVICESDK_HEAP_MIN_FREE", "32000" if measured else "24000")
+require("CONFIG_DEVICESDK_HEAP_MIN_LARGEST", "28000" if measured else "20000")
+require("CONFIG_DEVICESDK_HEAP_OTA_MIN_LARGEST", "18432" if measured else "16000")
+require("CONFIG_DEVICESDK_HEAP_FRAG_MAX_FAILURES", "3" if measured else "0")
 
 if errors:
     print(f"check-sdkconfig: {size} variant is not acceptable:", file=sys.stderr)

@@ -38,9 +38,9 @@ shared `@devicesdk/core/engine`, and the simulator binary dependency is gone.
 
 ## Firmware
 
-- OTA updates - _shipped (8 MB ESP32 only):_ signed ECDSA P-256 manifests,
+- OTA updates - _shipped (ESP32):_ signed ECDSA P-256 manifests,
   A/B slots, HTTPS download with pinned CA, `PENDING_VERIFY` commit/rollback and
-  anti-downgrade. Pico and 4 MB ESP32 boards remain USB-only.
+  anti-downgrade. Pico boards remain USB-only.
 - WebSocket reassembly on ESP32 - _shipped:_ messages up to 4608 bytes, in one
   or more frames. On TLS connections the free heap is the tighter limit: a
   command with an array of hundreds of bytes can still be refused.

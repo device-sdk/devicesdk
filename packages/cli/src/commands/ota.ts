@@ -152,7 +152,8 @@ export function formatOtaOverview(devices: OtaDeviceOverview[]): string[] {
 		let state = device.state.replaceAll("_", " ");
 		if (device.state === "update_available" && update) {
 			state = `update to ${update.version ?? `build ${update.build}`}`;
-			if (!update.approved) state += " (not signed yet: devicesdk ota sign)";
+			if (!update.approved)
+				state += ` (not signed yet: devicesdk ota sign ${update.target})`;
 		} else if (device.state === "updating" && attempt) {
 			state = `updating to build ${attempt.build}: ${attempt.status}`;
 		}

@@ -441,7 +441,7 @@ export function registerAdminTools(
 			title: TOOL_ANNOTATIONS.devicesdk_device_ota.title,
 			description: scopedDescription(
 				"devicesdk_device_ota",
-				"Send a signed OTA offer to one connected 8 MB ESP32 device: it downloads the image over HTTPS with its pinned CA, verifies signature/SHA-256/build and reboots. Needs hardware and confirm:true with the plan_token from dry_run; an explicit build needs admin. Track it with devicesdk_device_ota_status.",
+				"Send a signed OTA offer to one connected ESP32 device: it downloads the image over HTTPS with its pinned CA, verifies signature/SHA-256/build and reboots. Needs hardware and confirm:true with the plan_token from dry_run; an explicit build needs admin. Track it with devicesdk_device_ota_status.",
 			),
 			inputSchema: z.object({
 				projectId: projectIdParam,

@@ -397,7 +397,7 @@ pool is gone). To cut GitHub-hosted minutes:
   version bump), or `workflow_dispatch`: the full three-target `build` job;
   `validate-artifacts` and a separate host `attest` job (no container, main
   ref only, downloads the uploaded artifact, checks SHA256SUMS and attests the
-  four signable binaries) run after it. `workflow_dispatch` is the manual
+  six signable binaries) run after it. `workflow_dispatch` is the manual
   full-build escape hatch; with `publish=false` it builds/validates/attests all
   three targets without creating a release.
 - `publish-release` needs `build`, `validate-artifacts`, `attest` and

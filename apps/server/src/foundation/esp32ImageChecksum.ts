@@ -1,6 +1,6 @@
 /**
- * Recalculates the XOR checksum and SHA256 hash for an ESP-IDF app image
- * embedded at offset 0x10000 in a merged firmware binary.
+ * Recalculates the XOR checksum and SHA256 hash of the ESP-IDF app image inside
+ * a merged firmware binary.
  *
  * ESP-IDF image format (at APP_OFFSET):
  *   [24-byte header: magic 0xE9 at byte 0, segment_count at byte 1, hash_appended at byte 23]
@@ -10,17 +10,34 @@
  *   [32-byte SHA256 hash if hash_appended=1]
  */
 
-/** Factory layout app offset; 8 MB OTA layouts flash the app at 0x20000. */
-export const ESP32_APP_OFFSET_FACTORY = 0x10000;
-export const ESP32_APP_OFFSET_OTA = 0x20000;
+const PARTITION_TABLE_OFFSET = 0x8000;
+const PARTITION_TABLE_SIZE = 0xc00;
+const PARTITION_MAGIC = 0x50aa;
+const PARTITION_TYPE_APP = 0;
 const HEADER_SIZE = 24;
 const SEGMENT_HEADER_SIZE = 8; // 4-byte load_addr + 4-byte data_len
 const ESP_IMAGE_MAGIC = 0xe9;
 const CHECKSUM_INIT = 0xef;
 
+/** Offset of the first app in the partition table of a merged image. */
+export function findEsp32AppOffset(bytes: Uint8Array): number {
+	const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.length);
+	const end = Math.min(
+		PARTITION_TABLE_OFFSET + PARTITION_TABLE_SIZE,
+		bytes.length - 32,
+	);
+	for (let entry = PARTITION_TABLE_OFFSET; entry <= end; entry += 32) {
+		if (view.getUint16(entry, true) !== PARTITION_MAGIC) break;
+		if (bytes[entry + 2] === PARTITION_TYPE_APP) {
+			return view.getUint32(entry + 4, true);
+		}
+	}
+	throw new Error("The firmware image has no partition table with an app");
+}
+
 export async function recalculateEsp32Checksum(
 	bytes: Uint8Array,
-	appOffset: number = ESP32_APP_OFFSET_FACTORY,
+	appOffset: number = findEsp32AppOffset(bytes),
 ): Promise<void> {
 	if (bytes.length < appOffset + HEADER_SIZE) {
 		throw new Error(

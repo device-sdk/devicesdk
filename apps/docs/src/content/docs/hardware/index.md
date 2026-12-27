@@ -13,12 +13,12 @@ DeviceSDK runs on five Wi-Fi boards. Use this page to choose one, then open its 
 - **[Raspberry Pi Pico 2W](/hardware/pico-2w/)** RP2350 board with the same pins as the Pico W, a faster chip and more memory.
 - **[ESP32](/hardware/esp32/)** Classic dual-core board with the most pins and analog inputs, but no LED strips or chip temperature.
 - **[ESP32-C3](/hardware/esp32-c3/)** Small, cheap board that also comes with a built-in 0.42 inch OLED.
-- **[ESP32-C61](/hardware/esp32-c61/)** Wi-Fi 6 board, and the only one that updates its firmware over the network.
+- **[ESP32-C61](/hardware/esp32-c61/)** Wi-Fi 6 board, the one that we test every release on.
 - **[Support Matrix](/hardware/support-matrix/)** What was compiled, tested without hardware and tested on a real board.
 
 Which one to choose:
 
-- **Firmware updates without a USB cable:** ESP32-C61.
+- **Firmware updates without a USB cable:** an ESP32 of any type.
 - **A battery:** an ESP32 of any type. The Pico firmware has no [deep sleep](/guides/battery/).
 - **An LED strip:** any board except the classic ESP32.
 - **Two I2C buses, or two SPI buses:** Pico W or Pico 2 W.
@@ -45,7 +45,7 @@ Other chips, such as the ESP32-S3, are not supported.
 | Watchdog | 5 to 8 s, cannot be turned off | From 1 s | From 1 s | From 1 s |
 | [Deep sleep](/guides/battery/) | No | Yes | Yes | Yes |
 | [Wi-Fi setup from a phone](/guides/wifi-setup/) | No | Yes | Yes | Yes |
-| [Firmware updates over the network](/guides/updating-firmware/) | No, USB | No, USB | No, USB | Yes |
+| [Firmware updates over the network](/guides/updating-firmware/) | No, USB | Yes | Yes | Yes |
 | Onboard LED | Pin 99 | Pin 99 | Pin 99 | Pin 99 |
 
 A command that the firmware of a board does not have fails at once with [`command_not_supported`](/errors/command_not_supported/).
@@ -67,7 +67,7 @@ All pins work at 3.3 V. A 5 V signal on an input can damage the board.
 
 ## When you need to flash
 
-Flash a board over USB once. After that, [`devicesdk deploy`](/cli/deploy/) updates your script over the network. A new firmware version needs USB again, except on the ESP32-C61.
+Flash a board over USB once. After that, [`devicesdk deploy`](/cli/deploy/) updates your script over the network. An ESP32 also [updates its firmware](/guides/updating-firmware/) over the network; a Pico needs USB again.
 
 ## Troubleshooting
 

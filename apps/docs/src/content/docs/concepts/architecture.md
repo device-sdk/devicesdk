@@ -94,7 +94,7 @@ Scripts of the same project can [call each other](/guides/inter-device-communica
 - **Encrypted by default.** The server makes its own certificate authority. The firmware that you download contains it, and the board connects only to a server with a certificate from it.
 - **Each board has its own token**, which opens the connection of that device and nothing else.
 - **Scripts are trusted.** The threads protect the server from mistakes, not from bad intentions: a script can do what the server can do.
-- **Firmware updates over Wi-Fi are signed**, on ESP32 boards with 8 MB of flash.
+- **Firmware updates over Wi-Fi are signed.** ESP32 boards have them.
 
 See [Security](/guides/security/) and [Authentication](/concepts/auth/).
 

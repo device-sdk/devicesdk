@@ -62,21 +62,21 @@ does not read it. It contains no publish, release, tag or deploy path.
   `firmware/esp32/scripts/build-variants.sh`, which runs the per-variant
   `check-sdkconfig.py` guard (no secure boot, flash encryption or eFuse
   anti-rollback; pinned-CA TLS; stack/heap settings).
-- Parses `partitions-4mb-factory.csv` and `partitions-8mb-ota.csv` and compares
+- Parses `partitions-4mb-ota.csv` and `partitions-8mb-ota.csv` and compares
   them byte-for-byte with the partition table embedded at `0x8000` in every
   merged image (including its MD5 record). Verifies no overlaps, all
-  partitions inside flash, the exact 4 MB factory and 8 MB A/B layouts, app
-  offset `0x10000` / `0x20000` and slot size `0x1F0000` / `0x300000`.
+  partitions inside flash, the exact 4 MB and 8 MB A/B layouts, app offset
+  `0x20000` and slot size `0x1E0000` / `0x300000`.
 - Reads `esp_app_desc_t` from each binary, checks the image magic and that the
   version equals `<package.json version>+<10-digit BUILD_SEQ>` (pre-releases
   keep the package version).
 - Enforces the 90% slot gate for every target and reports the exact app
   size/percentage.
 - Validates every sidecar JSON (`<label>.json`, `<label>-client.bin.json`,
-  and `<label>-app.bin.json` for the 8 MB OTA app): exact keys, target, flash
+  and `<label>-app.bin.json` for the app): exact keys, target, flash
   size, layout, app offset, kind (`merged`/`app`), `slot_bytes`, and
   `table_sha256` equal to SHA-256 of the partition table in the image. The
-  standalone 8 MB app must equal the app region embedded in the merged image.
+  standalone app must equal the app region embedded in the merged image.
 - Checks `DEVICESDK_UNPATCHED_IMG`, the `TRUST_BLOCK` prefix and all six
   credential placeholders occur **exactly once** in every relevant image; the
   `TRUST_BLOCK` must be the pristine zero-tail placeholder (invalid CRC).

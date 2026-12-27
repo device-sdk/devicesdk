@@ -26,7 +26,12 @@ describe("ota project overview", () => {
 					...device,
 					device_id: "long-id",
 					state: "update_available",
-					update: { build: 2, version: "1.1.0+0000000002", approved: false },
+					update: {
+						target: "esp32c61-8mb",
+						build: 2,
+						version: "1.1.0+0000000002",
+						approved: false,
+					},
 					last_attempt: {
 						build: 2,
 						status: "rolled_back",
@@ -46,7 +51,7 @@ describe("ota project overview", () => {
 			]),
 		).toEqual([
 			"a        1.0.0+0000000001    up to date",
-			"long-id  1.0.0+0000000001    update to 1.1.0+0000000002 (not signed yet: devicesdk ota sign) (last attempt rolled back)",
+			"long-id  1.0.0+0000000001    update to 1.1.0+0000000002 (not signed yet: devicesdk ota sign esp32c61-8mb) (last attempt rolled back)",
 			"a        1.0.0+0000000001    updating to build 2: downloading",
 			"a        -                   offline",
 		]);

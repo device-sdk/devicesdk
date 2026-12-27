@@ -59,10 +59,11 @@ static bool safe_id(const char *value) {
 bool devicesdk_ota_target_supported(const char *manifest_target,
                                     const char *device_type) {
     if (!manifest_target || !device_type) return false;
-    char expected[48];
-    int n = snprintf(expected, sizeof(expected), "%s-8mb", device_type);
-    return n > 0 && (size_t)n < sizeof(expected) &&
-           strcmp(manifest_target, expected) == 0;
+    size_t len = strlen(device_type);
+    if (len == 0 || strncmp(manifest_target, device_type, len) != 0) return false;
+    // The size is the one of the release; the app itself runs on both layouts.
+    const char *size = manifest_target + len;
+    return strcmp(size, "-4mb") == 0 || strcmp(size, "-8mb") == 0;
 }
 
 bool devicesdk_ota_offer_fields_match(const char *offer_target,

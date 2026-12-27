@@ -431,7 +431,7 @@ program
 	)
 	.option(
 		"--flash-size <mb>",
-		"Board flash size in MB (4 = factory layout, 8 = A/B OTA layout; default: 8 for esp32c61, 4 otherwise)",
+		"Board flash size in MB (4 or 8; default: 8 for esp32c61, 4 otherwise)",
 		(value) => parseInt(value, 10),
 	)
 	.option("--json", "Emit progress events and a final JSON document")
@@ -809,7 +809,7 @@ Restore is offline: on the server host, with the server stopped,
 
 const otaCmd = program
 	.command("ota")
-	.description("Manage signed OTA releases and offers (ESP32 8 MB)");
+	.description("Manage signed OTA releases and offers (ESP32)");
 
 otaCmd
 	.command("keys")

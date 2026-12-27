@@ -24,6 +24,10 @@ function buildEsp32Blob(): Uint8Array {
 	const alignedSize = Math.ceil((imageSize + 1) / 16) * 16;
 	const total = APP_OFFSET + alignedSize + 32;
 	const bytes = new Uint8Array(total);
+	// Partition table with only the app.
+	const table = new DataView(bytes.buffer, 0x8000, 32);
+	table.setUint16(0, 0x50aa, true);
+	table.setUint32(4, APP_OFFSET, true);
 	bytes[APP_OFFSET] = 0xe9; // esp image magic
 	bytes[APP_OFFSET + 1] = 1; // one segment
 	bytes[APP_OFFSET + 23] = 1; // hash appended

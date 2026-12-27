@@ -15,22 +15,6 @@ static const char *TAG = "trust_store";
 #define DEVICESDK_TRUST_NVS_KEY_A "trust_a"
 #define DEVICESDK_TRUST_NVS_KEY_B "trust_b"
 #define DEVICESDK_TRUST_NVS_KEY_HASH "cfg_hash"
-
-/*
- * NVS profile (plans/017 §10). The 4 MB partition has only 0x6000 (24 KB) of
- * NVS, so it stores a reduced store: one OTA key and two P-256 DER CAs of at
- * most 1 KB each (~2.2 KB per blob, two blobs ~4.4 KB). The 8 MB layout has
- * 0x8000 and keeps the full 2-key / 3-CA, 1536-byte-CA store.
- */
-#if defined(CONFIG_ESPTOOLPY_FLASHSIZE_8MB)
-#define DEVICESDK_TRUST_NVS_MAX_KEYS 2
-#define DEVICESDK_TRUST_NVS_MAX_CAS 3
-#define DEVICESDK_TRUST_NVS_MAX_CA_BYTES 1536
-#else
-#define DEVICESDK_TRUST_NVS_MAX_KEYS 1
-#define DEVICESDK_TRUST_NVS_MAX_CAS 2
-#define DEVICESDK_TRUST_NVS_MAX_CA_BYTES 1024
-#endif
 #endif
 
 /*
@@ -217,19 +201,6 @@ size_t devicesdk_trust_store_serialize(
     }
     write_le32(buf + pos, devicesdk_trust_crc32(buf, pos));
     return need;
-}
-
-bool devicesdk_trust_store_fits(
-    const devicesdk_trust_store_t *store,
-    uint8_t max_keys,
-    uint8_t max_cas,
-    uint16_t max_ca_bytes) {
-    if (!store) return false;
-    if (store->n_keys > max_keys || store->n_cas > max_cas) return false;
-    for (uint8_t i = 0; i < store->n_cas; i++) {
-        if (store->ca_len[i] > max_ca_bytes) return false;
-    }
-    return true;
 }
 
 bool devicesdk_trust_store_select(
@@ -490,16 +461,6 @@ void devicesdk_trust_boot_init(void) {
 
     bool wrote_trust = false;
     if (s_current.trust_seq == 0 || block->trust_seq >= s_current.trust_seq) {
-        if (!devicesdk_trust_store_fits(block, DEVICESDK_TRUST_NVS_MAX_KEYS,
-                                        DEVICESDK_TRUST_NVS_MAX_CAS,
-                                        DEVICESDK_TRUST_NVS_MAX_CA_BYTES)) {
-            ESP_LOGW(TAG,
-                     "TRUST_BLOCK does not fit the NVS profile (keys=%u cas=%u); "
-                     "keeping NVS trust_seq=%u",
-                     (unsigned)block->n_keys, (unsigned)block->n_cas,
-                     (unsigned)s_current.trust_seq);
-            goto cleanup;
-        }
         block->trust_seq =
             devicesdk_trust_store_merged_seq(block->trust_seq, s_current.trust_seq);
         /* If NVS already holds the same state, only (re)write cfg_hash: a

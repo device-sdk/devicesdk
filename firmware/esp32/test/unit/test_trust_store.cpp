@@ -190,22 +190,6 @@ TEST(TrustStore, SeedsTheLowerSlotAndNeverDowngradesTheSequence) {
     EXPECT_EQ(devicesdk_trust_store_merged_seq(8, 3), 8u);
 }
 
-TEST(TrustStore, AppliesThe4MbProfile) {
-    devicesdk_trust_store_t store;
-    fill_store(store, 1, 0x01, 0x02);
-    EXPECT_TRUE(devicesdk_trust_store_fits(&store, 1, 2, 1024));
-
-    store.n_keys = 2;
-    store.key_len[1] = 8;
-    EXPECT_FALSE(devicesdk_trust_store_fits(&store, 1, 2, 1024));
-    EXPECT_TRUE(devicesdk_trust_store_fits(&store, 2, 3, 1536));
-
-    store.n_keys = 1;
-    store.ca_len[0] = 1025;
-    EXPECT_FALSE(devicesdk_trust_store_fits(&store, 1, 2, 1024));
-    EXPECT_TRUE(devicesdk_trust_store_fits(&store, 2, 3, 1536));
-}
-
 TEST(TrustStore, DerivesStableKeyAndCaIds) {
     devicesdk_trust_store_t store;
     std::memset(&store, 0, sizeof(store));

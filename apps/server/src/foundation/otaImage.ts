@@ -1,9 +1,7 @@
 import { stat } from "node:fs/promises";
 import { join } from "node:path";
 import { parseFirmwareBuildSeq } from "@devicesdk/core";
-
-/** Chips whose release ships an unpatched app image for the 8 MB OTA layout. */
-const OTA_TARGETS = ["esp32c61-8mb"] as const;
+import { OTA_TARGETS } from "./esp32Releases";
 
 // esp_app_desc_t follows the image header (24 bytes) and the first segment
 // header (8 bytes): magic word, secure version, 8 reserved bytes, version[32].

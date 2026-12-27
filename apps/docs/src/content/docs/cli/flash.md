@@ -38,7 +38,7 @@ On Windows, flash an ESP32 [from the dashboard](#flash-from-the-dashboard).
 | `-t, --timeout <ms>` | How long to wait for the board | `60000` for ESP32, `120000` for Pico |
 | `-b, --baud <rate>` | Serial speed for ESP32 | `460800` |
 | `--before <method>` | `default_reset`, or `no_reset` when you put the board in boot mode by hand | `default_reset` |
-| `--flash-size <mb>` | Flash of the ESP32: `8` can [update over the network](/guides/updating-firmware/), `4` can't | `8` for ESP32-C61, `4` for the others |
+| `--flash-size <mb>` | Flash layout of the ESP32. Each chip has one, so you do not need this option | `8` for ESP32-C61, `4` for the others |
 | `--host <url>` | Server to download from and to write to the board | the server you are logged in to |
 | `-c, --config <path>` | Path of `devicesdk.ts` | [searched](/cli/#which-project-and-device-a-command-uses) |
 | `--json` | Print [events and a JSON document](#json-output) | off |
@@ -147,7 +147,7 @@ If the device stays offline:
 
 ## Flash again
 
-Flash a board again to change its Wi-Fi or server address, or to install newer firmware on a Pico or an ESP32 with 4 MB. An ESP32 with 8 MB can [update over the network](/guides/updating-firmware/).
+Flash a board again to change its Wi-Fi or server address, or to install newer firmware on a Pico. An ESP32 can [update over the network](/guides/updating-firmware/).
 
 The Wi-Fi password and the token are in the flash of the board, not encrypted. Someone who has the board can read them. The CLI also leaves the firmware it downloaded in `.devicesdk/firmware/`, with the same data: don't commit that directory.
 

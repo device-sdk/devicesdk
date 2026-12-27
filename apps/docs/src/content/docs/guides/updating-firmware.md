@@ -11,11 +11,12 @@ Each server release brings the matching firmware for the devices. After you upda
 
 | Board | How to update |
 |---|---|
-| ESP32 flashed with the 8 MB layout, the default for the ESP32-C61 | Over the network, as on this page |
-| ESP32 flashed with the 4 MB layout | [Over USB](/cli/flash/) |
+| ESP32-C61 | Over the network, as on this page |
+| ESP32 and ESP32-C3 with firmware 1.1.0 or later | Over the network, as on this page |
+| ESP32 and ESP32-C3 with firmware 1.0.0 | [Over USB](/cli/flash/), one last time |
 | Raspberry Pi Pico W and Pico 2 W | [Over USB](/cli/flash/) |
 
-The device must have been flashed over USB once with firmware 1.0.0 or later.
+Every board gets its first firmware over USB. On the ESP32 and ESP32-C3, firmware 1.1.0 divides the flash memory in another way to make room for updates, and only a flash over USB can do that.
 
 ## From the dashboard
 
@@ -29,12 +30,12 @@ Update one device first. Continue with the others when it is back online.
 
 ```bash
 devicesdk ota status greenhouse                 # what each device runs
-devicesdk ota sign esp32c61-8mb                 # once per release
+devicesdk ota sign esp32c61-8mb                 # once per release and chip
 devicesdk ota update greenhouse sensor-1 --yes  # one device
 devicesdk ota update greenhouse --yes           # all of them
 ```
 
-Without `--yes`, `ota update` only shows what it would do. See [`devicesdk ota`](/cli/ota/).
+The names to sign are `esp32-4mb`, `esp32c3-4mb` and `esp32c61-8mb`. Without `--yes`, `ota update` only shows what it would do. See [`devicesdk ota`](/cli/ota/).
 
 ## The first update of each release
 

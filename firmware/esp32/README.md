@@ -29,11 +29,12 @@ published to versioned GitHub Releases (tagged `firmware-esp32@vX.Y.Z`) only whe
 the changeset "Version packages" PR bumps the firmware version, and bundled into the
 Docker image.
 
-**Flash size matters:** only boards with **8 MB** get the A/B OTA layout
-(`partitions-8mb-ota.csv`: `ota_0`/`ota_1`/`otadata`/`coredump`). 4 MB boards
-(e.g. the ESP32-C3 Super Mini) keep the single `factory` layout, have no OTA and are
-updated over USB only. The firmware reports its flash size and the derived `ota`
-capability in the handshake; the server refuses OTA on boards without it.
+Every image has an A/B OTA layout with rollback (`ota_0`/`ota_1`/`otadata`/
+`coredump`): `partitions-8mb-ota.csv` for the C61, and `partitions-4mb-ota.csv`,
+with smaller slots, for the ESP32 and the C3. Firmware 1.0.0 had a single
+`factory` slot on 4 MB, so those boards need one more flash over USB. The
+firmware derives the `ota` capability in the handshake from the partition table;
+the server refuses OTA on boards without it.
 
 ### Build sequence and trust store (P1b)
 
@@ -73,15 +74,10 @@ capability in the handshake; the server refuses OTA on boards without it.
   lowers `trust_seq`; an image whose block is older than NVS is ignored. If the
   hash write keeps failing, seeding stops after three boots; when NVS already
   holds the same state only the hash is retried, not the trust blobs.
-- 4 MB boards use a reduced profile (1 OTA key, 2 CAs of at most 1 KB) because
-  the 4 MB NVS is only six 4 KB pages; 8 MB boards keep the full 2-key/3-CA
-  profile. `scripts/nvs_budget.py` models NVS pages, blob chunks and the
-  one-page GC reserve: the reduced 4 MB store needs three blob pages plus one
-  GC page (4/6), while the full store needs 7/6 and does not fit. `nvs_partition_gen` also accepts three max-size blobs in 0x6000,
-  but that only proves a one-shot image, not the runtime log/GC cycle. The
-  trust store's boot buffers are heap-allocated and freed before Wi-Fi starts;
-  only the active ~4.7 KB store remains resident (`.bss` drops by 19,280 B on
-  all three targets).
+- `scripts/nvs_budget.py` models NVS pages, blob chunks and the one-page GC
+  reserve: the full store (2 OTA keys, 3 CAs) needs 7 of the 8 pages. The trust
+  store's boot buffers are heap-allocated and freed before Wi-Fi starts; only the
+  active ~4.7 KB store remains resident.
 - The handshake adds optional `build_seq`, `trust_seq`, `ota_key_ids[]` and
   `ca_ids[]`. The server treats them as advisory, parses each in isolation and
   never rejects a handshake because of them; the version suffix remains the
@@ -108,7 +104,7 @@ The rest of this document is for **firmware contributors** building from source.
 ### Configure, build, flash
 
 ```bash
-# 4 MB factory layout (no OTA) or 8 MB A/B OTA layout:
+# 4 MB or 8 MB layout, both with A/B OTA:
 export SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.defaults.esp32c61;sdkconfig.defaults.8mb"
 idf.py set-target esp32c61     # or esp32 / esp32c3
 idf.py build
@@ -138,8 +134,7 @@ writes `otadata` separately.
 
 The build produces `build/devicesdk-client.bin`. CI repackages bootloader + partition table +
 app into the per-target/per-size `<target>-<size>-client.bin` artifacts the CLI flashes
-(bootloader offset `0x1000` on ESP32, `0x0` on the RISC-V C3/C61; app at `0x10000` on the
-factory layout and `0x20000` on the 8 MB OTA layout). The sidecar records the layout,
+(bootloader offset `0x1000` on ESP32, `0x0` on the RISC-V C3/C61; app at `0x20000`). The sidecar records the layout,
 flash size, app offset and partition-table hash so a flash can be validated against the
 device before writing.
 

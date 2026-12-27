@@ -185,9 +185,8 @@ and the pinned CA are provisioned at flash time: `devicesdk flash` downloads the
 `<target>-<size>-client.bin` release asset (or Pico UF2) and patches config and trust slots into
 it. The host can be an mDNS name; flashing with `--host https://devicesdk.local:8080` lets the
 device resolve the server over mDNS even if its DHCP lease changes. Firmware releases have
-versioned GitHub Releases, which the server downloads. ESP32 boards with 8 MB flash
-use an A/B layout and support signed OTA (`devicesdk ota`); Pico and 4 MB ESP32 boards update
-firmware over USB only, while script updates deploy over WebSocket either way. See the
+versioned GitHub Releases, which the server downloads. ESP32 boards use
+an A/B layout and support signed OTA (`devicesdk ota`); Pico boards update firmware over USB only, while script updates deploy over WebSocket either way. See the
 [OTA guide](https://docs.devicesdk.com/guides/ota-signing/) and
 [TLS guide](https://docs.devicesdk.com/guides/self-hosting/#tls-with-a-pinned-ca).
 

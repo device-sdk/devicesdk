@@ -69,6 +69,7 @@ export class GetProjectOta extends BaseRoute {
 									firmware_version: z.string().nullable(),
 									update: z
 										.object({
+											target: z.string(),
 											build: z.number().int(),
 											version: z.string().nullable(),
 											approved: z.boolean(),

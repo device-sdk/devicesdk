@@ -160,10 +160,8 @@ async function update() {
   const targets = pending.value;
   updating.value = true;
   try {
-    const unapproved = targets.filter((d) => d.update && !d.update.approved && d.device_type);
-    for (const type of new Set(unapproved.map((d) => d.device_type))) {
-      await firmwareService.approve(`${type}-8mb`);
-    }
+    const unapproved = targets.flatMap((d) => (d.update && !d.update.approved ? d.update.target : []));
+    for (const target of new Set(unapproved)) await firmwareService.approve(target);
     const result = await firmwareService.update(
       props.projectId,
       targets.map((d) => d.device_id),

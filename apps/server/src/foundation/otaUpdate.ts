@@ -4,6 +4,7 @@ import {
 	type DeviceStatusResult,
 	getDeviceConnectionStatus,
 } from "./deviceStatus";
+import { otaTarget } from "./esp32Releases";
 import {
 	activeOtaAttempt,
 	createOtaAttempt,
@@ -13,8 +14,6 @@ import {
 import { recordOtaAudit } from "./otaAudit";
 import type { CachedAppImage } from "./otaImage";
 import type { SignedManifestRow } from "./otaSigning";
-
-const OTA_MIN_FLASH = 8 * 1024 * 1024;
 
 export interface OtaRefusal {
 	code: string;
@@ -29,20 +28,20 @@ function otaRefusal(status: DeviceStatusResult): OtaRefusal | null {
 	if (!status.capabilities.includes("ota")) {
 		return {
 			code: "ota_not_supported",
-			error: "This board has no OTA capability; use USB.",
-		};
-	}
-	const flashSize = status.flashSize ?? 0;
-	if (flashSize < OTA_MIN_FLASH) {
-		return {
-			code: "ota_not_supported",
-			error: `OTA requires an 8 MB layout (device reports ${flashSize} bytes).`,
+			error:
+				"This firmware cannot update over the network: flash the board over USB.",
 		};
 	}
 	if (!status.deviceType) {
 		return {
 			code: "invalid_handshake",
 			error: "Device did not announce its type.",
+		};
+	}
+	if (!otaTarget(status.deviceType)) {
+		return {
+			code: "ota_not_supported",
+			error: `There are no updates over the network for ${status.deviceType}.`,
 		};
 	}
 	return null;
@@ -81,7 +80,7 @@ export async function offerOta(
 	const refusal = otaRefusal(status);
 	if (refusal) return { ok: false, ...refusal };
 
-	const target = `${status.deviceType}-8mb`;
+	const target = otaTarget(status.deviceType ?? "") as string;
 	const currentBuild = status.buildSeq ?? 0;
 	const row = (
 		input.build
@@ -166,7 +165,12 @@ export interface OtaDeviceOverview {
 	device_type: string | null;
 	firmware_version: string | null;
 	/** Newest build this device can move to; null when there is none. */
-	update: { build: number; version: string | null; approved: boolean } | null;
+	update: {
+		target: string;
+		build: number;
+		version: string | null;
+		approved: boolean;
+	} | null;
 	last_attempt: {
 		build: number;
 		status: string;
@@ -202,7 +206,7 @@ export async function describeOtaDevice(
 
 	let update: OtaDeviceOverview["update"] = null;
 	if (!refusal) {
-		const target = `${status.deviceType}-8mb`;
+		const target = otaTarget(status.deviceType ?? "") as string;
 		const signed = db
 			.query("SELECT MAX(build) AS build FROM ota_manifests WHERE target = ?1")
 			.get(target) as { build: number | null };
@@ -211,6 +215,7 @@ export async function describeOtaDevice(
 		const build = Math.max(signedBuild, image?.build ?? 0);
 		if (build > (status.buildSeq ?? 0)) {
 			update = {
+				target,
 				build,
 				version: image?.build === build ? image.version : null,
 				approved: build === signedBuild,

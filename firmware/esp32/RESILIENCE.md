@@ -1,8 +1,9 @@
 # Firmware resilience: OTA interruption, rollback and physical power loss
 
 This note records how the ESP32 OTA/layout stack behaves under interruption and
-which guarantees the firmware relies on. It applies to the 8 MB A/B layout
-(`partitions-8mb-ota.csv`); 4 MB boards are USB-only.
+which guarantees the firmware relies on. It applies to both layouts
+(`partitions-8mb-ota.csv` and `partitions-4mb-ota.csv`), which only differ in
+the size of the app slots.
 
 ## Test-only fault injection
 

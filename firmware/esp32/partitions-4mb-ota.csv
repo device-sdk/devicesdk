@@ -1,0 +1,9 @@
+# Name,   Type, SubType, Offset,  Size,   Flags
+# 4 MB boards (ESP32, ESP32-C3): A/B OTA with rollback. The same layout as
+# partitions-8mb-ota.csv up to ota_0, with smaller slots.
+nvs,      data, nvs,      0x9000,   0x8000,
+otadata,  data, ota,      0x11000,  0x2000,
+phy_init, data, phy,      0x13000,  0x1000,
+ota_0,    app,  ota_0,    0x20000,  0x1E0000,
+ota_1,    app,  ota_1,    0x200000, 0x1E0000,
+coredump, data, coredump, 0x3E0000, 0x20000,

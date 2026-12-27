@@ -31,7 +31,7 @@ describe("firmware target matrix", () => {
 		const esp32 = payload.targets.find((t) => t.device_type === "esp32");
 		expect(esp32?.image_asset).toBe("esp32-4mb-client.bin");
 		expect(esp32?.flash_size_mb).toBe(4);
-		expect(esp32?.ota).toBe(false);
+		expect(esp32?.ota).toBe(true);
 		const c61 = payload.targets.find((t) => t.device_type === "esp32c61");
 		expect(c61?.flash_size_mb).toBe(8);
 		expect(c61?.ota).toBe(true);

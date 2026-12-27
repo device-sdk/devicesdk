@@ -720,7 +720,7 @@ export interface DeviceFirmware {
   state: 'update_available' | 'up_to_date' | 'updating' | 'offline' | 'unsupported';
   device_type: string | null;
   firmware_version: string | null;
-  update: { build: number; version: string | null; approved: boolean } | null;
+  update: { target: string; build: number; version: string | null; approved: boolean } | null;
   last_attempt: {
     build: number;
     status: string;

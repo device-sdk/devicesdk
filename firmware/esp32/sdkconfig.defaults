@@ -20,12 +20,21 @@ CONFIG_LWIP_DNS_SUPPORT_MDNS_QUERIES=y
 # Wi-Fi setup portal.
 CONFIG_HTTPD_MAX_REQ_HDR_LEN=1536
 
-# Build defaults: 4 MB factory layout (no OTA), so a bare `idf.py set-target`
-# works for the common board. The .8mb fragment overrides this.
+# Build defaults: the 4 MB layout, so a bare `idf.py set-target` works for the
+# common board. The .8mb fragment overrides this.
 CONFIG_ESPTOOLPY_FLASHSIZE_4MB=y
-CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions-4mb-factory.csv"
-# Secure boot and flash encryption are deliberately out of scope; the CI
-# guard (scripts/check-sdkconfig.py) fails the build if either gets enabled.
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions-4mb-ota.csv"
+# Every layout has two app slots: the bootloader goes back to the previous one
+# when a new firmware crashes or never connects.
+CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y
+CONFIG_ESP_TASK_WDT_PANIC=y
+CONFIG_ESP_COREDUMP_ENABLE_TO_FLASH=y
+# Secure boot, flash encryption and eFuse anti-rollback are deliberately out of
+# scope (plans/017); scripts/check-sdkconfig.py fails the build if one of them
+# gets enabled.
+# CONFIG_BOOTLOADER_APP_ANTI_ROLLBACK is not set
+# CONFIG_SECURE_BOOT is not set
+# CONFIG_SECURE_FLASH_ENC_ENABLED is not set
 
 # --- Free memory -----------------------------------------------------------
 # The TLS buffers (16 KB in, 4 KB out) exist only while a record is read or

@@ -54,6 +54,12 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 	return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+function definedKeys(value: Record<string, unknown>): string[] {
+	return Object.keys(value)
+		.filter((key) => value[key] !== undefined)
+		.sort();
+}
+
 function deepEqual(a: unknown, b: unknown): boolean {
 	if (a === b) return true;
 	if (typeof a !== typeof b) return false;
@@ -64,8 +70,9 @@ function deepEqual(a: unknown, b: unknown): boolean {
 		return a.every((item, i) => deepEqual(item, b[i]));
 	}
 	if (isPlainObject(a) && isPlainObject(b)) {
-		const aKeys = Object.keys(a).sort();
-		const bKeys = Object.keys(b).sort();
+		// The board gets JSON, where an undefined field does not exist.
+		const aKeys = definedKeys(a);
+		const bKeys = definedKeys(b);
 		if (aKeys.length !== bKeys.length) return false;
 		return aKeys.every(
 			(key, i) => key === bKeys[i] && deepEqual(a[key], b[key]),

@@ -21,7 +21,7 @@ def artefact(tmp_path: Path, size="8mb", flash=8388608, offset=0x20000, kind="me
             {
                 "target": "esp32c61",
                 "flash_size": flash,
-                "layout": f"ota-{size}" if size == "8mb" else f"factory-{size}",
+                "layout": f"ota-{size}",
                 "app_offset": offset,
                 "kind": kind,
                 "slot_bytes": 0x300000,
@@ -189,31 +189,24 @@ def _sdkconfig(tmp_path: Path, variant: str, extra: dict | None = None) -> Path:
     values = {
         "CONFIG_ESP_MAIN_TASK_STACK_SIZE": "5120",
     }
-    if variant == "8mb":
-        values.update(
-            {
-                "CONFIG_ESPTOOLPY_FLASHSIZE": '"8MB"',
-                "CONFIG_PARTITION_TABLE_CUSTOM_FILENAME": '"partitions-8mb-ota.csv"',
-                "CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE": "y",
-                "CONFIG_ESP_TASK_WDT_PANIC": "y",
-                "CONFIG_ESP_COREDUMP_ENABLE_TO_FLASH": "y",
-                "CONFIG_DEVICESDK_HEAP_MIN_FREE": "32000",
-                "CONFIG_DEVICESDK_HEAP_MIN_LARGEST": "28000",
-                "CONFIG_DEVICESDK_HEAP_OTA_MIN_LARGEST": "18432",
-                "CONFIG_DEVICESDK_HEAP_FRAG_MAX_FAILURES": "3",
-            }
-        )
-    else:
-        values.update(
-            {
-                "CONFIG_ESPTOOLPY_FLASHSIZE": '"4MB"',
-                "CONFIG_PARTITION_TABLE_CUSTOM_FILENAME": '"partitions-4mb-factory.csv"',
-                "CONFIG_DEVICESDK_HEAP_MIN_FREE": "24000",
-                "CONFIG_DEVICESDK_HEAP_MIN_LARGEST": "20000",
-                "CONFIG_DEVICESDK_HEAP_OTA_MIN_LARGEST": "16000",
-                "CONFIG_DEVICESDK_HEAP_FRAG_MAX_FAILURES": "0",
-            }
-        )
+    values.update(
+        {
+            "CONFIG_ESPTOOLPY_FLASHSIZE": f'"{variant.upper()}"',
+            "CONFIG_PARTITION_TABLE_CUSTOM_FILENAME": f'"partitions-{variant}-ota.csv"',
+            "CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE": "y",
+            "CONFIG_ESP_TASK_WDT_PANIC": "y",
+            "CONFIG_ESP_COREDUMP_ENABLE_TO_FLASH": "y",
+        }
+    )
+    heap = {
+        "4mb": ("esp32", "24000", "20000", "16000", "0"),
+        "8mb": ("esp32c61", "32000", "28000", "18432", "3"),
+    }[variant]
+    values["CONFIG_IDF_TARGET"] = f'"{heap[0]}"'
+    for key, value in zip(
+        ("MIN_FREE", "MIN_LARGEST", "OTA_MIN_LARGEST", "FRAG_MAX_FAILURES"), heap[1:]
+    ):
+        values[f"CONFIG_DEVICESDK_HEAP_{key}"] = value
     values.update(extra or {})
     path = tmp_path / f"sdkconfig-{variant}"
     path.write_text("".join(f"{k}={v}\n" for k, v in values.items()))

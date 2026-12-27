@@ -90,8 +90,8 @@ bool devicesdk_build_connected_message(
     cJSON_AddStringToObject(payload, "firmware_version", firmware_version);
     cJSON_AddStringToObject(payload, "device_type", device_type);
 
-    // OTA is derived from the partition table, not from a build flag: 4 MB
-    // boards flash the factory-only layout and have no next update partition.
+    // OTA is derived from the partition table, not from a build flag: a board
+    // with a layout from before 1.1.0 has no next update partition.
     bool has_ota = false;
     uint32_t flash_size = 0;
 #if defined(ESP_PLATFORM)

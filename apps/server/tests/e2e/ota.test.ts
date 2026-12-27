@@ -1346,7 +1346,12 @@ describe("project firmware overview and fleet update", () => {
 			device_id: string;
 			state: string;
 			firmware_version: string | null;
-			update: { build: number; version: string; approved: boolean } | null;
+			update: {
+				target: string;
+				build: number;
+				version: string;
+				approved: boolean;
+			} | null;
 			last_attempt: { status: string; build: number } | null;
 		}[];
 	};
@@ -1358,10 +1363,15 @@ describe("project firmware overview and fleet update", () => {
 			"esp32c61-8mb-app.bin",
 			appImage("1.2.0+0000000300"),
 		);
+		await srv.services.FIRMWARES.put(
+			"esp32c3-4mb-app.bin",
+			appImage("1.2.0+0000000300"),
+		);
 		const sockets = [];
 		for (const [id, buildSeq, capabilities] of [
 			["c61", 299, ["ota"]],
 			["current", 300, ["ota"]],
+			["small", 299, ["ota"]],
 			["usb-only", 299, ["set_gpio_state"]],
 		] as const) {
 			if (id !== "c61") {
@@ -1380,7 +1390,8 @@ describe("project firmware overview and fleet update", () => {
 				flashSize: 8_388_608,
 				buildSeq,
 				firmwareVersion: `1.1.0+0000000${buildSeq}`,
-				deviceType: "esp32c61",
+				// The release of the chip counts, not the size of the flash.
+				deviceType: id === "small" ? "esp32c3" : "esp32c61",
 			});
 			sockets.push(socket);
 		}
@@ -1398,15 +1409,19 @@ describe("project firmware overview and fleet update", () => {
 			).result;
 		const before = await overview();
 		expect(before.releases).toEqual([
+			{ target: "esp32c3-4mb", version: "1.2.0+0000000300", build: 300 },
 			{ target: "esp32c61-8mb", version: "1.2.0+0000000300", build: 300 },
 		]);
 		expect(before.devices.map((d) => [d.device_id, d.state])).toEqual([
 			["c61", "update_available"],
 			["current", "up_to_date"],
 			["never-seen", "offline"],
+			["small", "update_available"],
 			["usb-only", "unsupported"],
 		]);
+		expect(before.devices[3]?.update).toMatchObject({ target: "esp32c3-4mb" });
 		expect(before.devices[0]?.update).toEqual({
+			target: "esp32c61-8mb",
 			build: 300,
 			version: "1.2.0+0000000300",
 			approved: false,
@@ -1443,6 +1458,7 @@ describe("project firmware overview and fleet update", () => {
 					{ device_id: "c61", sent: true, build: 300 },
 					{ device_id: "current", sent: false, code: "no_release" },
 					{ device_id: "never-seen", sent: false, code: "device_offline" },
+					{ device_id: "small", sent: false, code: "no_release" },
 					{ device_id: "usb-only", sent: false, code: "ota_not_supported" },
 				],
 			},
@@ -1471,7 +1487,7 @@ describe("project firmware overview and fleet update", () => {
 		expect((res.body as { code?: string }).code).toBe("version_build_mismatch");
 		const missing = await srv.post("/v1/admin/ota/sign", {
 			token: auth.token,
-			body: { target: "esp32c3-8mb" },
+			body: { target: "esp32s2-4mb" },
 		});
 		expect((missing.body as { code?: string }).code).toBe("artifact_missing");
 	});

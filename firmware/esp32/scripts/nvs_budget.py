@@ -12,8 +12,7 @@ The peak is three blobs: trust_a, trust_b and the copy being written before
 the old index is retired. Small keys (namespace, cfg_hash, build floor, seed
 attempts) add a few entries.
 
-The 4 MB layout uses one key and two CAs of at most 1 KB: three blob pages
-plus one GC page = 4/6. The full store needs 7/6 pages and does not fit.
+Every layout has the same NVS partition.
 """
 import math
 import sys
@@ -23,8 +22,7 @@ ENTRY = 32
 ENTRIES_PER_PAGE = 126
 CHUNK_MAX = ENTRY * (ENTRIES_PER_PAGE - 1)  # 4000 bytes
 SMALL_KEYS_ENTRIES = 5  # namespace + cfg_hash + build_floor + seed_tries
-NVS_4MB_PAGES = 0x6000 // PAGE
-NVS_8MB_PAGES = 0x8000 // PAGE
+NVS_PAGES = 0x8000 // PAGE
 
 
 def record_size(keys, ca_bytes, cas):
@@ -55,26 +53,6 @@ def check(label, pages, record):
     return required <= pages
 
 
-ok = True
-minimal_4mb = check(
-    "4mb profile (1 key, 2 CAs x 1024)", NVS_4MB_PAGES, record_size(1, 1024, 2)
+sys.exit(
+    0 if check("2 keys, 3 CAs x 1536", NVS_PAGES, record_size(2, 1536, 3)) else 1
 )
-full_4mb = check(
-    "4mb with the full store (2 keys, 3 CAs x 1536)",
-    NVS_4MB_PAGES,
-    record_size(2, 1536, 3),
-)
-full_8mb = check(
-    "8mb profile (2 keys, 3 CAs x 1536)", NVS_8MB_PAGES, record_size(2, 1536, 3)
-)
-ok = ok and minimal_4mb and full_8mb
-
-if full_4mb:
-    print(
-        "full store on 4 MB fits only with one spare page in the dense model; "
-        "chunk tails/fragmentation are not guaranteed -> keep the reduced profile"
-    )
-else:
-    print("full store on 4 MB does not fit -> keep the reduced profile")
-
-sys.exit(0 if ok else 1)

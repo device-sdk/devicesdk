@@ -88,7 +88,7 @@ examples of any command.
 | `devicesdk backup download <id>` | Download one archive and check its SHA-256 (`--out <path>`) | Yes (`--json`) | [backup download](/cli/backup/#backup-download) |
 | `devicesdk backup verify <file>` | Verify an archive locally (manifest, checksums, passphrase) | Yes (`--json`) | [backup verify](/cli/backup/#backup-verify) |
 
-### Signed OTA (ESP32 8 MB)
+### Signed OTA (ESP32)
 
 | Command | Description | `--json` | Reference |
 |---|---|---|---|

@@ -15,7 +15,7 @@ The classic ESP32 (WROOM modules, ESP32-DevKitC) has two cores and more pins tha
 | Memory | 520 KB RAM, 4 MB flash on most modules |
 | Wi-Fi | 2.4 GHz |
 | Logic level | 3.3 V |
-| Firmware updates | USB only |
+| Firmware updates | [Over the network](/guides/updating-firmware/) from firmware 1.1.0, or USB |
 
 ## Pin mapping
 
@@ -56,7 +56,6 @@ It does not have:
 
 - **LED strips (WS2812).** Use an [ESP32-C3](/hardware/esp32-c3/), an [ESP32-C61](/hardware/esp32-c61/) or a Pico.
 - **Chip temperature.** `getTemperature()` fails. Use a [sensor](/guides/using-i2c/#sensor-drivers).
-- **Firmware updates over the network.**
 
 ## Limits
 

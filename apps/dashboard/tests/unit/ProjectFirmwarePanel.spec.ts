@@ -48,7 +48,7 @@ const outdated = (id: string, approved: boolean) =>
   device({
     device_id: id,
     state: "update_available",
-    update: { build: 2, version: "1.1.0+0000000002", approved },
+    update: { target: "esp32c61-8mb", build: 2, version: "1.1.0+0000000002", approved },
   });
 const updatingDevice = device({
   state: "updating",

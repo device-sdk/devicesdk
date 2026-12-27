@@ -15,7 +15,7 @@ The ESP32-C3 is a small and cheap single-core board. Unlike the classic [ESP32](
 | Memory | 400 KB RAM, 4 MB flash on most boards |
 | Wi-Fi | 2.4 GHz |
 | Logic level | 3.3 V |
-| Firmware updates | USB only |
+| Firmware updates | [Over the network](/guides/updating-firmware/) from firmware 1.1.0, or USB |
 
 ## Pin mapping
 
@@ -51,8 +51,6 @@ Not every board has all of them: check its pinout.
 - [Local rules](/guides/local-rules/), up to 16
 - [Deep sleep](/guides/battery/) and [Wi-Fi setup from a phone](/guides/wifi-setup/)
 - Chip temperature, watchdog and reboot
-
-It does not have firmware updates over the network.
 
 ## Limits
 

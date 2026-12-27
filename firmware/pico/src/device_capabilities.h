@@ -44,6 +44,7 @@ struct devicesdk_telemetry_t {
     uint32_t free_heap_bytes;
     int16_t rssi_dbm;
     const char *reset_reason;  // "power_on", "watchdog", ...
+    uint32_t local_rules = 0;
     bool failsafe_applied = false;  // The fail-safe outputs were set while offline
 };
 

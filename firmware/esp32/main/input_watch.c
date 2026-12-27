@@ -16,6 +16,7 @@ bool input_watch_set(const input_config_t *config) {
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
 #include "response_queue.h"
+#include "rule_engine.h"
 
 static const char *TAG = "Inputs";
 
@@ -41,9 +42,10 @@ static void poll_inputs(void *arg) {
             xQueueSend(gpio_notification_queue, &notification, 0);
         }
     }
+    rule_engine_watch(now_ms);
 }
 
-static bool start_timer(void) {
+bool input_watch_start(void) {
     if (s_timer) return true;
     const esp_timer_create_args_t args = {.callback = poll_inputs, .name = "inputs",
                                           .skip_unhandled_events = true};
@@ -59,7 +61,7 @@ bool input_watch_set(const input_config_t *config) {
     taskENTER_CRITICAL(&s_lock);
     bool ok = gpio_input_set(s_inputs, config);
     taskEXIT_CRITICAL(&s_lock);
-    return ok && (config->events == 0 || start_timer());
+    return ok && (config->events == 0 || input_watch_start());
 }
 
 #endif

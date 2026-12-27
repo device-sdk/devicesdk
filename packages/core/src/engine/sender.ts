@@ -6,6 +6,7 @@ import type {
 	CounterReading,
 	DeviceSenderInterface,
 	KVInterface,
+	LocalRule,
 	ServoOptions,
 } from "../runtime.js";
 import { validateServo } from "../validation.js";
@@ -181,6 +182,20 @@ export class EngineDeviceSender implements DeviceSenderInterface {
 				outputs: Object.entries(outputs).map(([pin, state]) => ({
 					pin: Number(pin),
 					state,
+				})),
+			},
+		});
+	}
+
+	async setLocalRules(rules: LocalRule[]): Promise<void> {
+		// The board can refuse a pin: this must not fail silently.
+		await this.sendCommandAndWait({
+			type: "configure_local_rules",
+			payload: {
+				rules: rules.map(({ when, set, onlyOffline }) => ({
+					when,
+					set: { pin: set.pin, state: set.state, for_ms: set.forMs },
+					only_offline: onlyOffline,
 				})),
 			},
 		});

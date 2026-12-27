@@ -357,6 +357,22 @@ await this.env.DEVICE.configureFailsafe(30_000, { 4: "low", 5: "low" });
 - When the server is back, the outputs stay as they are until your script sets them. The device log has a line saying that the fail-safe was used.
 - Up to 16 pins, including PWM pins, which stop their signal. A new call replaces the previous one, and `{}` turns it off.
 
+## Local rules
+
+```typescript
+setLocalRules(rules: LocalRule[]): Promise<void>
+```
+
+Rules that the board follows by itself, also without the server and after a power cut:
+
+```typescript
+await this.env.DEVICE.setLocalRules([
+  { when: { pin: 4, event: "click" }, set: { pin: 5, state: "toggle" } },
+]);
+```
+
+Up to 16, saved on the board. See [Rules without the server](/guides/local-rules/) for everything that a rule can do.
+
 ## Watchdog
 
 ```typescript

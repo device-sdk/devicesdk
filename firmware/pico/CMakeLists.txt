@@ -68,6 +68,7 @@ add_executable(devicesdk-client
         src/multicore/shared_buffers.cpp
         src/multicore/core1_worker.cpp
         src/multicore/input_watch.cpp
+        src/multicore/rule_engine.cpp
         src/commands/i2c_command_handler.cpp
         src/commands/i2c_batch_write.cpp
         src/commands/sensor_commands.cpp
@@ -160,6 +161,8 @@ target_link_libraries(devicesdk-client
         hardware_spi
         hardware_uart
         hardware_pio
+        hardware_flash
+        pico_flash
         pico_lwip_mbedtls
         pico_mbedtls
 )

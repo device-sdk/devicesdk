@@ -48,6 +48,7 @@ export const COMMAND_CLASSES = {
 	watchdog_configure: "disrupt",
 	watchdog_feed: "actuate",
 	configure_failsafe: "actuate",
+	configure_local_rules: "actuate",
 	spi_configure: "actuate",
 	spi_transfer: "actuate",
 	spi_write: "actuate",
@@ -136,6 +137,11 @@ export function commandEffects(type: DeviceCommandType): string[] {
 	if (type === "configure_failsafe") {
 		return [
 			"Changes what the outputs do when the device loses the server: this replaces the fail-safe that the script configured, until the device restarts or the script sets it again.",
+		];
+	}
+	if (type === "configure_local_rules") {
+		return [
+			"Replaces the rules that the board follows by itself, also in its flash memory. The script sets its own again when the device connects.",
 		];
 	}
 	switch (commandClass(type)) {

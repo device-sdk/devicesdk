@@ -9,6 +9,9 @@
 #include "multicore/response_queue.h"
 #include "multicore/shared_buffers.h"
 #include "multicore/core1_worker.h"
+#include "multicore/input_watch.h"
+#include "multicore/rule_engine.h"
+#include "pico/flash.h"
 #include "hardware/watchdog.h"
 #include "pico/rand.h"
 #include "lwip/netif.h"
@@ -342,6 +345,12 @@ static void process_worker_responses() {
                     payload["status"] = picojson::value("success");
                     break;
                 }
+                case CMD_RULES_CONFIGURE: {
+                    response["type"] = picojson::value("command_ack");
+                    payload["command"] = picojson::value("configure_local_rules");
+                    payload["status"] = picojson::value("success");
+                    break;
+                }
                 case CMD_WATCHDOG_CONFIGURE: {
                     response["type"] = picojson::value("command_ack");
                     payload["command"] = picojson::value("watchdog_configure");
@@ -473,11 +482,14 @@ static void process_gpio_notifications() {
     gpio_notification_t notification;
 
     while (queue_try_remove(&g_gpio_notification_queue, &notification)) {
-        bool level = notification.event & INPUT_LEVEL_EVENTS;
+        char rule[16] = "";
+        if (notification.event & (RULE_EVENT_LOW | RULE_EVENT_HIGH)) {
+            snprintf(rule, sizeof(rule), ",\"rule\":%u", notification.rule);
+        }
         char json[128];
-        snprintf(json, sizeof(json), "{\"type\":\"%s\",\"payload\":{\"pin\":%d,\"%s\":\"%s\"}}",
-                 level ? "gpio_state_changed" : "button_event", notification.pin,
-                 level ? "state" : "event", input_event_name(notification.event));
+        snprintf(json, sizeof(json), "{\"type\":\"%s\",\"payload\":{\"pin\":%u,\"%s\":\"%s\"%s}}",
+                 input_message_type(notification.event), notification.pin,
+                 input_message_field(notification.event), input_event_name(notification.event), rule);
         ws_send_response(json);
     }
 }
@@ -502,6 +514,7 @@ static void sanitize_credential(const char* src, size_t src_len, char* dest, siz
 }
 
 void blink(int count) {
+    if (rule_engine_uses_led()) return;
     for (int i = 0; i < count; ++i) {
         cyw43_arch_gpio_put(CYW43_WL_GPIO_LED_PIN, 1);
         sleep_ms(100);
@@ -564,6 +577,25 @@ int main() {
     cyw43_arch_lwip_end();
     printf("[Main] DHCP hostname: %s\n", dhcp_hostname);
 
+    // Initialize inter-core queues BEFORE launching Core 1
+    queue_init(&g_command_queue, sizeof(worker_command_t), 8);
+    queue_init(&g_response_queue, sizeof(worker_response_t), 16);
+    queue_init(&g_gpio_notification_queue, sizeof(gpio_notification_t), 32);
+
+    // Initialize shared buffers
+    shared_buffers_init();
+
+    // Initialize Core 1 worker state
+    core1_worker_init();
+
+    // Before the Wi-Fi: the local rules work without it.
+    flash_safe_execute_core_init();
+    rule_engine_init(project_id, device_id);
+    input_watch_start();
+
+    // Launch Core 1 worker
+    multicore_launch_core1(core1_entry);
+
     // Retry the initial association with exponential backoff instead of
     // halting: a router that is still booting after a power cut should not
     // brick the device until someone re-plugs it.
@@ -582,20 +614,6 @@ int main() {
         printf("[Main] connected to %s, IP %s, RSSI %d dBm\n",
                wifi_ssid, ip4addr_ntoa(netif_ip4_addr(&cyw43_state.netif[0])), rssi);
     }
-
-    // Initialize inter-core queues BEFORE launching Core 1
-    queue_init(&g_command_queue, sizeof(worker_command_t), 8);
-    queue_init(&g_response_queue, sizeof(worker_response_t), 16);
-    queue_init(&g_gpio_notification_queue, sizeof(gpio_notification_t), 32);
-
-    // Initialize shared buffers
-    shared_buffers_init();
-
-    // Initialize Core 1 worker state
-    core1_worker_init();
-
-    // Launch Core 1 worker
-    multicore_launch_core1(core1_entry);
 
     // Static: the client owns the 4.6 KB rx buffer, which must not sit on the
     // 8 KB main stack.
@@ -705,6 +723,7 @@ int main() {
                 telemetry.rssi_dbm = (int16_t)rssi;
                 telemetry.reset_reason = reset_reason_string();
                 telemetry.failsafe_applied = core1_take_failsafe_applied();
+                telemetry.local_rules = rule_engine_count();
                 std::string conn_msg = devicesdk_build_connected_message(
                     DEVICESDK_FIRMWARE_VERSION, DEVICESDK_DEVICE_TYPE, &telemetry);
                 client.send_text(conn_msg.c_str());

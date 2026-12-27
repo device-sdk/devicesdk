@@ -132,6 +132,7 @@ export class DeviceSim {
 				rssi_dbm?: number;
 				reset_reason?: string;
 				failsafe_applied?: boolean;
+				local_rules?: number;
 			};
 			buildSeq?: number;
 			flashSize?: number;

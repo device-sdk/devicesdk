@@ -17,7 +17,7 @@ On the server. The board runs a fixed firmware that connects to the server over 
 
 ### What happens when the server or the Wi-Fi is down?
 
-The board keeps its outputs as they are and tries to connect again until it can. If an output must not stay on, such as a heater, set a [fail-safe](/concepts/device-api/#fail-safe-outputs): the board then switches it by itself.
+The board keeps its outputs as they are and tries to connect again until it can. If an output must not stay on, such as a heater, set a [fail-safe](/concepts/device-api/#fail-safe-outputs): the board then switches it by itself. To keep a button or a sensor working, use [local rules](/guides/local-rules/).
 
 ### Is DeviceSDK free?
 

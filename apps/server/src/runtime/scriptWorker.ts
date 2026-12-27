@@ -126,6 +126,7 @@ async function load(options: WorkerCalls["load"]["args"][0]): Promise<void> {
 			throw Object.assign(new Error(message), details);
 		},
 		isConnectionAlive: () => alive,
+		hasLocalRules: () => (firmware?.telemetry?.local_rules ?? 0) > 0,
 		echoConsole: true,
 	});
 }

@@ -7,7 +7,7 @@
 
 #include "device_capabilities.h"
 #include "failsafe.h"
-#include "gpio_input.h"
+#include "local_rules.h"
 #include "pulse_counter.h"
 
 // Maximum sizes for variable-length data in commands
@@ -68,6 +68,7 @@ typedef enum {
     CMD_WATCHDOG_FEED,
 
     // Outputs to set after too long without the server
+    CMD_RULES_CONFIGURE,
     CMD_FAILSAFE_CONFIGURE,
 
     // SPI commands
@@ -293,6 +294,7 @@ typedef union {
     i2c_read_payload_t i2c_read;
     watchdog_configure_payload_t watchdog_configure;
     failsafe_config_t failsafe;
+    local_rules_config_t rules;
     spi_configure_payload_t spi_configure;
     spi_data_payload_t spi_data;
     spi_read_payload_t spi_read;

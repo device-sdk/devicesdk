@@ -59,6 +59,12 @@ bool devicesdk_hal_led_strip_update(const uint8_t *rgb, size_t num_pixels);
 
 // GPIO
 void devicesdk_hal_set_gpio(uint8_t pin, gpio_state_t state);
+
+/** Whether an output is on: high, or with PWM. */
+bool devicesdk_hal_output_is_high(uint8_t pin);
+
+/** If `pin` is the onboard LED, the status blinks leave it alone. */
+void devicesdk_hal_keep_led(uint8_t pin);
 bool devicesdk_hal_get_gpio_digital(uint8_t pin);
 uint16_t devicesdk_hal_get_gpio_analog(uint8_t pin);
 void devicesdk_hal_configure_gpio_input(uint8_t pin, gpio_pull_t pull);

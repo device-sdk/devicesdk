@@ -1,5 +1,6 @@
 import { defineStore } from "pinia";
-import { ref } from "vue";
+import { ref, shallowRef } from "vue";
+import type { WireLocalRule } from "@/lib/localRules";
 import type {
 	InputMonitoring,
 	PinMode,
@@ -90,7 +91,23 @@ export const usePinStateStore = defineStore("pinState", () => {
 		return () => digitalChangeHandlers.delete(handler);
 	}
 
+	/** Rules that the board follows by itself, from `configure_local_rules`. */
+	const localRules = shallowRef<WireLocalRule[]>([]);
+
+	function setLocalRules(rules: WireLocalRule[]) {
+		localRules.value = rules;
+		for (const { when } of rules) {
+			if ("event" in when) {
+				setMode(when.pin, "digital_input");
+				ensure(when.pin).digitalState = when.pull === "down" ? "low" : "high";
+			} else {
+				setMode(when.pin, "analog_input");
+			}
+		}
+	}
+
 	function resetAll() {
+		localRules.value = [];
 		states.value = {};
 	}
 
@@ -104,6 +121,8 @@ export const usePinStateStore = defineStore("pinState", () => {
 		setAnalog,
 		setMonitoring,
 		onDigitalChange,
+		localRules,
+		setLocalRules,
 		resetAll,
 	};
 });

@@ -27,6 +27,7 @@
 #include "ota_client.h"
 #include "trust_store.h"
 #include "websocket_handler.h"
+#include "rule_engine.h"
 #include "worker_task.h"
 #include "ws_frame_tail.h"
 #include "ws_json_guard.h"
@@ -203,6 +204,7 @@ static void __attribute__((noinline)) send_handshake(void) {
     }
     telemetry.reset_reason = s_reset_reason;
     telemetry.failsafe_applied = worker_take_failsafe_applied();
+    telemetry.local_rules = rule_engine_count();
     if (devicesdk_build_connected_message(
             DEVICESDK_FIRMWARE_VERSION, DEVICESDK_DEVICE_TYPE,
             &telemetry, conn_msg, sizeof(conn_msg))) {

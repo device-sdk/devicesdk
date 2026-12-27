@@ -42,6 +42,7 @@ const char *const DEVICESDK_COMMAND_CAPABILITIES[] = {
     "watchdog_configure",
     "watchdog_feed",
     "configure_failsafe",
+    "configure_local_rules",
     "spi_configure",
     "spi_transfer",
     "spi_write",
@@ -175,6 +176,9 @@ bool devicesdk_build_connected_message(
                                                         : "unknown");
         if (telemetry->failsafe_applied) {
             cJSON_AddBoolToObject(t, "failsafe_applied", true);
+        }
+        if (telemetry->local_rules) {
+            cJSON_AddNumberToObject(t, "local_rules", telemetry->local_rules);
         }
     }
 

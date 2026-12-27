@@ -89,6 +89,7 @@ export default defineConfig({
   - `dhtRead(pin, "dht11"|"dht22")`
   - `configureCounter(pin, options?)`, `readCounter(pin, options?)` (pulses, encoders)
   - `setServo(pin, angle 0..180)`
+  - `setLocalRules(rules)` - rules the board follows by itself, also offline: `{ when: { pin, event }, set: { pin, state, forMs? }, onlyOffline? }`
   - `configureFailsafe(...)` - what outputs do when the connection is lost
   - `deepSleep(seconds)` (ESP32)
   - `pioWs2812Configure / pioWs2812Update`

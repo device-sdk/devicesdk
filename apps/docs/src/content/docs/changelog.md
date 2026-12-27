@@ -31,6 +31,7 @@ These pages describe the newest code, so they can mention features that your ser
 - [Crons in your time zone](/concepts/cron-scheduling/) with `CRON_TZ=Europe/Lisbon 0 8 * * *`.
 - [Drivers for I2C sensors](/guides/using-i2c/): BME280, BMP280, SHT3x, BH1750, ADS1115 and INA219.
 - [Fail-safe outputs](/concepts/device-api/#fail-safe-outputs): the board switches an output off by itself when it loses the server.
+- [Local rules](/guides/local-rules/): a button or a sensor switches an output on the board itself, also without the server and after a power cut.
 - [Buttons](/concepts/device-api/#configurebutton): clicks, double clicks and long presses. Watched inputs react faster and ignore the noise of the contacts.
 - [Servos](/concepts/device-api/#servo), and [counters](/concepts/device-api/#counters) for flow meters, energy meters and encoders.
 - [Deep sleep](/guides/battery/) for an ESP32 on a battery.

@@ -24,6 +24,9 @@ typedef enum {
     INPUT_EVENT_CLICK = 1 << 2,
     INPUT_EVENT_DOUBLE_CLICK = 1 << 3,
     INPUT_EVENT_LONG_PRESS = 1 << 4,
+    // Only in the messages to the server: a local rule set an output
+    RULE_EVENT_LOW = 1 << 5,
+    RULE_EVENT_HIGH = 1 << 6,
 } input_event_t;
 
 #define INPUT_LEVEL_EVENTS (INPUT_EVENT_LOW | INPUT_EVENT_HIGH)
@@ -118,14 +121,33 @@ static inline bool gpio_input_set(gpio_input_t inputs[MAX_GPIO_INPUTS], const in
     return true;
 }
 
+// JSON names of a message to the server about `event`.
+static inline const char *input_message_type(uint8_t event) {
+    if (event & INPUT_LEVEL_EVENTS) return "gpio_state_changed";
+    return event & INPUT_BUTTON_EVENTS ? "button_event" : "local_rule";
+}
+
+static inline const char *input_message_field(uint8_t event) {
+    return event & INPUT_BUTTON_EVENTS ? "event" : "state";
+}
+
 static inline const char *input_event_name(uint8_t event) {
     switch (event) {
         case INPUT_EVENT_CLICK: return "click";
         case INPUT_EVENT_DOUBLE_CLICK: return "double_click";
         case INPUT_EVENT_LONG_PRESS: return "long_press";
-        case INPUT_EVENT_HIGH: return "high";
+        case INPUT_EVENT_HIGH:
+        case RULE_EVENT_HIGH: return "high";
         default: return "low";
     }
+}
+
+// 0 when there is no such event.
+static inline uint8_t input_event_from_name(const char *name) {
+    for (uint8_t event = INPUT_EVENT_LOW; event <= INPUT_EVENT_LONG_PRESS; event <<= 1) {
+        if (strcmp(name, input_event_name(event)) == 0) return event;
+    }
+    return 0;
 }
 
 #endif

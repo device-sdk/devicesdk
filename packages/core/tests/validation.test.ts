@@ -194,6 +194,34 @@ describe("validateDeviceCommandPayload", () => {
 		}
 	});
 
+	test("configure_local_rules checks every rule", () => {
+		const check =
+			(...rules: unknown[]) =>
+			() =>
+				validateDeviceCommandPayload({
+					type: "configure_local_rules",
+					payload: { rules },
+				} as never);
+		const set = { pin: 5, state: "high" };
+		const click = { when: { pin: 4, event: "click" }, set };
+		expect(check()).not.toThrow();
+		expect(check(click, { when: { pin: 3, below: 900 }, set })).not.toThrow();
+		expect(check(null)).toThrow(/invalid when of rule 0/);
+		expect(check(click, { when: { pin: 4 }, set })).toThrow(
+			/invalid when of rule 1/,
+		);
+		expect(check({ when: { pin: 4, event: "tap" }, set })).toThrow(
+			/invalid event of rule 0/,
+		);
+		expect(check({ when: { pin: 4, above: 5000 }, set })).toThrow(
+			/invalid level/,
+		);
+		expect(check({ ...click, set: { pin: 5, state: "on" } })).toThrow(
+			/invalid set/,
+		);
+		expect(check(...Array(17).fill(click))).toThrow(/up to 16/);
+	});
+
 	test("configure_failsafe checks the time and every output", () => {
 		const check = (timeout_ms: unknown, outputs: unknown) => () =>
 			validateDeviceCommandPayload({

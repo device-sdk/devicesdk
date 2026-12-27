@@ -52,6 +52,7 @@ typedef struct {
     const char *reset_reason;
     // The fail-safe outputs were set while the device was offline.
     bool failsafe_applied;
+    uint32_t local_rules;
 } devicesdk_telemetry_t;
 
 /** Whether this firmware implements a command type. */

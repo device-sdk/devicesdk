@@ -9,4 +9,7 @@
 /** Watches a pin, or stops when `config->events` is 0. False: too many pins. */
 bool input_watch_set(const input_config_t *config);
 
+/** Starts the timer, which also watches the pins of the local rules. */
+bool input_watch_start(void);
+
 #endif

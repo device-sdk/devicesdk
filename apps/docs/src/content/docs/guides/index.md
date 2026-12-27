@@ -19,6 +19,7 @@ Each guide covers one job from start to end. If you do not have a server and a d
 - **[Changing a device's Wi-Fi](/guides/wifi-setup/)** New Wi-Fi settings from a phone, without a cable.
 - **[Updating firmware](/guides/updating-firmware/)** One device or all of them, over the network.
 - **[OTA signing and trust keys](/guides/ota-signing/)** How firmware updates are signed and verified.
+- **[Rules without the server](/guides/local-rules/)** Buttons and sensors that work while the server is down.
 - **[Running on a battery](/guides/battery/)** Deep sleep between readings on an ESP32.
 
 ## Write and test scripts

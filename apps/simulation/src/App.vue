@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { type ButtonConfig, createButtonDetector } from "@/lib/buttonEvents";
+import { LocalRules } from "@/lib/localRules";
 import { onMounted, onUnmounted, watch } from "vue";
 import InspectorPanel from "@/components/layout/InspectorPanel.vue";
 import LogDrawer from "@/components/layout/LogDrawer.vue";
@@ -72,7 +73,52 @@ const stopDigitalWatch = pinState.onDigitalChange((gpio, _old, next) => {
 	});
 });
 
-onUnmounted(() => stopDigitalWatch());
+let localRules: LocalRules | undefined;
+watch(
+	() => pinState.localRules,
+	(rules) => {
+		localRules?.stop();
+		localRules = new LocalRules(rules, {
+			isHigh: (pin) => {
+				const s = pinState.get(pin);
+				return s.mode === "pwm_output" || s.digitalState === "high";
+			},
+			set: (pin, state, rule) => {
+				pinState.setMode(pin, "digital_output");
+				pinState.setDigital(pin, state);
+				simulator.addLog(
+					`Local rule ${rule}: GPIO ${pin} → ${state.toUpperCase()}`,
+					"configure_local_rules",
+				);
+				if (simulator.connectionStatus !== "connected") return;
+				sendEvent({
+					type: "local_rule",
+					id: crypto.randomUUID(),
+					payload: { rule, pin, state },
+				});
+			},
+		});
+	},
+);
+const stopRuleWatch = pinState.onDigitalChange((gpio, _old, next) =>
+	localRules?.digitalChanged(gpio, next),
+);
+watch(
+	() => pinState.localRules.map(({ when }) => pinState.get(when.pin).analog),
+	() => {
+		for (const { when } of pinState.localRules) {
+			const { analog } = pinState.get(when.pin);
+			if (analog) localRules?.analogChanged(when.pin, analog.raw);
+		}
+	},
+	{ deep: true },
+);
+
+onUnmounted(() => {
+	stopDigitalWatch();
+	stopRuleWatch();
+	localRules?.stop();
+});
 
 onMounted(async () => {
 	const devMode = await detectDevMode();

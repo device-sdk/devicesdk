@@ -1,10 +1,12 @@
 #include "core1_worker.h"
 #include "input_watch.h"
+#include "rule_engine.h"
 #include "shared_buffers.h"
 #include "hal.h"
 #include "../commands/sensor_commands.h"
 #include "pico/stdlib.h"
 #include "hardware/watchdog.h"
+#include "pico/flash.h"
 #include <string.h>
 #include <stdio.h>
 #include <vector>
@@ -43,6 +45,7 @@ static void set_failsafe_outputs(void) {
 }
 
 void core1_entry(void) {
+    flash_safe_execute_core_init();
     uint32_t last_failsafe_poll = 0;
     while (true) {
         worker_command_t cmd;
@@ -54,6 +57,7 @@ void core1_entry(void) {
         }
 
         uint32_t now = to_ms_since_boot(get_absolute_time());
+        rule_engine_run(s_connected, now);
         if (now - last_failsafe_poll >= 50) {
             last_failsafe_poll = now;
             if (failsafe_poll(&s_failsafe, s_connected, now)) set_failsafe_outputs();
@@ -690,6 +694,9 @@ static worker_response_t execute_command(const worker_command_t* cmd) {
             break;
         case CMD_WATCHDOG_FEED:
             handle_watchdog_feed(cmd, &resp);
+            break;
+        case CMD_RULES_CONFIGURE:
+            if (!rule_engine_set(&cmd->payload.rules)) set_error(&resp, "Cannot save the rules");
             break;
         case CMD_FAILSAFE_CONFIGURE:
             failsafe_configure(&s_failsafe, &cmd->payload.failsafe,

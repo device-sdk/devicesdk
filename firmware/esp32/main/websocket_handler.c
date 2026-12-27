@@ -133,6 +133,46 @@ static bool parse_optional_integer(const cJSON *payload, const char *name, int m
     return obj == NULL || parse_json_integer(obj, min, max, out);
 }
 
+static worker_gpio_pull_t parse_pull(const cJSON *payload) {
+    const char *pull = cJSON_GetStringValue(cJSON_GetObjectItem(payload, "pull"));
+    if (pull && strcmp(pull, "down") == 0) return WORKER_PULL_DOWN;
+    return pull && strcmp(pull, "none") == 0 ? WORKER_PULL_NONE : WORKER_PULL_UP;
+}
+
+// `out` is all zeros.
+static bool parse_local_rule(const cJSON *rule, local_rule_t *out) {
+    const cJSON *when = cJSON_GetObjectItem(rule, "when");
+    const cJSON *set = cJSON_GetObjectItem(rule, "set");
+    int when_pin, set_pin, for_ms = 0, level = 0;
+    if (!parse_json_integer(cJSON_GetObjectItem(when, "pin"), 0, 255, &when_pin) ||
+        !parse_json_integer(cJSON_GetObjectItem(set, "pin"), 0, 255, &set_pin) ||
+        !parse_optional_integer(set, "for_ms", 0, MAX_RULE_FOR_MS, &for_ms)) {
+        return false;
+    }
+    const char *event = cJSON_GetStringValue(cJSON_GetObjectItem(when, "event"));
+    if (event) {
+        out->when = input_event_from_name(event);
+        out->pull = parse_pull(when);
+    } else if (cJSON_GetObjectItem(when, "above")) {
+        out->when = RULE_WHEN_ABOVE;
+        if (!parse_json_integer(cJSON_GetObjectItem(when, "above"), 0, 4095, &level)) return false;
+    } else {
+        out->when = RULE_WHEN_BELOW;
+        if (!parse_json_integer(cJSON_GetObjectItem(when, "below"), 0, 4095, &level)) return false;
+    }
+    const char *state = cJSON_GetStringValue(cJSON_GetObjectItem(set, "state"));
+    if (!out->when || !state) return false;
+    if (strcmp(state, "toggle") == 0) out->set_state = RULE_SET_TOGGLE;
+    else if (strcmp(state, "high") == 0) out->set_state = RULE_SET_HIGH;
+    else if (strcmp(state, "low") != 0) return false;
+    out->level = (uint16_t)level;
+    out->for_ms = (uint32_t)for_ms;
+    out->when_pin = (uint8_t)when_pin;
+    out->set_pin = (uint8_t)set_pin;
+    out->only_offline = cJSON_IsTrue(cJSON_GetObjectItem(rule, "only_offline"));
+    return true;
+}
+
 static int hex_nibble(char c) {
     if (c >= '0' && c <= '9') return c - '0';
     if (c >= 'A' && c <= 'F') return c - 'A' + 10;
@@ -352,7 +392,6 @@ bool handle_websocket_message_json(cJSON *json) {
             goto done;
         }
 
-        const char *pull = cJSON_GetStringValue(cJSON_GetObjectItem(payload, "pull"));
         const char *pressed = cJSON_GetStringValue(cJSON_GetObjectItem(payload, "pressed"));
         int debounce_ms = DEFAULT_DEBOUNCE_MS;
         int double_click_ms = DEFAULT_DOUBLE_CLICK_MS;
@@ -365,9 +404,7 @@ bool handle_websocket_message_json(cJSON *json) {
             goto done;
         }
         cmd.type = button ? CMD_BUTTON_CONFIGURE : CMD_GPIO_CONFIGURE_INPUT;
-        cmd.payload.input.pull = WORKER_PULL_UP;
-        if (pull && strcmp(pull, "down") == 0) cmd.payload.input.pull = WORKER_PULL_DOWN;
-        if (pull && strcmp(pull, "none") == 0) cmd.payload.input.pull = WORKER_PULL_NONE;
+        cmd.payload.input.pull = parse_pull(payload);
         cmd.payload.input.config = (input_config_t){
             .pin = (uint8_t)pin,
             .events = button ? INPUT_BUTTON_EVENTS : INPUT_LEVEL_EVENTS,
@@ -816,6 +853,27 @@ bool handle_websocket_message_json(cJSON *json) {
             }
             cmd.payload.failsafe.outputs[i].pin = (uint8_t)pin;
             cmd.payload.failsafe.outputs[i].high = high;
+        }
+        queue_command(&cmd);
+    }
+    // === CONFIGURE LOCAL RULES ===
+    else if (strcmp(type, "configure_local_rules") == 0) {
+        REQUIRE_PAYLOAD();
+        cJSON *rules = cJSON_GetObjectItem(payload, "rules");
+        int count = cJSON_GetArraySize(rules);
+        if (!cJSON_IsArray(rules) || count > MAX_LOCAL_RULES) {
+            send_command_error(msg_id, "rules must be a list of up to 16 rules");
+            goto done;
+        }
+        cmd.type = CMD_RULES_CONFIGURE;
+        cmd.payload.rules.count = (uint32_t)count;
+        for (int i = 0; i < count; i++) {
+            if (!parse_local_rule(cJSON_GetArrayItem(rules, i), &cmd.payload.rules.rules[i])) {
+                char error[40];
+                snprintf(error, sizeof(error), "Rule %d is not valid", i);
+                send_command_error(msg_id, error);
+                goto done;
+            }
         }
         queue_command(&cmd);
     }

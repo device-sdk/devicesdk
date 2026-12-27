@@ -181,15 +181,22 @@ static bool parse_byte_data(const picojson::array& arr, uint8_t* out, size_t cap
 }
 
 // `out` gets the default when the field is not there.
-static bool parse_optional_ms(const picojson::object& payload, const char* name, int min, int max,
-                              int default_ms, uint16_t* out) {
+static bool parse_optional_integer(const picojson::object& payload, const char* name, uint32_t min,
+                                   uint32_t max, uint32_t default_value, uint32_t* out) {
     auto it = payload.find(name);
-    double value = default_ms;
-    if (it != payload.end()) {
-        if (!it->second.is<double>()) return false;
-        value = it->second.get<double>();
-        if (value < min || value > max || value != (double)(int)value) return false;
-    }
+    *out = default_value;
+    if (it == payload.end()) return true;
+    if (!it->second.is<double>()) return false;
+    double value = it->second.get<double>();
+    if (value < min || value > max || value != (double)(uint32_t)value) return false;
+    *out = (uint32_t)value;
+    return true;
+}
+
+static bool parse_optional_ms(const picojson::object& payload, const char* name, uint32_t min,
+                              uint32_t max, uint32_t default_ms, uint16_t* out) {
+    uint32_t value;
+    if (!parse_optional_integer(payload, name, min, max, default_ms, &value)) return false;
     *out = (uint16_t)value;
     return true;
 }
@@ -197,6 +204,47 @@ static bool parse_optional_ms(const picojson::object& payload, const char* name,
 static std::string parse_optional_string(const picojson::object& payload, const char* name) {
     auto it = payload.find(name);
     return it != payload.end() && it->second.is<std::string>() ? it->second.get<std::string>() : "";
+}
+
+static worker_gpio_pull_t parse_pull(const picojson::object& payload) {
+    const std::string pull = parse_optional_string(payload, "pull");
+    return pull == "down" ? WORKER_PULL_DOWN : pull == "none" ? WORKER_PULL_NONE : WORKER_PULL_UP;
+}
+
+// `out` is all zeros.
+static bool parse_local_rule(const picojson::value& value, local_rule_t* out) {
+    if (!value.is<picojson::object>()) return false;
+    const picojson::value& when_value = value.get("when");
+    const picojson::value& set_value = value.get("set");
+    if (!when_value.is<picojson::object>() || !set_value.is<picojson::object>()) return false;
+    const picojson::object& when = when_value.get<picojson::object>();
+    const picojson::object& set = set_value.get<picojson::object>();
+    auto when_pin = when.find("pin");
+    auto set_pin = set.find("pin");
+    if (when_pin == when.end() || !when_pin->second.is<double>() ||
+        !parse_pin_value(when_pin->second.get<double>(), false, &out->when_pin) ||
+        set_pin == set.end() || !set_pin->second.is<double>() ||
+        !parse_pin_value(set_pin->second.get<double>(), true, &out->set_pin) ||
+        !parse_optional_integer(set, "for_ms", 0, MAX_RULE_FOR_MS, 0, &out->for_ms)) {
+        return false;
+    }
+    if (when.count("event")) {
+        out->when = input_event_from_name(parse_optional_string(when, "event").c_str());
+        out->pull = parse_pull(when);
+    } else {
+        const char* side = when.count("above") ? "above" : "below";
+        uint32_t level;
+        if (!when.count(side) || !parse_optional_integer(when, side, 0, 4095, 0, &level)) return false;
+        out->when = when.count("above") ? RULE_WHEN_ABOVE : RULE_WHEN_BELOW;
+        out->level = (uint16_t)level;
+    }
+    const std::string state = parse_optional_string(set, "state");
+    if (state == "toggle") out->set_state = RULE_SET_TOGGLE;
+    else if (state == "high") out->set_state = RULE_SET_HIGH;
+    else if (state != "low") return false;
+    const picojson::value& only_offline = value.get("only_offline");
+    out->only_offline = only_offline.is<bool>() && only_offline.get<bool>();
+    return out->when != 0;
 }
 
 void handle_websocket_message(const picojson::value& v) {
@@ -374,11 +422,10 @@ void handle_websocket_message(const picojson::value& v) {
             send_error("Invalid debounce_ms, double_click_ms or long_press_ms");
             return;
         }
-        const std::string pull = parse_optional_string(payload, "pull");
         const std::string pressed = parse_optional_string(payload, "pressed");
-        input->pull = pull == "down" ? WORKER_PULL_DOWN
-                      : pull == "none" ? WORKER_PULL_NONE : WORKER_PULL_UP;
-        input->config.pressed_high = pressed.empty() ? pull == "down" : pressed == "high";
+        input->pull = parse_pull(payload);
+        input->config.pressed_high =
+            pressed.empty() ? input->pull == WORKER_PULL_DOWN : pressed == "high";
         cmd.type = button ? CMD_BUTTON_CONFIGURE : CMD_GPIO_CONFIGURE_INPUT;
         queue_command(&cmd);
     }
@@ -629,6 +676,28 @@ void handle_websocket_message(const picojson::value& v) {
             }
             cmd.payload.failsafe.outputs[i].pin = pin;
             cmd.payload.failsafe.outputs[i].high = state == "high";
+        }
+        queue_command(&cmd);
+    }
+    // === CONFIGURE LOCAL RULES ===
+    else if (type == "configure_local_rules") {
+        auto rules_it = payload.find("rules");
+        if (rules_it == payload.end() || !rules_it->second.is<picojson::array>() ||
+            rules_it->second.get<picojson::array>().size() > MAX_LOCAL_RULES) {
+            send_error("rules must be a list of up to 16 rules");
+            return;
+        }
+        const picojson::array& rules = rules_it->second.get<picojson::array>();
+        cmd.type = CMD_RULES_CONFIGURE;
+        memset(&cmd.payload.rules, 0, sizeof(cmd.payload.rules));
+        cmd.payload.rules.count = (uint32_t)rules.size();
+        for (size_t i = 0; i < rules.size(); i++) {
+            if (!parse_local_rule(rules[i], &cmd.payload.rules.rules[i])) {
+                char error[40];
+                snprintf(error, sizeof(error), "Rule %u is not valid", (unsigned)i);
+                send_error(error);
+                return;
+            }
         }
         queue_command(&cmd);
     }

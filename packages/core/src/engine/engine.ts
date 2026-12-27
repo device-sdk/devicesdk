@@ -83,6 +83,11 @@ export interface EngineOptions {
 	 * @internal Server adapter seam.
 	 */
 	isConnectionAlive?(): boolean;
+	/**
+	 * Whether the board has saved local rules. The engine removes them when the
+	 * script connects without `setLocalRules`: they belong to an older script.
+	 */
+	hasLocalRules?(): boolean;
 	commandTimeoutMs?: number;
 	maxPendingCommands?: number;
 	/** Echo captured console output to the host console. */
@@ -131,6 +136,8 @@ export class DeviceEngine implements SenderHost {
 	private capabilities: EngineCapabilities;
 	private readonly gateCommand?: (type: DeviceCommandType) => void;
 	private readonly isConnectionAlive?: () => boolean;
+	private readonly hasLocalRules?: () => boolean;
+	private localRulesSent = false;
 	private readonly commandTimeoutMs: number;
 	private readonly maxPendingCommands: number;
 	private readonly echoConsole: boolean;
@@ -158,6 +165,7 @@ export class DeviceEngine implements SenderHost {
 		this.capabilities = options.capabilities ?? null;
 		this.gateCommand = options.gateCommand;
 		this.isConnectionAlive = options.isConnectionAlive;
+		this.hasLocalRules = options.hasLocalRules;
 		this.commandTimeoutMs =
 			options.commandTimeoutMs ?? DEFAULT_COMMAND_TIMEOUT_MS;
 		this.maxPendingCommands =
@@ -229,9 +237,11 @@ export class DeviceEngine implements SenderHost {
 				throw new Error(`Device "${this.name}" is already connected`);
 			}
 			this.connected = true;
-			await this.runHandler("onDeviceConnect", () =>
+			this.localRulesSent = false;
+			const ok = await this.runHandler("onDeviceConnect", () =>
 				this.worker.onDeviceConnect(),
 			);
+			if (ok) await this.removeOldLocalRules();
 			await this.initializeCrons();
 		});
 	}
@@ -463,6 +473,7 @@ export class DeviceEngine implements SenderHost {
 		if (!this.connected) throw new Error("Device not connected");
 		this.assertSupported(command.type);
 		validateDeviceCommandPayload(command);
+		if (command.type === "configure_local_rules") this.localRulesSent = true;
 		this.transport.send(
 			{
 				...command,
@@ -507,6 +518,9 @@ export class DeviceEngine implements SenderHost {
 				if (validate) {
 					this.assertSupported(command.type);
 					validateDeviceCommandPayload(command);
+				}
+				if (command.type === "configure_local_rules") {
+					this.localRulesSent = true;
 				}
 			} catch (error) {
 				reject(error);
@@ -652,14 +666,15 @@ export class DeviceEngine implements SenderHost {
 		hook: "onDeviceConnect" | "onDeviceDisconnect" | "onMessage" | "onCron",
 		fn: () => Promise<void>,
 		name?: string,
-	): Promise<void> {
-		if (this.disposed) return;
+	): Promise<boolean> {
+		if (this.disposed) return false;
 		try {
 			// Event handlers always start at depth 0, even when they are
 			// enqueued synchronously from inside an RPC method.
 			await runWithRpcDepth(0, () => this.withCapture(fn));
+			return true;
 		} catch (error) {
-			if (this.disposed) return;
+			if (this.disposed) return false;
 			const message = error instanceof Error ? error.message : String(error);
 			this.sink.error?.({
 				hook,
@@ -672,6 +687,23 @@ export class DeviceEngine implements SenderHost {
 				`Error in user worker ${hook}${name ? ` (${name})` : ""}`,
 				{ device: this.name },
 			);
+			return false;
+		}
+	}
+
+	private async removeOldLocalRules(): Promise<void> {
+		if (this.localRulesSent || !this.connectionAlive()) return;
+		if (!this.hasLocalRules?.()) return;
+		try {
+			await this.sendAndWait({
+				type: "configure_local_rules",
+				payload: { rules: [] },
+			});
+		} catch (error) {
+			this.logger.warn?.("Cannot remove the old local rules", {
+				device: this.name,
+				error: String(error),
+			});
 		}
 	}
 

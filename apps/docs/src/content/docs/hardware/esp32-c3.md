@@ -48,6 +48,7 @@ Not every board has all of them: check its pinout.
 - DS18B20, DHT11 and DHT22 sensors
 - Pulse counters and encoders, up to 8
 - Fail-safe outputs, up to 16
+- [Local rules](/guides/local-rules/), up to 16
 - [Deep sleep](/guides/battery/) and [Wi-Fi setup from a phone](/guides/wifi-setup/)
 - Chip temperature, watchdog and reboot
 

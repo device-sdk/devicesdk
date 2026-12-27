@@ -74,7 +74,7 @@ export function stateFromMessage(
 	}
 	const { pin } = payload ?? {};
 	if (typeof pin !== "number" || pin < 0 || pin > 255) return null;
-	if (message.type === "gpio_state_changed") {
+	if (message.type === "gpio_state_changed" || message.type === "local_rule") {
 		return {
 			entity_id: `gpio_pin_${pin}`,
 			value: payload.state,

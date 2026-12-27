@@ -63,6 +63,13 @@ void hal_set_gpio(uint8_t pin, gpio_state_t state) {
     }
 }
 
+bool hal_output_is_high(uint8_t pin) {
+    if (!is_valid_gpio(pin)) return false;
+    if (pin == 99) return cyw43_arch_gpio_get(CYW43_WL_GPIO_LED_PIN);
+    if (gpio_get_function(pin) == GPIO_FUNC_PWM) return true;
+    return gpio_get_function(pin) == GPIO_FUNC_SIO && gpio_is_dir_out(pin) && gpio_get_out_level(pin);
+}
+
 // Track which pins have been configured as inputs. 64-bit mask covers both
 // RP2040 (NUM_BANK0_GPIOS=30) and RP2350 (NUM_BANK0_GPIOS=48); is_valid_gpio()
 // rejects pins outside that range before any shift.

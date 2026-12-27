@@ -105,6 +105,32 @@ export interface ServoOptions {
 	maxUs?: number;
 }
 
+export interface LocalRule {
+	when:
+		| {
+				pin: number;
+				/**
+				 * `"high"` and `"low"`: the input gets this level, or has it when the
+				 * board starts. The others are the events of a button.
+				 */
+				event: "high" | "low" | "click" | "double_click" | "long_press";
+				/** Resistor inside the chip. Default: `"up"`, for a button to GND. */
+				pull?: "up" | "down" | "none";
+		  }
+		/** The analog value, from 0 to 4095, goes above the number. Read every second. */
+		| { pin: number; above: number }
+		/** The analog value goes below the number. */
+		| { pin: number; below: number };
+	set: {
+		pin: number;
+		state: "high" | "low" | "toggle";
+		/** Then the output goes to the other state. Up to 86400000 (one day). */
+		forMs?: number;
+	};
+	/** Only while the board has no connection to the server. Default: `false`. */
+	onlyOffline?: boolean;
+}
+
 export interface ButtonOptions {
 	/** Resistor inside the chip. `"up"` (default) for a button to GND, `"down"` for one to 3.3 V. */
 	pull?: "up" | "down" | "none";
@@ -327,6 +353,23 @@ export interface DeviceSenderInterface {
 		timeoutMs: number,
 		outputs: Record<number, "high" | "low">,
 	): Promise<void>;
+
+	/**
+	 * Give the board rules that it follows by itself, without this script: they
+	 * work while the server or the Wi-Fi is down, and after a power cut. Call it
+	 * from `onDeviceConnect`. The board saves the rules; a script that does not
+	 * call it removes them.
+	 *
+	 * When a rule sets an output, `onMessage` gets a `local_rule` message.
+	 *
+	 * @param rules Up to 16. They replace the ones before.
+	 * @example
+	 * // The button on pin 4 toggles the relay on pin 5.
+	 * await this.env.DEVICE.setLocalRules([
+	 *   { when: { pin: 4, event: "click" }, set: { pin: 5, state: "toggle" } },
+	 * ]);
+	 */
+	setLocalRules(rules: LocalRule[]): Promise<void>;
 
 	/** Configure an SPI bus. See `mode` for clock polarity/phase semantics. */
 	spiConfigure(

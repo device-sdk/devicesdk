@@ -22,10 +22,19 @@ export const PIN_MIN = 0;
 export const PIN_MAX = 99;
 export const SENSOR_PIN_MAX = 28;
 export const I2C_ADDRESS_RE = /^0x[0-9A-Fa-f]{1,2}$/;
+const LOCAL_RULE_EVENTS = new Set<unknown>([
+	"high",
+	"low",
+	"click",
+	"double_click",
+	"long_press",
+]);
 export const I2C_BYTE_RE = /^0x[0-9A-Fa-f]{1,2}$/;
 export const FAILSAFE_MIN_MS = 1_000;
 export const FAILSAFE_MAX_MS = 86_400_000;
 export const FAILSAFE_MAX_OUTPUTS = 16;
+export const LOCAL_RULES_MAX = 16;
+export const LOCAL_RULE_MAX_FOR_MS = 86_400_000;
 export const DEBOUNCE_MAX_MS = 1_000;
 export const DOUBLE_CLICK_MAX_MS = 2_000;
 export const LONG_PRESS_MIN_MS = 100;
@@ -66,6 +75,53 @@ function validateOptionalMs(
 	if (value !== undefined && !isIntegerIn(value, min, max)) {
 		fail(field, value, `an integer in ${min}..${max}`, DEVICE_DOCS);
 	}
+}
+
+function validateLocalRule(rule: unknown, index: number): void {
+	const { when, set } = (rule ?? {}) as Record<
+		string,
+		Record<string, unknown> | undefined
+	>;
+	const name = `rule ${index}`;
+	const starts = ["event", "above", "below"].filter(
+		(key) => when?.[key] !== undefined,
+	);
+	if (!when || starts.length !== 1) {
+		fail(
+			`when of ${name}`,
+			when,
+			"a pin with one of event, above or below",
+			DEVICE_DOCS,
+		);
+	}
+	validatePin(when.pin);
+	if (when.event !== undefined) {
+		if (!LOCAL_RULE_EVENTS.has(when.event)) {
+			fail(
+				`event of ${name}`,
+				when.event,
+				[...LOCAL_RULE_EVENTS].join(", "),
+				DEVICE_DOCS,
+			);
+		}
+	} else if (!isIntegerIn(when.above ?? when.below, 0, 4095)) {
+		fail(
+			`level of ${name}`,
+			when.above ?? when.below,
+			"an integer in 0..4095",
+			DEVICE_DOCS,
+		);
+	}
+	if (!set || !["high", "low", "toggle"].includes(set.state as string)) {
+		fail(
+			`set of ${name}`,
+			set,
+			'a pin with the state "high", "low" or "toggle"',
+			DEVICE_DOCS,
+		);
+	}
+	validatePin(set.pin);
+	validateOptionalMs(set, "for_ms", 0, LOCAL_RULE_MAX_FOR_MS);
 }
 
 export function validatePin(pin: unknown, docs = DEVICE_DOCS): void {
@@ -566,6 +622,16 @@ export function validateDeviceCommandPayload(
 				if (state !== "high" && state !== "low") {
 					fail(`state of pin ${pin}`, state, '"high" or "low"', DEVICE_DOCS);
 				}
+			}
+			return;
+		}
+		case "configure_local_rules": {
+			const { rules } = payload;
+			if (!Array.isArray(rules) || rules.length > LOCAL_RULES_MAX) {
+				fail("rules", rules, `up to ${LOCAL_RULES_MAX} rules`, DEVICE_DOCS);
+			}
+			for (const [index, rule] of (rules as unknown[]).entries()) {
+				validateLocalRule(rule, index);
 			}
 			return;
 		}

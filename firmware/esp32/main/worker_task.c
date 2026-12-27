@@ -1,6 +1,7 @@
 #include "worker_task.h"
 #include "hal.h"
 #include "input_watch.h"
+#include "rule_engine.h"
 #include <string.h>
 #include <stdio.h>
 
@@ -65,6 +66,7 @@ static void handle_get_temperature(const worker_command_t *cmd, worker_response_
 static void handle_watchdog_configure(const worker_command_t *cmd, worker_response_t *resp);
 static void handle_watchdog_feed(const worker_command_t *cmd, worker_response_t *resp);
 static void handle_failsafe_configure(const worker_command_t *cmd, worker_response_t *resp);
+static void handle_rules_configure(const worker_command_t *cmd, worker_response_t *resp);
 static void handle_spi_configure(const worker_command_t *cmd, worker_response_t *resp);
 static void handle_spi_transfer(const worker_command_t *cmd, worker_response_t *resp);
 static void handle_spi_write(const worker_command_t *cmd, worker_response_t *resp);
@@ -156,6 +158,9 @@ worker_response_t worker_execute_command(const worker_command_t *cmd) {
         case CMD_FAILSAFE_CONFIGURE:
             handle_failsafe_configure(cmd, &resp);
             break;
+        case CMD_RULES_CONFIGURE:
+            handle_rules_configure(cmd, &resp);
+            break;
         case CMD_SPI_CONFIGURE:
             handle_spi_configure(cmd, &resp);
             break;
@@ -238,6 +243,8 @@ void worker_task_entry(void *pvParameters) {
             }
         }
 
+        rule_engine_run(ws_link_is_connected(), now_ms());
+
         int64_t now_us = esp_timer_get_time();
         if (now_us - last_failsafe_poll_us >= 50000) {
             last_failsafe_poll_us = now_us;
@@ -260,9 +267,13 @@ static void set_error(worker_response_t *resp, const char *msg) {
     resp->error_msg[MAX_ERROR_MSG_LEN - 1] = '\0';
 }
 
+static bool is_bad_output(uint8_t pin) {
+    return pin != DEVICESDK_PIN_ONBOARD_LED && devicesdk_hal_gpio_is_reserved(pin);
+}
+
 static void handle_gpio_set(const worker_command_t *cmd, worker_response_t *resp) {
     uint8_t pin = cmd->payload.gpio.pin;
-    if (pin != DEVICESDK_PIN_ONBOARD_LED && devicesdk_hal_gpio_is_reserved(pin)) {
+    if (is_bad_output(pin)) {
         set_error(resp, "GPIO pin is reserved (flash/console)");
         return;
     }
@@ -557,13 +568,25 @@ static void handle_watchdog_feed(const worker_command_t *cmd, worker_response_t 
 static void handle_failsafe_configure(const worker_command_t *cmd, worker_response_t *resp) {
     const failsafe_config_t *config = &cmd->payload.failsafe;
     for (int i = 0; i < config->count; i++) {
-        if (devicesdk_hal_gpio_is_reserved(config->outputs[i].pin)) {
+        if (is_bad_output(config->outputs[i].pin)) {
             set_error(resp, "GPIO pin is reserved (flash/console)");
             return;
         }
     }
     failsafe_configure(&s_failsafe, config, now_ms());
     resp->status = RESPONSE_SUCCESS;
+}
+
+static void handle_rules_configure(const worker_command_t *cmd, worker_response_t *resp) {
+    const local_rules_config_t *config = &cmd->payload.rules;
+    for (uint32_t i = 0; i < config->count; i++) {
+        if (devicesdk_hal_gpio_is_reserved(config->rules[i].when_pin) ||
+            is_bad_output(config->rules[i].set_pin)) {
+            set_error(resp, "GPIO pin is reserved (flash/console)");
+            return;
+        }
+    }
+    if (!rule_engine_set(config)) set_error(resp, "Cannot save the rules");
 }
 
 static void handle_spi_configure(const worker_command_t *cmd, worker_response_t *resp) {

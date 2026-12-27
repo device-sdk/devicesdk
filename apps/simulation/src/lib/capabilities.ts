@@ -30,6 +30,7 @@ export const SIMULATOR_COMMAND_CAPABILITIES: readonly DeviceCommandType[] = [
 	"watchdog_configure",
 	"watchdog_feed",
 	"configure_failsafe",
+	"configure_local_rules",
 	"spi_configure",
 	"spi_transfer",
 	"spi_write",

@@ -278,6 +278,16 @@ export function useSimulator() {
 				return defaultCommandResponse(command);
 			}
 
+			case "configure_local_rules": {
+				const { rules } = command.payload;
+				pinState.setLocalRules(rules);
+				simulator.addLog(
+					`${rules.length} local rules`,
+					"configure_local_rules",
+				);
+				return defaultCommandResponse(command);
+			}
+
 			case "spi_configure": {
 				simulator.addLog(
 					`SPI bus ${command.payload.bus} configured: CLK=GPIO ${command.payload.clk_pin}, MOSI=GPIO ${command.payload.mosi_pin}, MISO=GPIO ${command.payload.miso_pin}, CS=GPIO ${command.payload.cs_pin}`,

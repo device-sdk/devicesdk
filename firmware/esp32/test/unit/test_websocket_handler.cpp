@@ -174,6 +174,35 @@ TEST_F(WebSocketHandlerTest, ConfigureButton) {
     EXPECT_EQ(test_get_last_queued_command(), nullptr);
 }
 
+TEST_F(WebSocketHandlerTest, ConfigureLocalRules) {
+    test_reset_last_queued_command();
+    handle_websocket_message(
+        "{\"type\":\"configure_local_rules\",\"payload\":{\"rules\":["
+        "{\"when\":{\"pin\":4,\"event\":\"click\"},\"set\":{\"pin\":5,\"state\":\"toggle\"}},"
+        "{\"when\":{\"pin\":3,\"below\":900},\"set\":{\"pin\":6,\"state\":\"high\",\"for_ms\":60000},"
+        "\"only_offline\":true}]}}");
+    const worker_command_t *last = test_get_last_queued_command();
+    ASSERT_NE(last, nullptr);
+    const local_rules_config_t *rules = &last->payload.rules;
+    ASSERT_EQ(rules->count, 2u);
+    EXPECT_EQ(rules->rules[0].when, INPUT_EVENT_CLICK);
+    EXPECT_EQ(rules->rules[0].pull, WORKER_PULL_UP);
+    EXPECT_EQ(rules->rules[0].set_state, RULE_SET_TOGGLE);
+    EXPECT_EQ(rules->rules[1].when, RULE_WHEN_BELOW);
+    EXPECT_EQ(rules->rules[1].level, 900);
+    EXPECT_EQ(rules->rules[1].for_ms, 60000u);
+    EXPECT_TRUE(rules->rules[1].only_offline);
+
+    test_reset_last_queued_command();
+    for (const char *rule : {"{}", "{\"when\":{\"pin\":4,\"event\":\"tap\"},\"set\":{\"pin\":5,\"state\":\"high\"}}",
+                             "{\"when\":{\"pin\":4,\"event\":\"click\"},\"set\":{\"pin\":5,\"state\":\"on\"}}",
+                             "{\"when\":{\"pin\":4},\"set\":{\"pin\":5,\"state\":\"low\"}}"}) {
+        std::string message = "{\"type\":\"configure_local_rules\",\"payload\":{\"rules\":[";
+        handle_websocket_message((message + rule + "]}}").c_str());
+        EXPECT_EQ(test_get_last_queued_command(), nullptr) << rule;
+    }
+}
+
 TEST_F(WebSocketHandlerTest, I2cConfigure) {
     const char *msg = "{\"type\":\"i2c_configure\",\"id\":\"msg-7\","
                       "\"payload\":{\"bus\":0,\"sda_pin\":21,\"scl_pin\":22,\"frequency\":400000}}";

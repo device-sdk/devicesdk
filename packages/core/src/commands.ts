@@ -310,6 +310,26 @@ export type ConfigureFailsafeCommand = Command<
 	}
 >;
 
+// --- Local Rules Command ---
+export type ConfigureLocalRulesCommand = Command<
+	"configure_local_rules",
+	{
+		/** Replaces the rules that the board has. Empty removes them. */
+		rules: {
+			when:
+				| {
+						pin: number;
+						event: "high" | "low" | "click" | "double_click" | "long_press";
+						pull?: "up" | "down" | "none";
+				  }
+				| { pin: number; above: number }
+				| { pin: number; below: number };
+			set: { pin: number; state: "high" | "low" | "toggle"; for_ms?: number };
+			only_offline?: boolean;
+		}[];
+	}
+>;
+
 // --- Device Commands ---
 export type RebootCommand = Command<"reboot", Record<string, never>>;
 
@@ -338,6 +358,7 @@ export const DEVICE_COMMAND_TYPES = [
 	"watchdog_configure",
 	"watchdog_feed",
 	"configure_failsafe",
+	"configure_local_rules",
 	"spi_configure",
 	"spi_transfer",
 	"spi_write",
@@ -383,6 +404,7 @@ export type DeviceCommand =
 	| WatchdogConfigureCommand
 	| WatchdogFeedCommand
 	| ConfigureFailsafeCommand
+	| ConfigureLocalRulesCommand
 	| SpiConfigureCommand
 	| SpiTransferCommand
 	| SpiWriteCommand

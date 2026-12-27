@@ -62,6 +62,8 @@ export interface FirmwareTelemetry {
 	reset_reason?: string;
 	/** The board set its fail-safe outputs while it was offline. */
 	failsafe_applied?: boolean;
+	/** How many local rules the board has saved. */
+	local_rules?: number;
 }
 
 /**
@@ -216,6 +218,18 @@ export interface ButtonEvent extends BaseResponse {
 	};
 }
 
+/** A local rule set an output. See `setLocalRules`. */
+export interface LocalRuleEvent extends BaseResponse {
+	type: "local_rule";
+	payload: {
+		/** Position in the list of rules, from 0. */
+		rule: number;
+		/** The output, and its new state. */
+		pin: number;
+		state: "high" | "low";
+	};
+}
+
 export interface TemperatureResult extends BaseResponse {
 	type: "temperature_result";
 	payload: {
@@ -298,6 +312,7 @@ export type DeviceResponse =
 	| CommandError
 	| GpioStateChanged
 	| ButtonEvent
+	| LocalRuleEvent
 	| TemperatureResult
 	| SpiTransferResult
 	| SpiReadResult
@@ -338,6 +353,7 @@ export type CommandResponseTypeMap = {
 	onewire_read_temp: OnewireTempResult;
 	dht_read: DhtReadResult;
 	configure_failsafe: CommandAck;
+	configure_local_rules: CommandAck;
 	counter_configure: CommandAck;
 	counter_read: CounterReadResult;
 	deep_sleep: CommandAck;

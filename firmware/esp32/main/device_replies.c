@@ -158,6 +158,12 @@ void device_replies_send_responses(void) {
                     cJSON_AddStringToObject(payload_obj, "status", "success");
                     break;
 
+                case CMD_RULES_CONFIGURE:
+                    cJSON_AddStringToObject(response, "type", "command_ack");
+                    cJSON_AddStringToObject(payload_obj, "command", "configure_local_rules");
+                    cJSON_AddStringToObject(payload_obj, "status", "success");
+                    break;
+
                 case CMD_WATCHDOG_CONFIGURE:
                     cJSON_AddStringToObject(response, "type", "command_ack");
                     cJSON_AddStringToObject(payload_obj, "command", "watchdog_configure");
@@ -358,11 +364,13 @@ void device_replies_send_gpio_changes(void) {
         cJSON *msg = cJSON_CreateObject();
         cJSON *payload_obj = cJSON_CreateObject();
 
-        bool level = notification.event & INPUT_LEVEL_EVENTS;
-        cJSON_AddStringToObject(msg, "type", level ? "gpio_state_changed" : "button_event");
+        cJSON_AddStringToObject(msg, "type", input_message_type(notification.event));
         cJSON_AddNumberToObject(payload_obj, "pin", notification.pin);
-        cJSON_AddStringToObject(payload_obj, level ? "state" : "event",
+        cJSON_AddStringToObject(payload_obj, input_message_field(notification.event),
                                 input_event_name(notification.event));
+        if (notification.event & (RULE_EVENT_LOW | RULE_EVENT_HIGH)) {
+            cJSON_AddNumberToObject(payload_obj, "rule", notification.rule);
+        }
         cJSON_AddItemToObject(msg, "payload", payload_obj);
 
         char *json_str = cJSON_PrintUnformatted(msg);

@@ -43,6 +43,9 @@ void hal_init();
 void hal_reboot();
 
 void hal_set_gpio(uint8_t pin, gpio_state_t state);
+
+// Whether an output is on: high, or with PWM
+bool hal_output_is_high(uint8_t pin);
 bool hal_get_gpio_digital(uint8_t pin);
 uint16_t hal_get_gpio_analog(uint8_t pin);
 void hal_configure_gpio_input(uint8_t pin, gpio_pull_t pull = GPIO_PULL_NONE);

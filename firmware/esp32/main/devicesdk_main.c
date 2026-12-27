@@ -25,6 +25,7 @@
 #include "trust_store.h"
 #include "websocket_handler.h"
 #include "wifi_link.h"
+#include "rule_engine.h"
 #include "worker_task.h"
 #include "ws_link.h"
 
@@ -180,15 +181,17 @@ void app_main(void) {
     // Initialize WebSocket handler with command queue
     websocket_handler_init(cmd_queue);
 
-    wifi_link_start();
-    wifi_link_wait_or_setup();
-
+    // Before the Wi-Fi: the local rules work without it.
+    rule_engine_init();
     // Start worker task - 16 KB needed: handle_display_update puts a
     // 1 KB MAX_DISPLAY_BUFFER_SIZE fb_data[] + 192 B segments[] on stack
     // before recursing into the SSD1306/SH1106 driver + I2C writes.
     // Pinned to DEVICESDK_WORKER_CORE (see the static assert near the top).
     xTaskCreatePinnedToCore(worker_task_entry, "worker", 16384, NULL, 4,
                             &s_worker_task_handle, DEVICESDK_WORKER_CORE);
+
+    wifi_link_start();
+    wifi_link_wait_or_setup();
 
     // Start WebSocket task (higher priority)
     xTaskCreate(ws_link_task, "websocket", 8192, NULL, 5, &s_ws_task_handle);

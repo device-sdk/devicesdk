@@ -40,6 +40,7 @@ Other chips, such as the ESP32-S3, are not supported.
 | [DS18B20 and DHT sensors](/recipes/ds18b20-probe/) | Yes | Yes | Yes | Yes |
 | [Pulse counters and encoders](/concepts/device-api/#counters) | Up to 8 | Up to 8 | Up to 8 | Up to 8 |
 | [Fail-safe outputs](/concepts/device-api/#fail-safe-outputs) | Up to 16 | Up to 16 | Up to 16 | Up to 16 |
+| [Local rules](/guides/local-rules/) | Up to 16 | Up to 16 | Up to 16 | Up to 16 |
 | Chip temperature | Yes | No | Yes | Yes |
 | Watchdog | 5 to 8 s, cannot be turned off | From 1 s | From 1 s | From 1 s |
 | [Deep sleep](/guides/battery/) | No | Yes | Yes | Yes |

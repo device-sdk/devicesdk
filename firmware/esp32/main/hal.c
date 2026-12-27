@@ -108,6 +108,7 @@ bool devicesdk_hal_gpio_is_reserved(uint8_t pin) {
 
 #ifdef CONFIG_DEVICESDK_LED_IS_ADDRESSABLE
 static led_strip_handle_t led_strip_handle = NULL;
+static bool led_strip_is_on = false;
 static uint8_t led_strip_pin = 0;
 static uint16_t led_strip_num_leds = 0;
 // blink_led() runs on the boot/Wi-Fi and WebSocket event tasks while
@@ -360,7 +361,10 @@ void devicesdk_hal_reboot(void) {
     esp_restart();
 }
 
+static bool led_is_kept = false;
+
 void devicesdk_hal_blink_led(int count) {
+    if (led_is_kept) return;
     for (int i = 0; i < count; ++i) {
 #ifdef CONFIG_DEVICESDK_LED_IS_ADDRESSABLE
         // The lock covers each handle use, not the delays: a reconfigure may
@@ -496,6 +500,7 @@ void devicesdk_hal_set_gpio(uint8_t pin, gpio_state_t state) {
     if (led_strip_lock()) {
         bool owns_pin = led_strip_handle && pin == led_strip_pin;
         if (owns_pin) {
+            led_strip_is_on = state == GPIO_STATE_HIGH;
             if (state == GPIO_STATE_HIGH) {
                 led_strip_set_pixel(led_strip_handle, 0, 16, 16, 16);
                 led_strip_refresh(led_strip_handle);
@@ -532,6 +537,20 @@ void devicesdk_hal_set_gpio(uint8_t pin, gpio_state_t state) {
     gpio_input_configured_mask &= ~(1ULL << pin);
     gpio_pwm_mask &= ~(1ULL << pin);
     gpio_set_level(pin, state == GPIO_STATE_HIGH ? 1 : 0);
+}
+
+bool devicesdk_hal_output_is_high(uint8_t pin) {
+    if (pin == DEVICESDK_PIN_ONBOARD_LED) pin = ONBOARD_LED_PIN;
+#ifdef CONFIG_DEVICESDK_LED_IS_ADDRESSABLE
+    if (led_strip_handle && pin == led_strip_pin) return led_strip_is_on;
+#endif
+    if (pin >= GPIO_NUM_MAX) return false;
+    if (gpio_pwm_mask & (1ULL << pin)) return true;
+    return (gpio_output_configured_mask & (1ULL << pin)) && gpio_get_level(pin);
+}
+
+void devicesdk_hal_keep_led(uint8_t pin) {
+    if (pin == DEVICESDK_PIN_ONBOARD_LED || pin == ONBOARD_LED_PIN) led_is_kept = true;
 }
 
 bool devicesdk_hal_get_gpio_digital(uint8_t pin) {

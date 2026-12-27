@@ -468,6 +468,17 @@ export class VarsRig {
 		await device.close();
 	});
 
+	test("old local rules leave the board when the script sets none", async () => {
+		const token = await setupRig("fwrules");
+		const device = await srv.connectDevice(token, "fwrules", "dev");
+		device.sendConnected({ telemetry: { local_rules: 2 } });
+		let command: Record<string, unknown>;
+		do command = await device.ackNext("command_ack");
+		while (command.type !== "configure_local_rules");
+		expect(command.payload).toEqual({ rules: [] });
+		await device.close();
+	});
+
 	test("trust state and build_seq are exposed in the device status", async () => {
 		const token = await setupRig("fwtrust");
 		const device = await srv.connectDevice(token, "fwtrust", "dev");

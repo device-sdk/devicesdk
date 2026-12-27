@@ -118,6 +118,29 @@ describe("engine device sender", () => {
 		);
 	});
 
+	test("setLocalRules sends the rules in the words of the wire", async () => {
+		const { sender, sent } = makeSender();
+		await sender.setLocalRules([
+			{
+				when: { pin: 4, event: "click" },
+				set: { pin: 5, state: "high", forMs: 5000 },
+				onlyOffline: true,
+			},
+		]);
+		expect(sent[0].command).toMatchObject({
+			type: "configure_local_rules",
+			payload: {
+				rules: [
+					{
+						when: { pin: 4, event: "click" },
+						set: { pin: 5, state: "high", for_ms: 5000 },
+						only_offline: true,
+					},
+				],
+			},
+		});
+	});
+
 	test("counters have defaults for a contact to GND", async () => {
 		const { sender, sent } = makeSender();
 		await sender.configureCounter(4);

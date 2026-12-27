@@ -132,10 +132,11 @@ typedef struct {
     response_data_t data;
 } worker_response_t;
 
-// Something happened on a watched input
+// Something happened on a watched input, or a local rule set an output
 typedef struct {
     uint8_t pin;
     uint8_t event;  // One input_event_t
+    uint8_t rule;
 } gpio_notification_t;
 
 #endif // RESPONSE_QUEUE_H

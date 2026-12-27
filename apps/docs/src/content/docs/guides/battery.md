@@ -23,7 +23,7 @@ export class GardenSensor extends DeviceEntrypoint {
 
 `deepSleep(seconds)` takes 1 to 604800 seconds (a week). Each time the board wakes up, it starts from the beginning, connects and runs `onDeviceConnect`. It is awake for about 3 seconds, plus the time your readings take.
 
-You need an ESP32, ESP32-C3 or ESP32-C61. The Pico firmware has no deep sleep.
+You need an ESP32, ESP32-C3, ESP32-C61 or ESP32-S3. The Pico firmware has no deep sleep.
 
 ## While it sleeps
 

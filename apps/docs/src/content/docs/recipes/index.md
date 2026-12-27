@@ -35,7 +35,7 @@ Each recipe is a complete small project: wiring, configuration, one script, and 
 You need a running server and the CLI, logged in to it: see the [quickstart](/quickstart/). Then, in the folder of a project:
 
 1. Copy `devicesdk.ts` and the script. Put in your Wi-Fi name and password.
-2. Set `deviceType` to your board: `pico-w`, `pico2-w`, `esp32`, `esp32c3` or `esp32c61`. On an ESP32, also change the pins to ones that [your board](/hardware/) has.
+2. Set `deviceType` to your board: `pico-w`, `pico2-w`, `esp32`, `esp32c3`, `esp32c61` or `esp32s3`. On an ESP32, also change the pins to ones that [your board](/hardware/) has.
 3. Deploy the script:
 
    ```bash

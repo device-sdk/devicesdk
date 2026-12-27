@@ -16,6 +16,7 @@ Status on 2026-12-22.
 | **ESP32-C61-DevKitC-1 v2.0** (8 MB, N8R2) | Yes | Yes | **Yes**, 2026-12-20 and 2026-12-22 |
 | **ESP32** (4 MB) | Yes | Yes | No |
 | **ESP32-C3** (4 MB) | Yes | Yes | No |
+| **ESP32-S3** (4 MB) | Yes | Yes | No |
 | **Raspberry Pi Pico W** | Yes | Yes | No |
 | **Raspberry Pi Pico 2 W** | Yes | Yes | No |
 
@@ -29,6 +30,7 @@ The tests on the ESP32-C61 covered the encrypted connection and firmware updates
 |---|---|---|
 | ESP32-C61 (8 MB) | Tested on the board | Tested on the board |
 | ESP32, ESP32-C3 (4 MB) | Compiled and tested without hardware | Compiled. The 4 MB layout was tested on an ESP32-C61 |
+| ESP32-S3 (4 MB) | Tested in an emulator | Tested in an emulator |
 | Pico W, Pico 2 W | Compiled and tested without hardware | Compiled and tested without hardware |
 
 ### What each column means
@@ -89,6 +91,16 @@ board; they do not cover 4 MB boards or Pico.
 The 4 MB layout (two slots of 1.9 MB) was tested on the same C61 on 2026-12-27:
 updates into the second slot and back into the first, and the return to the
 previous firmware after an image that crashes at the start.
+
+## ESP32-S3 test record
+
+No ESP32-S3 was available. On 2026-12-27 the firmware ran in the QEMU emulator of
+Espressif, against a real server: start from an image that the server prepared,
+connection with TLS, commands, reserved pins, an update over the network, and the
+return to the previous firmware after an image that crashes at the start.
+
+The emulator has no Wi-Fi, LED strip or analog inputs, and incomplete encryption
+hardware. The test build used Ethernet, a plain LED and encryption in software.
 
 ## Pico test record
 

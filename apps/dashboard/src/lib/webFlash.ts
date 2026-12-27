@@ -4,6 +4,7 @@ import type { FlashDeviceType } from '@/services/api.service';
 const CHIPS: Record<string, { type: FlashDeviceType; minFlashMb: number }> = {
   ESP32: { type: 'esp32', minFlashMb: 4 },
   'ESP32-C3': { type: 'esp32c3', minFlashMb: 4 },
+  'ESP32-S3': { type: 'esp32s3', minFlashMb: 4 },
   'ESP32-C61': { type: 'esp32c61', minFlashMb: 8 },
 };
 

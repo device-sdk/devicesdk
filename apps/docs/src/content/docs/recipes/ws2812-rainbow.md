@@ -5,7 +5,7 @@ sidebar:
   order: 50
 ---
 
-A rainbow that moves along a strip of 30 WS2812 (NeoPixel) LEDs. It works on a Pico W, Pico 2 W, ESP32-C3 and ESP32-C61, but not on the classic ESP32.
+A rainbow that moves along a strip of 30 WS2812 (NeoPixel) LEDs. It works on a Pico W, Pico 2 W, ESP32-C3, ESP32-C61 and ESP32-S3, but not on the classic ESP32.
 
 ## Wiring
 

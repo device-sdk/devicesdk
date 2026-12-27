@@ -22,11 +22,12 @@ describe("firmwareForChip", () => {
   it("maps each supported chip exactly", () => {
     expect(firmwareForChip("ESP32", "4MB")).toBe("esp32");
     expect(firmwareForChip("ESP32-C3", "16MB")).toBe("esp32c3");
+    expect(firmwareForChip("ESP32-S3", "8MB")).toBe("esp32s3");
     expect(firmwareForChip("ESP32-C61", "8MB")).toBe("esp32c61");
   });
 
   it("explains unsupported boards", () => {
-    expect(() => firmwareForChip("ESP32-S3", "8MB")).toThrow(/has an ESP32-S3/);
+    expect(() => firmwareForChip("ESP32-S2", "4MB")).toThrow(/has an ESP32-S2/);
     expect(() => firmwareForChip("ESP32-C61", "4MB")).toThrow(/needs 8 MB.*has 4MB/);
     expect(() => firmwareForChip("ESP32", "512KB")).toThrow(/needs 4 MB/);
     expect(() => firmwareForChip("ESP32", undefined)).toThrow(/unknown size/);

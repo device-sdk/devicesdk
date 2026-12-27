@@ -55,7 +55,7 @@ Sign the firmware release that the server has downloaded. Devices only install s
 devicesdk ota sign esp32c61-8mb
 ```
 
-Each board has its own image: `esp32-4mb`, `esp32c3-4mb`, `esp32c61-8mb`, `pico-w` or `pico2-w`.
+Each board has its own image: `esp32-4mb`, `esp32c3-4mb`, `esp32c61-8mb`, `esp32s3-4mb`, `pico-w` or `pico2-w`.
 
 | Flag | Description |
 |---|---|

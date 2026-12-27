@@ -1,8 +1,8 @@
 /**
  * ESP32 type hints - pin literal unions for the ESP32 family of chips.
  *
- * DeviceSDK supports three ESP32 variants today: classic ESP32 (DevKitC),
- * ESP32-C3 (DevKitM-1), and ESP32-C61 (DevKitC-1). Each has a different set
+ * DeviceSDK supports four ESP32 variants today: classic ESP32 (DevKitC),
+ * ESP32-C3 (DevKitM-1), ESP32-C61 (DevKitC-1) and ESP32-S3 (DevKitC-1). Each has a different set
  * of usable GPIOs; this module exports the safe set per chip plus
  * pre-narrowed unions for ADC and onboard-LED-via-WS2812.
  *
@@ -99,3 +99,46 @@ export type Esp32C61GpioPin =
 
 /** ADC-capable GPIOs on ESP32-C61. */
 export type Esp32C61AdcPin = 1 | 3 | 4 | 5;
+
+/**
+ * Safe GPIOs on ESP32-S3 (DevKitC-1). The onboard WS2812 LED is on GPIO 48 -
+ * use {@link OnboardLED} (pin 99) for portable code. Excludes the pins read at
+ * the start (0, 3, 45, 46), of USB (19, 20), of the flash (26-32) and of the
+ * serial port (43, 44). On modules with 8 MB of PSRAM (R8), 33-37 are not free
+ * either.
+ */
+export type Esp32S3GpioPin =
+	| 1
+	| 2
+	| 4
+	| 5
+	| 6
+	| 7
+	| 8
+	| 9
+	| 10
+	| 11
+	| 12
+	| 13
+	| 14
+	| 15
+	| 16
+	| 17
+	| 18
+	| 21
+	| 33
+	| 34
+	| 35
+	| 36
+	| 37
+	| 38
+	| 39
+	| 40
+	| 41
+	| 42
+	| 47
+	| 48
+	| 99;
+
+/** ADC-capable GPIOs on ESP32-S3 (ADC1; ADC2 is unusable when WiFi is on). */
+export type Esp32S3AdcPin = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10;

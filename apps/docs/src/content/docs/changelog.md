@@ -44,6 +44,7 @@ These pages describe the newest code, so they can mention features that your ser
 
 ### Firmware
 
+- Support for the [ESP32-S3](/hardware/esp32-s3/), tested in an emulator so far.
 - Commands and events arrive in about 30 ms, in place of 100 to 400 ms, because the Wi-Fi radio stays on.
 - The ESP32, the ESP32-C3, the Pico W and the Pico 2 W [update over the network](/guides/updating-firmware/) too, after one last flash over USB.
 - [Change the Wi-Fi of a board from a phone](/guides/wifi-setup/).

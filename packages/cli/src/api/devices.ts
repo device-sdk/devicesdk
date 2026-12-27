@@ -125,12 +125,6 @@ export function isEsp32DeviceType(deviceType: DeviceType): boolean {
 	return deviceType.startsWith("esp32");
 }
 
-export function getEsp32ChipName(deviceType: DeviceType): string {
-	if (deviceType === "esp32c61") return "esp32c61";
-	if (deviceType === "esp32c3") return "esp32c3";
-	return "esp32";
-}
-
 export function isPicoDeviceType(deviceType: DeviceType): boolean {
 	return deviceType === "pico-w" || deviceType === "pico2-w";
 }

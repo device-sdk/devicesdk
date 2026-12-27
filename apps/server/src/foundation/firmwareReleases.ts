@@ -3,6 +3,7 @@ export const ESP32_RELEASES: Readonly<Record<string, "4mb" | "8mb">> = {
 	esp32: "4mb",
 	esp32c3: "4mb",
 	esp32c61: "8mb",
+	esp32s3: "4mb",
 };
 
 export const PICO_BOARDS: readonly string[] = ["pico-w", "pico2-w"];

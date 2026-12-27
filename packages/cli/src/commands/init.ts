@@ -171,7 +171,7 @@ function generateConfigFile(
 	return `import { defineConfig } from "@devicesdk/cli";
 
 // Fill in real Wi-Fi credentials before running \`devicesdk flash\`.
-// Change \`deviceType\` to match your hardware: pico-w, pico2-w, esp32, esp32c61, esp32c3.
+// Change \`deviceType\` to match your hardware: pico-w, pico2-w, esp32, esp32c61, esp32c3, esp32s3.
 export default defineConfig({
   projectId: "${projectId}",
   devices: {

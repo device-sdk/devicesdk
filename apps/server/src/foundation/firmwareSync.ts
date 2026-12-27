@@ -60,10 +60,13 @@ function markerKey(family: string): string {
  * app image and SHA256SUMS may be absent; one name per group may not.
  */
 const REQUIRED_GROUPS: Record<string, readonly (readonly string[])[]> = {
-	esp32: Object.entries(ESP32_RELEASES).map(([type, size]) => [
-		`${type}-${size}-client.bin`,
-		`${type}-client.bin`,
-	]),
+	esp32: Object.entries(ESP32_RELEASES)
+		// Release 1.0.0 is older than the support for the ESP32-S3.
+		.filter(([type]) => type !== "esp32s3" || esp32Manifest.version !== "1.0.0")
+		.map(([type, size]) => [
+			`${type}-${size}-client.bin`,
+			`${type}-client.bin`,
+		]),
 	pico: PICO_BOARDS.map((board) => [`devicesdk-${board}-client.uf2`]),
 };
 

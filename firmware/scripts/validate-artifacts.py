@@ -63,6 +63,17 @@ ESP_TARGETS: list[dict[str, Any]] = [
 		"csv": "partitions-4mb-ota.csv",
 	},
 	{
+		"label": "esp32s3-4mb",
+		"target": "esp32s3",
+		"size": "4mb",
+		"flash_size": 4 * 1024 * 1024,
+		"layout": "ota-4mb",
+		"bootloader_offset": 0x0,
+		"app_offset": 0x20000,
+		"slot_bytes": 0x1E0000,
+		"csv": "partitions-4mb-ota.csv",
+	},
+	{
 		"label": "esp32c61-8mb",
 		"target": "esp32c61",
 		"size": "8mb",

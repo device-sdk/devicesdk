@@ -13,11 +13,12 @@ describe("DeviceType", () => {
 		expectTypeOf<"esp32">().toMatchTypeOf<DeviceType>();
 		expectTypeOf<"esp32c61">().toMatchTypeOf<DeviceType>();
 		expectTypeOf<"esp32c3">().toMatchTypeOf<DeviceType>();
+		expectTypeOf<"esp32s3">().toMatchTypeOf<DeviceType>();
 	});
 
 	it("DEVICE_TYPES is a readonly tuple of DeviceType", () => {
 		expectTypeOf(DEVICE_TYPES).toEqualTypeOf<
-			readonly ["pico-w", "pico2-w", "esp32", "esp32c61", "esp32c3"]
+			readonly ["pico-w", "pico2-w", "esp32", "esp32c61", "esp32c3", "esp32s3"]
 		>();
 	});
 });

@@ -58,7 +58,7 @@ does not read it. It contains no publish, release, tag or deploy path.
 
 ### ESP32 targets and flash layouts
 
-- Builds `esp32-4mb`, `esp32c3-4mb` and `esp32c61-8mb` with
+- Builds `esp32-4mb`, `esp32c3-4mb`, `esp32s3-4mb` and `esp32c61-8mb` with
   `firmware/esp32/scripts/build-variants.sh`, which runs the per-variant
   `check-sdkconfig.py` guard (no secure boot, flash encryption or eFuse
   anti-rollback; pinned-CA TLS; stack/heap settings).
@@ -140,9 +140,9 @@ does not read it. It contains no publish, release, tag or deploy path.
   jobs use the official `espressif/idf:v5.5.1` container, pinned by digest. To
   save hosted minutes, PRs run only one representative target (`esp32c61-8mb`
   via `build-quick`), non-release main pushes run only tests, and the full
-  three-target build plus `validate-artifacts` runs only for pending releases or
+  build plus `validate-artifacts` runs only for pending releases or
   a `workflow_dispatch`. A separate host `attest` job (no container, main ref
-  only) downloads the uploaded artifact, checks SHA256SUMS and attests the four
+  only) downloads the uploaded artifact, checks SHA256SUMS and attests the
   signable binaries. `publish-release` must depend on `build`,
   `validate-artifacts`, `attest` and `needs-release`, and re-checks
   SHA256SUMS before uploading; the guard validator enforces this dependency.

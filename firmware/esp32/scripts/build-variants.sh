@@ -73,6 +73,7 @@ PY
 
 build_variant esp32   4mb 0x1000 0x20000 0x1E0000 4MB
 build_variant esp32c3 4mb 0x0    0x20000 0x1E0000 4MB
+build_variant esp32s3 4mb 0x0    0x20000 0x1E0000 4MB
 build_variant esp32c61 8mb 0x0   0x20000 0x300000 8MB
 
 (cd dist && sha256sum ./*.bin ./*.json > SHA256SUMS)

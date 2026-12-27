@@ -26,6 +26,7 @@ The signal must be 3.3 V. The TX of a 5 V module needs a level shifter.
 |---|---|---|
 | Pico W, Pico 2 W | 0 and 1 | Fixed choices, see [UART pins](/hardware/pico-w/#uart-pins) |
 | ESP32 | 1 and 2 | Any free GPIO. Common for port 2: TX 17, RX 16 |
+| ESP32-S3 | 1 and 2 | Any free GPIO |
 | ESP32-C3 | 1 | Any free GPIO |
 | ESP32-C61 | 1 and 2 | Any free GPIO. DS18B20 sensors use port 1 |
 

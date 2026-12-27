@@ -59,7 +59,7 @@ getPinState(pin: number, mode: "digital" | "analog"): Promise<DeviceResponse>
 Reads a pin once. The answer is `pin_state_update`, with `payload.value`:
 
 - `"digital"`: `"high"` or `"low"`.
-- `"analog"`: a number from 0 to 4095, on a pin with an analog input: 26 to 28 on the Pico, 32 to 39 on the ESP32, 0 to 4 on the ESP32-C3, 1, 3, 4 and 5 on the ESP32-C61. Other pins give `0`, without an error.
+- `"analog"`: a number from 0 to 4095, on a pin with an analog input: 26 to 28 on the Pico, 32 to 39 on the ESP32, 0 to 4 on the ESP32-C3, 1, 3, 4 and 5 on the ESP32-C61, 1 to 10 on the ESP32-S3. Other pins give `0`, without an error.
 
 ```typescript
 const reading = await this.env.DEVICE.getPinState(26, "analog");
@@ -263,7 +263,7 @@ await this.env.DEVICE.pioWs2812Configure(2, 3);
 await this.env.DEVICE.pioWs2812Update([[255, 0, 0], [0, 255, 0], [0, 0, 255]]);
 ```
 
-Works on the Pico W, Pico 2 W, ESP32-C3 and ESP32-C61, not on the classic ESP32. The most is 256 LEDs on a Pico and 291 on an ESP32. See the [Addressable LEDs guide](/guides/addressable-leds/).
+Works on the Pico W, Pico 2 W, ESP32-C3, ESP32-C61 and ESP32-S3, not on the classic ESP32. The most is 256 LEDs on a Pico and 291 on an ESP32. See the [Addressable LEDs guide](/guides/addressable-leds/).
 
 ## Onboard temperature
 

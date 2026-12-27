@@ -17,6 +17,7 @@
 		"esp32",
 		"esp32-c3",
 		"esp32-c61",
+		"esp32-s3",
 		"raspberry-pi-pico",
 		"rp2040",
 		"rp2350",

@@ -12,7 +12,7 @@ Addressable LEDs, sold as WS2812 or NeoPixel, are RGB LEDs in a strip that share
 | Board | LED strips | Number of LEDs |
 |---|---|---|
 | Pico W, Pico 2 W | Yes | Up to 256 |
-| ESP32-C3, ESP32-C61 | Yes | Up to 291 |
+| ESP32-C3, ESP32-C61, ESP32-S3 | Yes | Up to 291 |
 | ESP32 (classic) | No, the commands fail with [`command_not_supported`](/errors/command_not_supported/) | |
 
 A device has one strip at a time. The methods start with `pio` on every board, although only the Pico uses its PIO hardware for them.
@@ -112,7 +112,7 @@ Each frame travels over your network, so 10 per second is a good start. The [rai
 
 ## The onboard LED and the strip
 
-On the ESP32-C3 and ESP32-C61 the onboard LED is a WS2812 too, used as pin `99`. When you configure a strip on another pin, pin `99` stops working. To set the color of the onboard LED, configure a strip of one LED on GPIO 8.
+On the ESP32-C3, ESP32-C61 and ESP32-S3 the onboard LED is a WS2812 too, used as pin `99`. When you configure a strip on another pin, pin `99` stops working. To set the color of the onboard LED, configure a strip of one LED on GPIO 8, or GPIO 48 on the ESP32-S3.
 
 On the Pico the onboard LED is separate, and pin `99` keeps working.
 

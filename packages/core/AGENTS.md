@@ -68,7 +68,7 @@ export default defineConfig({
     main: {
       className: "MyDevice",                  // matches the exported class
       main: "./src/devices/myDevice.ts",      // file path, not class name
-      deviceType: "pico-w",                   // pico-w | pico2-w | esp32 | esp32c3 | esp32c61
+      deviceType: "pico-w",                   // pico-w | pico2-w | esp32 | esp32c3 | esp32c61 | esp32s3
       wifi: { ssid: "...", password: "..." },
     },
   },

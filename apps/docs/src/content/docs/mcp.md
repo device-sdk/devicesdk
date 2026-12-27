@@ -131,8 +131,7 @@ for a [confirmation](#confirm-an-action-dry_run-confirm-and-plan_token).
 | `devicesdk_ota_keys` | `admin` | no | Public signing keys. Private keys are never returned. |
 | `devicesdk_ota_trust` | `admin` | no | History of signing key changes. |
 
-Updates over Wi-Fi need an ESP32; the classic ESP32 and the ESP32-C3 need
-firmware 1.1.0. See
+Updates over Wi-Fi need firmware 1.1.0, except on the ESP32-C61. See
 [Updating firmware](/guides/updating-firmware/) and
 [OTA signing](/guides/ota-signing/).
 

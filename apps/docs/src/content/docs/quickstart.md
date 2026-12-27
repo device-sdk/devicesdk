@@ -12,7 +12,7 @@ You run three things: a **server** at home, a **script** in TypeScript that runs
 ## What you need
 
 - A computer that stays on, with [Docker](https://docs.docker.com/engine/install/) on Linux: a Raspberry Pi, a NUC, a NAS or a PC.
-- A [supported board](/hardware/): Pico W, Pico 2 W, ESP32, ESP32-C3 or ESP32-C61, and a USB **data** cable.
+- A [supported board](/hardware/): Pico W, Pico 2 W, ESP32, ESP32-C3, ESP32-C61 or ESP32-S3, and a USB **data** cable.
 - The name and password of a **2.4 GHz** Wi-Fi network. The board must reach the server from it.
 - For the CLI: [Node.js 22](https://nodejs.org/) or newer. To flash an ESP32 with the CLI, also `esptool` (`pip install esptool`).
 
@@ -110,7 +110,7 @@ export default defineConfig({
     device: {
       main: "./src/devices/device.ts",
       className: "Device",
-      deviceType: "pico-w", // or pico2-w, esp32, esp32c3, esp32c61
+      deviceType: "pico-w", // or pico2-w, esp32, esp32c3, esp32c61, esp32s3
       wifi: { ssid: "HomeNet", password: "my-wifi-password" },
       name: "Main Device",
     },

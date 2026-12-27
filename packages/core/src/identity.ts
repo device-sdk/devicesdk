@@ -77,6 +77,7 @@ export const asTokenId = (s: string): TokenId =>
  * - ESP32: GPIO 2
  * - ESP32-C3 DevKitM-1: WS2812 on GPIO 8
  * - ESP32-C61 DevKitC-1: WS2812 on GPIO 8
+ * - ESP32-S3 DevKitC-1: WS2812 on GPIO 48
  *
  * Use this constant in `setGpioState` to keep your code portable across
  * targets - the firmware translates it to the right physical pin.
@@ -92,7 +93,8 @@ export type DeviceType =
 	| "pico2-w"
 	| "esp32"
 	| "esp32c61"
-	| "esp32c3";
+	| "esp32c3"
+	| "esp32s3";
 
 /** Runtime array of every DeviceType, for zod enums / validation. */
 export const DEVICE_TYPES = [
@@ -101,4 +103,5 @@ export const DEVICE_TYPES = [
 	"esp32",
 	"esp32c61",
 	"esp32c3",
+	"esp32s3",
 ] as const satisfies readonly DeviceType[];

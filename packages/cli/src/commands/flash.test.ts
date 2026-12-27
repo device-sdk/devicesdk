@@ -516,6 +516,7 @@ describe("flash --flash-size", () => {
 	it("defaults per target and rejects anything other than 4 or 8", () => {
 		expect(flashSizeFor("esp32")).toBe(4);
 		expect(flashSizeFor("esp32c3")).toBe(4);
+		expect(flashSizeFor("esp32s3")).toBe(4);
 		expect(flashSizeFor("esp32c61")).toBe(8);
 		expect(flashSizeFor("esp32c61", 4)).toBe(4);
 		expect(flashSizeFor("esp32", 8)).toBe(8);

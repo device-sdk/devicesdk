@@ -11,6 +11,8 @@
 #define DEVICESDK_DEVICE_TYPE "esp32c3"
 #elif defined(CONFIG_IDF_TARGET_ESP32C61)
 #define DEVICESDK_DEVICE_TYPE "esp32c61"
+#elif defined(CONFIG_IDF_TARGET_ESP32S3)
+#define DEVICESDK_DEVICE_TYPE "esp32s3"
 #else
 #define DEVICESDK_DEVICE_TYPE "esp32"
 #endif

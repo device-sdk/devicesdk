@@ -72,7 +72,7 @@ No. All accounts have the same rights. Each one sees only its own projects, but 
 ### What boards are supported?
 
 - Raspberry Pi Pico W and Pico 2 W
-- ESP32, ESP32-C3 and ESP32-C61
+- ESP32, ESP32-C3, ESP32-C61 and ESP32-S3
 
 See [Hardware](/hardware/) for the pins and the differences.
 

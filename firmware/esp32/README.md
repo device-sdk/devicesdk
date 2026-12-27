@@ -107,12 +107,12 @@ The rest of this document is for **firmware contributors** building from source.
 ```bash
 # 4 MB or 8 MB layout, both with A/B OTA:
 export SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.defaults.esp32c61;sdkconfig.defaults.8mb"
-idf.py set-target esp32c61     # or esp32 / esp32c3
+idf.py set-target esp32c61     # or esp32 / esp32c3 / esp32s3
 idf.py build
 ```
 
 `scripts/build-variants.sh` builds the whole release matrix (esp32-4mb, esp32c3-4mb,
-esp32c61-8mb) into `dist/` with the merged image, the OTA app image and a sidecar
+esp32s3-4mb, esp32c61-8mb) into `dist/` with the merged image, the OTA app image and a sidecar
 (`<target>-<size>.json`). Validate the artifacts without publishing with
 `python3 firmware/scripts/validate-artifacts.py` (see
 [`firmware/docs/validate-artifacts.md`](../docs/validate-artifacts.md)). Flashing is guarded: use `scripts/flash.sh flash-merged|flash-app|reset-otadata|

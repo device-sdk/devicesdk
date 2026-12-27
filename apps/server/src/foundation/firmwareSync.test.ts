@@ -23,10 +23,16 @@ const ESP32_ASSETS = [
 	"esp32c61-8mb-client.bin.json",
 	"esp32c61-8mb-app.bin",
 	"esp32c61-8mb-app.bin.json",
+	"esp32s3-4mb-client.bin",
+	"esp32s3-4mb.json",
+	"esp32s3-4mb-client.bin.json",
+	"esp32s3-4mb-app.bin",
+	"esp32s3-4mb-app.bin.json",
 	"SHA256SUMS",
 	"esp32-client.bin",
 	"esp32c61-client.bin",
 	"esp32c3-client.bin",
+	"esp32s3-client.bin",
 ];
 const PICO_ASSETS = [
 	"devicesdk-pico-w-client.uf2",
@@ -43,6 +49,7 @@ const OK_SUMS = [
 	`${OK_HASH}  ./esp32-4mb-client.bin`,
 	`${OK_HASH}  ./esp32c3-4mb-client.bin`,
 	`${OK_HASH}  ./esp32c61-8mb-client.bin`,
+	`${OK_HASH}  ./esp32s3-4mb-client.bin`,
 	`${OK_HASH}  devicesdk-pico-w-client.uf2`,
 	`${OK_HASH}  devicesdk-pico2-w-client.uf2`,
 ].join("\n");

@@ -822,7 +822,7 @@ export interface FirmwareUpdateResult {
   devices: { device_id: string; sent: boolean; build?: number; error?: string }[];
 }
 
-export type FlashDeviceType = 'pico-w' | 'pico2-w' | 'esp32' | 'esp32c3' | 'esp32c61';
+export type FlashDeviceType = 'pico-w' | 'pico2-w' | 'esp32' | 'esp32c3' | 'esp32c61' | 'esp32s3';
 
 /** How a board connects to the server. */
 export type Transport = 'websocket' | 'mqtt';

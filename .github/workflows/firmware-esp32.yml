@@ -125,8 +125,8 @@ jobs:
     name: Build representative ESP32 target (esp32c61-8mb)
     needs: [build-seq-gate, unit-tests, python-tests]
     # PR / push policy: one representative target catches compile/link/config
-    # regressions on pull requests without paying for all three targets. The
-    # full three-target build runs only for releases and manual dispatches.
+    # regressions on pull requests without paying for all targets. The
+    # full build runs only for releases and manual dispatches.
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 40
@@ -256,6 +256,11 @@ jobs:
             firmware/esp32/dist/esp32c3-4mb.json
             firmware/esp32/dist/esp32c3-4mb-client.bin.json
             firmware/esp32/dist/esp32c3-4mb-app.bin.json
+            firmware/esp32/dist/esp32s3-4mb-client.bin
+            firmware/esp32/dist/esp32s3-4mb-app.bin
+            firmware/esp32/dist/esp32s3-4mb.json
+            firmware/esp32/dist/esp32s3-4mb-client.bin.json
+            firmware/esp32/dist/esp32s3-4mb-app.bin.json
             firmware/esp32/dist/esp32c61-8mb-client.bin
             firmware/esp32/dist/esp32c61-8mb-app.bin
             firmware/esp32/dist/esp32c61-8mb.json
@@ -300,6 +305,8 @@ jobs:
             firmware-dist/esp32-4mb-app.bin
             firmware-dist/esp32c3-4mb-client.bin
             firmware-dist/esp32c3-4mb-app.bin
+            firmware-dist/esp32s3-4mb-client.bin
+            firmware-dist/esp32s3-4mb-app.bin
             firmware-dist/esp32c61-8mb-client.bin
             firmware-dist/esp32c61-8mb-app.bin
 
@@ -429,6 +436,11 @@ jobs:
             firmware-dist/esp32c3-4mb.json
             firmware-dist/esp32c3-4mb-client.bin.json
             firmware-dist/esp32c3-4mb-app.bin.json
+            firmware-dist/esp32s3-4mb-client.bin
+            firmware-dist/esp32s3-4mb-app.bin
+            firmware-dist/esp32s3-4mb.json
+            firmware-dist/esp32s3-4mb-client.bin.json
+            firmware-dist/esp32s3-4mb-app.bin.json
             firmware-dist/esp32c61-8mb-client.bin
             firmware-dist/esp32c61-8mb-app.bin
             firmware-dist/esp32c61-8mb.json

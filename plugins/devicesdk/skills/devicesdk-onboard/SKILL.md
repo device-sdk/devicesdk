@@ -6,7 +6,7 @@ description: Take a user from nothing to a connected DeviceSDK device and a firs
 ## Before you start
 
 1. Confirm the server is reachable: `GET https://<server>:8080/health` (trust `DATA_DIR/tls/ca.pem` with `NODE_EXTRA_CA_CERTS` before starting Node for a built-in CA server) or `devicesdk whoami`.
-2. Confirm which board the user has: Pico W, Pico 2 W, ESP32, ESP32-C3, or ESP32-C61.
+2. Confirm which board the user has: Pico W, Pico 2 W, ESP32, ESP32-C3, ESP32-C61, or ESP32-S3.
 3. Check the token scopes. `read` is enough to inspect; creating resources needs `write`; flashing and physical commands need `hardware`.
 
 ## Create the project

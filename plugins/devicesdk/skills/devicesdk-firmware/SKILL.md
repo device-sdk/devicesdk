@@ -1,6 +1,6 @@
 ---
 name: devicesdk-firmware
-description: DeviceSDK firmware runs on Raspberry Pi Pico W/Pico 2W and ESP32 family boards (ESP32, ESP32-C3, ESP32-C61). Devices pin the server's CA and connect over wss://, receive hardware commands, and stream status, log and state events. Flashing is the initial USB provisioning; signed OTA works on 8 MB ESP32 boards and Pico or 4 MB boards update over USB.
+description: DeviceSDK firmware runs on Raspberry Pi Pico W/Pico 2W and ESP32 family boards (ESP32, ESP32-C3, ESP32-C61, ESP32-S3). Devices pin the server's CA and connect over wss://, receive hardware commands, and stream status, log and state events. Flashing is the initial USB provisioning; signed OTA works on every board from firmware 1.1.0.
 ---
 
 ## Connecting to the server
@@ -11,18 +11,18 @@ description: DeviceSDK firmware runs on Raspberry Pi Pico W/Pico 2W and ESP32 fa
 
 ## Supported hardware
 
-- **Raspberry Pi Pico W** - RP2040, 264 KB RAM, 2 MB flash, CYW43439 WiFi. HAL for GPIO, PWM, ADC, I2C, SPI, UART, PIO WS2812. Virtual pin `99` is the onboard LED. No OTA: firmware updates are USB only.
-- **Raspberry Pi Pico 2W** - RP2350, same footprint and firmware path (UF2 appears as `RP2350`). No OTA.
-- **ESP32 family** - ESP-IDF 5.5.x. Targets: `esp32` (Xtensa, bootloader `0x1000`, 4 MB factory layout, USB only), `esp32c3` (RISC-V, bootloader `0x0`, 4 MB factory layout, USB only) and `esp32c61` (RISC-V, bootloader `0x0`, 8 MB A/B layout with OTA on the DevKitC-1 N8R2).
-- ESP32-C61 uses the SPI backend for WS2812; ESP32-C3 uses RMT. Onboard WS2812 is GPIO 8 on both; scripts use pin 99.
+- **Raspberry Pi Pico W** - RP2040, 264 KB RAM, 2 MB flash, CYW43439 WiFi. HAL for GPIO, PWM, ADC, I2C, SPI, UART, PIO WS2812. Virtual pin `99` is the onboard LED. OTA from firmware 1.1.0.
+- **Raspberry Pi Pico 2W** - RP2350, same footprint and firmware path (UF2 appears as `RP2350`). OTA from firmware 1.1.0.
+- **ESP32 family** - ESP-IDF 5.5.x. Targets: `esp32` (Xtensa, bootloader `0x1000`, 4 MB), `esp32c3` (RISC-V, bootloader `0x0`, 4 MB), `esp32s3` (Xtensa, bootloader `0x0`, 4 MB, not yet tested on a real board) and `esp32c61` (RISC-V, bootloader `0x0`, 8 MB). All have an A/B layout with OTA from firmware 1.1.0.
+- ESP32-C61 uses the SPI backend for WS2812; ESP32-C3 and ESP32-S3 use RMT. Onboard WS2812 is GPIO 8 on the C3 and C61, GPIO 48 on the S3; scripts use pin 99.
 
 ## Flashing, config and trust
 
 Use the CLI (`devicesdk flash <device> [--flash-size 4|8]`): it downloads the
 matching prebuilt `<target>-<size>-client.bin` (or Pico UF2), validates its
 sidecar, patches the device token, WiFi SSID/password, server host and
-project/device IDs, and fills the trust block/CA slots. `--flash-size 8` on an
-8 MB ESP32 selects the A/B OTA layout; 4 MB boards keep the factory layout.
+project/device IDs, and fills the trust block/CA slots. Each chip has
+one published size (8 MB for the C61, 4 MB for the others), which is the default.
 Raw `esptool`/`idf.py write_flash` bypasses the sidecar guards and config/trust
 patching; firmware contributors should follow `firmware/esp32/README.md` and its
 guarded `scripts/flash.sh` (`flash-merged` erases NVS; `flash-app` preserves it).
@@ -36,10 +36,10 @@ guarded `scripts/flash.sh` (`flash-merged` erases NVS; `flash-app` preserves it)
   image to restore the device.
 - **Pico UF2s** carry two 2 KiB inert CA slots patched by the server download.
 
-## Firmware OTA (ESP32 8 MB only)
+## Firmware OTA
 
 Signed OTA uses ECDSA P-256 manifests: `devicesdk ota sign` (admin) signs a
-cached `<target>-8mb-app.bin` after GitHub attestation and SHA-256 checks;
+cached `<target>-app.bin` after GitHub attestation and SHA-256 checks;
 without a device, `ota status` and `ota update` cover the whole project;
 `devicesdk ota update` is a dry run unless `--yes` (hardware + confirm; explicit
 `--build` needs admin) and `devicesdk ota status` shows the latest attempt. The

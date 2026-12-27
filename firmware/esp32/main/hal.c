@@ -79,6 +79,11 @@ static bool pin_is_flash_pin(uint8_t pin) {
         || pin == MSPI_IOMUX_PIN_NUM_HD) {
         return true;
     }
+#if defined(CONFIG_IDF_TARGET_ESP32S3)
+    // The chip select of the PSRAM that most boards have. This firmware does not
+    // use it, but a low level would connect it to the bus of the flash.
+    if (pin == MSPI_IOMUX_PIN_NUM_CS1) return true;
+#endif
 #if CONFIG_SPIRAM
     // CS1 is only wired to a chip (PSRAM) when PSRAM is enabled. On the
     // classic ESP32-WROVER the PSRAM takes GPIO16 (CS) and GPIO17 (CLK)

@@ -1,6 +1,6 @@
 ---
 title: devicesdk flash
-description: "Write the DeviceSDK firmware to a Pico W, Pico 2 W, ESP32, ESP32-C3 or ESP32-C61 over USB with devicesdk flash or the dashboard: BOOTSEL, esptool, serial ports, problems"
+description: "Write the DeviceSDK firmware to a Pico W, Pico 2 W, ESP32, ESP32-C3, ESP32-C61 or ESP32-S3 over USB with devicesdk flash or the dashboard: BOOTSEL, esptool, serial ports, problems"
 sidebar:
   order: 999
 ---
@@ -24,6 +24,7 @@ What you need for each board:
 | Raspberry Pi Pico 2 W | `pico2-w` | [Copied to a USB drive](#pico-flashing-process) | Linux, macOS, Windows |
 | ESP32 | `esp32` | [Serial port, with esptool](#esp32-flashing-process) | Linux, macOS |
 | ESP32-C3 | `esp32c3` | [Serial port, with esptool](#esp32-flashing-process) | Linux, macOS |
+| ESP32-S3 | `esp32s3` | [Serial port, with esptool](#esp32-flashing-process) | Linux, macOS |
 | ESP32-C61 | `esp32c61` | [Serial port, with esptool](#esp32-flashing-process) | Linux, macOS |
 
 On Windows, flash an ESP32 [from the dashboard](#flash-from-the-dashboard).

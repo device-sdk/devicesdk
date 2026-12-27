@@ -12,6 +12,7 @@ Each server release brings the matching firmware for the devices. After you upda
 | Board | How to update |
 |---|---|
 | ESP32-C61 | Over the network, as on this page |
+| ESP32-S3 | Over the network, as on this page |
 | ESP32 and ESP32-C3 with firmware 1.1.0 or later | Over the network, as on this page |
 | ESP32 and ESP32-C3 with firmware 1.0.0 | [Over USB](/cli/flash/), one last time |
 | Pico W and Pico 2 W with firmware 1.1.0 or later | Over the network, as on this page |
@@ -36,7 +37,7 @@ devicesdk ota update greenhouse sensor-1 --yes  # one device
 devicesdk ota update greenhouse --yes           # all of them
 ```
 
-The names to sign are `esp32-4mb`, `esp32c3-4mb`, `esp32c61-8mb`, `pico-w` and `pico2-w`. Without `--yes`, `ota update` only shows what it would do. See [`devicesdk ota`](/cli/ota/).
+The names to sign are `esp32-4mb`, `esp32c3-4mb`, `esp32c61-8mb`, `esp32s3-4mb`, `pico-w` and `pico2-w`. Without `--yes`, `ota update` only shows what it would do. See [`devicesdk ota`](/cli/ota/).
 
 ## The first update of each release
 

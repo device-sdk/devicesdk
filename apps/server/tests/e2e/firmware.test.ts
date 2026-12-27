@@ -780,6 +780,7 @@ describe("firmware download: published variants only", () => {
 		for (const [deviceType, flash] of [
 			["esp32", 8_388_608],
 			["esp32c3", 8_388_608],
+			["esp32s3", 8_388_608],
 			["esp32c61", 4_194_304],
 		] as const) {
 			const res = await downloadRaw("fw-ns", "dn", s.auth.token, {

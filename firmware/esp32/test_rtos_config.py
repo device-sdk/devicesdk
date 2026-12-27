@@ -4,7 +4,7 @@ RTOS configuration safety tests (no hardware).
 Guards the single-core worker-task pin regression that hard-crashed ESP32-C3/C61
 every boot: `xTaskCreatePinnedToCore` asserts at runtime on a core ID other than
 0 when `configNUMBER_OF_CORES == 1` (ESP-IDF 5.5, freertos_tasks_c_additions.h:163).
-CI compiles the firmware for esp32/esp32c3/esp32c61 but cannot run it, so the
+CI compiles the firmware for esp32/esp32c3/esp32c61/esp32s3 but cannot run it, so the
 runtime assert is unreachable in CI; this test enforces the source-level
 invariant instead. The firmware also carries a `_Static_assert` for the same
 invariant (compile error on single-core builds), so this test is the safety net.

@@ -71,10 +71,11 @@ running commands (`logs --tail`, `dev`, `flash`, `login`) stream NDJSON
 
 - [Hardware overview](https://docs.devicesdk.com/hardware/index.md): supported boards and feature matrix
 - [Raspberry Pi Pico W](https://docs.devicesdk.com/hardware/pico-w/index.md)
-- [Raspberry Pi Pico 2 W](https://docs.devicesdk.com/hardware/pico-2-w/index.md)
+- [Raspberry Pi Pico 2 W](https://docs.devicesdk.com/hardware/pico-2w/index.md)
 - [ESP32 DevKitC](https://docs.devicesdk.com/hardware/esp32/index.md)
 - [ESP32-C3 DevKitM-1](https://docs.devicesdk.com/hardware/esp32-c3/index.md)
 - [ESP32-C61 DevKitC-1](https://docs.devicesdk.com/hardware/esp32-c61/index.md)
+- [ESP32-S3](https://docs.devicesdk.com/hardware/esp32-s3/index.md)
 
 ## Guides
 

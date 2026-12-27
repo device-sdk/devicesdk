@@ -15,7 +15,7 @@ A minimal DeviceSDK project demonstrating the canonical building blocks:
 pnpm install
 
 # Edit devicesdk.ts: set real WiFi credentials.
-# Optionally pick a different deviceType (pico-w, pico2-w, esp32, esp32c3, esp32c61).
+# Optionally pick a different deviceType (pico-w, pico2-w, esp32, esp32c3, esp32c61, esp32s3).
 $EDITOR devicesdk.ts
 
 pnpm deploy

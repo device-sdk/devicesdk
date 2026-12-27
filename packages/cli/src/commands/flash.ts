@@ -6,7 +6,6 @@ import {
 	DeviceSDKApiError,
 	downloadDeviceFirmware,
 	getDevice,
-	getEsp32ChipName,
 	getProject,
 	isEsp32DeviceType,
 } from "../api.js";
@@ -37,8 +36,9 @@ interface FlashOptions {
 const FLASH_DOCS = "https://docs.devicesdk.com/cli/flash/";
 
 /**
- * Published ESP32 flash layouts: 4 MB for esp32/esp32c3, 8 MB for esp32c61. Returns null for anything else so
- * the caller can fail with a clear message before downloading.
+ * Published ESP32 flash layouts: 8 MB for esp32c61, 4 MB for the
+ * others. Returns null for anything else so the caller can fail with a clear
+ * message before downloading.
  */
 export function flashSizeFor(
 	deviceType: string,
@@ -249,7 +249,7 @@ export default async function flash(
 				port: options.port,
 				baud: options.baud,
 				timeoutMs: options.timeout ?? 60_000,
-				chipName: getEsp32ChipName(deviceType),
+				chipName: deviceType,
 				before: options.before,
 			});
 

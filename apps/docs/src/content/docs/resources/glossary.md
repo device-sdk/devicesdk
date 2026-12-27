@@ -45,7 +45,7 @@ The words that these pages use, in two groups. Each one links to the page that e
 |---|---|
 | **ADC** | Reads a voltage as a number. It is how you read analog sensors. |
 | **BOOTSEL** | A button of the Pico. Hold it while you plug in the USB cable, and the board appears as a disk to flash. |
-| **ESP32, ESP32-C3, ESP32-C61** | Boards with Wi-Fi from Espressif. [Hardware](/hardware/) |
+| **ESP32, ESP32-C3, ESP32-C61, ESP32-S3** | Boards with Wi-Fi from Espressif. [Hardware](/hardware/) |
 | **GPIO** | A pin that a script can set high or low, or read. Scripts use the GPIO number, not the position on the board. |
 | **I2C** | A bus of two wires (SDA, SCL) for sensors and small displays. Each part has an address. [Using I2C](/guides/using-i2c/) |
 | **Microcontroller** | The small computer on a board. |

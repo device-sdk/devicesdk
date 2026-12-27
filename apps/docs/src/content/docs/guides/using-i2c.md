@@ -51,6 +51,7 @@ await this.env.DEVICE.sendCommand({
 | Pico W, Pico 2 W | 0 and 1 | Fixed pairs, see [I2C pins](/hardware/pico-w/#i2c-pins) |
 | ESP32 | 0 and 1 | Any free GPIO that is not input-only |
 | ESP32-C3, ESP32-C61 | 0 | Any free GPIO |
+| ESP32-S3 | 0 and 1 | Any free GPIO |
 
 `frequency` is in Hz and is 100000 by default. Most displays and sensors also work at 400000.
 

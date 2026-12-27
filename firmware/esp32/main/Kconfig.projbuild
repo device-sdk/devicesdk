@@ -11,12 +11,14 @@ menu "DeviceSDK Configuration"
         bool "LED is addressable (WS2812/NeoPixel)"
         default y if IDF_TARGET_ESP32C61
         default y if IDF_TARGET_ESP32C3
+        default y if IDF_TARGET_ESP32S3
         default n
         help
             Enable if the onboard LED is an addressable RGB LED (WS2812).
             Per-board defaults (override via CONFIG_DEVICESDK_LED_PIN in the matching
             sdkconfig.defaults.<target> file): ESP32-C61-DevKitC-1 uses GPIO 8;
-            ESP32-C3-DevKitM-1 uses GPIO 8 as well; ESP32 DevKit uses GPIO 2.
+            ESP32-C3-DevKitM-1 uses GPIO 8 as well; ESP32 DevKit uses GPIO 2;
+            ESP32-S3-DevKitC-1 v1.0 and most copies use GPIO 48 (v1.1 uses GPIO 38).
 
     config DEVICESDK_HEARTBEAT_INTERVAL_S
         int "Diagnostic heartbeat interval (seconds, 0 = off)"

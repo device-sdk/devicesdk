@@ -466,6 +466,8 @@ API Tokens page, or restart the OAuth flow and grant it on the consent screen
 | \`devicesdk_tls_status\` | admin | TLS CA fingerprint, leaf SANs and pinned-CA mode |
 | \`devicesdk_device_ota_status\` | read | Latest OTA attempt for one device |
 | \`devicesdk_call_method\` | write | Call a public method of the deployed script |
+| \`devicesdk_list_examples\` | read | Ready-made automations: look here before you write a script |
+| \`devicesdk_get_example\` | read | Parts, wiring and script of one automation for a board |
 | \`devicesdk_check_script\` | read | Check a script for errors without deploying it |
 | \`devicesdk_set_entities\` | write | Replace a device's Home Assistant entities |
 | \`devicesdk_wifi_setup\` | hardware | Network a device opens to change its Wi-Fi |

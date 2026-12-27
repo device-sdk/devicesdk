@@ -1,6 +1,7 @@
 ---
 "@devicesdk/server": minor
 "@devicesdk/dashboard": minor
+"@devicesdk/cli": patch
 "@devicesdk/docs": minor
 "@devicesdk/website": patch
 ---

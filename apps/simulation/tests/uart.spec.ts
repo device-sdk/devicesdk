@@ -42,6 +42,24 @@ describe("useUartStore", () => {
 		setActivePinia(createPinia());
 	});
 
+	it("cuts what arrives at a listening port into messages", () => {
+		const uart = useUartStore();
+		const sent: string[] = [];
+		uart.onData((port, data) => sent.push(`${port}:${data.join(" ")}`));
+		uart.injectBytes(1, ["0x41"]);
+		uart.listen(1, { end: ["0x0a"] });
+		uart.injectBytes(1, ["0x42", "0x0A", "0x0A", "0x43"]);
+		expect(sent).toEqual(["1:0x41 0x42"]);
+		expect(uart.bufferedCount(1)).toBe(1);
+
+		uart.listen(1, { idle_ms: 20 });
+		expect(sent.at(-1)).toBe("1:0x43");
+		uart.listen(1, undefined);
+		uart.injectBytes(1, ["0x44"]);
+		expect(sent).toHaveLength(2);
+		expect(uart.bufferedCount(1)).toBe(1);
+	});
+
 	it("returns injected bytes in FIFO order", () => {
 		const uart = useUartStore();
 		uart.injectBytes(1, ["0x41", "0x42"]);

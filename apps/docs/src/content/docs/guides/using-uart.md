@@ -1,6 +1,6 @@
 ---
 title: Using UART
-description: Exchange serial data with GPS, Bluetooth and other modules with uartConfigure, uartWrite and uartRead - ports and pins per board, limits and examples.
+description: Exchange serial data with GPS, Bluetooth and other modules with uartConfigure, uartListen, uartWrite and uartRead - ports and pins per board, limits and examples.
 sidebar:
   order: 999
 ---
@@ -52,9 +52,38 @@ const bytes = toHexBytes(new TextEncoder().encode("AT\r\n"));
 await this.env.DEVICE.uartWrite(1, bytes); // ["0x41", "0x54", "0x0D", "0x0A"]
 ```
 
-## Read bytes
+## Listen to a port
 
-`uartRead(port, bytesToRead, timeoutMs?)` waits for data and returns what arrived, which can be less than you asked for or nothing:
+`uartListen(port)` sends each line of text to `onMessage` when it arrives:
+
+```typescript
+async onDeviceConnect() {
+  await this.env.DEVICE.uartConfigure(1, 4, 5, 9600);
+  await this.env.DEVICE.uartListen(1);
+}
+
+async onMessage(message: DeviceResponse) {
+  if (message.type === "uart_data") console.log(message.payload.text);
+}
+```
+
+Call `uartListen` after `uartConfigure`, which stops it. Options say where a message ends:
+
+| Option | Default | Description |
+|---|---|---|
+| `end` | `"\n"` | Text, or up to 4 bytes such as `["0xFF", "0xFF"]` |
+| `idleMs` | None | A silence this long, from 5 to 10000 ms. For modules that send only bytes, such as many card readers |
+
+- `payload.text` is the message as text and `payload.data` has its bytes, without `end`.
+- A message has at most 256 bytes; a longer one arrives in parts. Empty lines do not arrive.
+- What arrives while the board is offline is lost.
+- `uartRead` fails on a port that listens. `uartStopListening(port)` ends it.
+
+> Needs firmware 1.1.0.
+
+## Ask and read the answer
+
+For a module that only answers questions, `uartRead(port, bytesToRead, timeoutMs?)` waits for data and returns what arrived, which can be less than you asked for or nothing:
 
 ```typescript
 const reply = await this.env.DEVICE.uartRead(1, 128, 2000);
@@ -67,46 +96,37 @@ if (reply.type === "uart_read_result") {
 - Up to 256 bytes in one read.
 - `timeoutMs` is 1000 by default. Keep it below 5000: a command that takes longer than 5 seconds fails.
 - The board does nothing else while it waits, so other commands wait too.
-- There is no event for data that arrives by itself. Between two reads, a Pico keeps only 32 bytes and an ESP32 about 1000; the rest is lost.
+- Between two reads, the board keeps about 2000 bytes. The rest is lost.
 
 ## Example: Reading GPS Data Over UART
 
-A GPS module such as the NEO-6M sends its position every second as lines of text at 9600 baud. This script reads the port every minute and publishes the position. A full second of data is longer than one read, so it reads several times.
+A GPS module such as the NEO-6M sends its position every second as lines of text at 9600 baud. This script publishes the position once a minute:
 
 ```typescript
-import { DeviceEntrypoint, parseHexBytes } from "@devicesdk/core";
+import { DeviceEntrypoint, type DeviceResponse } from "@devicesdk/core";
 
 const PORT = 1;
 
 export class GpsTracker extends DeviceEntrypoint {
-  crons = { position: "* * * * *" };
+  private nextAt = 0;
 
   async onDeviceConnect() {
     // Pico: TX GP4 (to the RX of the GPS), RX GP5 (from its TX)
     await this.env.DEVICE.uartConfigure(PORT, 4, 5, 9600);
+    await this.env.DEVICE.uartListen(PORT);
   }
 
-  async onCron() {
-    let text = "";
-    for (let i = 0; i < 8; i++) {
-      const reply = await this.env.DEVICE.uartRead(PORT, 256, 500);
-      if (reply.type !== "uart_read_result") return;
-      text += new TextDecoder().decode(parseHexBytes(reply.payload.data));
-    }
+  async onMessage(message: DeviceResponse) {
+    if (message.type !== "uart_data" || Date.now() < this.nextAt) return;
 
     // $GPGGA or $GNGGA: time, latitude, N/S, longitude, E/W, quality, ...
-    // The last one: the first can be left over from the previous minute.
-    const line = text.match(/\$G[PN]GGA,[^\r\n]*\r\n/g)?.at(-1);
-    if (!line) {
-      console.warn("No GPS data: check the wiring and the baud rate.");
-      return;
-    }
-    const [, , latitude, northSouth, longitude, eastWest, quality] =
-      line.split(",");
-    if (!latitude || !longitude || quality === "0") {
-      console.log("The GPS has no position yet.");
-      return;
-    }
+    const [name, , latitude, northSouth, longitude, eastWest, quality] =
+      message.payload.text.split(",");
+    if (!/^\$G[PN]GGA$/.test(name)) return;
+    // Without a view of the sky, the GPS sends lines with no position.
+    if (!latitude || !longitude || quality === "0") return;
+
+    this.nextAt = Date.now() + 60_000;
     await this.env.DEVICE.emitState("position", {
       latitude: toDegrees(latitude, northSouth === "S"),
       longitude: toDegrees(longitude, eastWest === "W"),
@@ -163,6 +183,8 @@ uart configure 1 4 5 9600
 uart write 1 0x41 0x54 0x0D 0x0A
 uart read 1 64 2000
 ```
+
+In [`devicesdk dev`](/cli/dev/), the UART panel of the simulator sends bytes to your script.
 
 ## Problems
 

@@ -1173,6 +1173,46 @@ bool handle_websocket_message_json(cJSON *json) {
         cmd.payload.uart_read.timeout_ms = cJSON_IsNumber(timeout_obj) ? (uint32_t)timeout_obj->valuedouble : 1000;
         queue_command(&cmd);
     }
+    // === UART LISTEN ===
+    else if (strcmp(type, "uart_listen") == 0) {
+        REQUIRE_PAYLOAD();
+        cJSON *port_obj = cJSON_GetObjectItem(payload, "port");
+        cJSON *enable_obj = cJSON_GetObjectItem(payload, "enable");
+        cJSON *end_obj = cJSON_GetObjectItem(payload, "end");
+        cJSON *idle_obj = cJSON_GetObjectItem(payload, "idle_ms");
+        uart_listen_payload_t *listen = &cmd.payload.uart_listen;
+
+        if (!cJSON_IsNumber(port_obj) || port_obj->valuedouble < 0 || port_obj->valuedouble > 255 ||
+            !cJSON_IsBool(enable_obj)) {
+            send_command_error(msg_id, "Missing or invalid port or enable parameter");
+            goto done;
+        }
+        cmd.type = CMD_UART_LISTEN;
+        listen->port = (uint8_t)port_obj->valuedouble;
+        listen->enable = cJSON_IsTrue(enable_obj);
+        cJSON *byte_obj = NULL;
+        cJSON_ArrayForEach(byte_obj, end_obj) {
+            if (listen->config.end_len == UART_END_MAX || !cJSON_IsString(byte_obj) ||
+                !parse_hex_byte(byte_obj->valuestring, &listen->config.end[listen->config.end_len])) {
+                send_command_error(msg_id, "Invalid end (up to 4 hex bytes)");
+                goto done;
+            }
+            listen->config.end_len++;
+        }
+        if (idle_obj) {
+            if (!cJSON_IsNumber(idle_obj) || idle_obj->valuedouble < UART_IDLE_MIN_MS ||
+                idle_obj->valuedouble > UART_IDLE_MAX_MS) {
+                send_command_error(msg_id, "Invalid idle_ms (5-10000)");
+                goto done;
+            }
+            listen->config.idle_ms = (uint16_t)idle_obj->valuedouble;
+        }
+        if (listen->enable && listen->config.end_len == 0 && listen->config.idle_ms == 0) {
+            send_command_error(msg_id, "Missing end or idle_ms parameter");
+            goto done;
+        }
+        queue_command(&cmd);
+    }
     // === DISPLAY UPDATE ===
     else if (strcmp(type, "display_update") == 0) {
         REQUIRE_PAYLOAD();

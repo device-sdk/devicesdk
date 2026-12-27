@@ -11,6 +11,7 @@
 #include "multicore/core1_worker.h"
 #include "multicore/input_watch.h"
 #include "multicore/rule_engine.h"
+#include "multicore/uart_listen.h"
 #include "pico/flash.h"
 #include "hardware/watchdog.h"
 #include "pico/rand.h"
@@ -411,6 +412,12 @@ static void process_worker_responses() {
                     payload["status"] = picojson::value("success");
                     break;
                 }
+                case CMD_UART_LISTEN: {
+                    response["type"] = picojson::value("command_ack");
+                    payload["command"] = picojson::value("uart_listen");
+                    payload["status"] = picojson::value("success");
+                    break;
+                }
                 case CMD_UART_READ: {
                     response["type"] = picojson::value("uart_read_result");
                     picojson::array data_arr;
@@ -490,6 +497,16 @@ static void process_gpio_notifications() {
         snprintf(json, sizeof(json), "{\"type\":\"%s\",\"payload\":{\"pin\":%u,\"%s\":\"%s\"%s}}",
                  input_message_type(notification.event), notification.pin,
                  input_message_field(notification.event), input_event_name(notification.event), rule);
+        ws_send_response(json);
+    }
+}
+
+static void process_uart_data() {
+    static uart_message_t message;
+    static char json[UART_MESSAGE_JSON_MAX];
+    // A few at a time, so that the answers to commands do not wait.
+    for (int i = 0; i < 2 && uart_listen_take(&message); i++) {
+        uart_message_to_json(json, message.port, message.data, message.len);
         ws_send_response(json);
     }
 }
@@ -581,6 +598,7 @@ int main() {
     queue_init(&g_command_queue, sizeof(worker_command_t), 8);
     queue_init(&g_response_queue, sizeof(worker_response_t), 16);
     queue_init(&g_gpio_notification_queue, sizeof(gpio_notification_t), 32);
+    uart_listen_init();
 
     // Initialize shared buffers
     shared_buffers_init();
@@ -689,6 +707,7 @@ int main() {
 
         // Process GPIO notifications from Core 1
         process_gpio_notifications();
+        process_uart_data();
 
         uint32_t now = to_ms_since_boot(get_absolute_time());
         core1_set_connected(client.is_connected());

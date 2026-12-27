@@ -39,6 +39,9 @@ export const DEBOUNCE_MAX_MS = 1_000;
 export const DOUBLE_CLICK_MAX_MS = 2_000;
 export const LONG_PRESS_MIN_MS = 100;
 export const LONG_PRESS_MAX_MS = 30_000;
+export const UART_END_MAX = 4;
+export const UART_IDLE_MIN_MS = 5;
+export const UART_IDLE_MAX_MS = 10_000;
 export const DEEP_SLEEP_MAX_SECONDS = 604_800;
 export const COUNTER_MAX_DEBOUNCE_US = 100_000;
 export const ONEWIRE_ROM_RE = /^[0-9A-F]{16}$/;
@@ -513,6 +516,27 @@ export function validateDeviceCommandPayload(
 					"a number in 0..10000 ms, or omit",
 					UART_DOCS,
 				);
+			}
+			return;
+		case "uart_listen":
+			validateBus(payload.port, UART_DOCS);
+			if (typeof payload.enable !== "boolean") {
+				fail("enable", payload.enable, "true or false", UART_DOCS);
+			}
+			validateOptionalMs(
+				payload,
+				"idle_ms",
+				UART_IDLE_MIN_MS,
+				UART_IDLE_MAX_MS,
+			);
+			if (payload.end !== undefined) {
+				validateHexBytes(payload.end, UART_DOCS);
+				const { length } = payload.end as string[];
+				if (length < 1 || length > UART_END_MAX) {
+					fail("end", payload.end, `1 to ${UART_END_MAX} bytes`, UART_DOCS);
+				}
+			} else if (payload.enable && payload.idle_ms === undefined) {
+				fail("end", payload.end, "end or idle_ms", UART_DOCS);
 			}
 			return;
 		case "pio_ws2812_configure":

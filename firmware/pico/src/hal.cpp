@@ -8,6 +8,7 @@
 #include "utils/boot_flags.h"
 #include "hardware/spi.h"
 #include "hardware/uart.h"
+#include "hardware/irq.h"
 #include "hardware/pio.h"
 #include "hardware/clocks.h"
 #include "ws2812.pio.h"
@@ -502,6 +503,33 @@ static uart_inst_t* get_uart_inst(uint8_t port) {
     return nullptr;
 }
 
+// The hardware holds only 32 bytes, so an interrupt moves them here. It holds
+// what arrives while Core 1 is busy with another command.
+#define UART_RX_BUFFER 2048
+
+typedef struct {
+    volatile uint16_t head;
+    volatile uint16_t tail;
+    uint8_t data[UART_RX_BUFFER];
+} uart_rx_buffer_t;
+
+static uart_rx_buffer_t uart_rx[2];
+
+static void uart_rx_interrupt(uint8_t port) {
+    uart_inst_t* uart = get_uart_inst(port);
+    uart_rx_buffer_t& rx = uart_rx[port];
+    while (uart_is_readable(uart)) {
+        uint8_t byte = uart_getc(uart);
+        uint16_t next = (rx.head + 1) % UART_RX_BUFFER;
+        if (next == rx.tail) continue;  // Full: the new byte is lost
+        rx.data[rx.head] = byte;
+        rx.head = next;
+    }
+}
+
+static void uart0_rx_interrupt(void) { uart_rx_interrupt(0); }
+static void uart1_rx_interrupt(void) { uart_rx_interrupt(1); }
+
 bool hal_uart_configure(uint8_t port, uint8_t tx_pin, uint8_t rx_pin, uint32_t baud_rate, uint8_t data_bits, uint8_t stop_bits, uint8_t parity) {
     if (port > 1) return false;
 
@@ -509,8 +537,12 @@ bool hal_uart_configure(uint8_t port, uint8_t tx_pin, uint8_t rx_pin, uint32_t b
     if (!uart) return false;
 
     // Deinitialize if already configured
+    uint irq = port == 0 ? UART0_IRQ : UART1_IRQ;
     if (uart_configs[port].configured) {
+        irq_set_enabled(irq, false);
         uart_deinit(uart);
+    } else {
+        irq_set_exclusive_handler(irq, port == 0 ? uart0_rx_interrupt : uart1_rx_interrupt);
     }
 
     uart_init(uart, baud_rate);
@@ -526,6 +558,10 @@ bool hal_uart_configure(uint8_t port, uint8_t tx_pin, uint8_t rx_pin, uint32_t b
     }
 
     uart_set_format(uart, data_bits, stop_bits, p);
+
+    uart_rx[port].head = uart_rx[port].tail = 0;
+    irq_set_enabled(irq, true);
+    uart_set_irqs_enabled(uart, true, false);
 
     uart_configs[port].tx_pin = tx_pin;
     uart_configs[port].rx_pin = rx_pin;
@@ -545,33 +581,33 @@ bool hal_uart_write(uint8_t port, const uint8_t *data, size_t len) {
     return true;
 }
 
+bool hal_uart_is_configured(uint8_t port) {
+    return port <= 1 && uart_configs[port].configured;
+}
+
+size_t hal_uart_receive(uint8_t port, uint8_t *data, size_t max) {
+    if (!hal_uart_is_configured(port)) return 0;
+    uart_rx_buffer_t& rx = uart_rx[port];
+    size_t count = 0;
+    while (count < max && rx.tail != rx.head) {
+        data[count++] = rx.data[rx.tail];
+        rx.tail = (rx.tail + 1) % UART_RX_BUFFER;
+    }
+    return count;
+}
+
 uart_read_result_t hal_uart_read(uint8_t port, size_t bytes_to_read, uint32_t timeout_ms) {
     uart_read_result_t result = { .data = {0}, .len = 0 };
 
-    if (port > 1 || !uart_configs[port].configured) return result;
+    if (!hal_uart_is_configured(port)) return result;
     if (bytes_to_read > sizeof(result.data)) bytes_to_read = sizeof(result.data);
 
-    uart_inst_t* uart = get_uart_inst(port);
-    uint32_t start = to_ms_since_boot(get_absolute_time());
-
-    while (result.len < bytes_to_read) {
-        uint32_t elapsed = to_ms_since_boot(get_absolute_time()) - start;
-        if (elapsed >= timeout_ms) break;
-
-        uint32_t remaining_ms = timeout_ms - elapsed;
-        // Convert remaining ms to us for the readable check
-        uint32_t remaining_us = remaining_ms * 1000;
-        if (remaining_us > 1000000) remaining_us = 1000000;  // Cap at 1 second per check
-
-        if (uart_is_readable_within_us(uart, remaining_us)) {
-            result.data[result.len++] = uart_getc(uart);
-        } else {
-            // Timeout on this byte, stop reading
-            break;
-        }
+    absolute_time_t deadline = make_timeout_time_ms(timeout_ms);
+    while (true) {
+        result.len += hal_uart_receive(port, &result.data[result.len], bytes_to_read - result.len);
+        if (result.len >= bytes_to_read || time_reached(deadline)) return result;
+        sleep_us(100);
     }
-
-    return result;
 }
 
 // === PIO / WS2812 ===

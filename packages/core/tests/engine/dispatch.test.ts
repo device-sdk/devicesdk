@@ -31,6 +31,26 @@ describe("engine dispatch", () => {
 		expect(order).toEqual([1, 2]);
 	});
 
+	test("the text of a uart_data comes from its bytes", async () => {
+		const texts: string[] = [];
+		const { engine } = setup(
+			scriptClass({
+				async onMessage(message: { payload: { text: string } }) {
+					texts.push(message.payload.text);
+				},
+			}),
+		);
+		await engine.connect();
+		const message = {
+			type: "uart_data",
+			payload: { port: 1, data: ["0x32", "0xC2", "0xB0", "0x0D"] },
+		} as never;
+		await engine.deliverMessage(message);
+		engine.receive(message);
+		await engine.deliverMessage(message);
+		expect(texts).toEqual(["2°", "2°", "2°"]);
+	});
+
 	test("persistLog and emitState land in the sink", async () => {
 		const { engine, sink } = setup(
 			scriptClass({

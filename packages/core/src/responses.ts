@@ -262,6 +262,18 @@ export interface UartReadResult extends BaseResponse {
 	};
 }
 
+/** Comes from a port that listens, see `uartListen`. */
+export interface UartData extends BaseResponse {
+	type: "uart_data";
+	payload: {
+		port: number;
+		/** At most 256 bytes, without the end marker. */
+		data: string[];
+		/** The same as UTF-8 text, without a `\r` at the end. */
+		text: string;
+	};
+}
+
 export interface OnewireSearchResult extends BaseResponse {
 	type: "onewire_search_result";
 	payload: {
@@ -317,6 +329,7 @@ export type DeviceResponse =
 	| SpiTransferResult
 	| SpiReadResult
 	| UartReadResult
+	| UartData
 	| OnewireSearchResult
 	| OnewireTempResult
 	| DhtReadResult
@@ -347,6 +360,7 @@ export type CommandResponseTypeMap = {
 	uart_configure: CommandAck;
 	uart_write: CommandAck;
 	uart_read: UartReadResult;
+	uart_listen: CommandAck;
 	pio_ws2812_configure: CommandAck;
 	pio_ws2812_update: CommandAck;
 	onewire_search: OnewireSearchResult;

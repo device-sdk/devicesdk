@@ -2,6 +2,7 @@
 #include "input_watch.h"
 #include "rule_engine.h"
 #include "shared_buffers.h"
+#include "uart_listen.h"
 #include "hal.h"
 #include "../commands/sensor_commands.h"
 #include "pico/stdlib.h"
@@ -58,6 +59,7 @@ void core1_entry(void) {
 
         uint32_t now = to_ms_since_boot(get_absolute_time());
         rule_engine_run(s_connected, now);
+        uart_listen_poll(now);
         if (now - last_failsafe_poll >= 50) {
             last_failsafe_poll = now;
             if (failsafe_poll(&s_failsafe, s_connected, now)) set_failsafe_outputs();
@@ -548,6 +550,7 @@ static void handle_uart_configure(const worker_command_t* cmd, worker_response_t
     uint8_t stop_bits = cmd->payload.uart_configure.stop_bits;
     uint8_t parity = cmd->payload.uart_configure.parity;
 
+    uart_listen_set(port, nullptr);
     if (!hal_uart_configure(port, tx, rx, baud, data_bits, stop_bits, parity)) {
         set_error(resp, "Failed to configure UART");
         return;
@@ -579,11 +582,25 @@ static void handle_uart_read(const worker_command_t* cmd, worker_response_t* res
         return;
     }
 
+    if (uart_listen_is_on(port)) {
+        set_error(resp, "The port is listening: its data arrives as uart_data");
+        return;
+    }
+
     uart_read_result_t result = hal_uart_read(port, bytes, timeout);
 
     resp->status = RESPONSE_SUCCESS;
     memcpy(resp->data.uart_read.data, result.data, result.len);
     resp->data.uart_read.data_len = result.len;
+}
+
+static void handle_uart_listen(const worker_command_t* cmd, worker_response_t* resp) {
+    const uart_listen_payload_t& listen = cmd->payload.uart_listen;
+    if (!uart_listen_set(listen.port, listen.enable ? &listen.config : nullptr)) {
+        set_error(resp, "Cannot listen: configure the UART port first");
+        return;
+    }
+    resp->status = RESPONSE_SUCCESS;
 }
 
 // === PIO WS2812 handlers ===
@@ -722,6 +739,9 @@ static worker_response_t execute_command(const worker_command_t* cmd) {
             break;
         case CMD_UART_READ:
             handle_uart_read(cmd, &resp);
+            break;
+        case CMD_UART_LISTEN:
+            handle_uart_listen(cmd, &resp);
             break;
         case CMD_PIO_WS2812_CONFIGURE:
             handle_pio_ws2812_configure(cmd, &resp);

@@ -1,6 +1,7 @@
 #include "worker_task.h"
 #include "hal.h"
 #include "input_watch.h"
+#include "uart_listen.h"
 #include "rule_engine.h"
 #include <string.h>
 #include <stdio.h>
@@ -74,6 +75,7 @@ static void handle_spi_read(const worker_command_t *cmd, worker_response_t *resp
 static void handle_uart_configure(const worker_command_t *cmd, worker_response_t *resp);
 static void handle_uart_write(const worker_command_t *cmd, worker_response_t *resp);
 static void handle_uart_read(const worker_command_t *cmd, worker_response_t *resp);
+static void handle_uart_listen(const worker_command_t *cmd, worker_response_t *resp);
 static void handle_onewire_search(const worker_command_t *cmd, worker_response_t *resp);
 static void handle_onewire_read_temp(const worker_command_t *cmd, worker_response_t *resp);
 static void handle_dht_read(const worker_command_t *cmd, worker_response_t *resp);
@@ -182,6 +184,9 @@ worker_response_t worker_execute_command(const worker_command_t *cmd) {
         case CMD_UART_READ:
             handle_uart_read(cmd, &resp);
             break;
+        case CMD_UART_LISTEN:
+            handle_uart_listen(cmd, &resp);
+            break;
         case CMD_DISPLAY_UPDATE:
             handle_display_update(cmd, &resp);
             break;
@@ -244,6 +249,7 @@ void worker_task_entry(void *pvParameters) {
         }
 
         rule_engine_run(ws_link_is_connected(), now_ms());
+        uart_listen_poll(now_ms());
 
         int64_t now_us = esp_timer_get_time();
         if (now_us - last_failsafe_poll_us >= 50000) {
@@ -675,6 +681,7 @@ static void handle_uart_configure(const worker_command_t *cmd, worker_response_t
     uint8_t stop_bits = cmd->payload.uart_configure.stop_bits;
     uint8_t parity = cmd->payload.uart_configure.parity;
 
+    uart_listen_set(port, NULL);
     if (!devicesdk_hal_uart_configure(port, tx, rx, baud, data_bits, stop_bits, parity)) {
         set_error(resp, "Failed to configure UART");
         return;
@@ -703,12 +710,23 @@ static void handle_uart_read(const worker_command_t *cmd, worker_response_t *res
         set_error(resp, "UART read length too large");
         return;
     }
+    if (uart_listen_is_on(port)) {
+        set_error(resp, "The port is listening: its data arrives as uart_data");
+        return;
+    }
 
     uart_read_result_t result = devicesdk_hal_uart_read(port, bytes_to_read, timeout_ms);
     resp->status = RESPONSE_SUCCESS;
     memcpy(resp->data.uart_read.data, result.data, result.len);
     resp->data.uart_read.data_len = result.len;
     resp->data.uart_read.port = result.port;
+}
+
+static void handle_uart_listen(const worker_command_t *cmd, worker_response_t *resp) {
+    const uart_listen_payload_t *listen = &cmd->payload.uart_listen;
+    if (!uart_listen_set(listen->port, listen->enable ? &listen->config : NULL)) {
+        set_error(resp, "Cannot listen: configure the UART port first");
+    }
 }
 
 static void handle_display_update(const worker_command_t *cmd, worker_response_t *resp) {

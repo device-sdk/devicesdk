@@ -39,8 +39,9 @@ then drives the components over UART with the `NextionDisplay` driver from
   to drive the display from its own timer instead.
 - A first frame is drawn in `onDeviceConnect` so the screen is never blank.
 
-Touch events do not reach the script by themselves: let the design change a
-number, and read it with `display.getNumber()`.
+For touches, call `display.listen()` after `connect()`, and
+`display.touch(message)` in `onMessage`. See
+[Touch](https://docs.devicesdk.com/guides/using-nextion/#touch).
 
 ## Setup
 

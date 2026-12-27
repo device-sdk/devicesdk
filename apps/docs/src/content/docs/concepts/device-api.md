@@ -239,9 +239,13 @@ The ESP32-C3 and ESP32-C61 have only bus `0`. On the ESP32-C61, SPI takes that b
 uartConfigure(port: number, txPin: number, rxPin: number, baudRate: number, dataBits?: 5 | 6 | 7 | 8, stopBits?: 1 | 2, parity?: "none" | "even" | "odd"): Promise<void>
 uartWrite(port: number, data: string[]): Promise<void>
 uartRead(port: number, bytesToRead: number, timeoutMs?: number): Promise<DeviceResponse>
+uartListen(port: number, options?: { end?: string | string[]; idleMs?: number }): Promise<void>
+uartStopListening(port: number): Promise<void>
 ```
 
 The defaults are 8 data bits, 1 stop bit and no parity. `baudRate` is from 50 to 5,000,000. `uartRead` answers `uart_read_result` with `data` and `bytes_read`, which can be fewer than you asked for. Read at most 256 bytes at a time, and keep `timeoutMs` below 5000: the script stops waiting after 5 seconds.
+
+With `uartListen`, everything that arrives goes to `onMessage` as `uart_data`, by default one message for each line of text. See [Listen to a port](/guides/using-uart/#listen-to-a-port).
 
 On an ESP32, port `0` is the console of the firmware and cannot be used. See the [UART guide](/guides/using-uart/).
 

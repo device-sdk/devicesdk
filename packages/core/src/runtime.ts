@@ -131,6 +131,14 @@ export interface LocalRule {
 	onlyOffline?: boolean;
 }
 
+/** Where a message ends. A message also ends at 256 bytes. Default: `{ end: "\n" }`. */
+export interface UartListenOptions {
+	/** Text, or up to 4 bytes such as `["0xFF", "0xFF"]`. It is not in the message. */
+	end?: string | string[];
+	/** A silence this long, from 5 to 10000. For modules without an end marker. */
+	idleMs?: number;
+}
+
 export interface ButtonOptions {
 	/** Resistor inside the chip. `"up"` (default) for a button to GND, `"down"` for one to 3.3 V. */
 	pull?: "up" | "down" | "none";
@@ -404,6 +412,20 @@ export interface DeviceSenderInterface {
 
 	/** Write bytes to a UART port. */
 	uartWrite(port: number, data: string[]): Promise<void>;
+
+	/**
+	 * Listen to a UART port: each message arrives in `onMessage` as `uart_data`,
+	 * without `uartRead`. Call it after `uartConfigure`, which stops it.
+	 *
+	 * @example
+	 * await this.env.DEVICE.uartListen(1); // one message for each line of text
+	 * // in onMessage:
+	 * if (message.type === "uart_data") console.log(message.payload.text);
+	 */
+	uartListen(port: number, options?: UartListenOptions): Promise<void>;
+
+	/** Stop {@link uartListen}, for example to use `uartRead` again. */
+	uartStopListening(port: number): Promise<void>;
 
 	/** Read up to `bytesToRead` bytes from a UART port, blocking up to `timeoutMs`. */
 	uartRead(

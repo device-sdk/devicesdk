@@ -191,7 +191,7 @@ jobs:
     name: Build ESP32 firmware
     needs: [build-seq-gate, unit-tests, python-tests, needs-release]
     # Full 3-target release build: only on release commits (push to main where
-    # needs-release says a release is still missing assets) or an explicit
+    # needs-release says that the version has no release) or an explicit
     # workflow_dispatch. Dispatch with publish=false builds all targets and
     # validates them without publishing; that is the manual full-build path.
     if: >-
@@ -356,14 +356,12 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          # A release counts as published only once it carries every asset
-          # uploaded by publish-release (3 merged + 3 apps + 3 label sidecars +
-          # 6 artifact sidecars + SHA256SUMS = 16). Keep this in sync with the
-          # `assets` array in the publish step below.
+          # A published release never changes, also when this workflow now makes
+          # more files than that release has.
           version=$(python3 -c "import json; print(json.load(open('package.json'))['version'])")
           echo "version=$version" >> "$GITHUB_OUTPUT"
-          assets=$(gh release view "firmware-esp32@v$version" --json assets -q '.assets | length' 2>/dev/null || echo 0)
-          if [ "$assets" -ge 16 ]; then
+          draft=$(gh release view "firmware-esp32@v$version" --json isDraft -q .isDraft 2>/dev/null || echo none)
+          if [ "$draft" = "false" ]; then
             echo "publish=false" >> "$GITHUB_OUTPUT"
           else
             echo "publish=true" >> "$GITHUB_OUTPUT"
@@ -403,10 +401,7 @@ jobs:
       # tag (firmware-esp32@vX.Y.Z) so immutable-release repositories do not
       # need to delete/recreate a rolling tag. The Dockerfile queries the
       # latest versioned release at image build time. Release notes come from
-      # the changeset changelog section for this version. A partial release
-      # (cancelled/failed upload) is completed in place with fresh binaries;
-      # the tag keeps its original commit because GitHub ignores target
-      # changes for existing tags.
+      # the changeset changelog section for this version.
       # These files are the exact bytes attested in the attest job: the
       # artifact round-trip preserves content (SHA256SUMS is included in the
       # upload and verified above).
@@ -421,7 +416,6 @@ jobs:
             "$version" \
             "ESP32/C3/C61 client binaries for @devicesdk/firmware-esp32 v$version." \
             > "$RUNNER_TEMP/firmware-release-notes.md"
-          # One list for both branches; keep in sync with needs-release above.
           assets=(
             firmware-dist/esp32-4mb-client.bin
             firmware-dist/esp32-4mb-app.bin
@@ -440,13 +434,9 @@ jobs:
             firmware-dist/esp32c61-8mb-app.bin.json
             firmware-dist/SHA256SUMS
           )
-          if gh release view "$tag" >/dev/null 2>&1; then
-            gh release upload "$tag" "${assets[@]}" --clobber
-          else
-            gh release create "$tag" \
-              --target ${{ github.sha }} \
-              --title "ESP32 firmware v$version" \
-              --notes-file "$RUNNER_TEMP/firmware-release-notes.md" \
-              --latest=false \
-              "${assets[@]}"
-          fi
+          gh release create "$tag" \
+            --target ${{ github.sha }} \
+            --title "ESP32 firmware v$version" \
+            --notes-file "$RUNNER_TEMP/firmware-release-notes.md" \
+            --latest=false \
+            "${assets[@]}"

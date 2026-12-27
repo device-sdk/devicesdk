@@ -1,5 +1,5 @@
 import { parseHexBytes } from "../bytes.js";
-import type { DeviceSenderInterface } from "../index.js";
+import type { DeviceResponse, DeviceSenderInterface } from "../index.js";
 
 /**
  * Configuration for a {@link NextionDisplay}.
@@ -81,6 +81,16 @@ const FRAME_LENGTHS: Record<number, number> = {
 	104: 9,
 };
 
+/** A press or a release of a component with "Send Component ID" in the design. */
+export interface NextionTouch {
+	page: number;
+	component: number;
+	pressed: boolean;
+}
+
+const TOUCH_EVENT = 0x65;
+const FRAME_END = ["0xFF", "0xFF", "0xFF"];
+
 /** Length of the first frame with its `0xFF 0xFF 0xFF`, or -1 when incomplete. */
 function firstFrameLength(bytes: number[]): number {
 	const fixed = FRAME_LENGTHS[bytes[0]];
@@ -103,7 +113,8 @@ function firstFrameLength(bytes: number[]): number {
  *
  * The panel's screen design (components, pages, images) is created in the
  * Nextion Editor - this driver only updates and reads what the design
- * exposes. Touch events do not reach the script by themselves.
+ * exposes. For touches, call {@link listen} and give each message to
+ * {@link touch}.
  *
  * @example
  * const display = new NextionDisplay(this.env.DEVICE, {
@@ -123,6 +134,7 @@ export class NextionDisplay {
 	private readonly getBufferSize: number;
 	private readonly getTimeoutMs: number;
 	private connected = false;
+	private listening = false;
 
 	constructor(device: DeviceSenderInterface, options: NextionDisplayOptions) {
 		if (!Number.isInteger(options.port) || options.port < 0) {
@@ -187,6 +199,37 @@ export class NextionDisplay {
 			this.baudRate,
 		);
 		this.connected = true;
+		this.listening = false;
+	}
+
+	/**
+	 * Send what the panel says to `onMessage`, such as touches. Call it after
+	 * `connect`.
+	 *
+	 * @example
+	 * async onMessage(message: DeviceResponse) {
+	 *   const touch = this.display.touch(message);
+	 *   if (touch?.pressed && touch.component === 3) await this.toggle();
+	 * }
+	 */
+	async listen(): Promise<void> {
+		this.assertConnected();
+		await this.device.uartListen(this.port, { end: FRAME_END });
+		this.listening = true;
+	}
+
+	/** The touch in a message of `onMessage`, or null when it is something else. */
+	touch(message: DeviceResponse): NextionTouch | null {
+		if (message.type !== "uart_data" || message.payload.port !== this.port) {
+			return null;
+		}
+		const [code, page, component, pressed, ...rest] = parseHexBytes(
+			message.payload.data,
+		);
+		if (code !== TOUCH_EVENT || pressed === undefined || rest.length > 0) {
+			return null;
+		}
+		return { page, component, pressed: pressed === 1 };
 	}
 
 	/** Switch to a page by its zero-based index in the Nextion Editor. */
@@ -252,6 +295,19 @@ export class NextionDisplay {
 	 * component name), or sends more than `getBufferSize` bytes.
 	 */
 	async get(component: string, attribute = "val"): Promise<string> {
+		if (!this.listening) return this.readAttribute(component, attribute);
+		await this.device.uartStopListening(this.port);
+		try {
+			return await this.readAttribute(component, attribute);
+		} finally {
+			await this.listen();
+		}
+	}
+
+	private async readAttribute(
+		component: string,
+		attribute: string,
+	): Promise<string> {
 		const name = `"${component}.${attribute}"`;
 		await this.sendRaw(`get ${component}.${attribute}`);
 

@@ -32,6 +32,7 @@ function badgeInfo(
 			return { label: "SPI", classes: "bg-teal-100 text-teal-800" };
 		case "uart_configure":
 		case "uart_read":
+		case "uart_listen":
 		case "uart_write":
 			return { label: "UART", classes: "bg-cyan-100 text-cyan-800" };
 		case "pio_ws2812_configure":

@@ -1,3 +1,4 @@
+import { toHexBytes } from "../bytes.js";
 import type { DeviceCommand, DeviceCommandType } from "../commands.js";
 import type { DeviceResponse } from "../responses.js";
 import type {
@@ -8,6 +9,7 @@ import type {
 	KVInterface,
 	LocalRule,
 	ServoOptions,
+	UartListenOptions,
 } from "../runtime.js";
 import { validateServo } from "../validation.js";
 
@@ -281,6 +283,33 @@ export class EngineDeviceSender implements DeviceSenderInterface {
 				bytes_to_read: bytesToRead,
 				timeout_ms: timeoutMs,
 			},
+		});
+	}
+
+	async uartListen(
+		port: number,
+		options: UartListenOptions = {},
+	): Promise<void> {
+		const { idleMs } = options;
+		const end = options.end ?? (idleMs === undefined ? "\n" : undefined);
+		await this.sendCommandAndWait({
+			type: "uart_listen",
+			payload: {
+				port,
+				enable: true,
+				end:
+					typeof end === "string"
+						? toHexBytes(new TextEncoder().encode(end))
+						: end,
+				idle_ms: idleMs,
+			},
+		});
+	}
+
+	async uartStopListening(port: number): Promise<void> {
+		await this.sendCommandAndWait({
+			type: "uart_listen",
+			payload: { port, enable: false },
 		});
 	}
 

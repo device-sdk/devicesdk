@@ -38,6 +38,7 @@ export const COMMAND_CLASSES = {
 	display_update: "actuate",
 	configure_gpio_input_monitoring: "actuate",
 	configure_button: "actuate",
+	uart_listen: "actuate",
 	// Restarts the device: the WebSocket drops, the script stops and the
 	// device reboots into the deployed version.
 	reboot: "disrupt",

@@ -212,13 +212,12 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          # A release counts as published only once it carries every binary
-          # uploaded by publish-release (2 for Pico). Keep this
-          # threshold in sync with the asset list in the publish step below.
+          # A published release never changes, also when this workflow now makes
+          # more files than that release has.
           version=$(python3 -c "import json; print(json.load(open('package.json'))['version'])")
           echo "version=$version" >> "$GITHUB_OUTPUT"
-          assets=$(gh release view "firmware-pico@v$version" --json assets -q '.assets | length' 2>/dev/null || echo 0)
-          if [ "$assets" -ge 2 ]; then
+          draft=$(gh release view "firmware-pico@v$version" --json isDraft -q .isDraft 2>/dev/null || echo none)
+          if [ "$draft" = "false" ]; then
             echo "publish=false" >> "$GITHUB_OUTPUT"
           else
             echo "publish=true" >> "$GITHUB_OUTPUT"
@@ -257,10 +256,7 @@ jobs:
       # Versioned releases per firmware family - see firmware-esp32.yml.
       # Each publish creates a unique tag so immutable-release repositories do
       # not need to delete/recreate a rolling tag. Release notes come from the
-      # changeset changelog section for this version. A partial release
-      # (cancelled/failed upload) is completed in place with fresh binaries;
-      # the tag keeps its original commit because GitHub ignores target
-      # changes for existing tags.
+      # changeset changelog section for this version.
       - name: Upload binaries to the firmware-pico release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -272,17 +268,10 @@ jobs:
             "$version" \
             "Pico W / Pico 2 W client UF2s for @devicesdk/firmware-pico v$version." \
             > "$RUNNER_TEMP/firmware-release-notes.md"
-          if gh release view "$tag" >/dev/null 2>&1; then
-            gh release upload "$tag" \
-              firmware-dist/devicesdk-pico-w-client.uf2 \
-              firmware-dist/devicesdk-pico2-w-client.uf2 \
-              --clobber
-          else
-            gh release create "$tag" \
-              --target ${{ github.sha }} \
-              --title "Pico firmware v$version" \
-              --notes-file "$RUNNER_TEMP/firmware-release-notes.md" \
-              --latest=false \
-              firmware-dist/devicesdk-pico-w-client.uf2 \
-              firmware-dist/devicesdk-pico2-w-client.uf2
-          fi
+          gh release create "$tag" \
+            --target ${{ github.sha }} \
+            --title "Pico firmware v$version" \
+            --notes-file "$RUNNER_TEMP/firmware-release-notes.md" \
+            --latest=false \
+            firmware-dist/devicesdk-pico-w-client.uf2 \
+            firmware-dist/devicesdk-pico2-w-client.uf2

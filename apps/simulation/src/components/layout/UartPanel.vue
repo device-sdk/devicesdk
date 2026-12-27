@@ -15,15 +15,19 @@ const buffered = computed(() => uart.bufferedCount(selectedPort.value));
 const PRESETS: Array<{ label: string; bytes: string }> = [
 	{
 		label: "Touch press (page 0, comp 1)",
-		bytes: "65 00 00 01 01 FF FF FF",
+		bytes: "65 00 01 01 FF FF FF",
 	},
 	{
 		label: "Touch release (page 0, comp 1)",
-		bytes: "67 00 00 01 00 FF FF FF",
+		bytes: "65 00 01 00 FF FF FF",
 	},
 	{
 		label: "get reply: 25",
-		bytes: "32 35 FF FF FF",
+		bytes: "71 19 00 00 00 FF FF FF",
+	},
+	{
+		label: "Line of text: 21.5",
+		bytes: "32 31 2E 35 0D 0A",
 	},
 ];
 
@@ -124,10 +128,8 @@ function inject() {
 				{{ error }}
 			</p>
 			<p class="text-[10px] text-muted-foreground">
-				Injected bytes are returned to the script by the next
-				<code class="font-mono">uart_read</code> on this port - useful for
-				simulating request/response exchanges like Nextion
-				<code class="font-mono">get</code> replies or touch frames.
+				The script gets these bytes at once when it listens to the port, and
+				otherwise with the next <code class="font-mono">uartRead</code>.
 			</p>
 		</div>
 	</section>

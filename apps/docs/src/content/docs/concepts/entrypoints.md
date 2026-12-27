@@ -78,6 +78,7 @@ Runs for each message of the board that no command is waiting for:
 | `gpio_state_changed` | An input that you monitor changed: `payload.pin`, `payload.state` |
 | `local_rule` | A [local rule](/guides/local-rules/) set an output: `payload.rule`, `payload.pin`, `payload.state` |
 | `button_event` | A click, double click or long press on a [button](/concepts/device-api/#configurebutton): `payload.pin`, `payload.event` |
+| `uart_data` | Data from a [serial port](/guides/using-uart/#listen-to-a-port) that you listen to: `payload.port`, `payload.text`, `payload.data` |
 | `command_error` | The board refused a command that did not wait: `payload.command_type`, `payload.error` |
 | `command_ack` | The board did a command that did not wait: `payload.command_type` |
 

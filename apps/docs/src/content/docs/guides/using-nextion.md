@@ -1,6 +1,6 @@
 ---
 title: Using Nextion Displays
-description: Control ITEAD Nextion touch panels over UART with NextionDisplay - wiring, connect, setPage, setText, setNumber, reading values and touch limits.
+description: Control ITEAD Nextion touch panels over UART with NextionDisplay - wiring, connect, setPage, setText, setNumber, touches and reading values.
 sidebar:
   order: 999
 ---
@@ -8,8 +8,6 @@ sidebar:
 A Nextion is a touch panel with its own memory. You draw the screens on a PC with the Nextion Editor and copy them to the panel. Your script then changes the texts and numbers on them, over a [serial port](/guides/using-uart/).
 
 `NextionDisplay` from `@devicesdk/core/nextion` sends the instructions for you.
-
-> Touch events do not reach your script by themselves. See [Touch](#touch).
 
 ## Wiring
 
@@ -78,6 +76,8 @@ Use plain letters, digits and signs. Characters such as `°` and `é` can appear
 | Method | What it does |
 |---|---|
 | `connect()` | Prepares the port |
+| `listen()` | Sends the touches to `onMessage`, see [Touch](#touch) |
+| `touch(message)` | The touch in a message of `onMessage`, or `null` |
 | `setPage(page)` | Shows a page, by its number |
 | `setText(component, text)` | Sets a text. Quotes are removed, because Nextion cannot show them this way |
 | `setNumber(component, value)` | Sets a whole number. For decimals, use `setText` |
@@ -101,9 +101,27 @@ They throw when the panel does not answer, or reports an error because the compo
 
 ## Touch
 
-The board does not tell your script when the panel sends something. To react to a button on the screen, let the design change a number when the button is pressed, and read that number at intervals with `getNumber`.
+In the Nextion Editor, select the component and turn on **Send Component ID** for **Touch Press Event**. Its number is the `id` in its attributes. Then listen:
 
-In [`devicesdk dev`](/cli/dev/), the UART panel of the simulator can send bytes to your script, including a touch, to test how it handles them.
+```typescript
+async onDeviceConnect() {
+  await this.display.connect();
+  await this.display.listen();
+}
+
+async onMessage(message: DeviceResponse) {
+  const touch = this.display.touch(message); // { page, component, pressed }
+  if (touch?.pressed && touch.component === 3) {
+    await this.env.DEVICE.setGpioState(5, "high");
+  }
+}
+```
+
+`pressed` is `false` for a **Touch Release Event**. While `get` and `getNumber` wait for their answer, a touch can be lost.
+
+> `listen` needs firmware 1.1.0.
+
+In [`devicesdk dev`](/cli/dev/), the UART panel of the simulator can send a touch to your script.
 
 ## Problems
 

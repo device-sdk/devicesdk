@@ -620,6 +620,7 @@ void ws_link_task(void *pvParameters) {
             // Process responses from worker task and send via WebSocket
             device_replies_send_responses();
             device_replies_send_gpio_changes();
+            device_replies_send_uart_data();
 
             // Ping keepalive
             if (now - last_ping_time > DEVICESDK_PING_INTERVAL_MS) {

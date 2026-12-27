@@ -1028,6 +1028,44 @@ void handle_websocket_message(const picojson::value& v) {
             send_error("Missing port or bytes_to_read parameter");
         }
     }
+    // === UART LISTEN ===
+    else if (type == "uart_listen") {
+        auto port_it = payload.find("port");
+        auto enable_it = payload.find("enable");
+        uart_listen_payload_t& listen = cmd.payload.uart_listen;
+        memset(&listen, 0, sizeof(listen));
+        if (port_it == payload.end() || !port_it->second.is<double>() ||
+            !parse_bus_value(port_it->second.get<double>(), &listen.port) ||
+            enable_it == payload.end() || !enable_it->second.is<bool>()) {
+            send_error("Missing or invalid port or enable parameter");
+            return;
+        }
+        listen.enable = enable_it->second.get<bool>();
+        auto end_it = payload.find("end");
+        if (end_it != payload.end()) {
+            size_t end_len = 0;
+            const char* parse_err = nullptr;
+            if (!end_it->second.is<picojson::array>() ||
+                !parse_byte_data(end_it->second.get<picojson::array>(), listen.config.end, UART_END_MAX,
+                                 &end_len, &parse_err)) {
+                send_error("Invalid end (up to 4 hex bytes)");
+                return;
+            }
+            listen.config.end_len = (uint8_t)end_len;
+        }
+        uint32_t idle_ms;
+        if (!parse_optional_integer(payload, "idle_ms", UART_IDLE_MIN_MS, UART_IDLE_MAX_MS, 0, &idle_ms)) {
+            send_error("Invalid idle_ms (5-10000)");
+            return;
+        }
+        listen.config.idle_ms = (uint16_t)idle_ms;
+        if (listen.enable && listen.config.end_len == 0 && idle_ms == 0) {
+            send_error("Missing end or idle_ms parameter");
+            return;
+        }
+        cmd.type = CMD_UART_LISTEN;
+        queue_command(&cmd);
+    }
     // === ONEWIRE / DHT SENSORS AND COUNTERS ===
     // Parsing lives in commands/sensor_commands.cpp so the host unit tests can
     // reach it without the Pico SDK.

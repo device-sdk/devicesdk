@@ -1164,6 +1164,9 @@ spi_transfer_result_t devicesdk_hal_spi_read(uint8_t bus, size_t len) {
 
 // === UART ===
 
+// Holds what arrives while the worker is busy with another command.
+#define UART_RX_BUFFER 2048
+
 bool devicesdk_hal_uart_configure(uint8_t port, uint8_t tx_pin, uint8_t rx_pin, uint32_t baud_rate, uint8_t data_bits, uint8_t stop_bits, uint8_t parity) {
     if (port == 0) {
         ESP_LOGE(TAG, "UART port 0 is reserved for debug console");
@@ -1218,7 +1221,7 @@ bool devicesdk_hal_uart_configure(uint8_t port, uint8_t tx_pin, uint8_t rx_pin, 
         .source_clk = UART_SCLK_DEFAULT,
     };
 
-    esp_err_t ret = uart_driver_install(port, 1024, 0, 0, NULL, 0);
+    esp_err_t ret = uart_driver_install(port, UART_RX_BUFFER, 0, 0, NULL, 0);
     if (ret != ESP_OK) {
         ESP_LOGE(TAG, "Failed to install UART driver for port %d: %s", port, esp_err_to_name(ret));
         return false;
@@ -1255,6 +1258,16 @@ bool devicesdk_hal_uart_write(uint8_t port, const uint8_t *data, size_t len) {
         return false;
     }
     return true;
+}
+
+bool devicesdk_hal_uart_is_configured(uint8_t port) {
+    return port > 0 && port <= 2 && uart_port_initialized[port];
+}
+
+size_t devicesdk_hal_uart_receive(uint8_t port, uint8_t *data, size_t max) {
+    if (!devicesdk_hal_uart_is_configured(port)) return 0;
+    int count = uart_read_bytes(port, data, max, 0);
+    return count > 0 ? (size_t)count : 0;
 }
 
 uart_read_result_t devicesdk_hal_uart_read(uint8_t port, size_t bytes_to_read, uint32_t timeout_ms) {

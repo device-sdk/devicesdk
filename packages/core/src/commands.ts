@@ -234,6 +234,18 @@ export type UartReadCommand = Command<
 	}
 >;
 
+export type UartListenCommand = Command<
+	"uart_listen",
+	{
+		port: number;
+		enable: boolean;
+		/** Bytes that end a message, up to 4. They are not in the message. */
+		end?: string[];
+		/** A silence this long ends a message. */
+		idle_ms?: number;
+	}
+>;
+
 // --- PIO Commands (Pico only) ---
 export type PioWs2812ConfigureCommand = Command<
 	"pio_ws2812_configure",
@@ -366,6 +378,7 @@ export const DEVICE_COMMAND_TYPES = [
 	"uart_configure",
 	"uart_write",
 	"uart_read",
+	"uart_listen",
 	"pio_ws2812_configure",
 	"pio_ws2812_update",
 	"onewire_search",
@@ -412,6 +425,7 @@ export type DeviceCommand =
 	| UartConfigureCommand
 	| UartWriteCommand
 	| UartReadCommand
+	| UartListenCommand
 	| PioWs2812ConfigureCommand
 	| PioWs2812UpdateCommand
 	| OnewireSearchCommand

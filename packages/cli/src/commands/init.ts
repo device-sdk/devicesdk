@@ -472,6 +472,8 @@ API Tokens page, or restart the OAuth flow and grant it on the consent screen
 | \`devicesdk_list_methods\` | read | Methods that devicesdk_call_method can call |
 | \`devicesdk_kv_set\` | write | Write one DEVICE.kv entry |
 | \`devicesdk_kv_delete\` | write | Delete one DEVICE.kv entry |
+| \`devicesdk_get_panel\` | read | Cards of the panel page of a project |
+| \`devicesdk_set_panel\` | write | Replace those cards: values, charts and controls |
 | \`devicesdk_list_alerts\` | read | Alerts by value of a device, and which are firing |
 | \`devicesdk_create_alert\` | write | Alert when a value crosses a limit (needs no script change) |
 | \`devicesdk_delete_alert\` | write | Delete an alert by value |

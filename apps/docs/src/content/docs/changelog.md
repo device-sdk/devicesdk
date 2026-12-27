@@ -34,6 +34,7 @@ These pages describe the newest code, so they can mention features that your ser
 - [Fail-safe outputs](/concepts/device-api/#fail-safe-outputs): the board switches an output off by itself when it loses the server.
 - [Local rules](/guides/local-rules/): a button or a sensor switches an output on the board itself, also without the server and after a power cut.
 - [Buttons](/concepts/device-api/#configurebutton): clicks, double clicks and long presses. Watched inputs react faster and ignore the noise of the contacts.
+- [Serial ports](/guides/using-uart/#listen-to-a-port) that send each line to the script when it arrives, for GPS modules, card readers and [touches on a Nextion](/guides/using-nextion/#touch).
 - [Servos](/concepts/device-api/#servo), and [counters](/concepts/device-api/#counters) for flow meters, energy meters and encoders.
 - [Deep sleep](/guides/battery/) for an ESP32 on a battery.
 - `SSD1306` turns off old pixels without `compress: false`, and [`NextionDisplay`](/guides/using-nextion/) sets colors and reads values.

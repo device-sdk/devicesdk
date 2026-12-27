@@ -38,6 +38,7 @@ export const SIMULATOR_COMMAND_CAPABILITIES: readonly DeviceCommandType[] = [
 	"uart_configure",
 	"uart_write",
 	"uart_read",
+	"uart_listen",
 	"pio_ws2812_configure",
 	"pio_ws2812_update",
 ];

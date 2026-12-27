@@ -343,7 +343,27 @@ export function useSimulator() {
 				return defaultCommandResponse(command);
 			}
 
+			case "uart_listen": {
+				const { port, enable, end, idle_ms } = command.payload;
+				uart.listen(port, enable ? { end, idle_ms } : undefined);
+				simulator.addLog(
+					`UART port ${port} ${enable ? "listens" : "stops listening"}`,
+					"uart_listen",
+				);
+				return defaultCommandResponse(command);
+			}
+
 			case "uart_read": {
+				if (uart.ports[command.payload.port]?.listening) {
+					return {
+						id: command.id,
+						type: "command_error",
+						payload: {
+							command_type: "uart_read",
+							error: "The port is listening: its data arrives as uart_data",
+						},
+					};
+				}
 				const { data, bytesRead } = uart.takeRead(
 					command.payload.port,
 					command.payload.bytes_to_read,

@@ -1,3 +1,4 @@
+import { parseHexBytes } from "../bytes.js";
 import type { DeviceCommand, DeviceCommandType } from "../commands.js";
 import type { DeviceResponse } from "../responses.js";
 import { validateDeviceCommandPayload } from "../validation.js";
@@ -104,6 +105,16 @@ interface PendingCommand {
 export const DEFAULT_COMMAND_TIMEOUT_MS = 5000;
 /** Default pending-style command queue cap shared with adapter fallbacks. */
 export const DEFAULT_MAX_PENDING_COMMANDS = 100;
+
+/** The board sends only the bytes of a `uart_data`. */
+function withUartText(message: DeviceResponse): DeviceResponse {
+	if (message.type !== "uart_data") return message;
+	const text = new TextDecoder().decode(parseHexBytes(message.payload.data));
+	return {
+		...message,
+		payload: { ...message.payload, text: text.replace(/\r$/, "") },
+	};
+}
 
 /**
  * Device engine: the shared session semantics for one device script.
@@ -281,7 +292,9 @@ export class DeviceEngine implements SenderHost {
 					`Device "${this.name}" is not connected; cannot deliver a message.`,
 				);
 			}
-			await this.runHandler("onMessage", () => this.worker.onMessage(message));
+			await this.runHandler("onMessage", () =>
+				this.worker.onMessage(withUartText(message)),
+			);
 		});
 	}
 
@@ -311,7 +324,9 @@ export class DeviceEngine implements SenderHost {
 		}
 		if (this.connected) {
 			void this.enqueue(() =>
-				this.runHandler("onMessage", () => this.worker.onMessage(message)),
+				this.runHandler("onMessage", () =>
+					this.worker.onMessage(withUartText(message)),
+				),
 			);
 		}
 		return false;

@@ -46,6 +46,7 @@ const char *const DEVICESDK_COMMAND_CAPABILITIES[] = {
     "uart_configure",
     "uart_write",
     "uart_read",
+    "uart_listen",
     "pio_ws2812_configure",
     "pio_ws2812_update",
 };

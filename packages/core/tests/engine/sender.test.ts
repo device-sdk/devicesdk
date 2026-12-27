@@ -141,6 +141,29 @@ describe("engine device sender", () => {
 		});
 	});
 
+	test("uartListen cuts lines by default", async () => {
+		const { sender, sent } = makeSender();
+		await sender.uartListen(1);
+		await sender.uartListen(1, { idleMs: 50 });
+		await sender.uartListen(1, { end: ["0xFF", "0xFF"] });
+		await sender.uartStopListening(1);
+		expect(sent.map(({ command }) => command.payload)).toEqual([
+			{ port: 1, enable: true, end: ["0x0A"] },
+			{ port: 1, enable: true, idle_ms: 50 },
+			{ port: 1, enable: true, end: ["0xFF", "0xFF"] },
+			{ port: 1, enable: false },
+		]);
+		await expect(sender.uartListen(1, { end: "" })).rejects.toThrow(
+			/invalid end/,
+		);
+		await expect(sender.uartListen(1, { end: "12345" })).rejects.toThrow(
+			/invalid end/,
+		);
+		await expect(sender.uartListen(1, { idleMs: 1 })).rejects.toThrow(
+			/invalid idle_ms/,
+		);
+	});
+
 	test("counters have defaults for a contact to GND", async () => {
 		const { sender, sent } = makeSender();
 		await sender.configureCounter(4);

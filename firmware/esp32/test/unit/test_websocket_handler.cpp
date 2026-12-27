@@ -306,6 +306,33 @@ TEST_F(WebSocketHandlerTest, UartRead) {
     EXPECT_EQ(last->payload.uart_read.timeout_ms, 500u);
 }
 
+TEST_F(WebSocketHandlerTest, UartListen) {
+    test_reset_last_queued_command();
+    EXPECT_TRUE(handle_websocket_message(
+        "{\"type\":\"uart_listen\",\"id\":\"ul\",\"payload\":"
+        "{\"port\":1,\"enable\":true,\"end\":[\"0xFF\",\"0xFE\"],\"idle_ms\":50}}"));
+    const worker_command_t *last = test_get_last_queued_command();
+    ASSERT_NE(last, nullptr);
+    EXPECT_EQ(last->type, CMD_UART_LISTEN);
+    EXPECT_TRUE(last->payload.uart_listen.enable);
+    EXPECT_EQ(last->payload.uart_listen.config.end_len, 2);
+    EXPECT_EQ(last->payload.uart_listen.config.end[1], 0xFE);
+    EXPECT_EQ(last->payload.uart_listen.config.idle_ms, 50);
+
+    for (const char *payload : {
+             "{\"port\":1,\"enable\":true}",
+             "{\"port\":1,\"enable\":true,\"idle_ms\":4}",
+             "{\"port\":1,\"enable\":true,\"end\":[\"zz\"]}",
+             "{\"port\":1,\"enable\":true,\"end\":[\"0x1\",\"0x2\",\"0x3\",\"0x4\",\"0x5\"]}",
+             "{\"port\":1}",
+         }) {
+        test_reset_last_queued_command();
+        std::string msg = std::string("{\"type\":\"uart_listen\",\"payload\":") + payload + "}";
+        EXPECT_TRUE(handle_websocket_message(msg.c_str()));
+        EXPECT_EQ(test_get_last_queued_command(), nullptr) << payload;
+    }
+}
+
 TEST_F(WebSocketHandlerTest, Reboot) {
     const char *msg = "{\"type\":\"reboot\",\"id\":\"msg-11\"}";
     EXPECT_TRUE(handle_websocket_message(msg));

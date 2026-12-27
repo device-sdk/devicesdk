@@ -95,6 +95,7 @@ export default defineConfig({
   - `pioWs2812Configure / pioWs2812Update`
   - `watchdogConfigure / watchdogFeed`
   - `configureGpioInputMonitoring(pin, enable, "up"|"down"|"none", debounceMs?)`
+  - `uartListen(port, { end?, idleMs? }) / uartStopListening(port)` - `uart_data` messages, one per line by default
   - `configureButton(pin, options?)` - `button_event` messages: click, double_click, long_press
   - `emitState(entityId, value)` - push real-time state to dashboard / HA
   - `reboot()`

@@ -80,6 +80,8 @@ Common ESP32 DevKit wiring: UART2 with TX=GPIO17, RX=GPIO16.
 | Method | Nextion instruction |
 |--------|---------------------|
 | `connect()` | `uart_configure` for the port/pins/baud |
+| `listen()` | none: `uart_listen`, so that touches arrive in `onMessage` |
+| `touch(message)` | none: `{ page, component, pressed }`, or `null` |
 | `setPage(page)` | `page <n>` |
 | `setText(component, value)` | `<comp>.txt="<value>"` - quotes/control chars stripped, `\\` and `\r` escapes encoded |
 | `setNumber(component, value)` | `<comp>.val=<value>` (integers only) |
@@ -120,8 +122,17 @@ first, such as touches. It waits up to `getTimeoutMs` (default 500 ms).
 
 ## Touch events
 
-**Touch events do not reach the script by themselves.** Let the design change a
-number when a button is pressed, and read that number on a cron with `getNumber`.
+Turn on **Send Component ID** for the component in the Nextion Editor, call
+`listen()` after `connect()`, and give each message of `onMessage` to `touch`:
+
+```typescript
+async onMessage(message: DeviceResponse) {
+  const touch = this.display.touch(message);
+  if (touch?.pressed && touch.component === 3) await this.toggle();
+}
+```
+
+Needs firmware 1.1.0. While `get` waits for its answer, a touch can be lost.
 
 The `devicesdk dev` simulator can inject raw bytes into a port's receive
 buffer, which lets you exercise request/response logic (including `get`)

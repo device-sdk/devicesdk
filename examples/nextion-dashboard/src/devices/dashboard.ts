@@ -19,8 +19,8 @@ import { NextionDisplay } from "@devicesdk/core/nextion";
 //   tTime   - text component, shows the wall-clock time
 //   tUptime - text component, shows how long the device has been connected
 //
-// Touch events do not reach the script by themselves: let the design change a
-// number, and read it with `display.getNumber()`.
+// For touches, call `display.listen()` after `connect()`, and
+// `display.touch(message)` in `onMessage`.
 
 // UART2 on the ESP32 DevKit (port 0 is the debug console).
 const UART_PORT = 2;

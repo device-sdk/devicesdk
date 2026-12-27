@@ -11,6 +11,7 @@
 #include "command_queue.h"
 #include "hal.h"
 #include "response_queue.h"
+#include "uart_listen.h"
 #include "ws_link.h"
 
 // Created in devicesdk_main.c.
@@ -226,6 +227,12 @@ void device_replies_send_responses(void) {
                     cJSON_AddStringToObject(payload_obj, "status", "success");
                     break;
 
+                case CMD_UART_LISTEN:
+                    cJSON_AddStringToObject(response, "type", "command_ack");
+                    cJSON_AddStringToObject(payload_obj, "command", "uart_listen");
+                    cJSON_AddStringToObject(payload_obj, "status", "success");
+                    break;
+
                 case CMD_UART_READ: {
                     cJSON_AddStringToObject(response, "type", "uart_read_result");
                     cJSON_AddNumberToObject(payload_obj, "port", resp.data.uart_read.port);
@@ -382,7 +389,21 @@ void device_replies_send_gpio_changes(void) {
     }
 }
 
+void device_replies_send_uart_data(void) {
+    static uart_message_t message;  // Too big for the stack
+    // A few at a time, so that the answers to commands do not wait.
+    for (int i = 0; i < 2 && uart_listen_take(&message); i++) {
+        char *json = malloc(UART_MESSAGE_JSON_MAX);
+        if (!json) return;
+        uart_message_to_json(json, message.port, message.data, message.len);
+        ws_link_send(json);
+        free(json);
+    }
+}
+
 void device_replies_discard(void) {
+    static uart_message_t message;
+    while (uart_listen_take(&message)) { }
     worker_response_t response;
     while (xQueueReceive(response_queue, &response, 0) == pdTRUE) { }
     gpio_notification_t notification;

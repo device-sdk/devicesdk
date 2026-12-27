@@ -9,6 +9,7 @@
 #include "failsafe.h"
 #include "local_rules.h"
 #include "pulse_counter.h"
+#include "uart_framer.h"
 
 // Maximum sizes for variable-length data in commands
 #define MAX_MESSAGE_ID_LEN 64
@@ -81,6 +82,7 @@ typedef enum {
     CMD_UART_CONFIGURE,
     CMD_UART_WRITE,
     CMD_UART_READ,
+    CMD_UART_LISTEN,
 
     // OneWire (DS18B20) commands
     CMD_ONEWIRE_SEARCH,
@@ -228,6 +230,13 @@ typedef struct {
     uint32_t timeout_ms;
 } uart_read_payload_t;
 
+// UART listen payload
+typedef struct {
+    uint8_t port;
+    bool enable;
+    uart_listen_config_t config;
+} uart_listen_payload_t;
+
 // OneWire search payload
 typedef struct {
     uint8_t pin;
@@ -301,6 +310,7 @@ typedef union {
     uart_configure_payload_t uart_configure;
     uart_write_payload_t uart_write;
     uart_read_payload_t uart_read;
+    uart_listen_payload_t uart_listen;
     onewire_search_payload_t onewire_search;
     onewire_read_temp_payload_t onewire_read_temp;
     dht_read_payload_t dht_read;

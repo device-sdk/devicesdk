@@ -80,6 +80,9 @@ spi_transfer_result_t hal_spi_read(uint8_t bus, size_t len);
 
 // UART
 bool hal_uart_configure(uint8_t port, uint8_t tx_pin, uint8_t rx_pin, uint32_t baud_rate, uint8_t data_bits, uint8_t stop_bits, uint8_t parity);
+bool hal_uart_is_configured(uint8_t port);
+// Bytes that already arrived, without waiting.
+size_t hal_uart_receive(uint8_t port, uint8_t *data, size_t max);
 bool hal_uart_write(uint8_t port, const uint8_t *data, size_t len);
 uart_read_result_t hal_uart_read(uint8_t port, size_t bytes_to_read, uint32_t timeout_ms);
 

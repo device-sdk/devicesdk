@@ -14,6 +14,12 @@ function makeDevice() {
 		uartWrite: vi.fn(async (...args: unknown[]) => {
 			calls.push({ method: "uartWrite", args });
 		}),
+		uartListen: vi.fn(async (...args: unknown[]) => {
+			calls.push({ method: "uartListen", args });
+		}),
+		uartStopListening: vi.fn(async (...args: unknown[]) => {
+			calls.push({ method: "uartStopListening", args });
+		}),
 		uartRead: vi.fn(async (...args: unknown[]): Promise<DeviceResponse> => {
 			calls.push({ method: "uartRead", args });
 			return {
@@ -48,6 +54,49 @@ function queueReplies(
 const BASE = { port: 2, txPin: 17, rxPin: 16 };
 
 describe("NextionDisplay", () => {
+	describe("touch", () => {
+		const message = (data: string[], port = 2): DeviceResponse => ({
+			type: "uart_data",
+			payload: { port, data, text: "" },
+		});
+
+		it("reads a press and a release, and nothing else", () => {
+			const display = new NextionDisplay(makeDevice().device, BASE);
+			expect(display.touch(message(["0x65", "0x00", "0x03", "0x01"]))).toEqual({
+				page: 0,
+				component: 3,
+				pressed: true,
+			});
+			expect(
+				display.touch(message(["0x65", "0x00", "0x03", "0x00"]))?.pressed,
+			).toBe(false);
+			expect(display.touch(message(["0x1A"]))).toBeNull();
+			expect(
+				display.touch(message(["0x65", "0x00", "0x03", "0x01"], 1)),
+			).toBeNull();
+			expect(display.touch({ type: "pong" } as never)).toBeNull();
+		});
+
+		it("get stops listening, also when it fails", async () => {
+			const { device, calls } = makeDevice();
+			const display = new NextionDisplay(device, {
+				...BASE,
+				getTimeoutMs: 1,
+			});
+			await display.connect();
+			await display.listen();
+			await expect(display.get("n0")).rejects.toThrow(/no reply/);
+			expect(calls.map(({ method }) => method)).toEqual([
+				"uartConfigure",
+				"uartListen",
+				"uartStopListening",
+				"uartWrite",
+				"uartRead",
+				"uartListen",
+			]);
+		});
+	});
+
 	describe("byte encoding", () => {
 		it("encodes ASCII text as hex-string bytes", () => {
 			expect(NextionDisplay.toBytes("AB")).toEqual(["0x41", "0x42"]);

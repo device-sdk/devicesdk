@@ -12,9 +12,11 @@ import { useDeviceConnection } from "@/composables/useDeviceConnection";
 import { useSimulator } from "@/composables/useSimulator";
 import { usePinStateStore } from "@/stores/pinState";
 import { useSimulatorStore } from "@/stores/simulator";
+import { useUartStore } from "@/stores/uart";
 
 const simulator = useSimulatorStore();
 const pinState = usePinStateStore();
+const uart = useUartStore();
 
 const { handleDeviceCommand } = useSimulator();
 const {
@@ -70,6 +72,15 @@ const stopDigitalWatch = pinState.onDigitalChange((gpio, _old, next) => {
 		type: "gpio_state_changed",
 		id: crypto.randomUUID(),
 		payload: { pin: gpio, state: next },
+	});
+});
+
+uart.onData((port, data) => {
+	if (simulator.connectionStatus !== "connected") return;
+	sendEvent({
+		type: "uart_data",
+		id: crypto.randomUUID(),
+		payload: { port, data, text: "" },
 	});
 });
 

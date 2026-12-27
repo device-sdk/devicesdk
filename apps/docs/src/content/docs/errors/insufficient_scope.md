@@ -55,8 +55,8 @@ device tokens. Another token does not help: ask the owner. See
 
 ## server_owner_only
 
-A backup has the data of every account, so only the owner of the server can create,
-list and download backups. The owner is the oldest account. Another token of your
+A backup has the data of every account, and the standby keys control every device. So
+only the owner of the server can use the backups and export those keys. The owner is the oldest account. Another token of your
 account does not help: ask the owner.
 
 ## session_required

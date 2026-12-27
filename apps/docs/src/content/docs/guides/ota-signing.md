@@ -24,7 +24,7 @@ A key is identified by its `key_id`: the first 8 bytes of the SHA-256 of the pub
 
 **Make encrypted backups.** A [backup](/cli/backup/) contains the signing keys, so the server refuses to make one without a passphrase.
 
-**Move the standby key offline.** Export it once, and keep the file with its passphrase in another place:
+**Move the standby key offline.** Only the [owner of the server](/guides/security/#account-model) can do it. Export it once, and keep the file with its passphrase in another place:
 
 ```bash
 devicesdk ota export-standby --passphrase-file ~/.ota-pass --out ./standby.json

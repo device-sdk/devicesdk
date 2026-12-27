@@ -9,7 +9,7 @@ sidebar:
 
 > These commands don't create trust. First copy `ca.pem` from the server and set `NODE_EXTRA_CA_CERTS`, as in [Log in for the first time](/cli/login/#log-in-for-the-first-time).
 
-`tls status`, `tls export-standby` and `tls confirm-standby` need the `admin` scope.
+`tls status`, `tls export-standby` and `tls confirm-standby` need the `admin` scope. Only the [owner of the server](/guides/security/#account-model) can export and confirm the standby key.
 
 ## `tls status`
 

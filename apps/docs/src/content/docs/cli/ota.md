@@ -120,7 +120,7 @@ devicesdk ota releases
 
 ## `ota export-standby`
 
-Save the standby signing key in an encrypted file, to keep offline. Do it once:
+Only for the [owner of the server](/guides/security/#account-model). Save the standby signing key in an encrypted file, to keep offline. Do it once:
 
 ```bash
 devicesdk ota export-standby --passphrase-file ~/.ota-pass --out ./standby.json

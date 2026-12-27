@@ -66,6 +66,7 @@ export const ROUTE_SCOPES: readonly RouteScopeRule[] = [
 	{ method: "POST", path: "/v1/admin/backup/daily", policy: "admin" },
 	{ method: "POST", path: "/v1/admin/alerts/test", policy: "admin" },
 	{ method: "GET", path: "/v1/admin/ota/keys", policy: "admin" },
+	// The standby keys: only the owner of the server, like the backups.
 	{
 		method: "POST",
 		path: "/v1/admin/ota/keys/standby/export",

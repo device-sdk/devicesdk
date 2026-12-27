@@ -18,7 +18,7 @@ export class ConfirmStandbyExport extends BaseRoute {
 		description:
 			"Second export step: after the client stores the encrypted blob (0600) and " +
 			"proves it decrypts, the server writes the exported marker and only then " +
-			"deletes the private key from DATA_DIR.",
+			"deletes the private key from DATA_DIR. Only for the owner of the server.",
 		operationId: "admin-ota-standby-confirm",
 		request: {
 			body: {
@@ -85,7 +85,8 @@ export class ExportStandbyKey extends BaseRoute {
 		description:
 			"Encrypts the standby PKCS#8 private key with scrypt/AES-256-GCM and " +
 			"deletes it from DATA_DIR. The response is the only copy: store it " +
-			"offline with the passphrase. A second export returns 409.",
+			"offline with the passphrase. A second export returns 409. " +
+			"Only for the owner of the server.",
 		operationId: "admin-ota-standby-export",
 		request: {
 			body: {

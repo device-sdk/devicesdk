@@ -2,6 +2,7 @@ export class ExportStandbyCa extends BaseRoute {
 	public schema = {
 		tags: ["Admin"],
 		summary: "Export the standby CA private key once, encrypted",
+		description: "Only for the owner of the server.",
 		operationId: "admin-tls-standby-export",
 		request: {
 			body: {
@@ -59,6 +60,7 @@ export class ConfirmStandbyCa extends BaseRoute {
 	public schema = {
 		tags: ["Admin"],
 		summary: "Confirm the standby CA was written and decrypted",
+		description: "Only for the owner of the server.",
 		operationId: "admin-tls-standby-confirm",
 		request: {
 			body: {

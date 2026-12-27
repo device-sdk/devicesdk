@@ -58,6 +58,19 @@ describe("TLS admin surface", () => {
 		expect(result.sans.dns).toContain("test-host");
 	});
 
+	test("only the owner of the server can export the standby CA", async () => {
+		const { token } = await srv.register();
+		for (const step of ["export", "confirm"]) {
+			const res = await srv.post(`/v1/admin/tls/standby/${step}`, {
+				token,
+				body: { passphrase: "long-enough-passphrase" },
+			});
+			expect(res.status).toBe(403);
+			expect((res.body as { code?: string }).code).toBe("server_owner_only");
+		}
+		expect((await srv.get("/v1/admin/tls", { token })).status).toBe(200);
+	});
+
 	test("standby CA export is repeatable until a decrypted proof confirms", async () => {
 		const export1 = await srv.post("/v1/admin/tls/standby/export", {
 			token: authToken,

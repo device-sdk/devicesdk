@@ -19,8 +19,16 @@ import { ConfirmStandbyCa, ExportStandbyCa, TlsStatus } from "./tlsStatus";
  */
 export const adminRouter = fromHono(new Hono());
 
-// A backup has the data of every account.
-for (const path of ["/backup", "/backup/*", "/backups", "/backups/*"]) {
+// A backup has the data of every account, and the standby keys control every
+// board. Signing a release stays open: each account needs it to update boards.
+for (const path of [
+	"/backup",
+	"/backup/*",
+	"/backups",
+	"/backups/*",
+	"/ota/keys/standby/*",
+	"/tls/standby/*",
+]) {
 	adminRouter.use(path, requireServerOwner);
 }
 adminRouter.post("/backup", CreateBackup);

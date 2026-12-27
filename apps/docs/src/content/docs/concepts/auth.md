@@ -13,7 +13,7 @@ You sign in to the dashboard with an email and a password, stored on your server
 
 Anyone who reaches the server can create an account, until you set `ALLOW_REGISTRATION=false`. The first account can always be created.
 
-The oldest account owns the server. Only the owner can create, list and download [backups](/cli/backup/), because they contain the data of all accounts.
+The oldest account owns the server. Only the owner can create, list and download [backups](/cli/backup/), because they contain the data of all accounts, and export the [standby keys](/guides/ota-signing/).
 
 > Every account can deploy scripts, and [a script can do anything on the server](/guides/security/#script-trust-model). Give accounts only to people you trust with the whole server.
 

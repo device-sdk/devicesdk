@@ -14,13 +14,16 @@ import {
 	canonicalTrustUpdate,
 } from "../../src/foundation/otaCanonical";
 import { derEcdsaToRaw } from "../../src/foundation/otaCrypto";
-import { TestServer } from "../harness";
+import { TestServer, type TestUser } from "../harness";
 
 let srv: TestServer;
+/** The oldest account, so the owner of the server. */
+let owner: TestUser;
 
 beforeAll(async () => {
 	process.env.DEVICESDK_OTA_ATTESTATION_CMD = "/bin/true";
 	srv = await TestServer.start();
+	owner = await srv.register();
 });
 
 afterAll(() => {
@@ -79,7 +82,7 @@ describe("OTA signing", () => {
 		expect(active.uid).toBe(process.getuid?.());
 
 		const backup = await srv.post("/v1/admin/backup", {
-			token: auth.token,
+			token: owner.token,
 			body: {},
 		});
 		expect(backup.status).toBe(400);
@@ -271,7 +274,13 @@ describe("OTA signing", () => {
 		await device.close();
 	});
 	test("standby confirm distinguishes its error codes from disk errors", async () => {
-		const { auth } = await setup("ota-export");
+		const denied = await srv.post("/v1/admin/ota/keys/standby/export", {
+			token: (await srv.register()).token,
+			body: { passphrase: "long-enough-passphrase" },
+		});
+		expect(denied.status).toBe(403);
+		expect((denied.body as { code?: string }).code).toBe("server_owner_only");
+		const auth = owner;
 		const exportKey = async () => {
 			const res = await srv.post("/v1/admin/ota/keys/standby/export", {
 				token: auth.token,

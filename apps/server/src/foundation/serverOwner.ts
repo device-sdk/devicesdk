@@ -14,7 +14,7 @@ export function isServerOwner(c: AppContext): boolean {
 	return oldest?.id === c.get("user").id;
 }
 
-/** For routes that reach the data of every account. */
+/** For the backups and the standby keys, which concern every account. */
 export async function requireServerOwner(c: AppContext, next: Next) {
 	if (isServerOwner(c)) return next();
 	return c.json(

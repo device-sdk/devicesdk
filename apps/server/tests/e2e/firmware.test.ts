@@ -530,6 +530,33 @@ describe("firmware download endpoint", () => {
 		);
 	});
 
+	test("pico2-w: accepts the extra first block of an RP2350 image", async () => {
+		const s = await srv.scaffold({ projectSlug: "fw-pico2", deviceSlug: "dp" });
+		const image = buildUf2Blob();
+		// What picotool writes for the RP2350-E10 bug: block 0 of 2, at the end
+		// of the flash, with the "absolute" family.
+		const extra = image.slice(0, UF2_BLOCK_SIZE);
+		const view = new DataView(extra.buffer);
+		view.setUint32(8, 0x0000a000, true);
+		view.setUint32(12, 0x10ffff00, true);
+		view.setUint32(24, 2, true);
+		view.setUint32(28, 0xe48bff57, true);
+		extra.fill(0xef, 32, 32 + 256);
+		await srv.services.FIRMWARES.put(
+			"devicesdk-pico2-w-client.uf2",
+			Buffer.concat([extra, image]),
+		);
+		const res = await downloadRaw("fw-pico2", "dp", s.auth.token, {
+			device_type: "pico2-w",
+		});
+		expect(res.status).toBe(200);
+		const out = new Uint8Array(await res.arrayBuffer());
+		expect([...out.subarray(0, UF2_BLOCK_SIZE)]).toEqual([...extra]);
+		expect(
+			new TextDecoder("latin1").decode(uf2Data(out.subarray(UF2_BLOCK_SIZE))),
+		).toContain("BEGIN CERTIFICATE");
+	});
+
 	test("400 (Zod) when the ssid override exceeds the schema's 32-byte cap", async () => {
 		const s = await srv.scaffold({ projectSlug: "fw-ssid", deviceSlug: "ds" });
 		await srv.services.FIRMWARES.put("esp32-client.bin", buildEsp32Blob());

@@ -27,6 +27,8 @@ const routes: RouteRecordRaw[] = [
         component: () => import('pages/DeviceDetailsPage.vue'),
         meta: { title: 'Device' },
       },
+      { path: 'gallery', component: () => import('pages/GalleryPage.vue'), meta: { title: 'Gallery' } },
+      { path: 'gallery/:exampleId', component: () => import('pages/ExamplePage.vue'), meta: { title: 'Gallery' } },
       { path: 'tokens', component: () => import('pages/TokensPage.vue'), meta: { title: 'API Tokens' } },
       { path: 'account', component: () => import('pages/AccountPage.vue'), meta: { title: 'Settings' } },
     ],

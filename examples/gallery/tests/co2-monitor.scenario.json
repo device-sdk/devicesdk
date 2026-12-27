@@ -1,0 +1,51 @@
+{
+  "description": "Reads the answer of the sensor",
+  "commandResponses": {
+    "uart_read": {
+      "response": {
+        "type": "uart_read_result",
+        "payload": {
+          "port": 1,
+          "data": [
+            "0xFF",
+            "0x86",
+            "0x04",
+            "0x20",
+            "0x00",
+            "0x00",
+            "0x00",
+            "0x00",
+            "0x56"
+          ],
+          "bytes_read": 9
+        }
+      }
+    }
+  },
+  "steps": [
+    {
+      "connect": true
+    },
+    {
+      "tick": "* * * * *",
+      "expect": {
+        "commands": [
+          {
+            "type": "uart_write"
+          },
+          {
+            "type": "uart_read",
+            "payload": {
+              "port": 1,
+              "bytes_to_read": 9,
+              "timeout_ms": 1000
+            }
+          }
+        ],
+        "state": {
+          "co2": 1056
+        }
+      }
+    }
+  ]
+}

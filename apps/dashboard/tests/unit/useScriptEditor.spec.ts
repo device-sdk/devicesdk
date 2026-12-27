@@ -1,6 +1,7 @@
 import { ref, type Ref } from 'vue';
 import { describe, expect, it, vi } from 'vitest';
 import { useScriptEditor } from '@/composables/useScriptEditor';
+import type { FlashDeviceType } from '@/services/api.service';
 
 const scriptMocks = vi.hoisted(() => ({
   upload: vi.fn(),
@@ -10,12 +11,16 @@ const scriptMocks = vi.hoisted(() => ({
   deployVersion: vi.fn(),
 }));
 
+const exampleMocks = vi.hoisted(() => ({ list: vi.fn(), get: vi.fn() }));
+
 vi.mock('@/services/api.service', () => ({
   scriptService: scriptMocks,
+  exampleService: exampleMocks,
 }));
 
-function makeEditor(deviceId: Ref<string>) {
+function makeEditor(deviceId: Ref<string>, type: FlashDeviceType | null = null) {
   return useScriptEditor({
+    board: ref(type),
     projectId: ref('proj-1'),
     deviceId,
     $q: { notify: vi.fn(), dialog: vi.fn() } as never,
@@ -66,5 +71,25 @@ describe('useScriptEditor device-switch guards', () => {
 
     expect(editor.viewingVersion.value).toBeNull();
     expect(editor.showVersionDialog.value).toBe(false);
+  });
+});
+
+describe('templates of the gallery', () => {
+  it('offers what the board can run and loads it with the pins of that board', async () => {
+    exampleMocks.list.mockResolvedValue({
+      categories: [],
+      examples: [
+        { id: 'blink', title: 'Blink', boards: ['pico-w', 'esp32'] },
+        { id: 'strip', title: 'LED strip', boards: ['pico-w'] },
+      ],
+    });
+    exampleMocks.get.mockResolvedValue({ script: 'const LED_PIN = 18;' });
+    const editor = makeEditor(ref('dev-1'), 'esp32');
+    await editor.fetchTemplates();
+    expect(editor.templates.value).toEqual([{ label: 'Blink', value: 'blink' }]);
+
+    await editor.loadTemplate('blink');
+    expect(exampleMocks.get).toHaveBeenCalledWith('blink', 'esp32');
+    expect(editor.scriptContent.value).toBe('const LED_PIN = 18;');
   });
 });

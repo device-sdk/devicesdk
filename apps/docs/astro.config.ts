@@ -21,6 +21,7 @@ const nimbusConfig = defineNimbusConfig({
       "index",
       "quickstart",
       "first-device",
+      { label: "Automations", autogenerate: { directory: "automations" } },
       { label: "CLI", autogenerate: { directory: "cli" } },
       { label: "Concepts", autogenerate: { directory: "concepts" } },
       { label: "Guides", autogenerate: { directory: "guides" } },

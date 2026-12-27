@@ -1,0 +1,71 @@
+{
+  "description": "An open door closes at night",
+  "commandResponses": {
+    "get_pin_state": {
+      "response": {
+        "type": "pin_state_update",
+        "payload": {
+          "pin": 2,
+          "mode": "digital",
+          "value": "high"
+        }
+      }
+    }
+  },
+  "steps": [
+    {
+      "connect": true,
+      "expect": {
+        "state": {
+          "door": true
+        }
+      }
+    },
+    {
+      "call": {
+        "method": "setDoor",
+        "args": [
+          true
+        ]
+      },
+      "expect": {
+        "commands": [
+          {
+            "type": "get_pin_state",
+            "payload": {
+              "pin": 2,
+              "mode": "digital"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "tick": "0 23 * * *",
+      "expect": {
+        "commands": [
+          {
+            "type": "get_pin_state"
+          },
+          {
+            "type": "get_pin_state"
+          },
+          {
+            "type": "set_gpio_state",
+            "payload": {
+              "pin": 3,
+              "state": "high"
+            }
+          },
+          {
+            "type": "set_gpio_state",
+            "payload": {
+              "pin": 3,
+              "state": "low"
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

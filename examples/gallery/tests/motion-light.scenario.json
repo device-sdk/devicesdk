@@ -1,0 +1,100 @@
+{
+  "description": "In the dark, movement turns the light on for three minutes",
+  "commandResponses": {
+    "get_pin_state": {
+      "response": {
+        "type": "pin_state_update",
+        "payload": {
+          "pin": 26,
+          "mode": "analog",
+          "value": 300
+        }
+      }
+    }
+  },
+  "steps": [
+    {
+      "connect": true,
+      "expect": {
+        "state": {
+          "light": false
+        }
+      }
+    },
+    {
+      "message": {
+        "type": "gpio_state_changed",
+        "payload": {
+          "pin": 2,
+          "state": "high"
+        }
+      },
+      "expect": {
+        "commands": [
+          {
+            "type": "get_pin_state",
+            "payload": {
+              "pin": 26,
+              "mode": "analog"
+            }
+          },
+          {
+            "type": "set_gpio_state",
+            "payload": {
+              "pin": 3,
+              "state": "high"
+            }
+          }
+        ],
+        "state": {
+          "light": true,
+          "motion": true
+        }
+      }
+    },
+    {
+      "message": {
+        "type": "gpio_state_changed",
+        "payload": {
+          "pin": 2,
+          "state": "low"
+        }
+      }
+    },
+    {
+      "tick": "* * * * *"
+    },
+    {
+      "tick": "* * * * *",
+      "expect": {
+        "state": {
+          "light": true
+        }
+      }
+    },
+    {
+      "tick": "* * * * *",
+      "expect": {
+        "commands": [
+          {
+            "type": "get_pin_state",
+            "payload": {
+              "pin": 2,
+              "mode": "digital"
+            }
+          },
+          {
+            "type": "set_gpio_state",
+            "payload": {
+              "pin": 3,
+              "state": "low"
+            }
+          }
+        ],
+        "state": {
+          "light": false
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,39 @@
+{
+  "description": "The water stays closed while the sensor is wet",
+  "steps": [
+    {
+      "connect": true,
+      "expect": {
+        "state": {
+          "leak": false
+        }
+      }
+    },
+    {
+      "message": {
+        "type": "local_rule",
+        "payload": {
+          "rule": 0,
+          "pin": 3,
+          "state": "high"
+        }
+      },
+      "expect": {
+        "state": {
+          "leak": true
+        }
+      }
+    },
+    {
+      "call": "openWater",
+      "expect": {
+        "error": {
+          "contains": "still wet"
+        },
+        "state": {
+          "leak": true
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,46 @@
+{
+  "description": "Humid air starts the fan",
+  "commandResponses": {
+    "dht_read": {
+      "response": {
+        "type": "dht_read_result",
+        "payload": {
+          "pin": 2,
+          "celsius": 23,
+          "humidity_pct": 85
+        }
+      }
+    }
+  },
+  "steps": [
+    {
+      "connect": true,
+      "expect": {
+        "state": {
+          "fan": false
+        }
+      }
+    },
+    {
+      "tick": "* * * * *",
+      "expect": {
+        "commands": [
+          {
+            "type": "dht_read"
+          },
+          {
+            "type": "set_gpio_state",
+            "payload": {
+              "pin": 3,
+              "state": "high"
+            }
+          }
+        ],
+        "state": {
+          "fan": true,
+          "humidity": 85
+        }
+      }
+    }
+  ]
+}

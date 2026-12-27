@@ -73,6 +73,10 @@ the admin scope AND confirm: true with the plan_token from the plan; without
 confirm they return a plan with plan_token that spells out the cascade. Prefer
 a token that cannot delete unless the user asked for it.
 
+Ready-made automations: devicesdk_list_examples and devicesdk_get_example have
+tested scripts with parts and wiring for each board. Start from one when it is
+close to what the user wants.
+
 Scripts: devicesdk_list_versions lists versions, devicesdk_get_script_version
 reads one (or the current script), devicesdk_upload_script/deploy_version/
 deploy_batch publish. devicesdk_simulate runs the current (or a new) bundle in

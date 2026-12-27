@@ -1,0 +1,35 @@
+{
+  "description": "Sends the temperature each minute",
+  "commandResponses": {
+    "onewire_read_temp": {
+      "response": {
+        "type": "onewire_temp_result",
+        "payload": {
+          "pin": 2,
+          "rom": "",
+          "celsius": -18.5
+        }
+      }
+    }
+  },
+  "steps": [
+    {
+      "connect": true,
+      "expect": {
+        "commands": [
+          {
+            "type": "configure_offline_readings"
+          }
+        ]
+      }
+    },
+    {
+      "tick": "* * * * *",
+      "expect": {
+        "state": {
+          "temperature": -18.5
+        }
+      }
+    }
+  ]
+}

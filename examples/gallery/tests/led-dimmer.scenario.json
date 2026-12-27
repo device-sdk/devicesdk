@@ -1,0 +1,62 @@
+{
+  "description": "Keeps the brightness when the light goes off",
+  "steps": [
+    {
+      "connect": true,
+      "expect": {
+        "state": {
+          "light": false,
+          "brightness": 50
+        }
+      }
+    },
+    {
+      "call": {
+        "method": "setBrightness",
+        "args": [
+          100
+        ]
+      },
+      "expect": {
+        "commands": [
+          {
+            "type": "set_pwm_state",
+            "payload": {
+              "pin": 2,
+              "frequency": 1000,
+              "duty_cycle": 1
+            }
+          }
+        ],
+        "state": {
+          "light": true,
+          "brightness": 100
+        }
+      }
+    },
+    {
+      "call": {
+        "method": "setLight",
+        "args": [
+          false
+        ]
+      },
+      "expect": {
+        "commands": [
+          {
+            "type": "set_pwm_state",
+            "payload": {
+              "pin": 2,
+              "frequency": 1000,
+              "duty_cycle": 0
+            }
+          }
+        ],
+        "kv": {
+          "on": false,
+          "brightness": 100
+        }
+      }
+    }
+  ]
+}

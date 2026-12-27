@@ -105,7 +105,7 @@ pnpm + Turborepo monorepo. **Bun is the server runtime only**: the CLI runs on p
 | `firmware/esp32` | | ESP32 firmware (ESP-IDF, WebSocket client) |
 | `firmware/pico` | | Raspberry Pi Pico W firmware (C++, lwIP WebSocket client) |
 | `integrations/home-assistant` | | Home Assistant custom integration (Python) |
-| `examples/*` | | Example device projects (`basic`, `temperature-to-discord`, `esp32c3-clock`, `esp32c61-led-blink`, `nextion-dashboard`) |
+| `examples/*` | | Example device projects (`gallery` is the source of the [automations](https://docs.devicesdk.com/automations/), `basic`, `temperature-to-discord`, `esp32c3-clock`, `esp32c61-led-blink`, `nextion-dashboard`) |
 
 ## Development
 

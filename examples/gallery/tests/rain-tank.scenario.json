@@ -1,0 +1,49 @@
+{
+  "description": "Reports the pump and a float that is stuck",
+  "steps": [
+    {
+      "connect": true,
+      "expect": {
+        "state": {
+          "pump": false
+        }
+      }
+    },
+    {
+      "message": {
+        "type": "local_rule",
+        "payload": {
+          "rule": 0,
+          "pin": 6,
+          "state": "high"
+        }
+      },
+      "expect": {
+        "state": {
+          "pump": true
+        }
+      }
+    },
+    {
+      "message": {
+        "type": "local_rule",
+        "payload": {
+          "rule": 0,
+          "pin": 6,
+          "state": "low"
+        }
+      },
+      "expect": {
+        "state": {
+          "pump": false
+        },
+        "logs": [
+          {
+            "level": "warn",
+            "contains": "check the floats"
+          }
+        ]
+      }
+    }
+  ]
+}

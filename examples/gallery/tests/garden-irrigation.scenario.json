@@ -1,0 +1,77 @@
+{
+  "description": "The valve closes after ten minutes",
+  "steps": [
+    {
+      "connect": true,
+      "expect": {
+        "state": {
+          "valve": false
+        }
+      }
+    },
+    {
+      "tick": "0 6 * * *",
+      "expect": {
+        "commands": [
+          {
+            "type": "set_gpio_state",
+            "payload": {
+              "pin": 2,
+              "state": "high"
+            }
+          }
+        ],
+        "state": {
+          "valve": true
+        }
+      }
+    },
+    {
+      "tick": "* * * * *"
+    },
+    {
+      "tick": "* * * * *"
+    },
+    {
+      "tick": "* * * * *"
+    },
+    {
+      "tick": "* * * * *"
+    },
+    {
+      "tick": "* * * * *"
+    },
+    {
+      "tick": "* * * * *"
+    },
+    {
+      "tick": "* * * * *"
+    },
+    {
+      "tick": "* * * * *"
+    },
+    {
+      "tick": "* * * * *",
+      "expect": {
+        "commands": []
+      }
+    },
+    {
+      "tick": "* * * * *",
+      "expect": {
+        "commands": [
+          {
+            "type": "set_gpio_state",
+            "payload": {
+              "pin": 2,
+              "state": "low"
+            }
+          }
+        ],
+        "state": {
+          "valve": false
+        }
+      }
+    }
+  ]
+}

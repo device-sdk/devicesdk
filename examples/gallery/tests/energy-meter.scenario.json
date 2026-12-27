@@ -1,0 +1,37 @@
+{
+  "description": "50 pulses in a minute are 3000 W",
+  "commandResponses": {
+    "counter_read": {
+      "response": {
+        "type": "counter_read_result",
+        "payload": {
+          "pin": 2,
+          "count": 50,
+          "elapsed_ms": 60000
+        }
+      }
+    }
+  },
+  "steps": [
+    {
+      "connect": true
+    },
+    {
+      "tick": "* * * * *",
+      "expect": {
+        "state": {
+          "power": 3000,
+          "energy": 0.05
+        }
+      }
+    },
+    {
+      "tick": "* * * * *",
+      "expect": {
+        "state": {
+          "energy": 0.1
+        }
+      }
+    }
+  ]
+}

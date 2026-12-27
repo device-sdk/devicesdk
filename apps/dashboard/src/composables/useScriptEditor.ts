@@ -1,7 +1,9 @@
 import { ref, computed, type Ref } from 'vue';
 import { copyToClipboard, type QVueGlobals } from 'quasar';
-import { templateCode } from '@/lib/scriptTemplates';
 import {
+  exampleService,
+  type ExampleSummary,
+  type FlashDeviceType,
   scriptService,
   type ScriptVersion,
   type ScriptVersionDetail,
@@ -24,14 +26,22 @@ export function useScriptEditor(opts: {
   projectId: Ref<string>;
   deviceId: Ref<string>;
   $q: QVueGlobals;
+  /** The board of the device, or null when it never connected. */
+  board: Ref<FlashDeviceType | null>;
   /** Runs after a successful deploy/rollback so the page refreshes device state. */
   onDeployed: () => Promise<void>;
 }) {
-  const { projectId, deviceId, $q, onDeployed } = opts;
+  const { projectId, deviceId, $q, board, onDeployed } = opts;
 
   const scriptContent = ref('');
   const deployMessage = ref('');
   const selectedTemplate = ref<string | null>(null);
+  const examples = ref<ExampleSummary[]>([]);
+  const templates = computed(() =>
+    examples.value
+      .filter((example) => !board.value || example.boards.includes(board.value))
+      .map(({ id, title }) => ({ label: title, value: id })),
+  );
   // The last script successfully loaded from (or deployed to) the server - the
   // baseline for "does the editor hold unsaved changes?" checks.
   const savedScript = ref('');
@@ -60,9 +70,29 @@ export function useScriptEditor(opts: {
 
   const isScriptTooLarge = computed(() => scriptContent.value.length > SCRIPT_MAX_LENGTH);
 
-  const loadTemplate = (templateKey: string | null) => {
-    if (!templateKey || !templateCode[templateKey]) return;
-    const template = templateCode[templateKey];
+  const fetchTemplates = async () => {
+    if (examples.value.length > 0) return;
+    try {
+      examples.value = (await exampleService.list()).examples;
+    } catch {
+      // The editor works without them
+    }
+  };
+
+  const loadTemplate = async (id: string | null) => {
+    const example = examples.value.find((item) => item.id === id);
+    if (!example) return;
+    const did = deviceId.value;
+    let template: string;
+    try {
+      template = (await exampleService.get(example.id, board.value ?? example.boards[0]!)).script;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Failed to load the template';
+      $q.notify({ type: 'negative', message });
+      selectedTemplate.value = null;
+      return;
+    }
+    if (deviceId.value !== did) return;
     const replace = () => {
       scriptContent.value = template;
       selectedTemplate.value = null;
@@ -253,6 +283,8 @@ export function useScriptEditor(opts: {
     rollingBackId,
     versionColumns,
     isScriptTooLarge,
+    templates,
+    fetchTemplates,
     loadTemplate,
     fetchCurrentScript,
     fetchVersions,

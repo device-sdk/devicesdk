@@ -64,6 +64,8 @@ const EXPECTED_TOOLS = [
 	"devicesdk_list_methods",
 	"devicesdk_remove_member",
 	"devicesdk_share_project",
+	"devicesdk_list_examples",
+	"devicesdk_get_example",
 	"devicesdk_list_projects",
 	"devicesdk_list_tokens",
 	"devicesdk_list_versions",

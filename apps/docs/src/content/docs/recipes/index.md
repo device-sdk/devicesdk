@@ -7,6 +7,8 @@ sidebar:
 
 Each recipe is a complete small project: wiring, configuration, one script, and what you should see. Copy it, then change it.
 
+For something that is ready to install, such as a thermostat or an irrigation timer, see the gallery of [automations](/automations/).
+
 ## Sensors
 
 - **[Read a BME280 sensor](/recipes/read-bme280/)** Temperature, humidity and pressure over I2C, every minute.

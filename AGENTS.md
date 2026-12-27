@@ -227,6 +227,13 @@ image never 404s on first boot.
   server build time from `apps/docs/src/content/docs/**/*.md`
   (`scripts/build-docs-index.ts`), not a network call. GET/DELETE /mcp are 405
   (stateless - nothing to resume or terminate).
+- **Gallery**: `examples/gallery` is the only source of the ready-made
+  automations: `gallery.json` (parts, pins, entities, alerts, panel cards), one
+  script and one scenario test each. `src/gallery/` bundles it with a Bun macro
+  and gives each board its pins (`boardPins.ts`); `/v1/examples`, the dashboard's
+  Gallery and script templates, and the MCP tools read that. After a change run
+  `bun run gallery-docs` in `apps/server`, which writes
+  `apps/docs/src/content/docs/automations/` (never edit those pages by hand).
 - **OAuth**: `src/oauth/` - a minimal OAuth 2.1 authorization server
   additive to static API tokens: PKCE-required authorization-code grant, open
   (rate-limited) dynamic client registration (RFC 7591), no refresh tokens.

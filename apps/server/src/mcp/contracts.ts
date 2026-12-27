@@ -1,5 +1,6 @@
 import type { ToolAnnotations } from "@modelcontextprotocol/server";
 import { z } from "zod";
+import { exampleDetail, exampleList } from "../endpoints/examples/examples";
 import type { ToolName } from "./catalog";
 
 /**
@@ -769,6 +770,8 @@ export const TOOL_OUTPUT_SCHEMAS = {
 	devicesdk_wifi_setup: ok(
 		z.object({ network: z.string(), password: z.string() }).passthrough(),
 	),
+	devicesdk_list_examples: ok(exampleList),
+	devicesdk_get_example: ok(exampleDetail),
 	devicesdk_get_panel: ok(panelShape),
 	devicesdk_set_panel: ok(panelShape),
 	devicesdk_list_members: ok(
@@ -1026,6 +1029,8 @@ export const TOOL_ANNOTATIONS = {
 	devicesdk_kv_delete: writeTool("Delete device KV", true),
 	devicesdk_list_methods: readTool("List script methods"),
 	devicesdk_wifi_setup: readTool("Wi-Fi setup network"),
+	devicesdk_list_examples: readTool("List the gallery of automations"),
+	devicesdk_get_example: readTool("Get an automation of the gallery"),
 	devicesdk_get_panel: readTool("Get the project panel"),
 	// DEST: replaces every card.
 	devicesdk_set_panel: writeTool("Set the project panel", true),

@@ -37,7 +37,7 @@ register is in [Authentication and token scopes](/concepts/auth/).
 
 ## Tools
 
-There are 57 tools. All names start with `devicesdk_`. Most take `projectId` and
+There are 59 tools. All names start with `devicesdk_`. Most take `projectId` and
 `deviceId`: these are **slugs** (`project_slug` and `device_id` in the list
 tools), never the internal `id` UUID.
 
@@ -79,6 +79,8 @@ for a [confirmation](#confirm-an-action-dry_run-confirm-and-plan_token).
 
 | Tool | Scope | Plan | What it does |
 | --- | --- | --- | --- |
+| `devicesdk_list_examples` | `read` | no | The ready-made [automations](/automations/) of the gallery. |
+| `devicesdk_get_example` | `read` | no | One of them for your board: parts, wiring, script, entities, alerts and panel cards. |
 | `devicesdk_check_script` | `read` | no | Find syntax, import and class errors, with line numbers. Runs and stores nothing. |
 | `devicesdk_simulate` | `write` | no | [Run a script without a device](#simulating-without-hardware). |
 | `devicesdk_upload_script` | `write` | if it can restart the device | Upload a script and deploy it. |

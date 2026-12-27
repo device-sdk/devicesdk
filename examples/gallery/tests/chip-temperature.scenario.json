@@ -1,0 +1,33 @@
+{
+  "description": "Sends the temperature each minute",
+  "commandResponses": {
+    "get_temperature": {
+      "response": {
+        "type": "temperature_result",
+        "payload": {
+          "celsius": 31.5
+        }
+      }
+    }
+  },
+  "steps": [
+    {
+      "connect": true,
+      "expect": {
+        "state": {
+          "chip_temperature": 31.5
+        }
+      }
+    },
+    {
+      "tick": "* * * * *",
+      "expect": {
+        "commands": [
+          {
+            "type": "get_temperature"
+          }
+        ]
+      }
+    }
+  ]
+}

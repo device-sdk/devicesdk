@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { templateCode } from "../../../dashboard/src/lib/scriptTemplates";
+import { GALLERY } from "../../src/gallery/gallery";
 import { TestServer } from "../harness";
 
 // Scripts written in the dashboard editor: TypeScript, not bundled by the CLI.
@@ -113,10 +113,10 @@ export default class Waits extends DeviceEntrypoint {
 	});
 });
 
-describe("dashboard templates", () => {
-	for (const [name, script] of Object.entries(templateCode)) {
-		test(`${name} loads and connects`, async () => {
-			const slug = `tpl-${name}`;
+describe("gallery scripts", () => {
+	for (const { id, script } of GALLERY.examples) {
+		test(`${id} loads and connects`, async () => {
+			const slug = `tpl-${id}`;
 			await srv.scaffold({ projectSlug: slug }).then(async ({ auth }) => {
 				const base = `/v1/projects/${slug}/devices/dev`;
 				const res = await srv.put(`${base}/script`, {
@@ -129,10 +129,14 @@ describe("dashboard templates", () => {
 				device.sendConnected();
 				await Bun.sleep(150);
 				const status = await srv.get(`${base}/status`, { token: auth.token });
+				// The one for a battery sends the board to sleep.
+				const connected = id !== "battery-thermometer";
 				expect(status.body).toMatchObject({
-					result: { connected: true, last_error: null },
+					result: { connected, last_error: null },
 				});
 				await device.close();
+				// Stops the thread of the script.
+				await srv.delete(`/v1/projects/${slug}`, { token: auth.token });
 			});
 		});
 	}

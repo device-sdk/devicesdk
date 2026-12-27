@@ -1,0 +1,1345 @@
+{
+  "categories": [
+    {
+      "id": "basics",
+      "title": "First steps"
+    },
+    {
+      "id": "light",
+      "title": "Light"
+    },
+    {
+      "id": "climate",
+      "title": "Climate"
+    },
+    {
+      "id": "garden",
+      "title": "Garden and water"
+    },
+    {
+      "id": "security",
+      "title": "Doors and security"
+    },
+    {
+      "id": "appliances",
+      "title": "Energy and appliances"
+    }
+  ],
+  "examples": [
+    {
+      "id": "blink",
+      "title": "Blink the onboard LED",
+      "category": "basics",
+      "description": "The first script for a new board. Nothing to connect.",
+      "how": "A timer changes the LED every second. It stops when the board disconnects.",
+      "parts": [],
+      "pins": [],
+      "wiring": [],
+      "variables": [],
+      "entities": [],
+      "alerts": [],
+      "panel": []
+    },
+    {
+      "id": "chip-temperature",
+      "title": "Chip temperature",
+      "category": "basics",
+      "description": "Reads the temperature sensor inside the chip and shows its history. Nothing to connect.",
+      "how": "The value is that of the chip, which is warmer than the room. For the room, use a real sensor, as in **Room climate**.",
+      "boards": [
+        "pico-w",
+        "pico2-w",
+        "esp32c61",
+        "esp32c3",
+        "esp32s3"
+      ],
+      "parts": [],
+      "pins": [],
+      "wiring": [],
+      "variables": [],
+      "entities": [
+        {
+          "entity_id": "chip_temperature",
+          "type": "sensor",
+          "name": "Chip temperature",
+          "source": "user",
+          "device_class": "temperature",
+          "unit": "°C"
+        }
+      ],
+      "alerts": [],
+      "panel": [
+        {
+          "type": "chart",
+          "title": "Chip temperature",
+          "unit": "°C",
+          "entities": [
+            "chip_temperature"
+          ],
+          "hours": 24
+        }
+      ]
+    },
+    {
+      "id": "light-switch",
+      "title": "Light switch",
+      "category": "light",
+      "description": "A button on the wall and a switch on your phone control the same lamp. The button also works without the server.",
+      "how": "The board follows the button by itself, so the light works when the server or the Wi-Fi is down. Each click also updates the switch in the dashboard.",
+      "parts": [
+        "Push button",
+        "Relay module (3.3 V input)",
+        "Lamp"
+      ],
+      "pins": [
+        {
+          "name": "BUTTON_PIN",
+          "kind": "digital",
+          "connect": "Button, one leg"
+        },
+        {
+          "name": "RELAY_PIN",
+          "kind": "digital",
+          "connect": "Relay module, IN"
+        }
+      ],
+      "wiring": [
+        "Button: the other leg to GND.",
+        "Relay module: VCC to 5V (VBUS on a Pico), GND to GND. Use one that switches at 3.3 V."
+      ],
+      "variables": [],
+      "entities": [
+        {
+          "entity_id": "light",
+          "type": "switch",
+          "name": "Light",
+          "source": "user",
+          "pin": "RELAY_PIN"
+        }
+      ],
+      "alerts": [],
+      "panel": [
+        {
+          "type": "switch",
+          "title": "Light",
+          "entity": "light",
+          "method": "setLight"
+        }
+      ]
+    },
+    {
+      "id": "led-dimmer",
+      "title": "LED strip dimmer",
+      "category": "light",
+      "description": "Switch and dim a one-color 12 V LED strip from the dashboard or Home Assistant.",
+      "how": "PWM turns the strip on and off a thousand times per second, faster than the eye sees. The board keeps the last brightness after a power cut.",
+      "parts": [
+        "12 V LED strip, one color",
+        "MOSFET module with a 3.3 V input",
+        "12 V power supply"
+      ],
+      "pins": [
+        {
+          "name": "LED_PIN",
+          "kind": "digital",
+          "connect": "MOSFET module, signal"
+        }
+      ],
+      "wiring": [
+        "MOSFET module: GND to GND of the board and of the 12 V supply.",
+        "LED strip: to the output of the module."
+      ],
+      "variables": [],
+      "entities": [
+        {
+          "entity_id": "light",
+          "type": "light",
+          "name": "LED strip",
+          "source": "user",
+          "light_type": "pwm",
+          "pin": "LED_PIN",
+          "pwm_frequency": 1000
+        }
+      ],
+      "alerts": [],
+      "panel": [
+        {
+          "type": "switch",
+          "title": "LED strip",
+          "entity": "light",
+          "method": "setLight"
+        },
+        {
+          "type": "slider",
+          "title": "Brightness",
+          "unit": "%",
+          "entity": "brightness",
+          "method": "setBrightness",
+          "min": 0,
+          "max": 100,
+          "step": 5
+        }
+      ]
+    },
+    {
+      "id": "motion-light",
+      "title": "Motion light",
+      "category": "light",
+      "description": "Turns a lamp on when somebody comes in and it is dark, and off a few minutes after the last movement.",
+      "how": "The light sensor is only read while the lamp is off. Otherwise the lamp would count as daylight. Change `DARK_BELOW` if the lamp comes on too early or too late.",
+      "parts": [
+        "PIR motion sensor (HC-SR501)",
+        "Light-dependent resistor and a 10 kOhm resistor",
+        "Relay module (3.3 V input)",
+        "Lamp"
+      ],
+      "pins": [
+        {
+          "name": "MOTION_PIN",
+          "kind": "digital",
+          "connect": "PIR sensor, OUT"
+        },
+        {
+          "name": "RELAY_PIN",
+          "kind": "digital",
+          "connect": "Relay module, IN"
+        },
+        {
+          "name": "LIGHT_SENSOR_PIN",
+          "kind": "analog",
+          "connect": "Between the light-dependent resistor and the 10 kOhm resistor"
+        }
+      ],
+      "wiring": [
+        "PIR sensor: VCC to 5V (VBUS on a Pico), GND to GND.",
+        "Light-dependent resistor: the other leg to 3V3. The 10 kOhm resistor: the other leg to GND.",
+        "Relay module: VCC to 5V (VBUS on a Pico), GND to GND. Use one that switches at 3.3 V."
+      ],
+      "variables": [],
+      "entities": [
+        {
+          "entity_id": "light",
+          "type": "switch",
+          "name": "Light",
+          "source": "user",
+          "pin": "RELAY_PIN"
+        },
+        {
+          "entity_id": "motion",
+          "type": "binary_sensor",
+          "name": "Motion",
+          "source": "user",
+          "device_class": "motion"
+        }
+      ],
+      "alerts": [],
+      "panel": [
+        {
+          "type": "switch",
+          "title": "Light",
+          "entity": "light",
+          "method": "setLight"
+        },
+        {
+          "type": "value",
+          "title": "Motion",
+          "entity": "motion"
+        }
+      ]
+    },
+    {
+      "id": "wake-up-light",
+      "title": "Wake-up light",
+      "category": "light",
+      "description": "An LED strip that gets brighter for half an hour before you get up, like a sunrise.",
+      "how": "It starts Monday to Friday at 6:30 in your time zone. After the sunrise the light stays on for half an hour. Change the time in `crons`.",
+      "boards": [
+        "pico-w",
+        "pico2-w",
+        "esp32c61",
+        "esp32c3",
+        "esp32s3"
+      ],
+      "parts": [
+        "WS2812 LED strip, 30 LEDs",
+        "330 Ohm resistor",
+        "5 V power supply, 2 A"
+      ],
+      "pins": [
+        {
+          "name": "LED_PIN",
+          "kind": "digital",
+          "connect": "LED strip, DIN, through the 330 Ohm resistor"
+        }
+      ],
+      "wiring": [
+        "LED strip: 5V to the power supply, GND to the power supply and to GND of the board."
+      ],
+      "variables": [],
+      "entities": [
+        {
+          "entity_id": "light",
+          "type": "binary_sensor",
+          "name": "Wake-up light",
+          "source": "user",
+          "device_class": "light"
+        }
+      ],
+      "alerts": [],
+      "panel": [
+        {
+          "type": "switch",
+          "title": "Wake-up light",
+          "entity": "light",
+          "method": "setLight"
+        },
+        {
+          "type": "button",
+          "title": "Start the sunrise",
+          "method": "startSunrise"
+        }
+      ]
+    },
+    {
+      "id": "room-climate",
+      "title": "Room climate",
+      "category": "climate",
+      "description": "Temperature, humidity and air pressure of a room, every minute, with a chart.",
+      "how": "A BME280 measures all three. If nothing arrives, read the log: a wrong wire or address is explained there.",
+      "parts": [
+        "BME280 module (I2C, 3.3 V)"
+      ],
+      "pins": [
+        {
+          "name": "SDA_PIN",
+          "kind": "i2c_sda",
+          "connect": "BME280, SDA"
+        },
+        {
+          "name": "SCL_PIN",
+          "kind": "i2c_scl",
+          "connect": "BME280, SCL"
+        }
+      ],
+      "wiring": [
+        "BME280: VCC to 3V3, GND to GND."
+      ],
+      "variables": [],
+      "entities": [
+        {
+          "entity_id": "temperature",
+          "type": "sensor",
+          "name": "Temperature",
+          "source": "user",
+          "device_class": "temperature",
+          "unit": "°C"
+        },
+        {
+          "entity_id": "humidity",
+          "type": "sensor",
+          "name": "Humidity",
+          "source": "user",
+          "device_class": "humidity",
+          "unit": "%"
+        },
+        {
+          "entity_id": "pressure",
+          "type": "sensor",
+          "name": "Pressure",
+          "source": "user",
+          "device_class": "pressure",
+          "unit": "hPa"
+        }
+      ],
+      "alerts": [
+        {
+          "name": "Humid room",
+          "entity_id": "humidity",
+          "condition": "above",
+          "value": 70,
+          "for_seconds": 3600
+        }
+      ],
+      "panel": [
+        {
+          "type": "value",
+          "title": "Temperature",
+          "entity": "temperature",
+          "unit": "°C"
+        },
+        {
+          "type": "value",
+          "title": "Humidity",
+          "entity": "humidity",
+          "unit": "%"
+        },
+        {
+          "type": "chart",
+          "title": "Temperature",
+          "unit": "°C",
+          "entities": [
+            "temperature"
+          ],
+          "hours": 24
+        }
+      ]
+    },
+    {
+      "id": "thermostat",
+      "title": "Thermostat",
+      "category": "climate",
+      "description": "Keeps a room at the temperature that you choose on a slider.",
+      "how": "The heater turns off when the sensor fails, and also when the board loses the server for a minute. Do not use it as the only protection against frost or overheating.",
+      "parts": [
+        "DS18B20 temperature sensor",
+        "4.7 kOhm resistor",
+        "Relay module (3.3 V input)",
+        "Heater"
+      ],
+      "pins": [
+        {
+          "name": "PROBE_PIN",
+          "kind": "digital",
+          "connect": "DS18B20, DATA"
+        },
+        {
+          "name": "RELAY_PIN",
+          "kind": "digital",
+          "connect": "Relay module, IN"
+        }
+      ],
+      "wiring": [
+        "DS18B20: VDD to 3V3, GND to GND, and the 4.7 kOhm resistor between DATA and 3V3.",
+        "Relay module: VCC to 5V (VBUS on a Pico), GND to GND. Use one that switches at 3.3 V."
+      ],
+      "variables": [],
+      "entities": [
+        {
+          "entity_id": "temperature",
+          "type": "sensor",
+          "name": "Temperature",
+          "source": "user",
+          "device_class": "temperature",
+          "unit": "°C"
+        },
+        {
+          "entity_id": "target",
+          "type": "number",
+          "name": "Target",
+          "source": "user",
+          "method": "setTarget",
+          "min": 5,
+          "max": 30,
+          "step": 0.5,
+          "unit": "°C"
+        },
+        {
+          "entity_id": "heating",
+          "type": "binary_sensor",
+          "name": "Heating",
+          "source": "user",
+          "device_class": "heat"
+        }
+      ],
+      "alerts": [
+        {
+          "name": "Room too cold",
+          "entity_id": "temperature",
+          "condition": "below",
+          "value": 10,
+          "for_seconds": 1800
+        }
+      ],
+      "panel": [
+        {
+          "type": "value",
+          "title": "Temperature",
+          "entity": "temperature",
+          "unit": "°C"
+        },
+        {
+          "type": "slider",
+          "title": "Target",
+          "unit": "°C",
+          "entity": "target",
+          "method": "setTarget",
+          "min": 5,
+          "max": 30,
+          "step": 0.5
+        },
+        {
+          "type": "value",
+          "title": "Heating",
+          "entity": "heating"
+        },
+        {
+          "type": "chart",
+          "title": "Temperature",
+          "unit": "°C",
+          "entities": [
+            "temperature",
+            "target"
+          ],
+          "hours": 24
+        }
+      ]
+    },
+    {
+      "id": "bathroom-fan",
+      "title": "Bathroom fan",
+      "category": "climate",
+      "description": "Starts the fan when the shower makes the air humid, and stops it when the air is dry again.",
+      "how": "The fan starts above 70 % and stops below 60 %. The gap keeps it from switching all the time.",
+      "parts": [
+        "DHT22 sensor",
+        "10 kOhm resistor, if the sensor has no board of its own",
+        "Relay module (3.3 V input)",
+        "Fan"
+      ],
+      "pins": [
+        {
+          "name": "DHT_PIN",
+          "kind": "digital",
+          "connect": "DHT22, DATA"
+        },
+        {
+          "name": "RELAY_PIN",
+          "kind": "digital",
+          "connect": "Relay module, IN"
+        }
+      ],
+      "wiring": [
+        "DHT22: VCC to 3V3, GND to GND, and the 10 kOhm resistor between DATA and 3V3.",
+        "Relay module: VCC to 5V (VBUS on a Pico), GND to GND. Use one that switches at 3.3 V."
+      ],
+      "variables": [],
+      "entities": [
+        {
+          "entity_id": "temperature",
+          "type": "sensor",
+          "name": "Temperature",
+          "source": "user",
+          "device_class": "temperature",
+          "unit": "°C"
+        },
+        {
+          "entity_id": "humidity",
+          "type": "sensor",
+          "name": "Humidity",
+          "source": "user",
+          "device_class": "humidity",
+          "unit": "%"
+        },
+        {
+          "entity_id": "fan",
+          "type": "binary_sensor",
+          "name": "Fan",
+          "source": "user",
+          "device_class": "running"
+        }
+      ],
+      "alerts": [],
+      "panel": [
+        {
+          "type": "value",
+          "title": "Humidity",
+          "entity": "humidity",
+          "unit": "%"
+        },
+        {
+          "type": "value",
+          "title": "Fan",
+          "entity": "fan"
+        },
+        {
+          "type": "chart",
+          "title": "Humidity",
+          "unit": "%",
+          "entities": [
+            "humidity"
+          ],
+          "hours": 24
+        }
+      ]
+    },
+    {
+      "id": "co2-monitor",
+      "title": "CO2 monitor",
+      "category": "climate",
+      "description": "Measures the CO2 of a room and tells you when to open a window.",
+      "how": "Above 1200 ppm people get tired. The alert comes after ten minutes above that value.",
+      "parts": [
+        "MH-Z19B or MH-Z19C sensor"
+      ],
+      "pins": [
+        {
+          "name": "TX_PIN",
+          "kind": "uart_tx",
+          "connect": "MH-Z19, RX"
+        },
+        {
+          "name": "RX_PIN",
+          "kind": "uart_rx",
+          "connect": "MH-Z19, TX"
+        }
+      ],
+      "wiring": [
+        "MH-Z19: Vin to 5V (VBUS on a Pico), GND to GND."
+      ],
+      "variables": [],
+      "entities": [
+        {
+          "entity_id": "co2",
+          "type": "sensor",
+          "name": "CO2",
+          "source": "user",
+          "device_class": "carbon_dioxide",
+          "unit": "ppm"
+        }
+      ],
+      "alerts": [
+        {
+          "name": "Open a window",
+          "entity_id": "co2",
+          "condition": "above",
+          "value": 1200,
+          "for_seconds": 600
+        }
+      ],
+      "panel": [
+        {
+          "type": "value",
+          "title": "CO2",
+          "entity": "co2",
+          "unit": "ppm"
+        },
+        {
+          "type": "chart",
+          "title": "CO2",
+          "unit": "ppm",
+          "entities": [
+            "co2"
+          ],
+          "hours": 24
+        }
+      ]
+    },
+    {
+      "id": "battery-thermometer",
+      "title": "Battery thermometer",
+      "category": "climate",
+      "description": "A thermometer for the garden or the shed that runs on a battery.",
+      "how": "The board sleeps for 15 minutes, wakes up, measures and sleeps again. A longer sleep makes the battery last longer.",
+      "boards": [
+        "esp32",
+        "esp32c61",
+        "esp32c3",
+        "esp32s3"
+      ],
+      "parts": [
+        "DHT22 sensor",
+        "10 kOhm resistor, if the sensor has no board of its own",
+        "ESP32 board made for batteries, and a battery"
+      ],
+      "pins": [
+        {
+          "name": "DHT_PIN",
+          "kind": "digital",
+          "connect": "DHT22, DATA"
+        }
+      ],
+      "wiring": [
+        "DHT22: VCC to 3V3, GND to GND, and the 10 kOhm resistor between DATA and 3V3."
+      ],
+      "variables": [],
+      "entities": [
+        {
+          "entity_id": "temperature",
+          "type": "sensor",
+          "name": "Temperature",
+          "source": "user",
+          "device_class": "temperature",
+          "unit": "°C"
+        },
+        {
+          "entity_id": "humidity",
+          "type": "sensor",
+          "name": "Humidity",
+          "source": "user",
+          "device_class": "humidity",
+          "unit": "%"
+        }
+      ],
+      "alerts": [
+        {
+          "name": "Frost",
+          "entity_id": "temperature",
+          "condition": "below",
+          "value": 0,
+          "for_seconds": 0
+        }
+      ],
+      "panel": [
+        {
+          "type": "value",
+          "title": "Temperature",
+          "entity": "temperature",
+          "unit": "°C"
+        },
+        {
+          "type": "chart",
+          "title": "Temperature",
+          "unit": "°C",
+          "entities": [
+            "temperature"
+          ],
+          "hours": 24
+        }
+      ]
+    },
+    {
+      "id": "plant-watering",
+      "title": "Plant watering",
+      "category": "garden",
+      "description": "Measures the soil and gives the plant a little water when it is dry.",
+      "how": "It checks once per hour and pumps for three seconds at a time. Before you trust it, read the raw values of dry and wet soil in the log and put them in `DRY` and `WET`.",
+      "parts": [
+        "Capacitive soil moisture sensor",
+        "Relay or MOSFET module (3.3 V input)",
+        "Small 5 V pump and hose"
+      ],
+      "pins": [
+        {
+          "name": "SOIL_PIN",
+          "kind": "analog",
+          "connect": "Soil sensor, AOUT"
+        },
+        {
+          "name": "PUMP_PIN",
+          "kind": "digital",
+          "connect": "Relay module of the pump, IN"
+        }
+      ],
+      "wiring": [
+        "Soil sensor: VCC to 3V3, GND to GND.",
+        "Relay module: VCC to 5V (VBUS on a Pico), GND to GND. Use one that switches at 3.3 V.",
+        "Pump: its own 5 V supply, through the relay."
+      ],
+      "variables": [],
+      "entities": [
+        {
+          "entity_id": "moisture",
+          "type": "sensor",
+          "name": "Soil moisture",
+          "source": "user",
+          "device_class": "moisture",
+          "unit": "%"
+        }
+      ],
+      "alerts": [
+        {
+          "name": "Dry plant: is the water tank empty?",
+          "entity_id": "moisture",
+          "condition": "below",
+          "value": 20,
+          "for_seconds": 10800
+        }
+      ],
+      "panel": [
+        {
+          "type": "value",
+          "title": "Soil moisture",
+          "entity": "moisture",
+          "unit": "%"
+        },
+        {
+          "type": "button",
+          "title": "Water now",
+          "method": "water"
+        },
+        {
+          "type": "chart",
+          "title": "Soil moisture",
+          "unit": "%",
+          "entities": [
+            "moisture"
+          ],
+          "hours": 24
+        }
+      ]
+    },
+    {
+      "id": "garden-irrigation",
+      "title": "Garden irrigation",
+      "category": "garden",
+      "description": "Waters the garden every morning, unless it rains today.",
+      "how": "It opens the valve at 6:00 in your time zone and closes it after ten minutes. With your position in the variables, it asks open-meteo.com for the rain of the day. Without them, it always waters.",
+      "parts": [
+        "12 V or 24 V solenoid valve and its power supply",
+        "Relay module (3.3 V input)"
+      ],
+      "pins": [
+        {
+          "name": "VALVE_PIN",
+          "kind": "digital",
+          "connect": "Relay module, IN"
+        }
+      ],
+      "wiring": [
+        "Relay module: VCC to 5V (VBUS on a Pico), GND to GND. Use one that switches at 3.3 V.",
+        "Valve: to its power supply, through the relay. Use a valve that is closed without power."
+      ],
+      "variables": [
+        {
+          "key": "LATITUDE",
+          "description": "Your position, for the rain forecast",
+          "example": "38.72"
+        },
+        {
+          "key": "LONGITUDE",
+          "description": "Your position, for the rain forecast",
+          "example": "-9.14"
+        }
+      ],
+      "entities": [
+        {
+          "entity_id": "valve",
+          "type": "binary_sensor",
+          "name": "Garden valve",
+          "source": "user",
+          "device_class": "opening"
+        }
+      ],
+      "alerts": [
+        {
+          "name": "The valve is open for too long",
+          "entity_id": "valve",
+          "condition": "equals",
+          "value": true,
+          "for_seconds": 1800
+        }
+      ],
+      "panel": [
+        {
+          "type": "switch",
+          "title": "Garden valve",
+          "entity": "valve",
+          "method": "setValve"
+        }
+      ]
+    },
+    {
+      "id": "rain-tank",
+      "title": "Water tank",
+      "category": "garden",
+      "description": "Fills a tank when it is empty and stops the pump when it is full. It works without the server.",
+      "how": "The board follows both float switches by itself. The pump also stops after 30 minutes, in case a float is stuck.",
+      "parts": [
+        "2 float switches",
+        "Relay module (3.3 V input)",
+        "Pump"
+      ],
+      "pins": [
+        {
+          "name": "LOW_FLOAT_PIN",
+          "kind": "digital",
+          "connect": "Float switch at the bottom, one wire"
+        },
+        {
+          "name": "HIGH_FLOAT_PIN",
+          "kind": "digital",
+          "connect": "Float switch at the top, one wire"
+        },
+        {
+          "name": "PUMP_PIN",
+          "kind": "digital",
+          "connect": "Relay module of the pump, IN"
+        }
+      ],
+      "wiring": [
+        "Float switches: the other wire to GND. Mount them so that each one is closed while it is in the water.",
+        "Relay module: VCC to 5V (VBUS on a Pico), GND to GND. Use one that switches at 3.3 V."
+      ],
+      "variables": [],
+      "entities": [
+        {
+          "entity_id": "pump",
+          "type": "binary_sensor",
+          "name": "Pump",
+          "source": "user",
+          "device_class": "running"
+        }
+      ],
+      "alerts": [],
+      "panel": [
+        {
+          "type": "value",
+          "title": "Pump",
+          "entity": "pump"
+        }
+      ]
+    },
+    {
+      "id": "door-alert",
+      "title": "Door left open",
+      "category": "security",
+      "description": "Tells you when a door, window or fridge stays open for ten minutes.",
+      "how": "The script only reports the door. The time and the message are in the alert, so you can change them without a deploy.",
+      "parts": [
+        "Magnetic door sensor (reed switch)"
+      ],
+      "pins": [
+        {
+          "name": "DOOR_PIN",
+          "kind": "digital",
+          "connect": "Door sensor, one wire"
+        }
+      ],
+      "wiring": [
+        "Door sensor: the other wire to GND."
+      ],
+      "variables": [],
+      "entities": [
+        {
+          "entity_id": "door",
+          "type": "binary_sensor",
+          "name": "Door",
+          "source": "user",
+          "device_class": "door"
+        }
+      ],
+      "alerts": [
+        {
+          "name": "The door is open",
+          "entity_id": "door",
+          "condition": "equals",
+          "value": true,
+          "for_seconds": 600
+        }
+      ],
+      "panel": [
+        {
+          "type": "value",
+          "title": "Door open",
+          "entity": "door"
+        }
+      ]
+    },
+    {
+      "id": "garage-door",
+      "title": "Garage door",
+      "category": "security",
+      "description": "Open and close the garage from your phone. It closes by itself at 23:00.",
+      "how": "The relay presses the button of your garage door motor for half a second. A sensor tells if the door is closed, so that closing a closed door does nothing. Make sure that your motor stops when something is in the way.",
+      "parts": [
+        "Magnetic door sensor (reed switch)",
+        "Relay module (3.3 V input)"
+      ],
+      "pins": [
+        {
+          "name": "DOOR_PIN",
+          "kind": "digital",
+          "connect": "Door sensor, one wire"
+        },
+        {
+          "name": "RELAY_PIN",
+          "kind": "digital",
+          "connect": "Relay module, IN"
+        }
+      ],
+      "wiring": [
+        "Door sensor: the other wire to GND. It is closed while the door is closed.",
+        "Relay module: VCC to 5V (VBUS on a Pico), GND to GND. Use one that switches at 3.3 V.",
+        "Relay: COM and NO to the two terminals for the wall button on the motor."
+      ],
+      "variables": [],
+      "entities": [
+        {
+          "entity_id": "door",
+          "type": "binary_sensor",
+          "name": "Garage door",
+          "source": "user",
+          "device_class": "garage_door"
+        }
+      ],
+      "alerts": [
+        {
+          "name": "The garage is open",
+          "entity_id": "door",
+          "condition": "equals",
+          "value": true,
+          "for_seconds": 1800
+        }
+      ],
+      "panel": [
+        {
+          "type": "switch",
+          "title": "Garage door",
+          "entity": "door",
+          "method": "setDoor"
+        }
+      ]
+    },
+    {
+      "id": "motion-alarm",
+      "title": "Motion alarm",
+      "category": "security",
+      "description": "Sounds a siren and sends a message when something moves while you are away.",
+      "how": "Turn it on and off with a switch. The siren stops after two minutes. It is not a certified alarm system.",
+      "parts": [
+        "PIR motion sensor (HC-SR501)",
+        "Relay module (3.3 V input)",
+        "12 V siren and its power supply"
+      ],
+      "pins": [
+        {
+          "name": "MOTION_PIN",
+          "kind": "digital",
+          "connect": "PIR sensor, OUT"
+        },
+        {
+          "name": "SIREN_PIN",
+          "kind": "digital",
+          "connect": "Relay module of the siren, IN"
+        }
+      ],
+      "wiring": [
+        "PIR sensor: VCC to 5V (VBUS on a Pico), GND to GND.",
+        "Relay module: VCC to 5V (VBUS on a Pico), GND to GND. Use one that switches at 3.3 V."
+      ],
+      "variables": [],
+      "entities": [
+        {
+          "entity_id": "armed",
+          "type": "binary_sensor",
+          "name": "Alarm on",
+          "source": "user"
+        },
+        {
+          "entity_id": "alarm",
+          "type": "binary_sensor",
+          "name": "Motion alarm",
+          "source": "user",
+          "device_class": "safety"
+        }
+      ],
+      "alerts": [
+        {
+          "name": "Motion at home",
+          "entity_id": "alarm",
+          "condition": "equals",
+          "value": true,
+          "for_seconds": 0
+        }
+      ],
+      "panel": [
+        {
+          "type": "switch",
+          "title": "Alarm on",
+          "entity": "armed",
+          "method": "setArmed"
+        },
+        {
+          "type": "value",
+          "title": "Siren",
+          "entity": "alarm"
+        }
+      ]
+    },
+    {
+      "id": "water-leak",
+      "title": "Water leak",
+      "category": "security",
+      "description": "Closes the water and sends a message when the floor gets wet.",
+      "how": "The board closes the valve by itself, also without the server. The water stays closed until you press **Open the water**, which refuses while the sensor is wet.",
+      "parts": [
+        "Water leak sensor module with a digital output",
+        "Relay module (3.3 V input)",
+        "Motor or solenoid valve that closes with power"
+      ],
+      "pins": [
+        {
+          "name": "LEAK_PIN",
+          "kind": "digital",
+          "connect": "Leak sensor, DO"
+        },
+        {
+          "name": "VALVE_PIN",
+          "kind": "digital",
+          "connect": "Relay module of the valve, IN"
+        }
+      ],
+      "wiring": [
+        "Leak sensor: VCC to 3V3, GND to GND.",
+        "Relay module: VCC to 5V (VBUS on a Pico), GND to GND. Use one that switches at 3.3 V."
+      ],
+      "variables": [],
+      "entities": [
+        {
+          "entity_id": "leak",
+          "type": "binary_sensor",
+          "name": "Water leak",
+          "source": "user",
+          "device_class": "moisture"
+        }
+      ],
+      "alerts": [
+        {
+          "name": "Water leak",
+          "entity_id": "leak",
+          "condition": "equals",
+          "value": true,
+          "for_seconds": 0
+        }
+      ],
+      "panel": [
+        {
+          "type": "value",
+          "title": "Water leak",
+          "entity": "leak"
+        },
+        {
+          "type": "button",
+          "title": "Open the water",
+          "method": "openWater"
+        }
+      ]
+    },
+    {
+      "id": "energy-meter",
+      "title": "Energy meter",
+      "category": "appliances",
+      "description": "Reads the power and the energy of an electricity meter with a pulse output.",
+      "how": "Many meters give 1000 pulses per kWh. The board counts them by itself, so none is lost while the server is away. Check the number on your meter.",
+      "parts": [
+        "Electricity meter with an S0 pulse output"
+      ],
+      "pins": [
+        {
+          "name": "PULSE_PIN",
+          "kind": "digital",
+          "connect": "Meter, S0+"
+        }
+      ],
+      "wiring": [
+        "Meter: S0- to GND. The S0 output is separate from the mains. Never connect the board to anything else in the meter."
+      ],
+      "variables": [],
+      "entities": [
+        {
+          "entity_id": "power",
+          "type": "sensor",
+          "name": "Power",
+          "source": "user",
+          "device_class": "power",
+          "unit": "W"
+        },
+        {
+          "entity_id": "energy",
+          "type": "sensor",
+          "name": "Energy",
+          "source": "user",
+          "device_class": "energy",
+          "unit": "kWh"
+        }
+      ],
+      "alerts": [
+        {
+          "name": "High power",
+          "entity_id": "power",
+          "condition": "above",
+          "value": 5000,
+          "for_seconds": 600
+        }
+      ],
+      "panel": [
+        {
+          "type": "value",
+          "title": "Power",
+          "entity": "power",
+          "unit": "W"
+        },
+        {
+          "type": "value",
+          "title": "Energy",
+          "entity": "energy",
+          "unit": "kWh"
+        },
+        {
+          "type": "chart",
+          "title": "Power",
+          "unit": "W",
+          "entities": [
+            "power"
+          ],
+          "hours": 24
+        }
+      ]
+    },
+    {
+      "id": "laundry-done",
+      "title": "Laundry done",
+      "category": "appliances",
+      "description": "A message when the washing machine finishes. It feels the vibration, so any machine works.",
+      "how": "Five quiet minutes after the machine moved mean that it finished. Look at `vibration` on the **State** page during a wash, and set `MOVING_ABOVE` between the quiet and the moving values.",
+      "parts": [
+        "SW-420 vibration sensor module"
+      ],
+      "pins": [
+        {
+          "name": "VIBRATION_PIN",
+          "kind": "digital",
+          "connect": "Vibration sensor, DO"
+        }
+      ],
+      "wiring": [
+        "Vibration sensor: VCC to 3V3, GND to GND. Fix it to the machine with tape."
+      ],
+      "variables": [],
+      "entities": [
+        {
+          "entity_id": "washer",
+          "type": "sensor",
+          "name": "Washing machine",
+          "source": "user"
+        },
+        {
+          "entity_id": "vibration",
+          "type": "sensor",
+          "name": "Vibration",
+          "source": "user"
+        }
+      ],
+      "alerts": [
+        {
+          "name": "The laundry is done",
+          "entity_id": "washer",
+          "condition": "equals",
+          "value": "done",
+          "for_seconds": 0
+        }
+      ],
+      "panel": [
+        {
+          "type": "value",
+          "title": "Washing machine",
+          "entity": "washer"
+        },
+        {
+          "type": "button",
+          "title": "Laundry taken out",
+          "method": "emptied"
+        }
+      ]
+    },
+    {
+      "id": "freezer-alarm",
+      "title": "Freezer alarm",
+      "category": "appliances",
+      "description": "Warns you when the freezer gets too warm, before the food is lost.",
+      "how": "The alert comes after 15 minutes above -12 °C, so that opening the door does not count. While the server is away the board keeps measuring, and it sends the values later.",
+      "parts": [
+        "DS18B20 sensor, waterproof",
+        "4.7 kOhm resistor"
+      ],
+      "pins": [
+        {
+          "name": "PROBE_PIN",
+          "kind": "digital",
+          "connect": "DS18B20, DATA"
+        }
+      ],
+      "wiring": [
+        "DS18B20: VDD to 3V3, GND to GND, and the 4.7 kOhm resistor between DATA and 3V3."
+      ],
+      "variables": [],
+      "entities": [
+        {
+          "entity_id": "temperature",
+          "type": "sensor",
+          "name": "Freezer",
+          "source": "user",
+          "device_class": "temperature",
+          "unit": "°C"
+        }
+      ],
+      "alerts": [
+        {
+          "name": "The freezer is too warm",
+          "entity_id": "temperature",
+          "condition": "above",
+          "value": -12,
+          "for_seconds": 900
+        }
+      ],
+      "panel": [
+        {
+          "type": "value",
+          "title": "Freezer",
+          "entity": "temperature",
+          "unit": "°C"
+        },
+        {
+          "type": "chart",
+          "title": "Freezer",
+          "unit": "°C",
+          "entities": [
+            "temperature"
+          ],
+          "hours": 24
+        }
+      ]
+    },
+    {
+      "id": "pet-feeder",
+      "title": "Pet feeder",
+      "category": "appliances",
+      "description": "Gives your pet a portion of food twice a day, or when you press the button.",
+      "how": "A servo opens the flap for a moment, at 8:00 and 19:00 in your time zone. A meal that passes while the board is offline is skipped, so do not depend on it when you travel.",
+      "parts": [
+        "Servo motor (SG90 or MG996R)",
+        "Push button",
+        "5 V power supply",
+        "Food container with a flap"
+      ],
+      "pins": [
+        {
+          "name": "SERVO_PIN",
+          "kind": "digital",
+          "connect": "Servo, signal"
+        },
+        {
+          "name": "BUTTON_PIN",
+          "kind": "digital",
+          "connect": "Button, one leg"
+        }
+      ],
+      "wiring": [
+        "Servo: power to the 5 V supply, GND to the supply and to GND of the board.",
+        "Button: the other leg to GND."
+      ],
+      "variables": [],
+      "entities": [
+        {
+          "entity_id": "last_meal",
+          "type": "sensor",
+          "name": "Last meal",
+          "source": "user"
+        }
+      ],
+      "alerts": [],
+      "panel": [
+        {
+          "type": "value",
+          "title": "Last meal",
+          "entity": "last_meal"
+        },
+        {
+          "type": "button",
+          "title": "Feed now",
+          "method": "feed"
+        }
+      ]
+    }
+  ]
+}

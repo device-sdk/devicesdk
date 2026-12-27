@@ -1,0 +1,20 @@
+{
+  "name": "@devicesdk/example-gallery",
+  "private": true,
+  "version": "0.0.0",
+  "description": "The scripts of the DeviceSDK gallery",
+  "license": "AGPL-3.0-only",
+  "type": "module",
+  "scripts": {
+    "dev": "devicesdk dev",
+    "build": "devicesdk build",
+    "test": "devicesdk test"
+  },
+  "dependencies": {
+    "@devicesdk/core": "workspace:*"
+  },
+  "devDependencies": {
+    "@devicesdk/cli": "workspace:*",
+    "typescript": "catalog:"
+  }
+}

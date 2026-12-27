@@ -1,0 +1,42 @@
+{
+  "description": "Vibration means that the machine runs",
+  "commandResponses": {
+    "counter_read": {
+      "response": {
+        "type": "counter_read_result",
+        "payload": {
+          "pin": 2,
+          "count": 300,
+          "elapsed_ms": 60000
+        }
+      }
+    }
+  },
+  "steps": [
+    {
+      "connect": true,
+      "expect": {
+        "state": {
+          "washer": "empty"
+        }
+      }
+    },
+    {
+      "tick": "* * * * *",
+      "expect": {
+        "state": {
+          "washer": "running",
+          "vibration": 300
+        }
+      }
+    },
+    {
+      "call": "emptied",
+      "expect": {
+        "state": {
+          "washer": "empty"
+        }
+      }
+    }
+  ]
+}

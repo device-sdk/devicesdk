@@ -139,7 +139,7 @@
           <q-select
             v-if="canEdit"
             v-model="selectedTemplate"
-            :options="scriptTemplates"
+            :options="templates"
             display-value="Load Template"
             aria-label="Load Template"
             outlined
@@ -396,7 +396,7 @@ import DeviceMetricsPanel from '@/components/metrics/DeviceMetricsPanel.vue';
 import { provideProjectRole } from '@/composables/useProjectRole';
 import { useAuth } from '@/composables/useAuth';
 import { useScriptEditor } from '@/composables/useScriptEditor';
-import { scriptTemplates } from '@/lib/scriptTemplates';
+import { isBoard } from '@/lib/boards';
 import { formatDate, relativeTime } from '@/lib/time';
 import { formatFirmwareLabel } from '@/lib/firmwareLabel';
 import { deviceService, type Device, type ScriptRollback } from '@/services/api.service';
@@ -470,6 +470,8 @@ const {
   rollingBackId,
   versionColumns,
   isScriptTooLarge,
+  templates,
+  fetchTemplates,
   loadTemplate,
   fetchCurrentScript,
   fetchVersions,
@@ -484,6 +486,10 @@ const {
   projectId,
   deviceId,
   $q,
+  board: computed(() => {
+    const type = liveDeviceType.value ?? device.value?.device_type;
+    return isBoard(type) ? type : null;
+  }),
   // fetchDevice is declared below; the closure only runs on deploy clicks.
   onDeployed: () => fetchDevice(),
 });
@@ -595,7 +601,10 @@ const deleteDevice = async () => {
 };
 
 watch(activeTab, (tab) => {
-  if (tab === 'script' && !scriptContent.value) void fetchCurrentScript();
+  if (tab === 'script') {
+    void fetchTemplates();
+    if (!scriptContent.value) void fetchCurrentScript();
+  }
   if (tab === 'versions') void fetchVersions();
 }, { immediate: true });
 

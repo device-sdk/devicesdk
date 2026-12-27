@@ -17,6 +17,7 @@ These pages describe the newest code, so they can mention features that your ser
 - [Update the firmware](/guides/updating-firmware/) of one device or of a whole project.
 - A [Panel](/guides/panels/) for each project: live values, charts, switches and sliders of several devices on one page.
 - [Share a project](/guides/sharing/) with other accounts of the server, to view or to edit.
+- A [gallery of automations](/automations/): thermostat, irrigation, garage door, alarms and more, with the wiring for your board. One click installs the script, its alerts and its panel cards.
 - A **Control** page to run the methods of a script, manage its webhooks and send commands.
 
 ### Server

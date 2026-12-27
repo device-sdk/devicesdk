@@ -63,4 +63,5 @@ shared `@devicesdk/core/engine`, and the simulator binary dependency is gone.
 
 ## Docs & community
 
-- Example automation gallery (HA recipes, multi-device RPC patterns).
+- Gallery of automations - _shipped:_ `examples/gallery`, in the dashboard, the
+  docs and MCP. _Next:_ automations with more than one device.

@@ -79,9 +79,9 @@ test.describe("Device details page", () => {
       await openSection(page, "Script");
       await expect(page.getByText("Script Editor")).toBeVisible();
 
-      // Open template dropdown and select Basic Blink
+      // Open template dropdown and select the blink example
       await page.getByRole("combobox", { name: "Load Template" }).click();
-      await page.locator(".q-menu").getByText("Basic Blink").click();
+      await page.locator(".q-menu").getByText("Blink the onboard LED").click();
 
       await expect(page.getByLabel("Device script")).toContainText("LED_PIN");
     });
@@ -130,7 +130,7 @@ test.describe("Device details page", () => {
 
       // Load a template
       await page.getByRole("combobox", { name: "Load Template" }).click();
-      await page.locator(".q-menu").getByText("Basic Blink").click();
+      await page.locator(".q-menu").getByText("Blink the onboard LED").click();
 
       // Wait for template to load into editor
       await expect(page.getByLabel("Device script")).toContainText("LED_PIN");

@@ -1,0 +1,71 @@
+{
+  "description": "Heats below the target and stops above it",
+  "commandResponses": {
+    "onewire_read_temp": {
+      "response": {
+        "type": "onewire_temp_result",
+        "payload": {
+          "pin": 2,
+          "rom": "",
+          "celsius": 18
+        }
+      }
+    }
+  },
+  "steps": [
+    {
+      "connect": true,
+      "expect": {
+        "state": {
+          "target": 20,
+          "heating": false
+        }
+      }
+    },
+    {
+      "tick": "* * * * *",
+      "expect": {
+        "commands": [
+          {
+            "type": "onewire_read_temp",
+            "payload": {
+              "pin": 2
+            }
+          },
+          {
+            "type": "set_gpio_state",
+            "payload": {
+              "pin": 3,
+              "state": "high"
+            }
+          }
+        ],
+        "state": {
+          "heating": true,
+          "temperature": 18
+        }
+      }
+    },
+    {
+      "call": {
+        "method": "setTarget",
+        "args": [
+          15
+        ]
+      },
+      "expect": {
+        "kv": {
+          "target": 15
+        }
+      }
+    },
+    {
+      "tick": "* * * * *",
+      "expect": {
+        "state": {
+          "heating": false
+        }
+      }
+    }
+  ]
+}

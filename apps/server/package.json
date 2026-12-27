@@ -9,6 +9,7 @@
 		"start": "bun run src/server.ts",
 		"openapi": "bun run scripts/generate-openapi.ts",
 		"build": "pnpm run openapi && bun run scripts/build-docs-index.ts",
+		"gallery-docs": "bun run scripts/build-gallery-docs.ts",
 		"check-types": "tsc --noEmit",
 		"test": "bun test src",
 		"test:e2e": "bun test src tests",

@@ -12,6 +12,7 @@ DeviceSDK is a free, open-source (AGPL-3.0), self-hosted IoT platform. You run t
 
 - **[Quickstart](/quickstart/)** From nothing to a deployed device in under 15 minutes.
 - **[Your First Device](/first-device/)** How a device script works, one step at a time.
+- **[Automations](/automations/)** A gallery to install from: lights, climate, garden, doors and energy.
 
 ## Build
 

@@ -1,0 +1,53 @@
+{
+  "description": "Dry soil gets water",
+  "commandResponses": {
+    "get_pin_state": {
+      "response": {
+        "type": "pin_state_update",
+        "payload": {
+          "pin": 26,
+          "mode": "analog",
+          "value": 2900
+        }
+      }
+    }
+  },
+  "steps": [
+    {
+      "connect": true,
+      "expect": {
+        "state": {
+          "moisture": 6
+        }
+      }
+    },
+    {
+      "tick": "0 * * * *",
+      "expect": {
+        "commands": [
+          {
+            "type": "get_pin_state",
+            "payload": {
+              "pin": 26,
+              "mode": "analog"
+            }
+          },
+          {
+            "type": "set_gpio_state",
+            "payload": {
+              "pin": 2,
+              "state": "high"
+            }
+          },
+          {
+            "type": "set_gpio_state",
+            "payload": {
+              "pin": 2,
+              "state": "low"
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

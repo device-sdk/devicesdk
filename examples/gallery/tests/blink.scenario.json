@@ -1,0 +1,22 @@
+{
+  "description": "The LED goes on when the board connects",
+  "steps": [
+    {
+      "connect": true,
+      "expect": {
+        "commands": [
+          {
+            "type": "set_gpio_state",
+            "payload": {
+              "pin": 99,
+              "state": "high"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "disconnect": true
+    }
+  ]
+}

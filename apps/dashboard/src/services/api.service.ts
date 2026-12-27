@@ -754,6 +754,14 @@ export const deviceService = {
     });
   },
 
+  /** Replaces the Home Assistant entities. */
+  async setEntities(projectId: string, deviceId: string, entities: unknown[]): Promise<void> {
+    await api.call(`/v1/projects/${projectId}/devices/${deviceId}/entities`, {
+      method: 'PUT',
+      body: JSON.stringify({ entities }),
+    });
+  },
+
   /** The network a device opens when it cannot join its Wi-Fi. */
   async getWifiSetup(
     projectId: string,
@@ -1303,4 +1311,58 @@ export const apiService = {
   token: tokenService,
   log: logService,
   metrics: metricsService,
+};
+
+// ============================================================================
+// Gallery of automations
+// ============================================================================
+
+export interface ExampleSummary {
+  id: string;
+  title: string;
+  category: string;
+  description: string;
+  boards: FlashDeviceType[];
+  docs_url: string;
+}
+
+export interface ExampleList {
+  categories: { id: string; title: string }[];
+  examples: ExampleSummary[];
+}
+
+export interface ExampleDetail extends ExampleSummary {
+  how: string;
+  board: FlashDeviceType;
+  parts: string[];
+  /** `name` is the constant in the script. */
+  pins: { name: string; pin: number; connect: string }[];
+  wiring: string[];
+  variables: { key: string; description: string; example: string }[];
+  entities: unknown[];
+  alerts: (AlertRuleInput & { name: string })[];
+  panel: PanelCard[];
+  script: string;
+}
+
+export const exampleService = {
+  async list(): Promise<ExampleList> {
+    const data = await api.call<ApiResponse<ExampleList>>('/v1/examples');
+    if (!data || !data.success) throw new Error('Failed to load the gallery');
+    return data.result;
+  },
+
+  /** The script, the wiring and the panel for this board and device. */
+  async get(id: string, board: FlashDeviceType, deviceId?: string): Promise<ExampleDetail> {
+    const query = new URLSearchParams({
+      device_type: board,
+      time_zone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
+      ...(deviceId ? { device_id: deviceId } : {}),
+    });
+    const data = await api.call<ApiResponse<ExampleDetail>>(
+      `/v1/examples/${encodeURIComponent(id)}?${query}`,
+    );
+    if (!data || !data.success) throw new Error('Failed to load the automation');
+    return data.result;
+  },
 };

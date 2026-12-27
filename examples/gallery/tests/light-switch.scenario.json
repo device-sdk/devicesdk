@@ -1,0 +1,50 @@
+{
+  "description": "The button and the dashboard report the same light",
+  "steps": [
+    {
+      "connect": true,
+      "expect": {
+        "state": {
+          "light": false
+        }
+      }
+    },
+    {
+      "message": {
+        "type": "local_rule",
+        "payload": {
+          "rule": 0,
+          "pin": 3,
+          "state": "high"
+        }
+      },
+      "expect": {
+        "state": {
+          "light": true
+        }
+      }
+    },
+    {
+      "call": {
+        "method": "setLight",
+        "args": [
+          false
+        ]
+      },
+      "expect": {
+        "commands": [
+          {
+            "type": "set_gpio_state",
+            "payload": {
+              "pin": 3,
+              "state": "low"
+            }
+          }
+        ],
+        "state": {
+          "light": false
+        }
+      }
+    }
+  ]
+}

@@ -38,13 +38,16 @@ interface Menu {
 
 const route = useRoute();
 
-const current = computed(() => route.path.replace(/\/$/, ''));
+const current = computed(() =>
+  route.params.exampleId ? '/gallery' : route.path.replace(/\/$/, ''),
+);
 
 const HOME: Menu = {
   groups: [
     {
       items: [
         { label: 'Projects', icon: 'folder', to: '/projects' },
+        { label: 'Gallery', icon: 'gallery', to: '/gallery' },
         { label: 'API Tokens', icon: 'key', to: '/tokens' },
         { label: 'Settings', icon: 'settings', to: '/account' },
       ],

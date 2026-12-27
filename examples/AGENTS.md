@@ -54,6 +54,19 @@ pnpm exec devicesdk test
 placeholders; `deploy` and `flash` still require real credentials. CI runs both
 commands for every example.
 
+## The gallery
+
+`gallery/` is different: one project with every script of the gallery of
+automations. It is the source for the dashboard, the docs and MCP. To add one:
+
+1. `gallery/src/devices/<id>.ts`: one exported class, constants for the pins
+   (`const RELAY_PIN = 3;`) with the pins of a Pico W, `TIME_ZONE` when it has
+   schedules. Outputs that can do harm go off without the server (fail-safe).
+   No alert code: `emitState`, and an alert in the metadata.
+2. An entry in `gallery/gallery.json`.
+3. `gallery/tests/<id>.scenario.json` with what it must do.
+4. `bun run gallery-docs` in `apps/server`.
+
 ## Conventions
 
 - `DEVICESDK_API_URL` overrides the API endpoint; unset, the CLI uses the host

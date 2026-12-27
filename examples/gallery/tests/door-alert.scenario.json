@@ -1,0 +1,41 @@
+{
+  "description": "Reports the door",
+  "steps": [
+    {
+      "connect": true,
+      "expect": {
+        "state": {
+          "door": false
+        }
+      }
+    },
+    {
+      "message": {
+        "type": "gpio_state_changed",
+        "payload": {
+          "pin": 2,
+          "state": "high"
+        }
+      },
+      "expect": {
+        "state": {
+          "door": true
+        }
+      }
+    },
+    {
+      "message": {
+        "type": "gpio_state_changed",
+        "payload": {
+          "pin": 2,
+          "state": "low"
+        }
+      },
+      "expect": {
+        "state": {
+          "door": false
+        }
+      }
+    }
+  ]
+}

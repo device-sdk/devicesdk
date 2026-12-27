@@ -90,6 +90,7 @@ const drawerOpen = ref(false);
 
 const crumbs = computed(() => {
   const { projectId, deviceId } = route.params as { projectId?: string; deviceId?: string };
+  if (route.params.exampleId) return [{ label: 'Gallery', to: '/gallery' }];
   if (!projectId) return [{ label: String(route.meta.title), to: route.path }];
   const project = `/projects/${projectId}`;
   return [

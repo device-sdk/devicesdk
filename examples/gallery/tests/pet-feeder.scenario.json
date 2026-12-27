@@ -1,0 +1,32 @@
+{
+  "description": "A click gives one portion",
+  "steps": [
+    {
+      "connect": true
+    },
+    {
+      "message": {
+        "type": "button_event",
+        "payload": {
+          "pin": 3,
+          "event": "click"
+        }
+      },
+      "expect": {
+        "commands": [
+          {
+            "type": "set_pwm_state"
+          },
+          {
+            "type": "set_pwm_state"
+          }
+        ],
+        "logs": [
+          {
+            "contains": "One portion"
+          }
+        ]
+      }
+    }
+  ]
+}

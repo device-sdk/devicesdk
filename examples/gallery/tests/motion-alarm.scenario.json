@@ -1,0 +1,85 @@
+{
+  "description": "The siren only sounds while the alarm is on",
+  "steps": [
+    {
+      "connect": true,
+      "expect": {
+        "state": {
+          "armed": false,
+          "alarm": false
+        }
+      }
+    },
+    {
+      "message": {
+        "type": "gpio_state_changed",
+        "payload": {
+          "pin": 2,
+          "state": "high"
+        }
+      },
+      "expect": {
+        "commands": []
+      }
+    },
+    {
+      "call": {
+        "method": "setArmed",
+        "args": [
+          true
+        ]
+      },
+      "expect": {
+        "state": {
+          "armed": true
+        }
+      }
+    },
+    {
+      "message": {
+        "type": "gpio_state_changed",
+        "payload": {
+          "pin": 2,
+          "state": "high"
+        }
+      },
+      "expect": {
+        "commands": [
+          {
+            "type": "set_gpio_state",
+            "payload": {
+              "pin": 3,
+              "state": "high"
+            }
+          }
+        ],
+        "state": {
+          "alarm": true
+        }
+      }
+    },
+    {
+      "tick": "* * * * *",
+      "expect": {
+        "commands": []
+      }
+    },
+    {
+      "tick": "* * * * *",
+      "expect": {
+        "commands": [
+          {
+            "type": "set_gpio_state",
+            "payload": {
+              "pin": 3,
+              "state": "low"
+            }
+          }
+        ],
+        "state": {
+          "alarm": false
+        }
+      }
+    }
+  ]
+}

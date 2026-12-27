@@ -1,0 +1,25 @@
+{
+  "description": "Measures and goes back to sleep",
+  "steps": [
+    {
+      "connect": true,
+      "expect": {
+        "commands": [
+          {
+            "type": "dht_read"
+          },
+          {
+            "type": "deep_sleep",
+            "payload": {
+              "seconds": 900
+            }
+          }
+        ],
+        "state": {
+          "temperature": 21.5,
+          "humidity": 45
+        }
+      }
+    }
+  ]
+}

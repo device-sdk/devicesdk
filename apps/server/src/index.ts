@@ -22,6 +22,7 @@ import {
 import { devicesRouter } from "./endpoints/devices/router";
 import { registerDeviceWsRoutes } from "./endpoints/devices/wsRoutes";
 import { envVarsRouter } from "./endpoints/env-vars/router";
+import { examplesRouter } from "./endpoints/examples/router";
 import { logsRouter } from "./endpoints/logs/router";
 import { handlePrometheusMetrics } from "./endpoints/metrics/prometheus";
 import { projectsRouter } from "./endpoints/projects/router";
@@ -261,6 +262,7 @@ app.use("/v1/admin/backup", rateLimitMiddleware(6, 60_000, ["POST"]));
 app.use("/v1/admin/backups", rateLimitMiddleware(120, 60_000));
 app.use("/v1/admin/backups/:id", rateLimitMiddleware(120, 60_000));
 app.route("/v1/admin", adminRouter);
+app.route("/v1/examples", examplesRouter);
 app.route("/v1/projects", projectsRouter);
 app.route("/v1/tokens", tokensRouter);
 app.route("/v1/projects/:projectId/env", envVarsRouter);

@@ -7,6 +7,7 @@ import { registerAdminTools } from "./toolsAdmin";
 import { registerCredentialTools } from "./toolsCredentials";
 import { registerDeviceTools } from "./toolsDevice";
 import { registerDiagnosticsTools } from "./toolsDiagnostics";
+import { registerGalleryTools } from "./toolsGallery";
 import { registerProjectTools } from "./toolsProjects";
 import { registerReadTools } from "./toolsRead";
 import { registerReadMoreTools } from "./toolsReadMore";
@@ -30,6 +31,7 @@ export function registerTools(server: McpServer, deps: ToolDeps): void {
 	const helpers = createToolHelpers(deps);
 	registerReadTools(server, helpers, deps);
 	registerReadMoreTools(server, helpers, deps);
+	registerGalleryTools(server, helpers);
 	registerProjectTools(server, helpers, deps);
 	registerWriteTools(server, helpers, deps);
 	registerSimulateTool(server, helpers, deps);

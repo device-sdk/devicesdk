@@ -1,0 +1,29 @@
+{
+  "description": "Explains a sensor that does not answer",
+  "steps": [
+    {
+      "connect": true,
+      "expect": {
+        "commands": [
+          {
+            "type": "i2c_configure",
+            "payload": {
+              "bus": 0,
+              "sda_pin": 4,
+              "scl_pin": 5,
+              "frequency": 100000
+            }
+          }
+        ]
+      }
+    },
+    {
+      "tick": "* * * * *",
+      "expect": {
+        "error": {
+          "contains": "check the wiring and the address"
+        }
+      }
+    }
+  ]
+}

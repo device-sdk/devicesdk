@@ -43,6 +43,7 @@ const char *const DEVICESDK_COMMAND_CAPABILITIES[] = {
     "watchdog_feed",
     "configure_failsafe",
     "configure_local_rules",
+    "configure_offline_readings",
     "spi_configure",
     "spi_transfer",
     "spi_write",
@@ -180,6 +181,9 @@ bool devicesdk_build_connected_message(
         }
         if (telemetry->local_rules) {
             cJSON_AddNumberToObject(t, "local_rules", telemetry->local_rules);
+        }
+        if (telemetry->offline_readings) {
+            cJSON_AddNumberToObject(t, "offline_readings", telemetry->offline_readings);
         }
     }
 

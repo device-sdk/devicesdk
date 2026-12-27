@@ -133,6 +133,7 @@ export class DeviceSim {
 				reset_reason?: string;
 				failsafe_applied?: boolean;
 				local_rules?: number;
+				offline_readings?: number;
 			};
 			buildSeq?: number;
 			flashSize?: number;

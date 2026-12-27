@@ -63,6 +63,7 @@ set(TEST_SOURCES
     unit/test_failsafe.cpp
     unit/test_gpio_input.cpp
     unit/test_uart_framer.cpp
+    unit/test_offline_readings.cpp
     unit/test_local_rules.cpp
     unit/test_pulse_counter.cpp
     unit/test_ca_bundle.cpp

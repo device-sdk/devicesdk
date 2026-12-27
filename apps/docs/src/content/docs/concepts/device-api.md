@@ -377,6 +377,22 @@ await this.env.DEVICE.setLocalRules([
 
 Up to 16, saved on the board. See [Rules without the server](/guides/local-rules/) for everything that a rule can do.
 
+## Offline readings
+
+```typescript
+setOfflineReadings(everySeconds: number, readings: Record<string, OfflineReading>): Promise<void>
+```
+
+Sensors that the board reads by itself while it has no server. It sends the values when the server is back, and they go to the state history:
+
+```typescript
+await this.env.DEVICE.setOfflineReadings(300, {
+  temperature: { read: "ds18b20", pin: 4 },
+});
+```
+
+Up to 8, saved on the board. See [Readings without the server](/guides/offline-readings/) for the sensors and the limits.
+
 ## Watchdog
 
 ```typescript

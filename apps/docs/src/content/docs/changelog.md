@@ -33,6 +33,7 @@ These pages describe the newest code, so they can mention features that your ser
 - [Drivers for I2C sensors](/guides/using-i2c/): BME280, BMP280, SHT3x, BH1750, ADS1115 and INA219.
 - [Fail-safe outputs](/concepts/device-api/#fail-safe-outputs): the board switches an output off by itself when it loses the server.
 - [Local rules](/guides/local-rules/): a button or a sensor switches an output on the board itself, also without the server and after a power cut.
+- [Offline readings](/guides/offline-readings/): the board reads its sensors by itself while it has no server, and fills the gap in the charts later.
 - [Buttons](/concepts/device-api/#configurebutton): clicks, double clicks and long presses. Watched inputs react faster and ignore the noise of the contacts.
 - [Serial ports](/guides/using-uart/#listen-to-a-port) that send each line to the script when it arrives, for GPS modules, card readers and [touches on a Nextion](/guides/using-nextion/#touch).
 - [Servos](/concepts/device-api/#servo), and [counters](/concepts/device-api/#counters) for flow meters, energy meters and encoders.

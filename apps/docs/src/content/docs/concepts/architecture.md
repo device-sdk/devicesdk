@@ -81,6 +81,7 @@ The board connects again by itself. Until then:
 
 - Its outputs keep their last state, unless you set a [fail-safe](/concepts/device-api/#fail-safe-outputs).
 - It goes on with its [local rules](/guides/local-rules/).
+- It keeps its [offline readings](/guides/offline-readings/) and sends them later.
 - Events of the board are lost, except the pulses of [counters](/concepts/device-api/#counters).
 - Commands fail in the script. They are not saved for later.
 - [Crons](/concepts/cron-scheduling/) that come due are skipped.

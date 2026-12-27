@@ -168,6 +168,7 @@ describe("useSimulator - shared defaults and capabilities", () => {
 				segments: [],
 			},
 			configure_button: { pin: 4 },
+			configure_offline_readings: { every_s: 60, readings: [] },
 			uart_listen: { port: 1, enable: true, end: ["0x0A"] },
 			configure_local_rules: { rules: [] },
 			configure_gpio_input_monitoring: { pin: 4, enable: true, pull: "up" },

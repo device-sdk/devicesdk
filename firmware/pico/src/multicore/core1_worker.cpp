@@ -3,6 +3,7 @@
 #include "rule_engine.h"
 #include "shared_buffers.h"
 #include "uart_listen.h"
+#include "offline_store.h"
 #include "hal.h"
 #include "../commands/sensor_commands.h"
 #include "pico/stdlib.h"
@@ -24,6 +25,7 @@ static worker_response_t execute_command(const worker_command_t* cmd);
 
 void core1_worker_init(void) {
     input_watch_init();
+    offline_store_init(execute_command);
     memset(&s_failsafe, 0, sizeof(s_failsafe));
 }
 
@@ -54,12 +56,13 @@ void core1_entry(void) {
         // Process queued commands (non-blocking check)
         if (queue_try_remove(&g_command_queue, &cmd)) {
             worker_response_t response = execute_command(&cmd);
-            queue_add_blocking(&g_response_queue, &response);
+            if (cmd.type != CMD_OFFLINE_ANSWER) queue_add_blocking(&g_response_queue, &response);
         }
 
         uint32_t now = to_ms_since_boot(get_absolute_time());
         rule_engine_run(s_connected, now);
         uart_listen_poll(now);
+        offline_store_run(s_connected);
         if (now - last_failsafe_poll >= 50) {
             last_failsafe_poll = now;
             if (failsafe_poll(&s_failsafe, s_connected, now)) set_failsafe_outputs();
@@ -643,6 +646,10 @@ static void handle_reboot(const worker_command_t* cmd, worker_response_t* resp) 
     // Note: actual reboot happens after response is sent (handled by Core 0)
 }
 
+static void handle_offline_configure(const worker_command_t* cmd, worker_response_t* resp) {
+    if (!offline_store_set(&cmd->payload.offline)) set_error(resp, "Cannot save the offline readings");
+}
+
 static worker_response_t execute_command(const worker_command_t* cmd) {
     worker_response_t resp = {0};
     resp.sequence_id = cmd->sequence_id;
@@ -739,6 +746,12 @@ static worker_response_t execute_command(const worker_command_t* cmd) {
             break;
         case CMD_UART_READ:
             handle_uart_read(cmd, &resp);
+            break;
+        case CMD_OFFLINE_CONFIGURE:
+            handle_offline_configure(cmd, &resp);
+            break;
+        case CMD_OFFLINE_ANSWER:
+            offline_store_answered(cmd->payload.offline_answer.batch, cmd->payload.offline_answer.unix_s);
             break;
         case CMD_UART_LISTEN:
             handle_uart_listen(cmd, &resp);

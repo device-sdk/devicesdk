@@ -468,6 +468,17 @@ export class VarsRig {
 		await device.close();
 	});
 
+	test("old offline readings leave the board when the script sets none", async () => {
+		const token = await setupRig("fwoffline");
+		const device = await srv.connectDevice(token, "fwoffline", "dev");
+		device.sendConnected({ telemetry: { offline_readings: 1 } });
+		let command: Record<string, unknown>;
+		do command = await device.ackNext("command_ack");
+		while (command.type !== "configure_offline_readings");
+		expect(command.payload).toMatchObject({ readings: [] });
+		await device.close();
+	});
+
 	test("old local rules leave the board when the script sets none", async () => {
 		const token = await setupRig("fwrules");
 		const device = await srv.connectDevice(token, "fwrules", "dev");

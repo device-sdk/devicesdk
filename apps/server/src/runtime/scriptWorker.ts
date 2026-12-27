@@ -126,7 +126,12 @@ async function load(options: WorkerCalls["load"]["args"][0]): Promise<void> {
 			throw Object.assign(new Error(message), details);
 		},
 		isConnectionAlive: () => alive,
-		hasLocalRules: () => (firmware?.telemetry?.local_rules ?? 0) > 0,
+		hasSaved: (type) => {
+			const { local_rules, offline_readings } = firmware?.telemetry ?? {};
+			const count =
+				type === "configure_local_rules" ? local_rules : offline_readings;
+			return (count ?? 0) > 0;
+		},
 		echoConsole: true,
 	});
 }

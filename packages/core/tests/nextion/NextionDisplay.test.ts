@@ -56,6 +56,7 @@ const BASE = { port: 2, txPin: 17, rxPin: 16 };
 describe("NextionDisplay", () => {
 	describe("touch", () => {
 		const message = (data: string[], port = 2): DeviceResponse => ({
+			id: "",
 			type: "uart_data",
 			payload: { port, data, text: "" },
 		});

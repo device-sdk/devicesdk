@@ -39,6 +39,7 @@ const char *const DEVICESDK_COMMAND_CAPABILITIES[] = {
     "watchdog_feed",
     "configure_failsafe",
     "configure_local_rules",
+    "configure_offline_readings",
     "spi_configure",
     "spi_transfer",
     "spi_write",
@@ -91,6 +92,9 @@ std::string devicesdk_build_connected_message(const char *firmware_version,
         t["rssi_dbm"] = picojson::value(static_cast<double>(telemetry->rssi_dbm));
         t["reset_reason"] = picojson::value(telemetry->reset_reason ? telemetry->reset_reason : "unknown");
         if (telemetry->local_rules) t["local_rules"] = picojson::value((double)telemetry->local_rules);
+        if (telemetry->offline_readings) {
+            t["offline_readings"] = picojson::value((double)telemetry->offline_readings);
+        }
         if (telemetry->failsafe_applied) t["failsafe_applied"] = picojson::value(true);
         payload["telemetry"] = picojson::value(t);
     }

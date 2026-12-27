@@ -59,6 +59,7 @@ function badgeInfo(
 			return { label: "WDT", classes: "bg-amber-100 text-amber-800" };
 		case "configure_failsafe":
 		case "configure_local_rules":
+		case "configure_offline_readings":
 			return { label: "Fail-safe", classes: "bg-amber-100 text-amber-800" };
 		default:
 			return null;

@@ -16,6 +16,7 @@ const I2C_DOCS = "https://docs.devicesdk.com/guides/using-i2c/";
 const SPI_DOCS = "https://docs.devicesdk.com/guides/using-spi/";
 const UART_DOCS = "https://docs.devicesdk.com/guides/using-uart/";
 const WS2812_DOCS = "https://docs.devicesdk.com/guides/addressable-leds/";
+const OFFLINE_DOCS = "https://docs.devicesdk.com/guides/offline-readings/";
 const SENSOR_DOCS = "https://docs.devicesdk.com/concepts/device-api/";
 
 export const PIN_MIN = 0;
@@ -35,6 +36,18 @@ export const FAILSAFE_MAX_MS = 86_400_000;
 export const FAILSAFE_MAX_OUTPUTS = 16;
 export const LOCAL_RULES_MAX = 16;
 export const LOCAL_RULE_MAX_FOR_MS = 86_400_000;
+export const OFFLINE_READINGS_MAX = 8;
+export const OFFLINE_MAX_EVERY_S = 86_400;
+const OFFLINE_ENTITY_ID_RE = /^[a-z0-9][a-z0-9_.-]{0,31}$/;
+const OFFLINE_SOURCES = new Set<unknown>([
+	"analog",
+	"digital",
+	"chip_temperature",
+	"ds18b20",
+	"dht_celsius",
+	"dht_humidity",
+	"counter",
+]);
 export const DEBOUNCE_MAX_MS = 1_000;
 export const DOUBLE_CLICK_MAX_MS = 2_000;
 export const LONG_PRESS_MIN_MS = 100;
@@ -77,6 +90,46 @@ function validateOptionalMs(
 	const value = payload[field];
 	if (value !== undefined && !isIntegerIn(value, min, max)) {
 		fail(field, value, `an integer in ${min}..${max}`, DEVICE_DOCS);
+	}
+}
+
+function validateOfflineReading(reading: unknown): void {
+	const { entity_id, read, pin, model, rom, scale, offset } = (reading ??
+		{}) as Record<string, unknown>;
+	if (typeof entity_id !== "string" || !OFFLINE_ENTITY_ID_RE.test(entity_id)) {
+		fail(
+			"entity id of an offline reading",
+			entity_id,
+			"up to 32 lowercase letters, digits, _, . or -",
+			OFFLINE_DOCS,
+		);
+	}
+	if (!OFFLINE_SOURCES.has(read)) {
+		fail(
+			`read of ${entity_id}`,
+			read,
+			[...OFFLINE_SOURCES].join(", "),
+			OFFLINE_DOCS,
+		);
+	}
+	if (read !== "chip_temperature") validatePin(pin, OFFLINE_DOCS);
+	if (
+		String(read).startsWith("dht_") &&
+		model !== "dht11" &&
+		model !== "dht22"
+	) {
+		fail(`model of ${entity_id}`, model, '"dht11" or "dht22"', OFFLINE_DOCS);
+	}
+	if (
+		rom !== undefined &&
+		(typeof rom !== "string" || !ONEWIRE_ROM_RE.test(rom))
+	) {
+		fail(`rom of ${entity_id}`, rom, "16 hex characters", OFFLINE_DOCS);
+	}
+	for (const value of [scale, offset]) {
+		if (value !== undefined && !Number.isFinite(value)) {
+			fail(`scale or offset of ${entity_id}`, value, "a number", OFFLINE_DOCS);
+		}
 	}
 }
 
@@ -656,6 +709,29 @@ export function validateDeviceCommandPayload(
 			}
 			for (const [index, rule] of (rules as unknown[]).entries()) {
 				validateLocalRule(rule, index);
+			}
+			return;
+		}
+		case "configure_offline_readings": {
+			const { readings } = payload;
+			if (!isIntegerIn(payload.every_s, 1, OFFLINE_MAX_EVERY_S)) {
+				fail(
+					"everySeconds",
+					payload.every_s,
+					`an integer in 1..${OFFLINE_MAX_EVERY_S}`,
+					OFFLINE_DOCS,
+				);
+			}
+			if (!Array.isArray(readings) || readings.length > OFFLINE_READINGS_MAX) {
+				fail(
+					"readings",
+					readings,
+					`up to ${OFFLINE_READINGS_MAX} readings`,
+					OFFLINE_DOCS,
+				);
+			}
+			for (const reading of readings as unknown[]) {
+				validateOfflineReading(reading);
 			}
 			return;
 		}

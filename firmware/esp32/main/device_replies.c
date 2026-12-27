@@ -159,6 +159,12 @@ void device_replies_send_responses(void) {
                     cJSON_AddStringToObject(payload_obj, "status", "success");
                     break;
 
+                case CMD_OFFLINE_CONFIGURE:
+                    cJSON_AddStringToObject(response, "type", "command_ack");
+                    cJSON_AddStringToObject(payload_obj, "command", "configure_offline_readings");
+                    cJSON_AddStringToObject(payload_obj, "status", "success");
+                    break;
+
                 case CMD_RULES_CONFIGURE:
                     cJSON_AddStringToObject(response, "type", "command_ack");
                     cJSON_AddStringToObject(payload_obj, "command", "configure_local_rules");

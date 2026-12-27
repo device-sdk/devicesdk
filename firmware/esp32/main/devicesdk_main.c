@@ -26,6 +26,7 @@
 #include "websocket_handler.h"
 #include "wifi_link.h"
 #include "rule_engine.h"
+#include "offline_store.h"
 #include "worker_task.h"
 #include "ws_link.h"
 
@@ -183,6 +184,7 @@ void app_main(void) {
 
     // Before the Wi-Fi: the local rules work without it.
     rule_engine_init();
+    offline_store_init();
     // Start worker task - 16 KB needed: handle_display_update puts a
     // 1 KB MAX_DISPLAY_BUFFER_SIZE fb_data[] + 192 B segments[] on stack
     // before recursing into the SSD1306/SH1106 driver + I2C writes.

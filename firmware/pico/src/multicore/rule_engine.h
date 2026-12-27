@@ -7,7 +7,7 @@
 
 // Starts the saved rules of this project and device. Call it on Core 0, after
 // input_watch_init and before Core 1 starts.
-void rule_engine_init(const char* project_id, const char* device_id);
+void rule_engine_init(void);
 
 // Replaces the rules and saves them. Rules that are already set just go on.
 bool rule_engine_set(const local_rules_config_t* config);

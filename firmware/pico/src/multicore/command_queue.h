@@ -6,6 +6,7 @@
 
 #include "failsafe.h"
 #include "local_rules.h"
+#include "offline_readings.h"
 #include "pulse_counter.h"
 #include "uart_framer.h"
 
@@ -52,6 +53,8 @@ typedef enum {
 
     // Outputs to set after too long without the server
     CMD_RULES_CONFIGURE,
+    CMD_OFFLINE_CONFIGURE,
+    CMD_OFFLINE_ANSWER,  // Not a command of a script: it gets no response
     CMD_FAILSAFE_CONFIGURE,
 
     // SPI commands
@@ -261,6 +264,12 @@ typedef struct {
     bool init;
 } display_update_payload_t;
 
+// The server has a batch of offline readings
+typedef struct {
+    uint32_t batch;
+    uint32_t unix_s;
+} offline_answer_payload_t;
+
 // Union of all payloads
 typedef union {
     gpio_payload_t gpio;
@@ -273,6 +282,8 @@ typedef union {
     watchdog_configure_payload_t watchdog_configure;
     failsafe_config_t failsafe;
     local_rules_config_t rules;
+    offline_config_t offline;
+    offline_answer_payload_t offline_answer;
     spi_configure_payload_t spi_configure;
     spi_transfer_payload_t spi_transfer;
     spi_read_payload_t spi_read;

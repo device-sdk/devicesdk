@@ -342,6 +342,32 @@ export type ConfigureLocalRulesCommand = Command<
 	}
 >;
 
+// --- Offline Readings Command ---
+export type ConfigureOfflineReadingsCommand = Command<
+	"configure_offline_readings",
+	{
+		every_s: number;
+		/** Replaces the readings that the board has. Empty removes them. */
+		readings: {
+			entity_id: string;
+			read:
+				| "analog"
+				| "digital"
+				| "chip_temperature"
+				| "ds18b20"
+				| "dht_celsius"
+				| "dht_humidity"
+				| "counter";
+			/** Not for `chip_temperature`. */
+			pin?: number;
+			model?: "dht11" | "dht22";
+			rom?: string;
+			scale?: number;
+			offset?: number;
+		}[];
+	}
+>;
+
 // --- Device Commands ---
 export type RebootCommand = Command<"reboot", Record<string, never>>;
 
@@ -371,6 +397,7 @@ export const DEVICE_COMMAND_TYPES = [
 	"watchdog_feed",
 	"configure_failsafe",
 	"configure_local_rules",
+	"configure_offline_readings",
 	"spi_configure",
 	"spi_transfer",
 	"spi_write",
@@ -418,6 +445,7 @@ export type DeviceCommand =
 	| WatchdogFeedCommand
 	| ConfigureFailsafeCommand
 	| ConfigureLocalRulesCommand
+	| ConfigureOfflineReadingsCommand
 	| SpiConfigureCommand
 	| SpiTransferCommand
 	| SpiWriteCommand

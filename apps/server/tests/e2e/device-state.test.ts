@@ -345,3 +345,68 @@ describe("persisted entity state", () => {
 		expect(project.id).toBeTruthy();
 	});
 });
+
+describe("readings from the time without a server", () => {
+	test("go to the history with their own time, once", async () => {
+		const s = await srv.scaffold({ projectSlug: "offline" });
+		const { token } = s.auth;
+		await srv.put("/v1/projects/offline/devices/dev/script", {
+			token,
+			body: { script: EMITTER_SCRIPT, entrypoint: "Emitter" },
+		});
+		const device = await srv.connectDevice(token, "offline", "dev");
+		device.sendConnected();
+		const now = Math.floor(Date.now() / 1000);
+		const send = async (batch: number, readings: unknown) => {
+			device.send({ type: "offline_readings", payload: { batch, readings } });
+			let answer: { type?: string; payload?: unknown };
+			do answer = (await device.nextCommand()) as typeof answer;
+			while (answer.type !== "offline_readings_ack");
+			return answer.payload as { batch: number; now: number };
+		};
+
+		const answer = await send(1, []);
+		expect(answer.batch).toBe(1);
+		expect(Math.abs(answer.now - now)).toBeLessThan(5);
+
+		const readings = [
+			{ entity_id: "room", value: 20.5, at: now - 120 },
+			{ entity_id: "room", value: 20.5, at: now - 60 },
+			{ entity_id: "room", value: 1, at: 100 }, // A board without a clock
+			{ entity_id: "door", value: 1, at: now + 5000 },
+		];
+		await send(2, readings);
+		await send(3, readings); // The board did not get the answer
+
+		const history = await srv.get(
+			"/v1/projects/offline/devices/dev/state/room",
+			{ token },
+		);
+		const { states } = (history.body as { result: StateResult }).result;
+		expect(states.map(({ value, created_at }) => [value, created_at])).toEqual([
+			[20.5, (now - 120) * 1000],
+			[20.5, (now - 60) * 1000],
+		]);
+		expect(states[0].source).toBe("offline");
+
+		const latest = await srv.get("/v1/projects/offline/devices/dev/state", {
+			token,
+		});
+		const door = (latest.body as { result: StateResult }).result.states.find(
+			({ entity_id }) => entity_id === "door",
+		);
+		expect(door?.updated_at).toBeLessThanOrEqual(Date.now());
+
+		// An older reading does not replace a newer value.
+		await send(4, [{ entity_id: "room", value: 9, at: now - 600 }]);
+		const after = await srv.get("/v1/projects/offline/devices/dev/state", {
+			token,
+		});
+		expect(
+			(after.body as { result: StateResult }).result.states.find(
+				({ entity_id }) => entity_id === "room",
+			)?.value,
+		).toBe(20.5);
+		await device.close();
+	});
+});

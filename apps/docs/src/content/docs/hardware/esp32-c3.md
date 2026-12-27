@@ -49,6 +49,7 @@ Not every board has all of them: check its pinout.
 - Pulse counters and encoders, up to 8
 - Fail-safe outputs, up to 16
 - [Local rules](/guides/local-rules/), up to 16
+- [Offline readings](/guides/offline-readings/), up to 8
 - [Deep sleep](/guides/battery/) and [Wi-Fi setup from a phone](/guides/wifi-setup/)
 - Chip temperature, watchdog and reboot
 

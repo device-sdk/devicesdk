@@ -70,6 +70,8 @@ add_executable(devicesdk-client
         src/multicore/input_watch.cpp
         src/multicore/rule_engine.cpp
         src/multicore/uart_listen.cpp
+        src/multicore/saved_config.cpp
+        src/multicore/offline_store.cpp
         src/commands/i2c_command_handler.cpp
         src/commands/i2c_batch_write.cpp
         src/commands/sensor_commands.cpp

@@ -2706,6 +2706,7 @@
 								"watchdog_feed",
 								"configure_failsafe",
 								"configure_local_rules",
+								"configure_offline_readings",
 								"spi_configure",
 								"spi_transfer",
 								"spi_write",
@@ -3507,7 +3508,7 @@
 						},
 						"capabilities": {
 							"description": "Command types the simulated firmware implements. Defaults to all; others fail with command_not_supported.",
-							"maxItems": 34,
+							"maxItems": 35,
 							"type": "array",
 							"items": {
 								"type": "string",
@@ -3530,6 +3531,7 @@
 									"watchdog_feed",
 									"configure_failsafe",
 									"configure_local_rules",
+									"configure_offline_readings",
 									"spi_configure",
 									"spi_transfer",
 									"spi_write",

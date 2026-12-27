@@ -306,6 +306,52 @@ TEST_F(WebSocketHandlerTest, UartRead) {
     EXPECT_EQ(last->payload.uart_read.timeout_ms, 500u);
 }
 
+TEST_F(WebSocketHandlerTest, OfflineReadings) {
+    test_reset_last_queued_command();
+    EXPECT_TRUE(handle_websocket_message(
+        "{\"type\":\"configure_offline_readings\",\"id\":\"or\",\"payload\":{\"every_s\":60,\"readings\":["
+        "{\"entity_id\":\"room\",\"read\":\"dht_celsius\",\"pin\":4,\"model\":\"dht11\"},"
+        "{\"entity_id\":\"tank\",\"read\":\"ds18b20\",\"pin\":5,\"rom\":\"28FF641F9316030A\"},"
+        "{\"entity_id\":\"chip\",\"read\":\"chip_temperature\",\"scale\":1.8,\"offset\":32}]}}"));
+    const worker_command_t *last = test_get_last_queued_command();
+    ASSERT_NE(last, nullptr);
+    ASSERT_EQ(last->type, CMD_OFFLINE_CONFIGURE);
+    const offline_config_t &config = last->payload.offline;
+    EXPECT_EQ(config.every_s, 60u);
+    ASSERT_EQ(config.count, 3u);
+    EXPECT_STREQ(config.readings[0].entity_id, "room");
+    EXPECT_EQ(config.readings[0].model, DHT_MODEL_DHT11);
+    EXPECT_EQ(config.readings[0].scale, 1.0f);
+    EXPECT_TRUE(config.readings[1].has_rom);
+    EXPECT_EQ(config.readings[1].rom[1], 0xFF);
+    EXPECT_EQ(config.readings[2].source, OFFLINE_CHIP_TEMPERATURE);
+    EXPECT_EQ(config.readings[2].offset, 32.0f);
+
+    for (const char *reading : {
+             "{\"entity_id\":\"a\",\"read\":\"analog\"}",
+             "{\"entity_id\":\"a\\\"b\",\"read\":\"analog\",\"pin\":4}",
+             "{\"entity_id\":\"a\",\"read\":\"other\",\"pin\":4}",
+             "{\"entity_id\":\"a\",\"read\":\"ds18b20\",\"pin\":4,\"rom\":\"28\"}",
+         }) {
+        test_reset_last_queued_command();
+        std::string msg = std::string("{\"type\":\"configure_offline_readings\",\"payload\":{\"every_s\":60,"
+                                      "\"readings\":[") + reading + "]}}";
+        EXPECT_TRUE(handle_websocket_message(msg.c_str()));
+        EXPECT_EQ(test_get_last_queued_command(), nullptr) << reading;
+    }
+}
+
+TEST_F(WebSocketHandlerTest, OfflineReadingsAnswer) {
+    test_reset_last_queued_command();
+    EXPECT_TRUE(handle_websocket_message(
+        "{\"type\":\"offline_readings_ack\",\"payload\":{\"batch\":3,\"now\":1800000000}}"));
+    const worker_command_t *last = test_get_last_queued_command();
+    ASSERT_NE(last, nullptr);
+    EXPECT_EQ(last->type, CMD_OFFLINE_ANSWER);
+    EXPECT_EQ(last->payload.offline_answer.batch, 3u);
+    EXPECT_EQ(last->payload.offline_answer.unix_s, 1800000000u);
+}
+
 TEST_F(WebSocketHandlerTest, UartListen) {
     test_reset_last_queued_command();
     EXPECT_TRUE(handle_websocket_message(

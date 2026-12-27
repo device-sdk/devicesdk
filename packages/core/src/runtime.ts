@@ -131,6 +131,22 @@ export interface LocalRule {
 	onlyOffline?: boolean;
 }
 
+/** A sensor that the board reads by itself. See `setOfflineReadings`. */
+export type OfflineReading = (
+	| { read: "chip_temperature" }
+	| { read: "analog" | "digital" | "counter"; pin: number }
+	| { read: "ds18b20"; pin: number; rom?: string }
+	| {
+			read: "dht_celsius" | "dht_humidity";
+			pin: number;
+			model: "dht11" | "dht22";
+	  }
+) & {
+	/** The value is `reading * scale + offset`. Default: 1 and 0. */
+	scale?: number;
+	offset?: number;
+};
+
 /** Where a message ends. A message also ends at 256 bytes. Default: `{ end: "\n" }`. */
 export interface UartListenOptions {
 	/** Text, or up to 4 bytes such as `["0xFF", "0xFF"]`. It is not in the message. */
@@ -378,6 +394,26 @@ export interface DeviceSenderInterface {
 	 * ]);
 	 */
 	setLocalRules(rules: LocalRule[]): Promise<void>;
+
+	/**
+	 * Let the board read sensors by itself while it has no server. It keeps the
+	 * readings in its flash memory, also after a power cut, and sends them when
+	 * the server is back. They go to the state history with the time of each one,
+	 * not to `onMessage`. Call it from `onDeviceConnect`; a script that does not
+	 * call it stops them.
+	 *
+	 * @param everySeconds From 1 to 86400.
+	 * @param readings Up to 8, by entity id. They replace the ones before.
+	 * @example
+	 * await this.env.DEVICE.setOfflineReadings(300, {
+	 *   temperature: { read: "ds18b20", pin: 4 },
+	 *   soil: { read: "analog", pin: 3, scale: 100 / 4095 },
+	 * });
+	 */
+	setOfflineReadings(
+		everySeconds: number,
+		readings: Record<string, OfflineReading>,
+	): Promise<void>;
 
 	/** Configure an SPI bus. See `mode` for clock polarity/phase semantics. */
 	spiConfigure(

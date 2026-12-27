@@ -64,6 +64,8 @@ export interface FirmwareTelemetry {
 	failsafe_applied?: boolean;
 	/** How many local rules the board has saved. */
 	local_rules?: number;
+	/** How many offline readings the board has saved. */
+	offline_readings?: number;
 }
 
 /**
@@ -368,6 +370,7 @@ export type CommandResponseTypeMap = {
 	dht_read: DhtReadResult;
 	configure_failsafe: CommandAck;
 	configure_local_rules: CommandAck;
+	configure_offline_readings: CommandAck;
 	counter_configure: CommandAck;
 	counter_read: CounterReadResult;
 	deep_sleep: CommandAck;

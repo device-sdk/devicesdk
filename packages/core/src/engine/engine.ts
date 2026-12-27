@@ -85,10 +85,11 @@ export interface EngineOptions {
 	 */
 	isConnectionAlive?(): boolean;
 	/**
-	 * Whether the board has saved local rules. The engine removes them when the
-	 * script connects without `setLocalRules`: they belong to an older script.
+	 * Whether the board has something saved from this command. The engine removes
+	 * it when the script connects without sending the command: it belongs to an
+	 * older script.
 	 */
-	hasLocalRules?(): boolean;
+	hasSaved?(type: SavedCommandType): boolean;
 	commandTimeoutMs?: number;
 	maxPendingCommands?: number;
 	/** Echo captured console output to the host console. */
@@ -105,6 +106,17 @@ interface PendingCommand {
 export const DEFAULT_COMMAND_TIMEOUT_MS = 5000;
 /** Default pending-style command queue cap shared with adapter fallbacks. */
 export const DEFAULT_MAX_PENDING_COMMANDS = 100;
+
+/** Settings that a board keeps in flash, as the commands that remove them. */
+const EMPTY_SAVED_COMMANDS = [
+	{ type: "configure_local_rules", payload: { rules: [] } },
+	{
+		type: "configure_offline_readings",
+		payload: { every_s: 60, readings: [] },
+	},
+] as const satisfies Omit<DeviceCommand, "id">[];
+
+export type SavedCommandType = (typeof EMPTY_SAVED_COMMANDS)[number]["type"];
 
 /** The board sends only the bytes of a `uart_data`. */
 function withUartText(message: DeviceResponse): DeviceResponse {
@@ -147,8 +159,8 @@ export class DeviceEngine implements SenderHost {
 	private capabilities: EngineCapabilities;
 	private readonly gateCommand?: (type: DeviceCommandType) => void;
 	private readonly isConnectionAlive?: () => boolean;
-	private readonly hasLocalRules?: () => boolean;
-	private localRulesSent = false;
+	private readonly hasSaved?: (type: SavedCommandType) => boolean;
+	private readonly sentTypes = new Set<DeviceCommandType>();
 	private readonly commandTimeoutMs: number;
 	private readonly maxPendingCommands: number;
 	private readonly echoConsole: boolean;
@@ -176,7 +188,7 @@ export class DeviceEngine implements SenderHost {
 		this.capabilities = options.capabilities ?? null;
 		this.gateCommand = options.gateCommand;
 		this.isConnectionAlive = options.isConnectionAlive;
-		this.hasLocalRules = options.hasLocalRules;
+		this.hasSaved = options.hasSaved;
 		this.commandTimeoutMs =
 			options.commandTimeoutMs ?? DEFAULT_COMMAND_TIMEOUT_MS;
 		this.maxPendingCommands =
@@ -248,11 +260,11 @@ export class DeviceEngine implements SenderHost {
 				throw new Error(`Device "${this.name}" is already connected`);
 			}
 			this.connected = true;
-			this.localRulesSent = false;
+			this.sentTypes.clear();
 			const ok = await this.runHandler("onDeviceConnect", () =>
 				this.worker.onDeviceConnect(),
 			);
-			if (ok) await this.removeOldLocalRules();
+			if (ok) await this.removeOldSettings();
 			await this.initializeCrons();
 		});
 	}
@@ -488,7 +500,7 @@ export class DeviceEngine implements SenderHost {
 		if (!this.connected) throw new Error("Device not connected");
 		this.assertSupported(command.type);
 		validateDeviceCommandPayload(command);
-		if (command.type === "configure_local_rules") this.localRulesSent = true;
+		this.sentTypes.add(command.type);
 		this.transport.send(
 			{
 				...command,
@@ -534,9 +546,7 @@ export class DeviceEngine implements SenderHost {
 					this.assertSupported(command.type);
 					validateDeviceCommandPayload(command);
 				}
-				if (command.type === "configure_local_rules") {
-					this.localRulesSent = true;
-				}
+				this.sentTypes.add(command.type);
 			} catch (error) {
 				reject(error);
 				return;
@@ -706,19 +716,20 @@ export class DeviceEngine implements SenderHost {
 		}
 	}
 
-	private async removeOldLocalRules(): Promise<void> {
-		if (this.localRulesSent || !this.connectionAlive()) return;
-		if (!this.hasLocalRules?.()) return;
-		try {
-			await this.sendAndWait({
-				type: "configure_local_rules",
-				payload: { rules: [] },
-			});
-		} catch (error) {
-			this.logger.warn?.("Cannot remove the old local rules", {
-				device: this.name,
-				error: String(error),
-			});
+	private async removeOldSettings(): Promise<void> {
+		for (const command of EMPTY_SAVED_COMMANDS) {
+			const { type } = command;
+			if (this.sentTypes.has(type) || !this.connectionAlive()) continue;
+			if (!this.hasSaved?.(type)) continue;
+			try {
+				await this.sendAndWait(command);
+			} catch (error) {
+				this.logger.warn?.("Cannot remove an old setting of the board", {
+					device: this.name,
+					type,
+					error: String(error),
+				});
+			}
 		}
 	}
 

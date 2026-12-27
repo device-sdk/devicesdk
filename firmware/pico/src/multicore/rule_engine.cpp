@@ -4,43 +4,17 @@
 
 #include "core1_worker.h"
 #include "hal.h"
-#include "hardware/flash.h"
 #include "pico/critical_section.h"
-#include "pico/flash.h"
 #include "pico/stdlib.h"
+#include "saved_config.h"
 
 namespace {
 
-// Not the last sector: the RP2350 tools can write a marker there.
-constexpr uint32_t kFlashOffset = PICO_FLASH_SIZE_BYTES - 2 * FLASH_SECTOR_SIZE;
 constexpr uint32_t kMagic = 0x44534C00u + LOCAL_RULES_VERSION;
 constexpr uint8_t kLedPin = 99;
 
-struct saved_rules_t {
-    uint32_t magic;
-    uint32_t owner;  // Hash of the project and the device: a reflash keeps this sector
-    uint32_t checksum;
-    local_rules_config_t config;
-};
-
-// A whole number of flash pages.
-constexpr size_t kPagesSize =
-    (sizeof(saved_rules_t) + FLASH_PAGE_SIZE - 1) / FLASH_PAGE_SIZE * FLASH_PAGE_SIZE;
-
 local_rules_t s_rules;
 critical_section_t s_lock;
-uint32_t s_owner = 0;
-
-uint32_t hash(const void* data, size_t size, uint32_t seed = 2166136261u) {
-    const uint8_t* bytes = static_cast<const uint8_t*>(data);
-    for (size_t i = 0; i < size; i++) seed = (seed ^ bytes[i]) * 16777619u;
-    return seed;
-}
-
-void write_flash(void* pages) {
-    flash_range_erase(kFlashOffset, FLASH_SECTOR_SIZE);
-    flash_range_program(kFlashOffset, static_cast<const uint8_t*>(pages), kPagesSize);
-}
 
 void set_output(uint8_t pin, bool high) {
     hal_set_gpio(pin, high ? GPIO_STATE_HIGH : GPIO_STATE_LOW);
@@ -70,30 +44,21 @@ void start(const local_rules_config_t* config) {
 
 }  // namespace
 
-void rule_engine_init(const char* project_id, const char* device_id) {
+void rule_engine_init(void) {
     critical_section_init(&s_lock);
-    s_owner = hash(device_id, strlen(device_id), hash(project_id, strlen(project_id) + 1));
-    const saved_rules_t* saved = reinterpret_cast<const saved_rules_t*>(XIP_BASE + kFlashOffset);
-    if (saved->magic != kMagic || saved->owner != s_owner ||
-        saved->checksum != hash(&saved->config, sizeof(saved->config)) ||
-        saved->config.count > MAX_LOCAL_RULES) {
+    local_rules_config_t config;
+    if (!saved_config_load(SAVED_LOCAL_RULES, kMagic, &config, sizeof(config)) ||
+        config.count > MAX_LOCAL_RULES) {
         return;
     }
-    printf("[Rules] %lu saved rules\n", (unsigned long)saved->config.count);
-    start(&saved->config);
+    printf("[Rules] %lu saved rules\n", (unsigned long)config.count);
+    start(&config);
 }
 
 bool rule_engine_set(const local_rules_config_t* config) {
     if (memcmp(&s_rules.config, config, sizeof(*config)) == 0) return true;
     start(config);
-    alignas(4) static uint8_t pages[kPagesSize];
-    memset(pages, 0xFF, sizeof(pages));
-    saved_rules_t* saved = reinterpret_cast<saved_rules_t*>(pages);
-    saved->magic = kMagic;
-    saved->owner = s_owner;
-    saved->config = *config;
-    saved->checksum = hash(&saved->config, sizeof(saved->config));
-    return flash_safe_execute(write_flash, pages, 1000) == PICO_OK;
+    return saved_config_save(SAVED_LOCAL_RULES, kMagic, config, sizeof(*config));
 }
 
 uint32_t rule_engine_count(void) {

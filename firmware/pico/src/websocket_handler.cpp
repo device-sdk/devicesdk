@@ -247,6 +247,32 @@ static bool parse_local_rule(const picojson::value& value, local_rule_t* out) {
     return out->when != 0;
 }
 
+static float parse_optional_float(const picojson::object& payload, const char* name, float default_value) {
+    auto it = payload.find(name);
+    return it != payload.end() && it->second.is<double>() ? (float)it->second.get<double>() : default_value;
+}
+
+// `out` is all zeros.
+static bool parse_offline_reading(const picojson::value& value, offline_reading_t* out) {
+    if (!value.is<picojson::object>()) return false;
+    const picojson::object& reading = value.get<picojson::object>();
+    if (!offline_set_entity_id(out, parse_optional_string(reading, "entity_id").c_str())) return false;
+    out->source = offline_source_from_name(parse_optional_string(reading, "read").c_str());
+    if (out->source == OFFLINE_SOURCES) return false;
+    auto pin = reading.find("pin");
+    if (out->source != OFFLINE_CHIP_TEMPERATURE &&
+        (pin == reading.end() || !pin->second.is<double>() ||
+         !parse_pin_value(pin->second.get<double>(), false, &out->pin))) {
+        return false;
+    }
+    out->model = parse_optional_string(reading, "model") == "dht11" ? DHT_MODEL_DHT11 : DHT_MODEL_DHT22;
+    out->has_rom = reading.count("rom") > 0;
+    if (out->has_rom && !sensor_parse_rom_hex(parse_optional_string(reading, "rom"), out->rom)) return false;
+    out->scale = parse_optional_float(reading, "scale", 1);
+    out->offset = parse_optional_float(reading, "offset", 0);
+    return true;
+}
+
 void handle_websocket_message(const picojson::value& v) {
     if (!v.is<picojson::object>()) return;
     const picojson::object& obj = v.get<picojson::object>();
@@ -272,7 +298,7 @@ void handle_websocket_message(const picojson::value& v) {
     // Fail closed on anything the capability table does not list. The table is
     // also what the device_connected handshake advertises, so a client is
     // never told "supported" for a command this dispatcher would silently drop.
-    if (!devicesdk_command_is_supported(type.c_str())) {
+    if (type != "offline_readings_ack" && !devicesdk_command_is_supported(type.c_str())) {
         send_error("Unknown command type");
         return;
     }
@@ -699,6 +725,43 @@ void handle_websocket_message(const picojson::value& v) {
                 return;
             }
         }
+        queue_command(&cmd);
+    }
+    // === CONFIGURE OFFLINE READINGS ===
+    else if (type == "configure_offline_readings") {
+        auto readings_it = payload.find("readings");
+        uint32_t every_s;
+        if (readings_it == payload.end() || !readings_it->second.is<picojson::array>() ||
+            readings_it->second.get<picojson::array>().size() > MAX_OFFLINE_READINGS ||
+            !parse_optional_integer(payload, "every_s", 1, MAX_OFFLINE_EVERY_S, 60, &every_s)) {
+            send_error("Needs every_s and a list of up to 8 readings");
+            return;
+        }
+        const picojson::array& readings = readings_it->second.get<picojson::array>();
+        cmd.type = CMD_OFFLINE_CONFIGURE;
+        cmd.payload.offline.every_s = every_s;
+        cmd.payload.offline.count = (uint32_t)readings.size();
+        for (size_t i = 0; i < readings.size(); i++) {
+            if (!parse_offline_reading(readings[i], &cmd.payload.offline.readings[i])) {
+                char error[40];
+                snprintf(error, sizeof(error), "Reading %u is not valid", (unsigned)i);
+                send_error(error);
+                return;
+            }
+        }
+        queue_command(&cmd);
+    }
+    // === ANSWER TO OFFLINE READINGS ===
+    else if (type == "offline_readings_ack") {
+        auto batch = payload.find("batch");
+        auto now = payload.find("now");
+        if (batch == payload.end() || !batch->second.is<double>() || now == payload.end() ||
+            !now->second.is<double>()) {
+            return;
+        }
+        cmd.type = CMD_OFFLINE_ANSWER;
+        cmd.payload.offline_answer.batch = (uint32_t)batch->second.get<double>();
+        cmd.payload.offline_answer.unix_s = (uint32_t)now->second.get<double>();
         queue_command(&cmd);
     }
     // === SPI CONFIGURE ===

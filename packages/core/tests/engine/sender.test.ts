@@ -141,6 +141,55 @@ describe("engine device sender", () => {
 		});
 	});
 
+	test("setOfflineReadings sends a list with the entity ids", async () => {
+		const { sender, sent } = makeSender();
+		await sender.setOfflineReadings(300, {
+			room: { read: "dht_celsius", pin: 4, model: "dht22" },
+			chip: { read: "chip_temperature", scale: 1.8, offset: 32 },
+		});
+		expect(sent[0]).toMatchObject({
+			command: {
+				type: "configure_offline_readings",
+				payload: {
+					every_s: 300,
+					readings: [
+						{ entity_id: "room", read: "dht_celsius", pin: 4, model: "dht22" },
+						{
+							entity_id: "chip",
+							read: "chip_temperature",
+							scale: 1.8,
+							offset: 32,
+						},
+					],
+				},
+			},
+			expectsResponse: true,
+		});
+		const bad: [number, Record<string, unknown>, RegExp][] = [
+			[0, {}, /invalid everySeconds/],
+			[60, { "Bad id": { read: "chip_temperature" } }, /invalid entity id/],
+			[60, { a: { read: "i2c" } }, /invalid read of a/],
+			[60, { a: { read: "analog" } }, /invalid pin/i],
+			[60, { a: { read: "dht_celsius", pin: 4 } }, /invalid model of a/],
+			[60, { a: { read: "ds18b20", pin: 4, rom: "28" } }, /invalid rom of a/],
+			[
+				60,
+				Object.fromEntries(
+					Array.from({ length: 9 }, (_, i) => [
+						`r${i}`,
+						{ read: "chip_temperature" },
+					]),
+				),
+				/up to 8/,
+			],
+		];
+		for (const [every, readings, error] of bad) {
+			await expect(
+				sender.setOfflineReadings(every, readings as never),
+			).rejects.toThrow(error);
+		}
+	});
+
 	test("uartListen cuts lines by default", async () => {
 		const { sender, sent } = makeSender();
 		await sender.uartListen(1);

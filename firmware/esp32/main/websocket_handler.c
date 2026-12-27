@@ -191,6 +191,31 @@ static bool parse_rom_hex(const char *hex, uint8_t out[ONEWIRE_ROM_LEN]) {
     return true;
 }
 
+// `out` is all zeros.
+static bool parse_offline_reading(cJSON *json, offline_reading_t *out) {
+    const char *id = cJSON_GetStringValue(cJSON_GetObjectItem(json, "entity_id"));
+    const char *source = cJSON_GetStringValue(cJSON_GetObjectItem(json, "read"));
+    if (!id || !source || !offline_set_entity_id(out, id)) return false;
+    out->source = offline_source_from_name(source);
+    if (out->source == OFFLINE_SOURCES) return false;
+    int pin = 0;
+    if (out->source != OFFLINE_CHIP_TEMPERATURE &&
+        !parse_json_integer(cJSON_GetObjectItem(json, "pin"), 0, 255, &pin)) {
+        return false;
+    }
+    out->pin = (uint8_t)pin;
+    const char *model = cJSON_GetStringValue(cJSON_GetObjectItem(json, "model"));
+    out->model = model && strcmp(model, "dht11") == 0 ? DHT_MODEL_DHT11 : DHT_MODEL_DHT22;
+    cJSON *rom = cJSON_GetObjectItem(json, "rom");
+    if (rom && !parse_rom_hex(cJSON_GetStringValue(rom), out->rom)) return false;
+    out->has_rom = rom != NULL;
+    cJSON *scale = cJSON_GetObjectItem(json, "scale");
+    cJSON *offset = cJSON_GetObjectItem(json, "offset");
+    out->scale = cJSON_IsNumber(scale) ? (float)scale->valuedouble : 1.0f;
+    out->offset = cJSON_IsNumber(offset) ? (float)offset->valuedouble : 0.0f;
+    return true;
+}
+
 static bool queue_command(worker_command_t *cmd) {
     cmd->sequence_id = ++s_sequence_counter;
 
@@ -266,7 +291,8 @@ bool handle_websocket_message_json(cJSON *json) {
     // Fail closed on anything the capability table does not list. The table is
     // also what the device_connected handshake advertises, so a client is
     // never told "supported" for a command this dispatcher would silently drop.
-    if (!devicesdk_command_is_supported(type)) {
+    bool offline_answer = strcmp(type, "offline_readings_ack") == 0;
+    if (!offline_answer && !devicesdk_command_is_supported(type)) {
 #ifdef UNIT_TEST
         s_test_last_message_unknown = true;
 #endif
@@ -277,7 +303,7 @@ bool handle_websocket_message_json(cJSON *json) {
     // A real (supported) command is about to reach the worker: from now on the
     // user's script owns the pins/panel, so the firmware stops painting
     // decorative boot/connection messages on it.
-    devicesdk_on_user_command();
+    if (!offline_answer) devicesdk_on_user_command();
 
     worker_command_t cmd;
     memset(&cmd, 0, sizeof(cmd));
@@ -875,6 +901,40 @@ bool handle_websocket_message_json(cJSON *json) {
                 goto done;
             }
         }
+        queue_command(&cmd);
+    }
+    // === CONFIGURE OFFLINE READINGS ===
+    else if (strcmp(type, "configure_offline_readings") == 0) {
+        REQUIRE_PAYLOAD();
+        cJSON *readings = cJSON_GetObjectItem(payload, "readings");
+        int count = cJSON_GetArraySize(readings);
+        int every_s = 0;
+        if (!cJSON_IsArray(readings) || count > MAX_OFFLINE_READINGS ||
+            !parse_json_integer(cJSON_GetObjectItem(payload, "every_s"), 1, MAX_OFFLINE_EVERY_S, &every_s)) {
+            send_command_error(msg_id, "Needs every_s and a list of up to 8 readings");
+            goto done;
+        }
+        cmd.type = CMD_OFFLINE_CONFIGURE;
+        cmd.payload.offline.every_s = (uint32_t)every_s;
+        cmd.payload.offline.count = (uint32_t)count;
+        for (int i = 0; i < count; i++) {
+            if (!parse_offline_reading(cJSON_GetArrayItem(readings, i), &cmd.payload.offline.readings[i])) {
+                char error[40];
+                snprintf(error, sizeof(error), "Reading %d is not valid", i);
+                send_command_error(msg_id, error);
+                goto done;
+            }
+        }
+        queue_command(&cmd);
+    }
+    // === ANSWER TO OFFLINE READINGS ===
+    else if (offline_answer) {
+        cJSON *batch = cJSON_GetObjectItem(payload, "batch");
+        cJSON *now = cJSON_GetObjectItem(payload, "now");
+        if (!cJSON_IsNumber(batch) || !cJSON_IsNumber(now)) goto done;
+        cmd.type = CMD_OFFLINE_ANSWER;
+        cmd.payload.offline_answer.batch = (uint32_t)batch->valuedouble;
+        cmd.payload.offline_answer.unix_s = (uint32_t)now->valuedouble;
         queue_command(&cmd);
     }
     // === SPI CONFIGURE ===

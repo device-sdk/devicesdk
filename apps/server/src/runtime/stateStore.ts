@@ -152,6 +152,16 @@ const UPSERT_LATEST_SQL = `INSERT INTO device_entity_state_latest
 		source = excluded.source,
 		updated_at = excluded.updated_at`;
 
+const UPSERT_LATEST_IF_NEWER_SQL = `${UPSERT_LATEST_SQL}
+	WHERE excluded.updated_at > device_entity_state_latest.updated_at`;
+
+const INSERT_OFFLINE_SQL = `INSERT INTO device_entity_states
+	(id, device_id, entity_id, value, source, created_at)
+	SELECT ?1, ?2, ?3, ?4, ?5, ?6 WHERE NOT EXISTS (
+		SELECT 1 FROM device_entity_states
+		WHERE device_id = ?2 AND entity_id = ?3 AND created_at = ?6
+	)`;
+
 const INSERT_HISTORY_SQL = `INSERT INTO device_entity_states
 	(id, device_id, entity_id, value, source, created_at)
 	VALUES (?1, ?2, ?3, ?4, ?5, ?6)`;
@@ -399,6 +409,58 @@ export function persistAndBroadcastState(
 	}
 	cleanupIfDue(db, deviceId, state, now, wroteHistory);
 	return { persisted: true, reason: "written", throttled: !wroteHistory };
+}
+
+export interface OfflineReadingRow {
+	entity_id: string;
+	value: number;
+	/** Unix time in seconds, by the clock of the board. */
+	at: number;
+}
+
+/**
+ * Adds the readings that a board made while it had no server to the history,
+ * with their own time. The board sends a batch again when it did not get the
+ * answer, so a reading that is already there is skipped.
+ */
+export function storeOfflineReadings(
+	db: Database,
+	deviceId: string,
+	state: StateStreamState,
+	readings: OfflineReadingRow[],
+	now = Date.now(),
+): void {
+	loadKnownEntities(db, deviceId, state);
+	const before = state.stateWriteCount;
+	transactionFor(db)(() => {
+		for (const { entity_id, value, at } of readings) {
+			const createdAt = Math.min(at * 1000, now);
+			// Older than what the history keeps, or from a board without a clock.
+			if (createdAt < now - STATE_RETENTION_MS) continue;
+			if (!state.knownEntities.has(entity_id)) {
+				if (state.knownEntities.size >= STATE_MAX_ENTITIES) continue;
+				state.knownEntities.add(entity_id);
+			}
+			const json = JSON.stringify(value);
+			const added = prepared(db, INSERT_OFFLINE_SQL).run(
+				crypto.randomUUID(),
+				deviceId,
+				entity_id,
+				json,
+				"offline",
+				createdAt,
+			).changes;
+			state.stateWriteCount += added;
+			prepared(db, UPSERT_LATEST_IF_NEWER_SQL).run(
+				deviceId,
+				entity_id,
+				json,
+				"offline",
+				createdAt,
+			);
+		}
+	});
+	cleanupIfDue(db, deviceId, state, now, state.stateWriteCount > before);
 }
 
 function scheduleFlush(

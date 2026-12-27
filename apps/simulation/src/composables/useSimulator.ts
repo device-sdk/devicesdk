@@ -288,6 +288,17 @@ export function useSimulator() {
 				return defaultCommandResponse(command);
 			}
 
+			case "configure_offline_readings": {
+				const { every_s, readings } = command.payload;
+				simulator.addLog(
+					readings.length > 0
+						? `Without a server, the board reads every ${every_s} s: ${readings.map(({ entity_id }) => entity_id).join(", ")} (not simulated)`
+						: "No offline readings",
+					"configure_offline_readings",
+				);
+				return defaultCommandResponse(command);
+			}
+
 			case "spi_configure": {
 				simulator.addLog(
 					`SPI bus ${command.payload.bus} configured: CLK=GPIO ${command.payload.clk_pin}, MOSI=GPIO ${command.payload.mosi_pin}, MISO=GPIO ${command.payload.miso_pin}, CS=GPIO ${command.payload.cs_pin}`,

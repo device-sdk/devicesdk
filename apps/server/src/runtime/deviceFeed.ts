@@ -19,8 +19,10 @@ import {
 	disposeStateStream,
 	type EntityStateRow,
 	fetchLatestStates,
+	type OfflineReadingRow,
 	persistAndBroadcastState,
 	type StateStreamState,
+	storeOfflineReadings,
 } from "./stateStore";
 import type { RuntimeSocket } from "./types";
 
@@ -90,6 +92,16 @@ export class DeviceFeed {
 			this.stateStream,
 			entityId,
 			value,
+		);
+	}
+
+	storeOfflineReadings(readings: OfflineReadingRow[]): void {
+		if (this.context.isDisposed()) throw new Error("Device deleted");
+		storeOfflineReadings(
+			this.context.db,
+			this.context.deviceId,
+			this.stateStream,
+			readings,
 		);
 	}
 

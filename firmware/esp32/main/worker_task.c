@@ -2,6 +2,7 @@
 #include "hal.h"
 #include "input_watch.h"
 #include "uart_listen.h"
+#include "offline_store.h"
 #include "rule_engine.h"
 #include <string.h>
 #include <stdio.h>
@@ -68,6 +69,7 @@ static void handle_watchdog_configure(const worker_command_t *cmd, worker_respon
 static void handle_watchdog_feed(const worker_command_t *cmd, worker_response_t *resp);
 static void handle_failsafe_configure(const worker_command_t *cmd, worker_response_t *resp);
 static void handle_rules_configure(const worker_command_t *cmd, worker_response_t *resp);
+static void handle_offline_configure(const worker_command_t *cmd, worker_response_t *resp);
 static void handle_spi_configure(const worker_command_t *cmd, worker_response_t *resp);
 static void handle_spi_transfer(const worker_command_t *cmd, worker_response_t *resp);
 static void handle_spi_write(const worker_command_t *cmd, worker_response_t *resp);
@@ -163,6 +165,12 @@ worker_response_t worker_execute_command(const worker_command_t *cmd) {
         case CMD_RULES_CONFIGURE:
             handle_rules_configure(cmd, &resp);
             break;
+        case CMD_OFFLINE_CONFIGURE:
+            handle_offline_configure(cmd, &resp);
+            break;
+        case CMD_OFFLINE_ANSWER:
+            offline_store_answered(cmd->payload.offline_answer.batch, cmd->payload.offline_answer.unix_s);
+            break;
         case CMD_SPI_CONFIGURE:
             handle_spi_configure(cmd, &resp);
             break;
@@ -241,7 +249,8 @@ void worker_task_entry(void *pvParameters) {
             // queue means the server is slower than the command rate; the ack
             // is dropped, counted and the caller times out (5 s) instead of
             // stalling all later commands.
-            if (xQueueSend(response_queue, &response, pdMS_TO_TICKS(1000)) != pdTRUE) {
+            if (cmd.type != CMD_OFFLINE_ANSWER &&
+                xQueueSend(response_queue, &response, pdMS_TO_TICKS(1000)) != pdTRUE) {
                 s_response_queue_drops++;
                 ESP_LOGW(TAG, "Response queue full, dropping %s response",
                          response.message_id[0] ? response.message_id : "(no id)");
@@ -250,6 +259,7 @@ void worker_task_entry(void *pvParameters) {
 
         rule_engine_run(ws_link_is_connected(), now_ms());
         uart_listen_poll(now_ms());
+        offline_store_run(ws_link_is_connected());
 
         int64_t now_us = esp_timer_get_time();
         if (now_us - last_failsafe_poll_us >= 50000) {
@@ -593,6 +603,18 @@ static void handle_rules_configure(const worker_command_t *cmd, worker_response_
         }
     }
     if (!rule_engine_set(config)) set_error(resp, "Cannot save the rules");
+}
+
+static void handle_offline_configure(const worker_command_t *cmd, worker_response_t *resp) {
+    const offline_config_t *config = &cmd->payload.offline;
+    for (uint32_t i = 0; i < config->count; i++) {
+        if (config->readings[i].source != OFFLINE_CHIP_TEMPERATURE &&
+            devicesdk_hal_gpio_is_reserved(config->readings[i].pin)) {
+            set_error(resp, "GPIO pin is reserved (flash/console)");
+            return;
+        }
+    }
+    if (!offline_store_set(config)) set_error(resp, "Cannot save the offline readings");
 }
 
 static void handle_spi_configure(const worker_command_t *cmd, worker_response_t *resp) {

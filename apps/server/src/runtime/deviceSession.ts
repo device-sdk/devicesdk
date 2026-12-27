@@ -19,6 +19,7 @@ import {
 import { z } from "zod";
 import type { AlertSink } from "../alerts/service";
 import {
+	STATE_ENTITY_ID_REGEX,
 	WS_CLOSE_FIRMWARE_TOO_OLD,
 	WS_CLOSE_REPLACED,
 } from "../foundation/consts";
@@ -46,6 +47,19 @@ import { ScriptCrashedError } from "./scriptRunner";
 import { type ScriptRollback, ScriptTrial } from "./scriptTrial";
 import type { DeviceMeta, RuntimeSocket } from "./types";
 import { UsageMeter } from "./usageMeter";
+
+const OfflineReadingsSchema = z.object({
+	batch: z.number().int(),
+	readings: z
+		.array(
+			z.object({
+				entity_id: z.string().regex(STATE_ENTITY_ID_REGEX),
+				value: z.number(),
+				at: z.number().int().nonnegative(),
+			}),
+		)
+		.max(64),
+});
 
 const DeviceMessageSchema = z.object({
 	id: z.string().max(64).optional().default(""),
@@ -529,6 +543,11 @@ export class DeviceSession {
 			applyOtaResult(this.context, this.feed, parsed.data.payload);
 			return;
 		}
+		if (parsed.data.type === "offline_readings") {
+			this.usage.record({ messagesIn: 1, bytesIn: data.length });
+			this.receiveOfflineReadings(ws, parsed.data.payload);
+			return;
+		}
 		// Keepalive - never wakes user code (and never counts as usage).
 		if (parsed.data.type === "ping") return;
 		const message = parsed.data as DeviceResponse;
@@ -572,6 +591,34 @@ export class DeviceSession {
 		} catch (error) {
 			this.deps.logger.error(error, "Failed to dispatch device message", {
 				data,
+			});
+		}
+	}
+
+	/** The board forgets a batch, and sends the next one, after the answer. */
+	private receiveOfflineReadings(ws: RuntimeSocket, payload: unknown): void {
+		const batch = OfflineReadingsSchema.safeParse(payload);
+		if (!batch.success) {
+			this.deps.logger.warn("Invalid offline readings", {
+				deviceId: this.deviceId,
+				error: batch.error.message,
+			});
+			return;
+		}
+		try {
+			this.feed.storeOfflineReadings(batch.data.readings);
+			ws.send(
+				JSON.stringify({
+					type: "offline_readings_ack",
+					payload: {
+						batch: batch.data.batch,
+						now: Math.floor(Date.now() / 1000),
+					},
+				}),
+			);
+		} catch (error) {
+			this.deps.logger.error(error, "Failed to store offline readings", {
+				deviceId: this.deviceId,
 			});
 		}
 	}

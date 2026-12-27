@@ -8,6 +8,7 @@ import type {
 	DeviceSenderInterface,
 	KVInterface,
 	LocalRule,
+	OfflineReading,
 	ServoOptions,
 	UartListenOptions,
 } from "../runtime.js";
@@ -198,6 +199,23 @@ export class EngineDeviceSender implements DeviceSenderInterface {
 					when,
 					set: { pin: set.pin, state: set.state, for_ms: set.forMs },
 					only_offline: onlyOffline,
+				})),
+			},
+		});
+	}
+
+	async setOfflineReadings(
+		everySeconds: number,
+		readings: Record<string, OfflineReading>,
+	): Promise<void> {
+		// The board can refuse a pin: this must not fail silently.
+		await this.sendCommandAndWait({
+			type: "configure_offline_readings",
+			payload: {
+				every_s: everySeconds,
+				readings: Object.entries(readings).map(([entityId, reading]) => ({
+					entity_id: entityId,
+					...reading,
 				})),
 			},
 		});

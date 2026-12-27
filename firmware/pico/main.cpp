@@ -12,6 +12,8 @@
 #include "multicore/input_watch.h"
 #include "multicore/rule_engine.h"
 #include "multicore/uart_listen.h"
+#include "multicore/offline_store.h"
+#include "multicore/saved_config.h"
 #include "pico/flash.h"
 #include "hardware/watchdog.h"
 #include "pico/rand.h"
@@ -412,6 +414,12 @@ static void process_worker_responses() {
                     payload["status"] = picojson::value("success");
                     break;
                 }
+                case CMD_OFFLINE_CONFIGURE: {
+                    response["type"] = picojson::value("command_ack");
+                    payload["command"] = picojson::value("configure_offline_readings");
+                    payload["status"] = picojson::value("success");
+                    break;
+                }
                 case CMD_UART_LISTEN: {
                     response["type"] = picojson::value("command_ack");
                     payload["command"] = picojson::value("uart_listen");
@@ -511,6 +519,13 @@ static void process_uart_data() {
     }
 }
 
+static void process_offline_readings() {
+    const char* message = offline_store_message();
+    if (!message) return;
+    ws_send_response(message);
+    offline_store_message_done();
+}
+
 // WIFI Credentials - taken from environment variables
 const char WIFI_SSID[] = DEVICESDK_WIFI_SSID;
 const char WIFI_PASSWORD[] = DEVICESDK_WIFI_PASSWORD;
@@ -604,11 +619,12 @@ int main() {
     shared_buffers_init();
 
     // Initialize Core 1 worker state
+    saved_config_init(project_id, device_id);
     core1_worker_init();
 
     // Before the Wi-Fi: the local rules work without it.
     flash_safe_execute_core_init();
-    rule_engine_init(project_id, device_id);
+    rule_engine_init();
     input_watch_start();
 
     // Launch Core 1 worker
@@ -708,6 +724,7 @@ int main() {
         // Process GPIO notifications from Core 1
         process_gpio_notifications();
         process_uart_data();
+        process_offline_readings();
 
         uint32_t now = to_ms_since_boot(get_absolute_time());
         core1_set_connected(client.is_connected());
@@ -743,6 +760,7 @@ int main() {
                 telemetry.reset_reason = reset_reason_string();
                 telemetry.failsafe_applied = core1_take_failsafe_applied();
                 telemetry.local_rules = rule_engine_count();
+                telemetry.offline_readings = offline_store_count();
                 std::string conn_msg = devicesdk_build_connected_message(
                     DEVICESDK_FIRMWARE_VERSION, DEVICESDK_DEVICE_TYPE, &telemetry);
                 client.send_text(conn_msg.c_str());

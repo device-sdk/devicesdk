@@ -75,6 +75,7 @@ set(TESTABLE_SOURCES
     ../main/input_watch.c
     ../main/rule_engine.c
     ../main/uart_listen.c
+    ../main/offline_store.c
     ../main/websocket_handler.c
     ../main/device_capabilities.c
     ../main/shared_buffers.c
@@ -106,6 +107,7 @@ set(TEST_SOURCES
     unit/test_failsafe.cpp
     unit/test_gpio_input.cpp
     unit/test_uart_framer.cpp
+    unit/test_offline_readings.cpp
     unit/test_local_rules.cpp
     unit/test_pulse_counter.cpp
     unit/test_websocket_handler.cpp

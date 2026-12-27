@@ -74,6 +74,7 @@ CS can be any free pin. The firmware does not check the pins of SPI and UART: wi
 - Pulse counters and encoders, up to 8
 - Fail-safe outputs, up to 16
 - [Local rules](/guides/local-rules/), up to 16
+- [Offline readings](/guides/offline-readings/), up to 8
 - Chip temperature, watchdog and reboot
 
 It does not have deep sleep, Wi-Fi setup from a phone or firmware updates over the network.

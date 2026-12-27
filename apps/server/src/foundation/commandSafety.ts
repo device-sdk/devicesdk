@@ -50,6 +50,7 @@ export const COMMAND_CLASSES = {
 	watchdog_feed: "actuate",
 	configure_failsafe: "actuate",
 	configure_local_rules: "actuate",
+	configure_offline_readings: "actuate",
 	spi_configure: "actuate",
 	spi_transfer: "actuate",
 	spi_write: "actuate",
@@ -143,6 +144,11 @@ export function commandEffects(type: DeviceCommandType): string[] {
 	if (type === "configure_local_rules") {
 		return [
 			"Replaces the rules that the board follows by itself, also in its flash memory. The script sets its own again when the device connects.",
+		];
+	}
+	if (type === "configure_offline_readings") {
+		return [
+			"Replaces what the board reads by itself while it has no server, also in its flash memory. The script sets its own again when the device connects.",
 		];
 	}
 	switch (commandClass(type)) {

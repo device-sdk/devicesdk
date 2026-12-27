@@ -1,8 +1,8 @@
 #include "offline_store.h"
 
+#include "../flash_io.h"
 #include "hardware/flash.h"
 #include "hardware/sync.h"
-#include "pico/flash.h"
 #include "pico/stdlib.h"
 #include "saved_config.h"
 
@@ -19,36 +19,21 @@ offline_execute_t s_execute = nullptr;
 char s_message[OFFLINE_MESSAGE_MAX];
 volatile bool s_has_message = false;
 
-struct page_t {
-    uint32_t offset;
-    alignas(4) uint8_t data[FLASH_PAGE_SIZE];
-};
-
-void program_page(void* param) {
-    const page_t* page = static_cast<const page_t*>(param);
-    flash_range_program(page->offset, page->data, FLASH_PAGE_SIZE);
-}
-
-void erase_sector(void* param) {
-    flash_range_erase(*static_cast<const uint32_t*>(param), FLASH_SECTOR_SIZE);
-}
-
 bool area_read(uint32_t offset, void* data, size_t size) {
-    memcpy(data, reinterpret_cast<const uint8_t*>(XIP_BASE + kAreaOffset + offset), size);
+    memcpy(data, flash_io_at(kAreaOffset + offset), size);
     return true;
 }
 
 // A page is written whole: 0xFF leaves a byte as it is.
 bool area_write(uint32_t offset, const void* data, size_t size) {
-    static page_t page;
+    alignas(4) static uint8_t page[FLASH_PAGE_SIZE];
     const uint8_t* bytes = static_cast<const uint8_t*>(data);
     while (size > 0) {
         uint32_t start = offset % FLASH_PAGE_SIZE;
         size_t count = MIN(size, FLASH_PAGE_SIZE - start);
-        memset(page.data, 0xFF, sizeof(page.data));
-        memcpy(page.data + start, bytes, count);
-        page.offset = kAreaOffset + offset - start;
-        if (flash_safe_execute(program_page, &page, 1000) != PICO_OK) return false;
+        memset(page, 0xFF, sizeof(page));
+        memcpy(page + start, bytes, count);
+        if (!flash_io_program(kAreaOffset + offset - start, page)) return false;
         offset += count;
         bytes += count;
         size -= count;
@@ -57,8 +42,7 @@ bool area_write(uint32_t offset, const void* data, size_t size) {
 }
 
 bool area_erase(uint32_t offset) {
-    uint32_t address = kAreaOffset + offset;
-    return flash_safe_execute(erase_sector, &address, 1000) == PICO_OK;
+    return flash_io_erase(kAreaOffset + offset);
 }
 
 const reading_log_io_t kLogIo = {area_read, area_write, area_erase};

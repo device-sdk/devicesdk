@@ -86,6 +86,8 @@ describe("firmware attestation", () => {
 		tampered.dsseEnvelope.payload = btoa(JSON.stringify(statement));
 		expect(() => check(tampered, { sha256: "a".repeat(64) })).toThrow();
 
+		// The workflow of the other family.
+		expect(() => check(provenance, { family: "pico" })).toThrow(/identity/);
 		// Dots in the repository name are literal, not wildcards.
 		expect(() => check(provenance, { repo: "device.sdk/devicesdk" })).toThrow(
 			/identity/,

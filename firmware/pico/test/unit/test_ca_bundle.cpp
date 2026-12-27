@@ -1,10 +1,11 @@
 #include <gtest/gtest.h>
 #include <cstring>
 #include <string>
-extern "C" {
 #include "ca_bundle.h"
-#include "ca_cert.h"
-}
+
+static const char pico_ca_slot0[2048] = "PICO-CA0\n";
+static const char pico_ca_slot1[2048] = "PICO-CA1\n";
+#define PICO_CA_SLOT_SIZE sizeof(pico_ca_slot0)
 
 TEST(CaBundle, ConcatenatesBothSlotsWithTrailingNul) {
     char out[PICO_CA_SLOT_SIZE * 2 + 1];

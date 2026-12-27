@@ -26,9 +26,10 @@ def test_repository_firmware_workflows_are_guarded() -> None:
         assert "github.ref == 'refs/heads/main'" in publish["if"]
 
 
-def test_esp_publish_release_depends_on_validate_artifacts_and_attest() -> None:
+@pytest.mark.parametrize("name", ["firmware-esp32.yml", "firmware-pico.yml"])
+def test_publish_release_depends_on_validate_artifacts_and_attest(name: str) -> None:
     module = load_module()
-    path = REPO_ROOT / ".github" / "workflows" / "firmware-esp32.yml"
+    path = REPO_ROOT / ".github" / "workflows" / name
     data = module.parse_workflow_yaml(path.read_text(encoding="utf-8"))
     needs = data["jobs"]["publish-release"]["needs"]
     assert "build" in needs

@@ -5,6 +5,9 @@
  * data bytes after their headers; addresses are mapped per block, not byte.
  * All offsets are validated before any write. One CA (operator pin) is
  * accepted; the second slot is zero-filled.
+ *
+ * The slot `PICO-KEYS` (firmware 1.1.0 and later) takes the public keys that
+ * sign updates: a count, and for each key its size (u16) and its DER bytes.
  */
 
 const UF2_MAGIC0 = 0x0a324655;
@@ -13,6 +16,9 @@ const UF2_BLOCK = 512;
 const UF2_MAX_PAYLOAD = 476;
 const SLOT = 2048;
 const MARKERS = [Buffer.from("PICO-CA0\n"), Buffer.from("PICO-CA1\n")];
+const KEYS_MARKER = Buffer.from("PICO-KEYS\n");
+const KEYS_SLOT = 256;
+const MAX_KEYS = 2;
 
 interface Block {
 	target: number;
@@ -94,59 +100,77 @@ function findMarker(
 	return null;
 }
 
+interface SlotWrite {
+	start: number;
+	size: number;
+	content: Uint8Array;
+}
+
+function encodeKeys(keys: readonly Uint8Array[]): Uint8Array {
+	if (keys.length > MAX_KEYS) {
+		throw new Error(`Pico takes at most ${MAX_KEYS} update keys`);
+	}
+	return new Uint8Array([
+		keys.length,
+		...keys.flatMap((key) => [key.length & 0xff, key.length >> 8, ...key]),
+	]);
+}
+
 export function patchPicoTrustBlock(
 	bytes: Uint8Array,
 	pems: string[],
+	updateKeys: readonly Uint8Array[] = [],
 ): boolean {
 	if (pems.length < 1 || pems.length > 2) {
 		throw new Error("Pico needs one or two CA PEMs");
 	}
 	const list = blocks(bytes);
-	const starts: number[] = [];
-	for (const marker of MARKERS) {
-		const found = findMarker(bytes, list, marker);
-		if (found === null) {
+	const writes: SlotWrite[] = MARKERS.map((marker, slot) => {
+		const start = findMarker(bytes, list, marker);
+		if (start === null) {
 			throw new Error(
 				"Pico CA markers are missing: this UF2 predates pinned-CA slots and can no longer be flashed. Rebuild the Pico firmware from the current release (devicesdk flash <device> re-downloads it) and retry.",
 			);
 		}
-		starts.push(found);
-	}
-	// Validate every target offset before writing anything.
-	for (let slot = 0; slot < 2; slot++) {
-		for (let i = 0; i < SLOT; i++) {
-			if (list.some((block) => offsetFor(block, starts[slot] + i) !== null)) {
-				continue;
-			}
-			throw new Error(
-				`Pico CA slot ${slot} is not fully mapped at offset ${i}`,
-			);
-		}
-	}
-	const encodedSlots = [0, 1].map((slot) =>
-		slot < pems.length
-			? new TextEncoder().encode(
-					pems[slot].endsWith("\n") ? pems[slot] : `${pems[slot]}\n`,
-				)
-			: new Uint8Array(0),
-	);
-	// Validate both PEMs before touching the image: a too-large second CA must
-	// not leave slot 0 half patched.
-	for (const encoded of encodedSlots) {
-		if (encoded.length + 1 > SLOT) {
+		const pem = pems[slot] ?? "";
+		const content = new TextEncoder().encode(
+			pem === "" || pem.endsWith("\n") ? pem : `${pem}\n`,
+		);
+		if (content.length + 1 > SLOT) {
 			throw new Error(
 				`CA PEM does not fit the Pico slot (${SLOT} bytes including the terminator)`,
 			);
 		}
-	}
-	for (let slot = 0; slot < 2; slot++) {
-		const encoded = encodedSlots[slot];
-		for (let i = 0; i < SLOT; i++) {
-			const address = starts[slot] + i;
-			const block = list.find((b) => offsetFor(b, address) !== null) as Block;
-			bytes[offsetFor(block, address) as number] =
-				i < encoded.length ? encoded[i] : 0;
+		return { start, size: SLOT, content };
+	});
+	const keysStart = findMarker(bytes, list, KEYS_MARKER);
+	if (keysStart !== null) {
+		const content = encodeKeys(updateKeys);
+		if (content.length > KEYS_SLOT) {
+			throw new Error(
+				`The update keys do not fit the Pico slot (${KEYS_SLOT} bytes)`,
+			);
 		}
+		writes.push({ start: keysStart, size: KEYS_SLOT, content });
 	}
+
+	// Find the place of every byte before the first write, so that a bad image
+	// is not left half patched.
+	const places = writes.map(({ start, size }) =>
+		Array.from({ length: size }, (_, i) => {
+			const block = list.find((b) => offsetFor(b, start + i) !== null);
+			if (!block) {
+				throw new Error(
+					`The Pico slot at 0x${start.toString(16)} is not fully mapped`,
+				);
+			}
+			return offsetFor(block, start + i) as number;
+		}),
+	);
+	writes.forEach(({ content }, slot) => {
+		places[slot]?.forEach((offset, i) => {
+			bytes[offset] = content[i] ?? 0;
+		});
+	});
 	return true;
 }

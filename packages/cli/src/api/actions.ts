@@ -73,7 +73,7 @@ export async function deleteWebhook(
 	);
 }
 
-/** The network an ESP32 opens when it cannot join its Wi-Fi. */
+/** The network a device opens when it cannot join its Wi-Fi. */
 export async function getWifiSetup(
 	token: string,
 	projectId: string,

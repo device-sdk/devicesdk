@@ -62,7 +62,7 @@ examples of any command.
 | Command | Description | `--json` | Reference |
 |---|---|---|---|
 | `devicesdk call <device> <method> [args...]` | Call a public method of the deployed script | Yes (`--json`) | [actions](/guides/actions/#from-the-cli) |
-| `devicesdk wifi <device>` | Show the network an ESP32 opens to change its Wi-Fi settings | Yes (`--json`) | [Wi-Fi setup](/guides/wifi-setup/) |
+| `devicesdk wifi <device>` | Show the network a device opens to change its Wi-Fi settings | Yes (`--json`) | [Wi-Fi setup](/guides/wifi-setup/) |
 | `devicesdk webhook` | Manage signed webhooks that call a device method | Subcommands (`--json`) | [webhooks](/guides/actions/#webhooks) |
 | `devicesdk webhook create <device> <method>` | Create a webhook; prints its URL and secret once | Yes (`--json`) | [webhooks](/guides/actions/#webhooks) |
 | `devicesdk webhook list <device>` | List a device's webhooks (never secrets) | Yes (`--json`) | [webhooks](/guides/actions/#webhooks) |
@@ -88,7 +88,7 @@ examples of any command.
 | `devicesdk backup download <id>` | Download one archive and check its SHA-256 (`--out <path>`) | Yes (`--json`) | [backup download](/cli/backup/#backup-download) |
 | `devicesdk backup verify <file>` | Verify an archive locally (manifest, checksums, passphrase) | Yes (`--json`) | [backup verify](/cli/backup/#backup-verify) |
 
-### Signed OTA (ESP32)
+### Signed OTA
 
 | Command | Description | `--json` | Reference |
 |---|---|---|---|

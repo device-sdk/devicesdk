@@ -752,7 +752,7 @@ export const deviceService = {
     });
   },
 
-  /** The network an ESP32 opens when it cannot join its Wi-Fi. */
+  /** The network a device opens when it cannot join its Wi-Fi. */
   async getWifiSetup(
     projectId: string,
     deviceId: string,

@@ -1,13 +1,13 @@
 ---
 title: Changing a device's Wi-Fi
-description: "Give an ESP32 new Wi-Fi settings or a new server address from a phone, without a USB cable, with Change Wi-Fi in the dashboard or devicesdk wifi"
+description: "Give a device new Wi-Fi settings or a new server address from a phone, without a USB cable, with Change Wi-Fi in the dashboard or devicesdk wifi"
 sidebar:
   order: 4
 ---
 
-When an ESP32 can't join its Wi-Fi, it opens its own network. Join it with a phone to enter the new settings. Use this when you change your router or its password, or move the device.
+When a device can't join its Wi-Fi, it opens its own network. Join it with a phone to enter the new settings. Use this when you change your router or its password, or move the device.
 
-This needs ESP32 firmware 1.1.0 or later. On a Pico, [flash the board again](/cli/flash/) with the new settings.
+This needs firmware 1.1.0 or later. Flash a board with older firmware [over USB](/cli/flash/) once.
 
 ## Change the Wi-Fi
 
@@ -21,7 +21,7 @@ This needs ESP32 firmware 1.1.0 or later. On a Pico, [flash the board again](/cl
 3. Join that network with a phone. The setup page opens by itself. If it doesn't, go to `http://192.168.4.1`.
 4. Choose the Wi-Fi, enter its password and save. The device restarts and connects.
 
-ESP32 boards only join 2.4 GHz networks. If the new settings don't work, the network appears again and the page says why: the Wi-Fi was not found, or the password was wrong.
+The boards only join 2.4 GHz networks. If the new settings don't work, the network appears again and the page says why: the Wi-Fi was not found, or the password was wrong.
 
 You can change the server address on the same page. It has up to 32 characters, for example `devicesdk.local:8080`.
 
@@ -37,7 +37,7 @@ To prepare a device without knowing its Wi-Fi, leave the Wi-Fi name empty when y
 - **The device just installed a firmware update.** It opens the network only after the update is confirmed.
 - **`devicesdk wifi` fails with `no_wifi_setup`.** The device was never flashed with firmware that supports this. Flash it once over USB.
 
-While its network is open, the device keeps trying the old Wi-Fi. If that comes back, for example after a power cut, the device joins it and closes its own network.
+The device joins the old Wi-Fi again if that comes back, for example after a power cut, and closes its own network. An ESP32 looks for it all the time. A Pico closes its network for a minute to look for it, when no phone used the network for five minutes.
 
 ## devicesdk wifi
 

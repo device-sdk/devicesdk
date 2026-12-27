@@ -31,6 +31,8 @@ export class AttestationError extends Error {
 
 export interface AttestationInput {
 	repo: string;
+	/** Each family has its own release workflow. */
+	family?: "esp32" | "pico";
 	sha256: string;
 	/** Where the Sigstore trust root is cached. Must not be world-writable. */
 	cacheDir: string;
@@ -47,9 +49,12 @@ const OID_SOURCE_REF = "1.3.6.1.4.1.57264.1.14";
 const SOURCE_REF = "refs/heads/main";
 
 /** Exported for the artifact validator, which pins these in production mode. */
-export function attestationPolicy(repo: string) {
+export function attestationPolicy(
+	repo: string,
+	family: "esp32" | "pico" = "esp32",
+) {
 	return {
-		signer: `https://github.com/${repo}/.github/workflows/firmware-esp32.yml@${SOURCE_REF}`,
+		signer: `https://github.com/${repo}/.github/workflows/firmware-${family}.yml@${SOURCE_REF}`,
 		issuer: ACTIONS_ISSUER,
 		sourceRepo: `https://github.com/${repo}`,
 		sourceRef: SOURCE_REF,
@@ -72,9 +77,9 @@ function certificateExtension(
 export function verifyProvenanceBundle(
 	json: unknown,
 	trustedRoot: TrustedRoot,
-	input: { repo: string; sha256: string },
+	input: Pick<AttestationInput, "repo" | "family" | "sha256">,
 ): void {
-	const policy = attestationPolicy(input.repo);
+	const policy = attestationPolicy(input.repo, input.family);
 	const bundle = bundleFromJSON(json);
 	if (
 		bundle.content.$case !== "dsseEnvelope" ||

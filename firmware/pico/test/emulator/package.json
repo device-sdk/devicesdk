@@ -1,0 +1,13 @@
+{
+	"name": "devicesdk-pico-emulator-tests",
+	"version": "0.0.0",
+	"private": true,
+	"type": "module",
+	"scripts": {
+		"test": "node --test boot.test.mjs"
+	},
+	"devDependencies": {
+		"rp2040js": "1.4.4",
+		"rp2350js": "2.0.1"
+	}
+}

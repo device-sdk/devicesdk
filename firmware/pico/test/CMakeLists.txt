@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.13)
 
-project(devicesdk-tests CXX)
+project(devicesdk-tests C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -21,8 +21,15 @@ enable_testing()
 # Source files to test (non-HAL dependencies)
 set(TESTABLE_SOURCES
     ../src/backoff.cpp
+    ../src/boot_state.cpp
     ../src/ca_bundle.cpp
-    ../src/ca_cert.cpp
+    ../src/ota_file.cpp
+    ../src/settings.cpp
+    ../src/portal/dhcp_server.cpp
+    ../src/portal/http_request.cpp
+    ../../common/config_seed.c
+    ../../common/ota_policy.c
+    ../../common/sha256.c
     ../src/utils/base64.cpp
     ../src/utils/hex.cpp
     ../src/utils/json_guard.cpp
@@ -62,6 +69,7 @@ set(TEST_SOURCES
     unit/test_mqtt_packet.cpp
     unit/test_sensor_commands.cpp
     unit/test_backoff.cpp
+    unit/test_boot_state.cpp
     unit/test_failsafe.cpp
     unit/test_gpio_input.cpp
     unit/test_uart_framer.cpp
@@ -69,6 +77,9 @@ set(TEST_SOURCES
     unit/test_local_rules.cpp
     unit/test_pulse_counter.cpp
     unit/test_ca_bundle.cpp
+    unit/test_settings.cpp
+    unit/test_ota_file.cpp
+    unit/test_portal_net.cpp
 )
 
 add_executable(run_tests
@@ -99,3 +110,7 @@ target_link_libraries(run_tests
 
 include(GoogleTest)
 gtest_discover_tests(run_tests)
+
+# These two try some 100,000 power cuts.
+set_source_files_properties(../src/boot_state.cpp unit/test_boot_state.cpp
+    PROPERTIES COMPILE_OPTIONS -O2)

@@ -59,7 +59,7 @@ You can flash a board without installing anything:
 
 1. Give the device a script first, on its **Script** page or with `devicesdk deploy`.
 2. Open the device in the dashboard and click **Flash Firmware**.
-3. Choose the board and enter the Wi-Fi name and password. For an ESP32 you can leave the name empty and [set it up later from a phone](/guides/wifi-setup/).
+3. Choose the board and enter the Wi-Fi name and password. You can leave the name empty and [set it up later from a phone](/guides/wifi-setup/).
 4. Check the server address. The device must reach it from its network, so `localhost` doesn't work.
 5. **ESP32:** plug the board in, click **Connect and flash** and choose its port. This needs Chrome or Edge on a computer, with the dashboard open over HTTPS or on `localhost`.
 6. **Pico:** click **Download firmware**, hold **BOOTSEL** while you plug the board in, and copy the file to the drive that appears.
@@ -142,12 +142,12 @@ devicesdk status --device sensor-1
 If the device stays offline:
 
 - The network must be 2.4 GHz.
-- The Wi-Fi name and password in `devicesdk.ts` must be right. For a Pico, correct them and flash again. For an ESP32, you can also [change them from a phone](/guides/wifi-setup/).
+- The Wi-Fi name and password in `devicesdk.ts` must be right. Correct them and flash again, or [change them from a phone](/guides/wifi-setup/).
 - The board must reach the server address from its network.
 
 ## Flash again
 
-Flash a board again to change its Wi-Fi or server address, or to install newer firmware on a Pico. An ESP32 can [update over the network](/guides/updating-firmware/).
+You rarely need to flash a board again: it can [change its Wi-Fi from a phone](/guides/wifi-setup/) and [update its firmware over the network](/guides/updating-firmware/). Boards with firmware 1.0.0 need one more flash before they can do that.
 
 The Wi-Fi password and the token are in the flash of the board, not encrypted. Someone who has the board can read them. The CLI also leaves the firmware it downloaded in `.devicesdk/firmware/`, with the same data: don't commit that directory.
 

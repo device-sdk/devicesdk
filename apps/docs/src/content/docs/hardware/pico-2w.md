@@ -15,7 +15,7 @@ The Raspberry Pi Pico 2 W has the same pins and DeviceSDK features as the [Pico 
 | Memory | 520 KB RAM, 4 MB flash |
 | Wi-Fi | 2.4 GHz |
 | Logic level | 3.3 V |
-| Firmware updates | USB only |
+| Firmware updates | [Over the network](/guides/updating-firmware/) |
 
 ## Pin mapping
 

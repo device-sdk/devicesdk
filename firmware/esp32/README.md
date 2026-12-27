@@ -51,8 +51,9 @@ the server refuses OTA on boards without it.
   The automated **Version Packages** PR increments `firmware/BUILD_SEQ`
   together with the package version bump through the root `version-packages`
   script (`changeset version` followed by `scripts/bump-build-seq.mjs`). The
-  script increments it by one when `firmware/esp32/package.json`'s version
-  differs from HEAD and `BUILD_SEQ` has not already advanced relative to HEAD:
+  script increments it by one when the version in `firmware/esp32/package.json` or
+  `firmware/pico/package.json` (both share the number) differs from HEAD
+  and `BUILD_SEQ` has not already advanced relative to HEAD:
   re-runs and uncommitted manual advances are idempotent, while an advance
   already committed on main is part of HEAD and receives one more increment,
   which stays monotonic and valid. Invalid or out-of-range values fail. It

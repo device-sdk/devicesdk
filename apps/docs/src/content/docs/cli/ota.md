@@ -1,11 +1,11 @@
 ---
 title: devicesdk ota
-description: "Sign firmware releases and update ESP32 boards over the network with devicesdk ota: sign, update, status, plan, keys, trust, releases, export-standby"
+description: "Sign firmware releases and update boards over the network with devicesdk ota: sign, update, status, plan, keys, trust, releases, export-standby"
 sidebar:
   order: 999
 ---
 
-`devicesdk ota` updates the firmware of ESP32 boards over the network. The ESP32 and ESP32-C3 need firmware 1.1.0 for it. Pico boards update [over USB](/cli/flash/).
+`devicesdk ota` updates the firmware of your boards over the network. The ESP32, the ESP32-C3 and the Pico boards need firmware 1.1.0 for it.
 
 For the usual steps, read [Updating firmware](/guides/updating-firmware/). To know how the signatures work, read [OTA signing and trust keys](/guides/ota-signing/).
 
@@ -55,7 +55,7 @@ Sign the firmware release that the server has downloaded. Devices only install s
 devicesdk ota sign esp32c61-8mb
 ```
 
-Each chip has its own image: `esp32-4mb`, `esp32c3-4mb` or `esp32c61-8mb`.
+Each board has its own image: `esp32-4mb`, `esp32c3-4mb`, `esp32c61-8mb`, `pico-w` or `pico2-w`.
 
 | Flag | Description |
 |---|---|

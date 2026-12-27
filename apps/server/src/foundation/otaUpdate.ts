@@ -4,7 +4,7 @@ import {
 	type DeviceStatusResult,
 	getDeviceConnectionStatus,
 } from "./deviceStatus";
-import { otaTarget } from "./esp32Releases";
+import { otaTarget } from "./firmwareReleases";
 import {
 	activeOtaAttempt,
 	createOtaAttempt,

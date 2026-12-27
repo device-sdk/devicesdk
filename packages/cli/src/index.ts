@@ -809,7 +809,7 @@ Restore is offline: on the server host, with the server stopped,
 
 const otaCmd = program
 	.command("ota")
-	.description("Manage signed OTA releases and offers (ESP32)");
+	.description("Manage signed OTA releases and offers");
 
 otaCmd
 	.command("keys")

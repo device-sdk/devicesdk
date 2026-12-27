@@ -14,6 +14,7 @@
 #include "lwip/sockets.h"
 
 #include "portal_form.h"
+#include "portal_page.h"
 
 static const char *TAG = "WifiPortal";
 
@@ -25,7 +26,7 @@ static const char *TAG = "WifiPortal";
 static const wifi_portal_config_t *s_config;
 static volatile bool s_active;
 static volatile bool s_saved;
-static wifi_ap_record_t *s_networks;
+static char (*s_networks)[33];
 static uint16_t s_network_count;
 
 bool wifi_portal_active(void) { return s_active; }
@@ -37,78 +38,43 @@ bool wifi_portal_has_client(void) {
 
 // ----------------------------------------------------------------- web page
 
-static const char PAGE_HEAD[] =
-    "<!doctype html><html lang=en><meta charset=utf-8>"
-    "<meta name=viewport content='width=device-width,initial-scale=1'>"
-    "<title>DeviceSDK Wi-Fi setup</title><style>"
-    "body{font:16px system-ui,sans-serif;max-width:26rem;margin:0 auto;padding:1.5rem;color:#1c1c1e}"
-    "label{display:block;margin:1rem 0 .25rem}"
-    "input,button{font:inherit;box-sizing:border-box;width:100%;padding:.75rem;border:1px solid #bbb;border-radius:8px}"
-    "button{margin-top:.5rem;background:#fff;text-align:left}"
-    "button[type=submit]{margin-top:1.5rem;background:#1976d2;border:0;color:#fff;text-align:center}"
-    ".error{background:#fdecea;color:#a11;padding:.75rem;border-radius:8px}"
-    "</style><h1>Wi-Fi setup</h1>";
-
-/** Sends `before`, the escaped `text` and `after`. */
-static void send_escaped(httpd_req_t *req, const char *before, const char *text,
-                         const char *after) {
-    // 32-byte names and hosts, up to 6 bytes per escaped character.
-    char escaped[33 * 6 + 1];
-    portal_html_escape(text, escaped, sizeof(escaped));
-    httpd_resp_sendstr_chunk(req, before);
-    if (escaped[0]) httpd_resp_sendstr_chunk(req, escaped);
-    httpd_resp_sendstr_chunk(req, after);
+static void write_chunk(void *ctx, const char *text) {
+    httpd_resp_sendstr_chunk((httpd_req_t *)ctx, text);
 }
 
-static void send_failure(httpd_req_t *req) {
-    if (s_config->ssid[0] == '\0') return;
-    const char *why;
+static portal_failure_t last_failure(void) {
     switch (s_config->last_failure()) {
         case 0:
-            return;
+            return PORTAL_NO_FAILURE;
         case WIFI_REASON_NO_AP_FOUND:
         case WIFI_REASON_NO_AP_FOUND_W_COMPATIBLE_SECURITY:
         case WIFI_REASON_NO_AP_FOUND_IN_AUTHMODE_THRESHOLD:
-            why = ": network not found. Only 2.4 GHz networks work.</p>";
-            break;
+            return PORTAL_NOT_FOUND;
         case WIFI_REASON_4WAY_HANDSHAKE_TIMEOUT:
         case WIFI_REASON_AUTH_FAIL:
         case WIFI_REASON_HANDSHAKE_TIMEOUT:
         case WIFI_REASON_MIC_FAILURE:
-            why = ": the password was not accepted.</p>";
-            break;
+            return PORTAL_BAD_PASSWORD;
         default:
-            why = ".</p>";
+            return PORTAL_FAILED;
     }
-    send_escaped(req, "<p class=error>Could not connect to ", s_config->ssid, why);
 }
 
 static esp_err_t send_form(httpd_req_t *req, const char *error, const char *ssid,
                            const char *host) {
+    const portal_page_t page = {
+        .device_id = s_config->device_id,
+        .ssid = ssid,
+        .host = host,
+        .error = error,
+        .failure = last_failure(),
+        .known_ssid = s_config->ssid,
+        .networks = (const char (*)[33])s_networks,
+        .network_count = s_network_count,
+    };
     httpd_resp_set_type(req, "text/html");
     httpd_resp_set_hdr(req, "Cache-Control", "no-store");
-    httpd_resp_sendstr_chunk(req, PAGE_HEAD);
-    if (error) {
-        send_escaped(req, "<p class=error>", error, "</p>");
-    } else {
-        send_failure(req);
-    }
-    send_escaped(req, "<p>Device: <b>", s_config->device_id, "</b></p><form method=post action=/save>");
-    for (uint16_t i = 0; i < s_network_count; i++) {
-        // The name reaches the script as text, never as code.
-        send_escaped(req,
-                     "<button type=button onclick=\"var f=this.form;"
-                     "f.ssid.value=this.textContent;f.pass.focus()\">",
-                     (const char *)s_networks[i].ssid, "</button>");
-    }
-    send_escaped(req, "<label for=ssid>Wi-Fi name</label><input id=ssid name=ssid maxlength=32 required value=\"",
-                 ssid, "\">");
-    httpd_resp_sendstr_chunk(req,
-                             "<label for=pass>Wi-Fi password</label>"
-                             "<input id=pass name=pass type=password maxlength=63 autocomplete=off>");
-    send_escaped(req, "<label for=host>Server address</label><input id=host name=host maxlength=32 required value=\"",
-                 host, "\">");
-    httpd_resp_sendstr_chunk(req, "<button type=submit>Save and connect</button></form></html>");
+    portal_page_form(&page, write_chunk, req);
     return httpd_resp_sendstr_chunk(req, NULL);
 }
 
@@ -136,14 +102,8 @@ static esp_err_t handle_save(httpd_req_t *req) {
     }
     body[got] = '\0';
 
-    char ssid[33] = "", password[64] = "", host[33] = "";
-    const char *error = NULL;
-    if (!portal_form_get(body, "ssid", ssid, sizeof(ssid)) ||
-        !portal_form_get(body, "pass", password, sizeof(password)) ||
-        !portal_form_get(body, "host", host, sizeof(host))) {
-        error = "One of the values is too long.";
-    }
-    if (!error) error = portal_validate(ssid, password, host);
+    char ssid[33], password[64], host[33];
+    const char *error = portal_page_read(body, ssid, password, host);
     if (!error && !s_config->save(ssid, password, host)) {
         error = "Could not store the settings. Try again.";
     }
@@ -152,9 +112,7 @@ static esp_err_t handle_save(httpd_req_t *req) {
     if (error) return send_form(req, error, ssid, host);
 
     httpd_resp_set_type(req, "text/html");
-    httpd_resp_sendstr_chunk(req, PAGE_HEAD);
-    send_escaped(req, "<p>Saved. The device now restarts and connects to <b>", ssid,
-                 "</b>.</p><p>If it can't, this network appears again in about a minute.</p></html>");
+    portal_page_saved(ssid, write_chunk, req);
     const esp_err_t sent = httpd_resp_sendstr_chunk(req, NULL);
     s_saved = true;
     return sent;
@@ -213,21 +171,23 @@ static void scan_networks(void) {
     uint16_t found = MAX_NETWORKS;
     s_network_count = 0;
     s_networks = calloc(MAX_NETWORKS, sizeof(*s_networks));
-    if (!s_networks) return;
+    wifi_ap_record_t *records = calloc(MAX_NETWORKS, sizeof(*records));
     // The scan fails while the station is in the middle of an attempt.
     esp_wifi_disconnect();
-    if (esp_wifi_scan_start(NULL, true) != ESP_OK ||
-        esp_wifi_scan_get_ap_records(&found, s_networks) != ESP_OK) {
-        esp_wifi_clear_ap_list();
-        return;
-    }
-    for (uint16_t i = 0; i < found; i++) {
-        bool keep = s_networks[i].ssid[0] != '\0';
-        for (uint16_t j = 0; keep && j < s_network_count; j++) {
-            keep = strcmp((char *)s_networks[i].ssid, (char *)s_networks[j].ssid) != 0;
+    if (s_networks && records && esp_wifi_scan_start(NULL, true) == ESP_OK &&
+        esp_wifi_scan_get_ap_records(&found, records) == ESP_OK) {
+        for (uint16_t i = 0; i < found; i++) {
+            const char *name = (const char *)records[i].ssid;
+            bool keep = name[0] != '\0';
+            for (uint16_t j = 0; keep && j < s_network_count; j++) {
+                keep = strcmp(name, s_networks[j]) != 0;
+            }
+            if (keep) strcpy(s_networks[s_network_count++], name);
         }
-        if (keep) s_networks[s_network_count++] = s_networks[i];
+    } else {
+        esp_wifi_clear_ap_list();
     }
+    free(records);
 }
 
 static bool start_access_point(esp_netif_t *netif) {

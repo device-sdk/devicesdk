@@ -85,13 +85,16 @@ set(TESTABLE_SOURCES
     ../main/boot_reason.c
     ../main/build_seq.c
     ../main/trust_store.c
-    ../main/sha256.c
+    ../../common/sha256.c
     ../main/ota_canonical.c
-    ../main/config_seed.c
+    ../../common/config_seed.c
     ../main/config_store.c
     ../main/heap_guard_policy.c
     ../main/heap_guard_state.c
-    ../main/portal_form.c
+    ../../common/portal_form.c
+    ../../common/portal_page.c
+    ../../common/ota_manifest.c
+    ../../common/ota_policy.c
 )
 
 # Mock sources
@@ -141,6 +144,7 @@ function(add_devicesdk_test_target target_name)
 
     target_include_directories(${target_name} PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/../main
+        ${CMAKE_CURRENT_SOURCE_DIR}/../../common
         ${CMAKE_CURRENT_SOURCE_DIR}/mocks
         ${cjson_SOURCE_DIR}
         ${mbedtls_SOURCE_DIR}/include

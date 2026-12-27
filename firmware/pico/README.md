@@ -5,8 +5,7 @@ connects the board to Wi-Fi and opens a persistent WebSocket to the **DeviceSDK 
 run yourself** (on your LAN), so your TypeScript device script can drive the hardware
 (GPIO, I2C, SPI, UART, onboard LED) and receive events back in real time.
 
-On a LAN the connection is plain `ws://<server>:<port>`; for a bare hostname it uses TLS on
-443. See the root `AGENTS.md` for the host/port heuristic.
+The connection always uses TLS, with the CA of your server inside the image.
 
 ## You normally don't build this
 
@@ -20,7 +19,7 @@ The CLI downloads a prebuilt firmware image and the server patches **your** conf
 - Wi-Fi SSID/password, API token, server host, and project/device IDs - into the binary
 before it's written to the board. Prebuilt binaries are published to versioned GitHub
 Releases (tagged `firmware-pico@vX.Y.Z`) only when the changeset "Version packages"
-PR bumps the firmware version, and bundled into the Docker image.
+PR bumps the firmware version. The server downloads the release that belongs to its version.
 
 The rest of this document is for **firmware contributors** building from source.
 
@@ -52,11 +51,43 @@ cmake -S . -B build -G "Ninja"
 ninja -C build
 ```
 
-This produces `build/devicesdk-client.uf2`.
+This produces:
 
-Validate the UF2 structure, CA slots, markers and checksums (without publishing)
-with `python3 firmware/scripts/validate-artifacts.py` from the repository root;
-see [`firmware/docs/validate-artifacts.md`](../docs/validate-artifacts.md).
+- `build/devicesdk-client.uf2`: for USB. It has the bootloader, an empty boot state and
+  the application for slot A.
+- `build/devicesdk-app.bin`: for an update over the network. It has the application for
+  slot A and for slot B; the board writes only the one of its free slot.
+
+`make build-all` builds both boards into `dist/` with the names of a release, sidecar JSON
+files and `SHA256SUMS`. CI uses the same script (`scripts/build-boards.sh`).
+
+Validate these files (without publishing) with `python3 firmware/scripts/validate-artifacts.py`
+from the repository root; see
+[`firmware/docs/validate-artifacts.md`](../docs/validate-artifacts.md).
+
+### Bootloader and slots
+
+A small bootloader starts the application of one of two slots. A new image gets one trial
+start: when it crashes, hangs or is never confirmed, the board goes back to the other slot.
+See [`IMPLEMENTATIONS.md`](IMPLEMENTATIONS.md) for the flash map and for how an update works.
+
+### Tests
+
+```bash
+pnpm test            # host tests, also every power cut during an update
+make test-emulator   # builds both boards, needs Node
+```
+
+The emulator tests run the real boot ROM, the real bootloader and small test applications on
+an emulated RP2040 and RP2350. They also start the real firmware in both slots, up to the
+Wi-Fi chip, which the emulators do not have.
+
+`test/host` runs the whole application on Linux against a real server, with an update and the
+Wi-Fi setup. After `make build-all`, with Bun, busybox and the packages of the repository:
+
+```bash
+make test-host
+```
 
 ### Flash
 
@@ -65,19 +96,17 @@ in - it mounts as `RPI-RP2`) and either drag `devicesdk-client.uf2` onto the dri
 `picotool`:
 
 ```bash
-picotool load build/devicesdk-client.uf2
+picotool load build/devicesdk-client.uf2 -fx
 ```
+
+Do not load an `.elf` file: it has only one of the parts.
 
 ## Device status & remote control
 
 ### LED status codes
 
-The onboard LED indicates the device's status:
-
-- **Booting**: three rapid blinks on startup.
-- **Wi-Fi connection failure**: one long blink, repeating.
-- **WebSocket connection failure**: two long blinks then one short blink, repeating (retries every 5 seconds).
-- **Connected**: five rapid blinks, then the LED turns off and becomes available for remote control.
+One blink: started. Two: Wi-Fi. Three: connected to the server. After that the LED belongs to
+your script.
 
 ### Remote LED control
 

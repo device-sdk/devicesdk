@@ -69,10 +69,10 @@ You can't install an older build over the network. Flash the board [over USB](/c
 
 | Problem | What to do |
 |---|---|
-| Signing and firmware downloads for ESP32 answer `503 ota_unavailable` | The active key is not one the devices trust. Restore the right `.ota-signing-key` from a backup |
+| Signing, and firmware downloads for an ESP32, answer `503 ota_unavailable` | The active key is not one the devices trust. Restore the right `.ota-signing-key` from a backup |
 | The server doesn't start because a key file can't be read | Restore the data directory from an encrypted [backup](/guides/self-hosting/#backup-and-restore) |
 
-These problems don't affect the firmware of Pico boards.
+A Pico can still be flashed over USB in the first case, but it can't update over the network until you flash it again with the right key.
 
 **Limit:** there is no way yet to replace the active key or the CA on devices over the network. After you change one, flash the devices over USB. `devicesdk ota trust` shows the signed history of trusted keys.
 

@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <string>
+#include <vector>
 
 /**
  * Firmware capability table (F1.3), Pico side.
@@ -49,14 +50,21 @@ struct devicesdk_telemetry_t {
     bool failsafe_applied = false;  // The fail-safe outputs were set while offline
 };
 
+/** What the server needs to know to offer an update over the network. */
+struct devicesdk_update_info_t {
+    uint32_t flash_size = 0;
+    std::vector<std::string> key_ids;  // of the signatures that the board accepts
+};
+
 /** Whether this firmware implements a command type. */
 bool devicesdk_command_is_supported(const char *type);
 
 /**
  * Builds the full `device_connected` frame (envelope included) advertising the
  * protocol version, firmware/device identity, capability list and limits.
- * `telemetry` is optional; pass nullptr to omit it.
+ * `telemetry` and `update` are optional; pass nullptr to omit them.
  */
 std::string devicesdk_build_connected_message(const char *firmware_version,
                                               const char *device_type,
-                                              const devicesdk_telemetry_t *telemetry = nullptr);
+                                              const devicesdk_telemetry_t *telemetry = nullptr,
+                                              const devicesdk_update_info_t *update = nullptr);

@@ -40,7 +40,7 @@ export class OtaSigningError extends Error {
 	}
 }
 
-const TARGET = /^[a-z0-9]+-(4mb|8mb)$/;
+const TARGET = /^([a-z0-9]+-(4mb|8mb)|pico2?-w)$/;
 
 const targetLocks = new Map<string, Promise<unknown>>();
 
@@ -106,7 +106,7 @@ export async function signReleaseManifest(opts: {
 	if (!TARGET.test(opts.target)) {
 		throw new OtaSigningError(
 			"invalid_target",
-			`target must be <chip>-4mb or <chip>-8mb, got '${opts.target}'`,
+			`target must be <chip>-4mb, <chip>-8mb, pico-w or pico2-w, got '${opts.target}'`,
 		);
 	}
 	if (opts.sha256 !== undefined && !/^[a-f0-9]{64}$/.test(opts.sha256)) {
@@ -220,6 +220,7 @@ export async function signReleaseManifest(opts: {
 			}
 			await verifyFirmwareAttestation({
 				repo: opts.firmwareRepo,
+				family: opts.target.startsWith("pico") ? "pico" : "esp32",
 				sha256: snapshotSha,
 				cacheDir: opts.attestationCacheDir,
 			});

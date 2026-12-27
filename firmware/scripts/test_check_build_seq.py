@@ -90,3 +90,73 @@ def test_rejects_invalid_build_seq(tmp_path: Path, seq: str) -> None:
     root = init_repo(tmp_path, "0.3.3", "1")
     (root / "firmware" / "BUILD_SEQ").write_text(seq + "\n", encoding="utf-8")
     assert run_gate(root).returncode == 1
+
+
+def init_families(tmp_path: Path, esp32: str, pico: str, seq: str) -> Path:
+    root = init_repo(tmp_path, "0.0.0", seq)
+    set_versions(root, esp32=esp32, pico=pico)
+    write_seq(root, seq)
+    return root
+
+
+def set_versions(root: Path, **versions: str) -> None:
+    for family, version in versions.items():
+        directory = root / "firmware" / family
+        directory.mkdir(exist_ok=True)
+        (directory / "package.json").write_text(
+            json.dumps({"version": version}), encoding="utf-8"
+        )
+
+
+def gate(root: Path, family: str) -> int:
+    return subprocess.run(
+        [
+            sys.executable,
+            str(SCRIPT),
+            str(root),
+            str(root / "firmware" / "BUILD_SEQ"),
+            str(root / "firmware" / family / "package.json"),
+        ],
+        capture_output=True,
+    ).returncode
+
+
+def test_pico_release_must_advance_past_the_last_pico_release(tmp_path: Path) -> None:
+    root = init_families(tmp_path, "1.0.0", "1.0.0", "3")
+    run_git(root, "tag", "firmware-pico@v1.0.0")
+    run_git(root, "tag", "firmware-esp32@v1.0.0")
+    assert gate(root, "pico") == 0
+    set_versions(root, pico="1.1.0")
+    assert gate(root, "pico") == 1
+    write_seq(root, "4")
+    assert gate(root, "pico") == 0
+    # The ESP32 version is released, only the counter moved because of the Pico.
+    assert gate(root, "esp32") == 0
+    run_git(root, "tag", "firmware-pico@v1.1.0")
+    assert gate(root, "esp32") == 0
+    # Nobody made a release with this number.
+    write_seq(root, "5")
+    assert gate(root, "esp32") == 1
+    assert gate(root, "pico") == 1
+
+
+def test_both_families_can_release_from_one_commit(tmp_path: Path) -> None:
+    root = init_families(tmp_path, "1.0.0", "1.0.0", "1")
+    for family in ("esp32", "pico"):
+        run_git(root, "tag", f"firmware-{family}@v1.0.0")
+    set_versions(root, esp32="1.1.0", pico="1.1.0")
+    write_seq(root, "2")
+    assert gate(root, "esp32") == 0
+    run_git(root, "tag", "firmware-esp32@v1.1.0")
+    # The workflow of the Pico runs later than the one of the ESP32.
+    assert gate(root, "pico") == 0
+    run_git(root, "tag", "firmware-pico@v1.1.0")
+    assert gate(root, "esp32") == 0
+    assert gate(root, "pico") == 0
+
+
+def test_a_family_must_not_go_behind_the_other(tmp_path: Path) -> None:
+    root = init_families(tmp_path, "1.0.0", "1.0.0", "9")
+    run_git(root, "tag", "firmware-esp32@v1.0.0")
+    write_seq(root, "8")
+    assert gate(root, "pico") == 1

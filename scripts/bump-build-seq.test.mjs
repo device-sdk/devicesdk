@@ -26,8 +26,8 @@ function git(root, ...args) {
 	assert.equal(result.status, 0, result.stderr);
 }
 
-function writeVersion(root, version) {
-	const packagePath = path.join(root, "firmware", "esp32", "package.json");
+function writeVersion(root, version, family = "esp32") {
+	const packagePath = path.join(root, "firmware", family, "package.json");
 	const pkg = JSON.parse(readFileSync(packagePath, "utf8"));
 	pkg.version = version;
 	writeFileSync(packagePath, `${JSON.stringify(pkg, null, "\t")}\n`);
@@ -36,16 +36,19 @@ function writeVersion(root, version) {
 function initRepo(version = "1.0.0", seq = "1") {
 	const root = mkdtempSync(path.join(os.tmpdir(), "bump-build-seq-"));
 	roots.push(root);
-	mkdirSync(path.join(root, "firmware", "esp32"), { recursive: true });
+	for (const family of ["esp32", "pico"]) {
+		const directory = path.join(root, "firmware", family);
+		mkdirSync(directory, { recursive: true });
+		writeFileSync(
+			path.join(directory, "package.json"),
+			`${JSON.stringify(
+				{ name: `@devicesdk/firmware-${family}`, version, private: true },
+				null,
+				"\t",
+			)}\n`,
+		);
+	}
 	writeFileSync(path.join(root, "firmware", "BUILD_SEQ"), `${seq}\n`);
-	writeFileSync(
-		path.join(root, "firmware", "esp32", "package.json"),
-		`${JSON.stringify(
-			{ name: "@devicesdk/firmware-esp32", version, private: true },
-			null,
-			"\t",
-		)}\n`,
-	);
 	git(root, "init", "-q");
 	git(root, "config", "user.email", "test@example.com");
 	git(root, "config", "user.name", "Test");
@@ -72,6 +75,26 @@ test("version changed increments BUILD_SEQ by one", () => {
 	const result = runBump(root);
 
 	assert.equal(result.status, 0, result.stderr);
+	assert.equal(readSeq(root), "2\n");
+});
+
+test("a new Pico version increments BUILD_SEQ too", () => {
+	const root = initRepo("1.0.0", "1");
+	writeVersion(root, "1.1.0", "pico");
+
+	const result = runBump(root);
+
+	assert.equal(result.status, 0, result.stderr);
+	assert.equal(readSeq(root), "2\n");
+});
+
+test("new versions of both families increment BUILD_SEQ once", () => {
+	const root = initRepo("1.0.0", "1");
+	writeVersion(root, "1.1.0", "pico");
+	writeVersion(root, "1.0.1", "esp32");
+
+	assert.equal(runBump(root).status, 0);
+	assert.equal(runBump(root).status, 0);
 	assert.equal(readSeq(root), "2\n");
 });
 

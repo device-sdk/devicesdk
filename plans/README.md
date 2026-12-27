@@ -39,6 +39,7 @@ done.
 | 015  | Flash devices from the dashboard: WebSerial ESP32 + patched UF2 download | P2 | M | — (retest after 008) | DONE (ESP32-C61 flashed over USB; no Pico tested) |
 | 016  | Agent-first revamp: modern MCP, robust firmware and capabilities | P1 | L | 003, 014 | F0 DONE, F1.1 DONE, F1.3 DONE, F1.2/F1.4 IN PROGRESS, F2 DONE (26 tools, docs search, simulate, CLI --json, WS2812), F3 DONE |
 | 017  | OTA assinado e TLS com CA fixada: desenho de F6.2/F6.3 | P1 | L | 016 F6.1 | DESENHO (so documento, implementacao por aprovar) |
+| 026  | Pico: Wi-Fi setup from a phone and updates over the network | P1 | L | 010, 017 | DONE (emulators and a Linux build; no Pico tested) |
 
 Status values: TODO | IN PROGRESS | DONE | BLOCKED (with one-line reason) | REJECTED (with one-line rationale)
 

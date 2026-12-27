@@ -34,10 +34,10 @@
               v-model="ssid"
               outlined
               label="Wi-Fi name"
-              :hint="isEsp32 ? '2.4 GHz only. Leave empty to set it up later from a phone' : '2.4 GHz networks only'"
+              hint="2.4 GHz only. Leave empty to set it up later from a phone"
               autocomplete="off"
               lazy-rules
-              :rules="[(value: string) => isEsp32 || !!value || 'Enter the Wi-Fi name', maxBytes(32)]"
+              :rules="[maxBytes(32)]"
             />
             <q-input
               v-model="pass"
@@ -115,8 +115,8 @@
           <q-icon name="check_circle" size="20px" class="q-mr-sm" /> The device is online.
         </div>
         <WifiSetupSteps
-          v-else-if="isEsp32 && !ssid && setup"
-          intro="The device opens its own network in a few seconds."
+          v-else-if="!ssid && setup"
+          intro="The device opens its own network a few seconds after it starts."
           v-bind="setup"
         />
         <div v-else-if="connection === 'waiting'" class="row items-center" role="status">
@@ -279,9 +279,9 @@ async function submit() {
       saveFile(await download(board.value));
     }
     // Only a hint for the last step, so a failure here is not an error.
-    setup.value = isEsp32.value
-      ? await deviceService.getWifiSetup(props.projectId, props.deviceId).catch(() => null)
-      : null;
+    setup.value = await deviceService
+      .getWifiSetup(props.projectId, props.deviceId)
+      .catch(() => null);
     phase.value = 'done';
     waitForDevice(before.connected_since);
   } catch (e) {

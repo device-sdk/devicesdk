@@ -4,6 +4,7 @@ import { mkdtemp, writeFile } from "node:fs/promises";
 import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 import { canonicalTrustUpdate } from "../../src/foundation/otaCanonical";
+import { getOtaKeys } from "../../src/foundation/otaKeys";
 import { ensureTlsMaterial } from "../../src/foundation/tlsCerts";
 import { trustCrc32 } from "../../src/foundation/trustBlock";
 import { TestServer } from "../harness";
@@ -78,12 +79,14 @@ function buildEsp32BlobAt(appOffset: number): Uint8Array {
 }
 
 const UF2_BLOCK_SIZE = 512;
+const PICO_KEYS_OFFSET = 5000;
 
 /** UF2 with two CA slots and credential placeholders in a later block. */
-function buildUf2Blob(offset = 0): Uint8Array {
-	const data = new Uint8Array(4864);
+function buildUf2Blob(offset = 0, updateKeys = true): Uint8Array {
+	const data = new Uint8Array(5376);
 	data.set(new TextEncoder().encode("PICO-CA0\n"), 0);
 	data.set(new TextEncoder().encode("PICO-CA1\n"), 2048);
+	if (updateKeys) data.set(enc.encode("PICO-KEYS\n"), PICO_KEYS_OFFSET);
 	data.set(enc.encode(PLACEHOLDERS), 4096 + offset);
 	const blocks = Math.ceil(data.length / 256);
 	const bytes = new Uint8Array(blocks * UF2_BLOCK_SIZE);
@@ -422,6 +425,8 @@ describe("firmware download endpoint", () => {
 			expect(pico.status).toBe(200);
 			const uf2 = new Uint8Array(await pico.arrayBuffer());
 			expect(new DataView(uf2.buffer).getUint32(0, true)).toBe(0x0a324655);
+			// Without keys: this board updates over USB only.
+			expect(uf2Data(uf2)[PICO_KEYS_OFFSET]).toBe(0);
 
 			const esp = await download({
 				device_type: "esp32c61",
@@ -521,13 +526,33 @@ describe("firmware download endpoint", () => {
 		const patchedText = new TextDecoder("latin1").decode(uf2Data(out));
 		expect(patchedText).toContain(material.caPem.trim());
 		expect(patchedText).toContain(material.standbyCaPem.trim());
-		const picoData = uf2Data(out);
-		expect(new TextDecoder("latin1").decode(picoData)).toContain(
-			"DEVICESDK_UNPATCHED_IMG",
-		);
+		expect(patchedText).not.toContain("DEVICESDK_UNPATCHED_IMG");
+		// The board accepts updates with either of the signing keys.
+		const keys = await getOtaKeys(srv.services.config.dataDir);
+		const slot = uf2Data(out).subarray(PICO_KEYS_OFFSET);
+		expect(slot[0]).toBe(2);
+		expect(slot[1]).toBe(keys.activeSpkiDer.length);
+		expect(slot[2]).toBe(0);
+		expect([...slot.subarray(3, 3 + keys.activeSpkiDer.length)]).toEqual([
+			...keys.activeSpkiDer,
+		]);
 		expect(new TextDecoder("latin1").decode(out)).toContain(
 			"BEGIN CERTIFICATE",
 		);
+	});
+
+	test("pico-w: still flashes a release from before updates over the network", async () => {
+		const s = await srv.scaffold({ projectSlug: "fw-old", deviceSlug: "dp" });
+		await srv.services.FIRMWARES.put(
+			"devicesdk-pico-w-client.uf2",
+			buildUf2Blob(0, false),
+		);
+		const res = await downloadRaw("fw-old", "dp", s.auth.token, {
+			device_type: "pico-w",
+		});
+		expect(res.status).toBe(200);
+		const data = uf2Data(new Uint8Array(await res.arrayBuffer()));
+		expect(data.subarray(PICO_KEYS_OFFSET).every((b) => b === 0)).toBe(true);
 	});
 
 	test("pico2-w: accepts the extra first block of an RP2350 image", async () => {

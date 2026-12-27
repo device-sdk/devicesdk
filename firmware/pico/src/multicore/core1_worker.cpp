@@ -47,11 +47,18 @@ static void set_failsafe_outputs(void) {
     s_failsafe_applied = true;
 }
 
+static volatile bool s_started = false;
+
+void core1_worker_start(void) {
+    s_started = true;
+}
+
 void core1_entry(void) {
     flash_safe_execute_core_init();
+    while (!s_started) tight_loop_contents();
     uint32_t last_failsafe_poll = 0;
+    static worker_command_t cmd;  // Too big for the stack: more than 4 KB
     while (true) {
-        worker_command_t cmd;
 
         // Process queued commands (non-blocking check)
         if (queue_try_remove(&g_command_queue, &cmd)) {

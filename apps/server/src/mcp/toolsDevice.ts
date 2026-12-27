@@ -223,7 +223,7 @@ export function registerDeviceTools(
 			title: TOOL_ANNOTATIONS.devicesdk_wifi_setup.title,
 			description: scopedDescription(
 				"devicesdk_wifi_setup",
-				"Name and password of the network that an ESP32 opens when it cannot join its " +
+				"Name and password of the network that a device opens when it cannot join its " +
 					"Wi-Fi. The user joins it with a phone to choose another network. Give the " +
 					"password only to the user: whoever has it can change the device's Wi-Fi.",
 			),

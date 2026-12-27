@@ -23,12 +23,14 @@
 #define MEM_SIZE                    16000
 #define MEMP_NUM_TCP_SEG            48
 #define MEMP_NUM_ARP_QUEUE          10
-#define PBUF_POOL_SIZE              48
+// 1.5 KB each. More than TCP_WND, so that other packets still have room.
+#define PBUF_POOL_SIZE              24
 #define LWIP_ARP                    1
 #define LWIP_ETHERNET               1
 #define LWIP_ICMP                   1
 #define LWIP_RAW                    1
-#define TCP_WND                     (8 * TCP_MSS)
+// A TLS record of 16 KB must fit, or a download stops in the middle of one.
+#define TCP_WND                     (12 * TCP_MSS)
 #define TCP_MSS                     1460
 #define TCP_SND_BUF                 (8 * TCP_MSS)
 #define TCP_SND_QUEUELEN            ((4 * (TCP_SND_BUF) + (TCP_MSS - 1)) / (TCP_MSS))

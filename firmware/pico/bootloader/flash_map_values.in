@@ -1,0 +1,8 @@
+// CMake reads the numbers of flash_map.h from here, after the preprocessor.
+#define FLASH_MAP_LINKER
+#include "flash_map.h"
+BOOTLOADER_OFFSET_IS BOOTLOADER_OFFSET
+BOOTLOADER_SIZE_IS BOOTLOADER_SIZE
+SLOT_A_OFFSET_IS SLOT_A_OFFSET
+SLOT_B_OFFSET_IS SLOT_B_OFFSET
+SLOT_SIZE_IS SLOT_SIZE

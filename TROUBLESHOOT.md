@@ -571,3 +571,17 @@ uint8_t com_pins = (height == 32) ? 0x02 : 0x12;
 **Root Cause**: `esp_websocket_client` reads and writes the TLS connection from two tasks without a common lock. With `CONFIG_MBEDTLS_DYNAMIC_BUFFER`, a read frees and allocates the input buffer. With renegotiation enabled, a write compares a counter in that buffer, which can be NULL at that moment.
 **Solution**: `CONFIG_MBEDTLS_SSL_RENEGOTIATION` is off. `scripts/check-sdkconfig.py` refuses a build that has it.
 **Rule**: Decode the addresses of a crash with `riscv32-esp-elf-addr2line -e build/devicesdk-client.elf -fpia <MEPC> <RA> ...` before guessing. A short test does not find races: run the load test for hours after a change to TLS or memory settings.
+
+### Pico: the board never connects again after the server or the router restarts
+**Date**: 2026-12-27
+**Question/Problem**: With firmware 1.0.0 a Pico stayed offline after the first lost connection, until a restart.
+**Root Cause**: The code waited for `cyw43_wifi_link_status(...) == CYW43_LINK_UP`. That function only knows the radio and returns `CYW43_LINK_JOIN` at best.
+**Solution**: `cyw43_tcpip_link_status()`, which also looks at the address. `test/host/run.py` restarts the server and the router.
+**Rule**: Test that a connection comes back, not only that it starts.
+
+### Pico: writing in the flash with data from the flash, or before core 1 runs
+**Date**: 2026-12-27
+**Question/Problem**: A write in the flash hangs or crashes the board.
+**Root Cause**: During `flash_range_program` nobody can read the flash. The data must be in RAM, and `flash_safe_execute` waits for core 1, which must have called `flash_safe_execute_core_init()`.
+**Solution**: All writes use `src/flash_io.cpp`, with a copy of the page in RAM. Core 1 starts before the settings load.
+**Rule**: Never call the flash functions of the SDK directly.

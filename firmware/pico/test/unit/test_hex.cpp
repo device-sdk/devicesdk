@@ -30,3 +30,14 @@ TEST(ParseHexByte, RejectsOutOfRangeAndOverflow) {
     EXPECT_FALSE(parse_hex_byte("-1", &out));
     EXPECT_FALSE(parse_hex_byte("FFFFFFFFFFFFFFFFFFFFFFFF", &out));
 }
+
+TEST(HexToBytes, DecodesWholeText) {
+    uint8_t out[3];
+    EXPECT_EQ(hex_to_bytes("0aFF10", out, sizeof(out)), 3u);
+    EXPECT_EQ(out[0], 0x0A);
+    EXPECT_EQ(out[1], 0xFF);
+    EXPECT_EQ(out[2], 0x10);
+    EXPECT_EQ(hex_to_bytes("0aFF1", out, sizeof(out)), 0u);
+    EXPECT_EQ(hex_to_bytes("0aFF1001", out, sizeof(out)), 0u);
+    EXPECT_EQ(hex_to_bytes("zz", out, sizeof(out)), 0u);
+}

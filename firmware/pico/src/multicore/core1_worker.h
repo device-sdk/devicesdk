@@ -16,6 +16,9 @@ void core1_entry(void);
 // Initialize Core 1 worker state (called before multicore_launch_core1)
 void core1_worker_init(void);
 
+// Core 1 takes commands from now on
+void core1_worker_start(void);
+
 // Core 0 tells Core 1 whether the server is connected, for the fail-safe
 void core1_set_connected(bool connected);
 

@@ -17,11 +17,13 @@
 #include "pico/flash.h"
 #include "hardware/watchdog.h"
 #include "pico/rand.h"
-#include "lwip/netif.h"
-#include "lwip/ip4_addr.h"
 #include "backoff.h"
 #include "utils/json_guard.h"
 #include "utils/boot_flags.h"
+#include "ota_client.h"
+#include "settings_flash.h"
+#include "wifi_link.h"
+#include "worker_replies.h"
 #include "../common/server_address.h"
 #include <cstring>
 #include <cstdlib>
@@ -54,6 +56,8 @@ static WsMessageAssembler g_ws_assembler;
 // Hardware watchdog: reboot if the main loop ever stops feeding it (lwIP/TLS
 // deadlock, runaway blocking call). RP2040/RP2350 cap the period at ~8.3 s.
 #define MAIN_WATCHDOG_TIMEOUT_MS 8000
+
+#define CORE1_STACK_BYTES 4096
 
 // Global WebSocket client pointer for sending responses
 static WebsocketClient* g_client = nullptr;
@@ -111,6 +115,14 @@ static void dispatch_ws_message(WebsocketClient& client, const char* data, size_
                 client.rate_limit_retry_after_ms = retry_secs * 1000U;
                 printf("[WS] Rate limited: retry after %u seconds\n", retry_secs);
             }
+        }
+        return;
+    }
+
+    if (type == "ota_begin" || type == "ota_commit") {
+        auto payload = obj.find("payload");
+        if (payload != obj.end() && payload->second.is<picojson::object>()) {
+            ota_client_handle(type, payload->second.get<picojson::object>());
         }
         return;
     }
@@ -185,312 +197,15 @@ static uint32_t free_heap_bytes() {
     return (uint32_t)(mi.fordblks > 0 ? mi.fordblks : 0);
 }
 
-// Process responses from Core 1 and send via WebSocket
-static void process_worker_responses() {
-    worker_response_t resp;
-
+// Sends the results of Core 1. Returns true after the answer to `reboot`.
+static bool process_worker_responses() {
+    static worker_response_t resp;
+    bool reboot = false;
     while (queue_try_remove(&g_response_queue, &resp)) {
-        picojson::object response;
-        picojson::object payload;
-
-        // Set message ID if present
-        std::string msg_id = resp.message_id;
-
-        if (resp.status == RESPONSE_ERROR) {
-            response["type"] = picojson::value("command_error");
-            payload["error"] = picojson::value(resp.error_msg);
-        } else {
-            switch (resp.original_cmd) {
-                case CMD_GPIO_SET: {
-                    response["type"] = picojson::value("command_ack");
-                    payload["command"] = picojson::value("set_gpio_state");
-                    payload["pin"] = picojson::value((double)resp.data.gpio.pin);
-                    payload["status"] = picojson::value("success");
-                    break;
-                }
-                case CMD_GPIO_GET_DIGITAL: {
-                    response["type"] = picojson::value("pin_state_update");
-                    payload["pin"] = picojson::value((double)resp.data.gpio.pin);
-                    payload["mode"] = picojson::value("digital");
-                    payload["value"] = picojson::value(resp.data.gpio.digital_value ? "high" : "low");
-                    break;
-                }
-                case CMD_GPIO_GET_ANALOG: {
-                    response["type"] = picojson::value("pin_state_update");
-                    payload["pin"] = picojson::value((double)resp.data.gpio.pin);
-                    payload["mode"] = picojson::value("analog");
-                    payload["value"] = picojson::value((double)resp.data.gpio.analog_value);
-                    break;
-                }
-                case CMD_GPIO_CONFIGURE_INPUT:
-                case CMD_GPIO_DISABLE_MONITORING: {
-                    response["type"] = picojson::value("command_ack");
-                    payload["command"] = picojson::value("configure_gpio_input_monitoring");
-                    payload["pin"] = picojson::value((double)resp.data.gpio.pin);
-                    payload["status"] = picojson::value(
-                        resp.original_cmd == CMD_GPIO_DISABLE_MONITORING ? "monitoring_disabled" : "monitoring_enabled");
-                    break;
-                }
-                case CMD_BUTTON_CONFIGURE: {
-                    response["type"] = picojson::value("command_ack");
-                    payload["command"] = picojson::value("configure_button");
-                    payload["pin"] = picojson::value((double)resp.data.gpio.pin);
-                    payload["status"] = picojson::value("success");
-                    break;
-                }
-                case CMD_PWM_SET: {
-                    response["type"] = picojson::value("command_ack");
-                    payload["command"] = picojson::value("set_pwm_state");
-                    payload["status"] = picojson::value("success");
-                    break;
-                }
-                case CMD_I2C_CONFIGURE: {
-                    response["type"] = picojson::value("command_ack");
-                    payload["command"] = picojson::value("i2c_configure");
-                    payload["bus"] = picojson::value((double)resp.data.i2c_configure.bus);
-                    payload["sda_pin"] = picojson::value((double)resp.data.i2c_configure.sda_pin);
-                    payload["scl_pin"] = picojson::value((double)resp.data.i2c_configure.scl_pin);
-                    payload["frequency"] = picojson::value((double)resp.data.i2c_configure.frequency);
-                    payload["status"] = picojson::value("success");
-                    break;
-                }
-                case CMD_I2C_SCAN: {
-                    // Contract (responses.ts I2cScanResult): { bus, addresses_found: string[] }
-                    response["type"] = picojson::value("i2c_scan_result");
-                    payload["bus"] = picojson::value((double)resp.data.i2c_scan.bus);
-                    picojson::array addresses_found;
-                    for (uint8_t i = 0; i < resp.data.i2c_scan.count; i++) {
-                        char addr[8];
-                        snprintf(addr, sizeof(addr), "0x%02X", resp.data.i2c_scan.addresses[i]);
-                        addresses_found.push_back(picojson::value(addr));
-                    }
-                    payload["addresses_found"] = picojson::value(addresses_found);
-                    break;
-                }
-                case CMD_I2C_WRITE: {
-                    response["type"] = picojson::value("command_ack");
-                    payload["command"] = picojson::value("i2c_write");
-                    payload["status"] = picojson::value("success");
-                    break;
-                }
-                case CMD_I2C_READ: {
-                    // Contract (responses.ts I2cReadResult): { bus, address, data: string[] }
-                    // of hex bytes — matching i2c_scan / spi / uart read results.
-                    response["type"] = picojson::value("i2c_read_result");
-                    payload["bus"] = picojson::value((double)resp.data.i2c_read.bus);
-                    char addr[8];
-                    snprintf(addr, sizeof(addr), "0x%02X", resp.data.i2c_read.address);
-                    payload["address"] = picojson::value(addr);
-                    picojson::array data_arr;
-                    for (size_t i = 0; i < resp.data.i2c_read.data_len; i++) {
-                        char hex[8];
-                        snprintf(hex, sizeof(hex), "0x%02X", resp.data.i2c_read.data[i]);
-                        data_arr.push_back(picojson::value(hex));
-                    }
-                    payload["data"] = picojson::value(data_arr);
-                    break;
-                }
-                case CMD_GET_TEMPERATURE: {
-                    response["type"] = picojson::value("temperature_result");
-                    payload["celsius"] = picojson::value((double)resp.data.temperature.celsius);
-                    break;
-                }
-                case CMD_ONEWIRE_SEARCH: {
-                    response["type"] = picojson::value("onewire_search_result");
-                    payload["pin"] = picojson::value((double)resp.data.onewire_search.pin);
-                    picojson::array roms;
-                    for (uint8_t i = 0; i < resp.data.onewire_search.count && i < MAX_ONEWIRE_ROMS; i++) {
-                        char rom_hex[ONEWIRE_ROM_LEN * 2 + 1] = {0};
-                        for (int b = 0; b < ONEWIRE_ROM_LEN; b++) {
-                            snprintf(&rom_hex[b * 2], 3, "%02X", resp.data.onewire_search.roms[i][b]);
-                        }
-                        roms.push_back(picojson::value(rom_hex));
-                    }
-                    payload["roms"] = picojson::value(roms);
-                    break;
-                }
-                case CMD_ONEWIRE_READ_TEMP: {
-                    response["type"] = picojson::value("onewire_temp_result");
-                    payload["pin"] = picojson::value((double)resp.data.onewire_temp.pin);
-                    // Skip ROM reads report an empty rom, per responses.ts.
-                    char rom_hex[ONEWIRE_ROM_LEN * 2 + 1] = {0};
-                    if (resp.data.onewire_temp.has_rom) {
-                        for (int b = 0; b < ONEWIRE_ROM_LEN; b++) {
-                            snprintf(&rom_hex[b * 2], 3, "%02X", resp.data.onewire_temp.rom[b]);
-                        }
-                    }
-                    payload["rom"] = picojson::value(rom_hex);
-                    payload["celsius"] = picojson::value((double)resp.data.onewire_temp.celsius);
-                    break;
-                }
-                case CMD_COUNTER_CONFIGURE: {
-                    response["type"] = picojson::value("command_ack");
-                    payload["command"] = picojson::value("counter_configure");
-                    payload["status"] = picojson::value("success");
-                    break;
-                }
-                case CMD_COUNTER_READ: {
-                    response["type"] = picojson::value("counter_read_result");
-                    payload["pin"] = picojson::value((double)resp.data.counter.pin);
-                    payload["count"] = picojson::value((double)resp.data.counter.count);
-                    payload["elapsed_ms"] = picojson::value((double)resp.data.counter.elapsed_ms);
-                    break;
-                }
-                case CMD_DHT_READ: {
-                    response["type"] = picojson::value("dht_read_result");
-                    payload["pin"] = picojson::value((double)resp.data.dht.pin);
-                    payload["celsius"] = picojson::value((double)resp.data.dht.celsius);
-                    payload["humidity_pct"] = picojson::value((double)resp.data.dht.humidity_pct);
-                    break;
-                }
-                case CMD_FAILSAFE_CONFIGURE: {
-                    response["type"] = picojson::value("command_ack");
-                    payload["command"] = picojson::value("configure_failsafe");
-                    payload["status"] = picojson::value("success");
-                    break;
-                }
-                case CMD_RULES_CONFIGURE: {
-                    response["type"] = picojson::value("command_ack");
-                    payload["command"] = picojson::value("configure_local_rules");
-                    payload["status"] = picojson::value("success");
-                    break;
-                }
-                case CMD_WATCHDOG_CONFIGURE: {
-                    response["type"] = picojson::value("command_ack");
-                    payload["command"] = picojson::value("watchdog_configure");
-                    payload["status"] = picojson::value("success");
-                    break;
-                }
-                case CMD_WATCHDOG_FEED: {
-                    response["type"] = picojson::value("command_ack");
-                    payload["command"] = picojson::value("watchdog_feed");
-                    payload["status"] = picojson::value("success");
-                    break;
-                }
-                case CMD_SPI_CONFIGURE: {
-                    response["type"] = picojson::value("command_ack");
-                    payload["command"] = picojson::value("spi_configure");
-                    payload["status"] = picojson::value("success");
-                    break;
-                }
-                case CMD_SPI_TRANSFER: {
-                    response["type"] = picojson::value("spi_transfer_result");
-                    picojson::array data_arr;
-                    for (size_t i = 0; i < resp.data.spi.data_len; i++) {
-                        char hex[8];
-                        snprintf(hex, sizeof(hex), "0x%02X", resp.data.spi.data[i]);
-                        data_arr.push_back(picojson::value(hex));
-                    }
-                    payload["data"] = picojson::value(data_arr);
-                    payload["length"] = picojson::value((double)resp.data.spi.data_len);
-                    break;
-                }
-                case CMD_SPI_WRITE: {
-                    response["type"] = picojson::value("command_ack");
-                    payload["command"] = picojson::value("spi_write");
-                    payload["status"] = picojson::value("success");
-                    break;
-                }
-                case CMD_SPI_READ: {
-                    response["type"] = picojson::value("spi_read_result");
-                    picojson::array data_arr;
-                    for (size_t i = 0; i < resp.data.spi.data_len; i++) {
-                        char hex[8];
-                        snprintf(hex, sizeof(hex), "0x%02X", resp.data.spi.data[i]);
-                        data_arr.push_back(picojson::value(hex));
-                    }
-                    payload["data"] = picojson::value(data_arr);
-                    payload["length"] = picojson::value((double)resp.data.spi.data_len);
-                    break;
-                }
-                case CMD_UART_CONFIGURE: {
-                    response["type"] = picojson::value("command_ack");
-                    payload["command"] = picojson::value("uart_configure");
-                    payload["status"] = picojson::value("success");
-                    break;
-                }
-                case CMD_UART_WRITE: {
-                    response["type"] = picojson::value("command_ack");
-                    payload["command"] = picojson::value("uart_write");
-                    payload["status"] = picojson::value("success");
-                    break;
-                }
-                case CMD_OFFLINE_CONFIGURE: {
-                    response["type"] = picojson::value("command_ack");
-                    payload["command"] = picojson::value("configure_offline_readings");
-                    payload["status"] = picojson::value("success");
-                    break;
-                }
-                case CMD_UART_LISTEN: {
-                    response["type"] = picojson::value("command_ack");
-                    payload["command"] = picojson::value("uart_listen");
-                    payload["status"] = picojson::value("success");
-                    break;
-                }
-                case CMD_UART_READ: {
-                    response["type"] = picojson::value("uart_read_result");
-                    picojson::array data_arr;
-                    for (size_t i = 0; i < resp.data.uart_read.data_len; i++) {
-                        char hex[8];
-                        snprintf(hex, sizeof(hex), "0x%02X", resp.data.uart_read.data[i]);
-                        data_arr.push_back(picojson::value(hex));
-                    }
-                    payload["data"] = picojson::value(data_arr);
-                    payload["bytes_read"] = picojson::value((double)resp.data.uart_read.data_len);
-                    break;
-                }
-                case CMD_PIO_WS2812_CONFIGURE: {
-                    response["type"] = picojson::value("command_ack");
-                    payload["command"] = picojson::value("pio_ws2812_configure");
-                    payload["status"] = picojson::value("success");
-                    break;
-                }
-                case CMD_PIO_WS2812_UPDATE: {
-                    response["type"] = picojson::value("command_ack");
-                    payload["command"] = picojson::value("pio_ws2812_update");
-                    payload["status"] = picojson::value("success");
-                    break;
-                }
-                case CMD_DISPLAY_UPDATE: {
-                    response["type"] = picojson::value("command_ack");
-                    payload["command"] = picojson::value("display_update");
-                    payload["controller"] = picojson::value(resp.data.display.controller ? resp.data.display.controller : "ssd1306");
-                    payload["width"] = picojson::value((double)resp.data.display.width);
-                    payload["height"] = picojson::value((double)resp.data.display.height);
-                    payload["segments_count"] = picojson::value((double)resp.data.display.segments_count);
-                    payload["bytes_written"] = picojson::value((double)resp.data.display.bytes_written);
-                    payload["status"] = picojson::value("success");
-                    break;
-                }
-                case CMD_REBOOT: {
-                    response["type"] = picojson::value("command_ack");
-                    payload["command"] = picojson::value("reboot");
-                    payload["status"] = picojson::value("rebooting");
-                    break;
-                }
-                default: {
-                    response["type"] = picojson::value("command_ack");
-                    payload["status"] = picojson::value("success");
-                    break;
-                }
-            }
-        }
-
-        response["payload"] = picojson::value(payload);
-        if (!msg_id.empty()) {
-            response["id"] = picojson::value(msg_id);
-        }
-
-        std::string json = picojson::value(response).serialize();
-        ws_send_response(json.c_str());
-
-        // Handle reboot after sending response
-        if (resp.original_cmd == CMD_REBOOT && resp.status == RESPONSE_SUCCESS) {
-            sleep_ms(100);  // Give time to send the response
-            watchdog_hw->scratch[0] = DEVICESDK_REBOOT_SCRATCH_MAGIC;
-            watchdog_reboot(0, 0, 0);
-        }
+        ws_send_response(worker_reply_to_json(resp).c_str());
+        reboot |= resp.original_cmd == CMD_REBOOT && resp.status == RESPONSE_SUCCESS;
     }
+    return reboot;
 }
 
 // Process GPIO notifications from Core 1
@@ -527,26 +242,6 @@ static void process_offline_readings() {
     offline_store_message_done();
 }
 
-// WIFI Credentials - taken from environment variables
-const char WIFI_SSID[] = DEVICESDK_WIFI_SSID;
-const char WIFI_PASSWORD[] = DEVICESDK_WIFI_PASSWORD;
-const char WEBSOCKET_TOKEN[] = DEVICESDK_API_TOKEN;
-const char API_HOST[] = DEVICESDK_API_HOST;
-const char PROJECT_ID[] = DEVICESDK_PROJECT_ID;
-const char DEVICE_ID[] = DEVICESDK_DEVICE_ID;
-const char TRANSPORT[] = DEVICESDK_TRANSPORT;
-static char device_id[sizeof(DEVICE_ID)];
-
-static void sanitize_credential(const char* src, size_t src_len, char* dest, size_t dest_size) {
-    size_t out = 0;
-    for (size_t i = 0; i < src_len && (out + 1) < dest_size; ++i) {
-        if (src[i] != '\0') {
-            dest[out++] = src[i];
-        }
-    }
-    dest[out] = '\0';
-}
-
 void blink(int count) {
     if (rule_engine_uses_led()) return;
     for (int i = 0; i < count; ++i) {
@@ -557,167 +252,93 @@ void blink(int count) {
     }
 }
 
-// Build a DHCP hostname from the patched device slug. Sanitize defensively and
-// cap the length so the router's client list shows a readable name.
-static void build_dhcp_hostname(char *out, size_t out_size) {
-    size_t o = 0;
-    for (size_t i = 0; device_id[i] != '\0' && o + 1 < out_size; ++i) {
-        char ch = device_id[i];
-        if ((ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') || ch == '-') {
-            out[o++] = ch;
-        }
-    }
-    while (o > 0 && out[o - 1] == '-') {
-        o--;
-    }
-    out[o] = '\0';
-    if (o == 0) {
-        snprintf(out, out_size, "devicesdk");
-    }
+// The reason is in the handshake after the restart.
+static void restart() {
+    watchdog_hw->scratch[0] = DEVICESDK_REBOOT_SCRATCH_MAGIC;
+    watchdog_reboot(0, 0, 0);
+    while (true) tight_loop_contents();
 }
 
 int main() {
+    // From the first line, because the bootloader needs it too: firmware on
+    // trial that stops anywhere restarts, and then the old one comes back.
+    watchdog_enable(MAIN_WATCHDOG_TIMEOUT_MS, true);
     stdio_init_all();
 
     if (cyw43_arch_init()) {
-        // Can't blink on error - CYW43 not initialized
-        while(1) { sleep_ms(1000); } // Halt
+        printf("[Main] The Wi-Fi chip does not answer\n");
+        while (true) sleep_ms(1000);  // The watchdog starts it again
     }
-
+    watchdog_update();
     blink(1); // 1. Boot blink (CYW43 must be initialized first for LED control)
 
-    cyw43_arch_enable_sta_mode();
-    // With the radio asleep between messages, commands and events arrive late.
-    cyw43_wifi_pm(&cyw43_state, CYW43_NONE_PM);
-
-    char wifi_ssid[sizeof(WIFI_SSID)] = {};
-    char wifi_password[sizeof(WIFI_PASSWORD)] = {};
-    char api_host[sizeof(API_HOST)] = {};
-    char project_id[sizeof(PROJECT_ID)] = {};
-    char transport[sizeof(TRANSPORT)] = {};
-    sanitize_credential(WIFI_SSID, sizeof(WIFI_SSID), wifi_ssid, sizeof(wifi_ssid));
-    sanitize_credential(WIFI_PASSWORD, sizeof(WIFI_PASSWORD), wifi_password, sizeof(wifi_password));
-    sanitize_credential(API_HOST, sizeof(API_HOST), api_host, sizeof(api_host));
-    sanitize_credential(PROJECT_ID, sizeof(PROJECT_ID), project_id, sizeof(project_id));
-    sanitize_credential(DEVICE_ID, sizeof(DEVICE_ID), device_id, sizeof(device_id));
-    sanitize_credential(TRANSPORT, sizeof(TRANSPORT), transport, sizeof(transport));
-
-    // Advertise a DHCP hostname from the patched device slug so the router's
-    // client list shows a readable name instead of the generic default.
-    // lwIP's netif_set_hostname only stores the pointer, so keep the buffer
-    // alive for the program lifetime (main's stack frame never returns).
-    char dhcp_hostname[32];
-    build_dhcp_hostname(dhcp_hostname, sizeof(dhcp_hostname));
-    cyw43_arch_lwip_begin();
-    netif_set_hostname(&cyw43_state.netif[0], dhcp_hostname);
-    cyw43_arch_lwip_end();
-    printf("[Main] DHCP hostname: %s\n", dhcp_hostname);
-
-    // Initialize inter-core queues BEFORE launching Core 1
     queue_init(&g_command_queue, sizeof(worker_command_t), 8);
     queue_init(&g_response_queue, sizeof(worker_response_t), 16);
     queue_init(&g_gpio_notification_queue, sizeof(gpio_notification_t), 32);
     uart_listen_init();
-
-    // Initialize shared buffers
     shared_buffers_init();
+    flash_safe_execute_core_init();
 
-    // Initialize Core 1 worker state
-    saved_config_init(project_id, device_id);
-    core1_worker_init();
+    // Core 1 waits for core1_worker_start(): until then it only stops when this
+    // core writes in the flash. It has its own stack. Next to the one of this
+    // core, it would leave only 4 KB here, and TLS needs more: 8 KB (SCRATCH_X
+    // and SCRATCH_Y) are now free.
+    static uint32_t core1_stack[CORE1_STACK_BYTES / sizeof(uint32_t)];
+    multicore_launch_core1_with_stack(core1_entry, core1_stack, sizeof(core1_stack));
+
+    settings_load();
+    ota_client_init();
+    const settings_t& settings = *g_settings;
 
     // Before the Wi-Fi: the local rules work without it.
-    flash_safe_execute_core_init();
+    saved_config_init(settings.project_id, settings.device_id);
+    core1_worker_init();
     rule_engine_init();
     input_watch_start();
+    core1_worker_start();
 
-    // Launch Core 1 worker
-    multicore_launch_core1(core1_entry);
-
-    // Retry the initial association with exponential backoff instead of
-    // halting: a router that is still booting after a power cut should not
-    // brick the device until someone re-plugs it.
-    uint32_t boot_wifi_attempt = 0;
-    while (cyw43_arch_wifi_connect_timeout_ms(wifi_ssid, wifi_password, CYW43_AUTH_WPA2_AES_PSK, 30000)) {
-        uint32_t delay_ms = wifi_backoff_delay_ms(boot_wifi_attempt, get_rand_32());
-        printf("[Main] WiFi connect failed (attempt %lu), retrying in %lu ms\n",
-               (unsigned long)boot_wifi_attempt, (unsigned long)delay_ms);
-        sleep_ms(delay_ms);
-        boot_wifi_attempt++;
-    }
-    blink(2); // 2. Wi-Fi connected blink
-    {
-        int32_t rssi = 0;
-        cyw43_wifi_get_rssi(&cyw43_state, &rssi);
-        printf("[Main] connected to %s, IP %s, RSSI %d dBm\n",
-               wifi_ssid, ip4addr_ntoa(netif_ip4_addr(&cyw43_state.netif[0])), rssi);
-    }
+    wifi_link_start(!ota_client_awaits_commit());
 
     // Static: the client owns the 4.6 KB rx buffer, which must not sit on the
-    // 8 KB main stack.
+    // stack.
     static WebsocketClient client;
     g_client = &client;
-    const uint16_t mqtt_port = mqtt_port_of(transport);
-    if (mqtt_port) client.use_mqtt(mqtt_port, project_id, device_id);
+    const uint16_t mqtt_port = mqtt_port_of(settings.transport);
+    if (mqtt_port) client.use_mqtt(mqtt_port, settings.project_id, settings.device_id);
 
     bool initial_message_sent = false;
     bool was_connected = false;
+    bool was_online = false;
     bool rate_limit_logged = false;
     bool attempt_in_flight = false;
+    bool wifi_was_up = false;
     uint32_t ws_retry_count = 0;
     uint32_t auth_failures = 0;
     uint32_t last_ping_time = 0;
     uint32_t last_ws_ping_time = 0;
     uint32_t next_attempt_at = 0;
     uint32_t connected_since = 0;
-    uint32_t wifi_retry_count = 0;
-    uint32_t last_wifi_reconnect_at = 0;
 
     websocket_handler_init(ws_send_response, nullptr);
 
-    char ws_path[256];
-    snprintf(ws_path, sizeof(ws_path), "/v1/projects/%s/devices/%s/connect/websocket", project_id, device_id);
-
-    // Default-on watchdog: if the main loop ever stops feeding it (lwIP/TLS
-    // deadlock, runaway blocking call) the board reboots and the handshake
-    // telemetry reports "watchdog" as the reset reason.
-    watchdog_enable(MAIN_WATCHDOG_TIMEOUT_MS, true);
-
-    client.connect(api_host, ws_path, WEBSOCKET_TOKEN);
-    attempt_in_flight = true;
-    next_attempt_at = to_ms_since_boot(get_absolute_time());
+    char ws_path[128];
+    snprintf(ws_path, sizeof(ws_path), "/v1/projects/%s/devices/%s/connect/websocket",
+             settings.project_id, settings.device_id);
 
     while (true) {
         watchdog_update();
 
-        // WiFi link monitoring with exponential backoff reconnect. The initial
-        // connect above is synchronous; this handles the link dropping later.
-        int link_status = cyw43_wifi_link_status(&cyw43_state, CYW43_ITF_STA);
-        if (link_status == CYW43_LINK_UP) {
-            wifi_retry_count = 0;
-            last_wifi_reconnect_at = 0;
-        } else if (link_status == CYW43_LINK_DOWN || link_status == CYW43_LINK_FAIL ||
-                   link_status == CYW43_LINK_BADAUTH || link_status == CYW43_LINK_NONET) {
-            uint32_t now = to_ms_since_boot(get_absolute_time());
-            if (last_wifi_reconnect_at == 0) {
-                last_wifi_reconnect_at = now;  // mark when the link was first seen down
-            }
-            uint32_t down_ms = now - last_wifi_reconnect_at;
-            uint32_t delay_ms = wifi_backoff_delay_ms(wifi_retry_count, get_rand_32());
-            if (down_ms >= delay_ms) {
-                printf("[Main] wifi link lost (status=%d), retrying after %lu ms down (attempt %lu)\n",
-                       link_status, (unsigned long)down_ms, (unsigned long)wifi_retry_count);
-                last_wifi_reconnect_at = now;
-                // 3 s is comfortably inside the 8 s watchdog period even if
-                // the call itself overruns slightly.
-                cyw43_arch_wifi_connect_timeout_ms(wifi_ssid, wifi_password, CYW43_AUTH_WPA2_AES_PSK, 3000);
-                wifi_retry_count++;
-                // The blocking connect can take up to 3 s; feed before the
-                // next loop iteration instead of waiting for the reboot.
-                watchdog_update();
+        wifi_link_poll();
+        if (wifi_link_wants_restart()) restart();
+        if (wifi_link_is_up() != wifi_was_up) {
+            wifi_was_up = !wifi_was_up;
+            if (wifi_was_up) {
+                blink(2); // 2. Wi-Fi connected blink
+                next_attempt_at = to_ms_since_boot(get_absolute_time());
+            } else {
+                client.request_close();  // Its address may change
             }
         }
-        // CYW43_LINK_JOIN / CYW43_LINK_NOIP: association or DHCP in progress; wait.
         cyw43_arch_poll();
         client.poll(); // Poll for WebSocket events
 
@@ -725,12 +346,16 @@ int main() {
         process_ws_messages(client);
 
         // Process responses from Core 1
-        process_worker_responses();
+        if (process_worker_responses()) {
+            sleep_ms(100);  // Give time to send the response
+            restart();
+        }
 
         // Process GPIO notifications from Core 1
         process_gpio_notifications();
         process_uart_data();
         process_offline_readings();
+        if (ota_client_poll(client)) restart();
 
         uint32_t now = to_ms_since_boot(get_absolute_time());
         core1_set_connected(client.is_connected());
@@ -738,6 +363,7 @@ int main() {
         if (client.is_connected()) {
             if (!was_connected) {
                 was_connected = true;
+                was_online = true;
                 connected_since = now;
             }
             // Only treat the link as healthy after it has stayed up for a
@@ -767,9 +393,17 @@ int main() {
                 telemetry.failsafe_applied = core1_take_failsafe_applied();
                 telemetry.local_rules = rule_engine_count();
                 telemetry.offline_readings = offline_store_count();
+                devicesdk_update_info_t update;
+                update.flash_size = PICO_FLASH_SIZE_BYTES;
+                for (int i = 0; i < settings.key_count; i++) {
+                    char id[17];
+                    settings_key_id(&settings, i, id);
+                    update.key_ids.push_back(id);
+                }
                 std::string conn_msg = devicesdk_build_connected_message(
-                    DEVICESDK_FIRMWARE_VERSION, DEVICESDK_DEVICE_TYPE, &telemetry);
+                    DEVICESDK_BUILD_VERSION, DEVICESDK_DEVICE_TYPE, &telemetry, &update);
                 client.send_text(conn_msg.c_str());
+                ota_client_report_result(client);
                 initial_message_sent = true;
                 last_ping_time = now;
                 last_ws_ping_time = now;
@@ -850,8 +484,7 @@ int main() {
                 next_attempt_at = now + delay_ms;
             }
 
-            if (!attempt_in_flight &&
-                cyw43_wifi_link_status(&cyw43_state, CYW43_ITF_STA) == CYW43_LINK_UP &&
+            if (!attempt_in_flight && wifi_link_is_up() && settings.token[0] &&
                 (int32_t)(now - next_attempt_at) >= 0) {
                 // Reset per-attempt state before reconnecting.
                 client.rate_limit_retry_after_ms = 0;
@@ -860,10 +493,10 @@ int main() {
                 rate_limit_logged = false;
 
                 client.close_connection();
-                if (client.connect(api_host, ws_path, WEBSOCKET_TOKEN)) {
+                if (client.connect(settings.host, ws_path, settings.token)) {
                     attempt_in_flight = true;
                     // Blink twice to indicate reconnection attempt
-                    blink(2);
+                    if (was_online) blink(2);
                 } else {
                     next_attempt_at = now + 1000;
                 }

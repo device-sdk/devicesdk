@@ -157,6 +157,18 @@ describe("FlashDeviceDialog", () => {
     expect(wrapper.text()).toContain("RP2350");
   });
 
+  it("explains the phone setup for a Pico without Wi-Fi", async () => {
+    URL.createObjectURL = vi.fn(() => "blob:x");
+    URL.revokeObjectURL = vi.fn();
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => undefined);
+    const wrapper = render();
+    await pick(wrapper, "Pico W");
+    await submit(wrapper, "");
+    expect(m.download).toHaveBeenCalledWith("demo", "dev", expect.objectContaining({ ssid: "" }));
+    expect(wrapper.text()).toContain("BOOTSEL");
+    expect(wrapper.text()).toContain("DeviceSDK-dev");
+  });
+
   it("offers the CLI when the browser has no serial access, but still serves the Pico", async () => {
     m.supported.mockReturnValue(false);
     const wrapper = render();

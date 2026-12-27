@@ -437,7 +437,7 @@ Each version brings the matching device firmware, which the server downloads fro
 
 ### Over-the-air updates
 
-ESP32 boards get new firmware over the network, from the **Firmware** page of the project or with `devicesdk ota update`. Pico boards need a USB cable. See [Updating firmware](/guides/updating-firmware/) for the steps and [OTA signing](/guides/ota-signing/) for how updates are verified.
+Boards get new firmware over the network, from the **Firmware** page of the project or with `devicesdk ota update`. See [Updating firmware](/guides/updating-firmware/) for the steps and [OTA signing](/guides/ota-signing/) for how updates are verified.
 
 ## Network and firewall
 

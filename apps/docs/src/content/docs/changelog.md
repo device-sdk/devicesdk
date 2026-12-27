@@ -45,9 +45,10 @@ These pages describe the newest code, so they can mention features that your ser
 ### Firmware
 
 - Commands and events arrive in about 30 ms, in place of 100 to 400 ms, because the Wi-Fi radio stays on.
-- The ESP32 and the ESP32-C3 [update over the network](/guides/updating-firmware/) too, after one last flash over USB.
-- [Change the Wi-Fi of an ESP32 from a phone](/guides/wifi-setup/).
+- The ESP32, the ESP32-C3, the Pico W and the Pico 2 W [update over the network](/guides/updating-firmware/) too, after one last flash over USB.
+- [Change the Wi-Fi of a board from a phone](/guides/wifi-setup/).
 - A Pico 2 W can be flashed: server 1.0.0 refuses to prepare its firmware.
+- A Pico connects again after the server or the router restarts. With firmware 1.0.0 it stays offline until you restart it.
 - UART with even or odd parity, SPI on the ESP32-C61, and on the Pico `configureGpioInputMonitoring(pin, false)` stops the events of a pin.
 - ESP32: pin `99` turns on the LED of the board, PWM works again (in 1.0.0 the pin stayed low), pins can have different PWM frequencies, there is much more free memory, and the board no longer restarts when the server is away for more than 30 seconds.
 

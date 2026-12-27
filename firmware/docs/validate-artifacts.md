@@ -129,6 +129,9 @@ does not read it. It contains no publish, release, tag or deploy path.
      only `main`.
   4. Then add `environment: release` to `publish-release` in both firmware
      workflows so publishing waits for approval.
+- In `firmware-pico.yml` the emulator tests are a job of their own, so that no npm package runs
+  where the release files are made. `validate-artifacts` depends on it. The `attest` job runs
+  on `main` only, for a version without a release or a `workflow_dispatch`.
 - Both firmware workflows are path-filtered to `firmware/esp32/**` or
   `firmware/pico/**` plus `firmware/scripts/**` (and the ESP32 workflow file
   itself). Changes under `packages/*` do not trigger them, so package
@@ -146,24 +149,28 @@ does not read it. It contains no publish, release, tag or deploy path.
   Run a manual full build without publishing via
   `gh workflow run firmware-esp32.yml --ref main -f publish=false`.
 
-### Pico UF2
+### Pico
 
-- Builds the `pico_w` and `pico2_w` UF2s when the toolchain and
-  `PICO_SDK_PATH` are present, or validates artifacts supplied with
-  `--pico-dist` / existing `dist/`.
-- Requires the Pico workflow to use GitHub-hosted runners (no `self-hosted`)
-  and to upload/publish exactly `devicesdk-pico-w-client.uf2` and
-  `devicesdk-pico2-w-client.uf2`.
-- Parses every 512-byte UF2 block: start/end magic numbers, familyID flag and
-  value (RP2040 `0xe48bff56`, RP2350 ARM Secure `0xe48bff59`), block numbering,
-  payload size, 256-byte-aligned addresses, contiguous flash mapping from
-  `0x10000000`, flash bounds, and no overlapping blocks. Pico 2 W UF2s may
-  carry the single leading RP2350-E10 erratum block (`0xe48bff57`, address
-  `0x10ffff00`, all-`0xEF` payload with the ignore-block tag), which is checked
-  separately before the main firmware stream.
-- Finds the `PICO-CA0` / `PICO-CA1` markers exactly once each in the mapped
-  address space, verifies two non-overlapping, zero-initialised 2048-byte CA
-  slots, and checks the six credential placeholders occur exactly once.
+- Builds both boards with `firmware/pico/scripts/build-boards.sh` when the toolchain and
+  `PICO_SDK_PATH` are present, or validates files supplied with `--pico-dist` / existing
+  `dist/`. The checks are in `firmware/scripts/pico_artifacts.py`.
+- Requires exactly 9 files: the two `devicesdk-<type>-client.uf2`, the two `<type>-app.bin`,
+  a sidecar `<file>.json` for each, and `SHA256SUMS`. The lists of the upload and publish steps
+  in `firmware-pico.yml` must be the same, and the `attest` job must have the two `app.bin`.
+- Requires GitHub-hosted runners, and `publish-release` to depend on `build`,
+  `validate-artifacts`, `attest` and `needs-release`, like the ESP32 workflow.
+- Runs `check_build_seq.py` for the Pico version. Both firmware families share `BUILD_SEQ`.
+- Parses every 512-byte UF2 block: magic numbers, familyID flag and value (RP2040
+  `0xe48bff56`, RP2350 ARM Secure `0xe48bff59`), block numbers, payload size, aligned and
+  contiguous addresses from `0x10000000`, flash bounds. The Pico 2 W UF2 must start with the
+  single RP2350-E10 block (`0xe48bff57`, address `0x10ffff00`).
+- Checks the flash image in the UF2: a bootloader of at most 32 KB, a boot state that is all
+  `0xFF`, and a slot A that is equal to slot A in `<type>-app.bin`.
+- Checks `<type>-app.bin`: header, version with `BUILD_SEQ`, a stack in RAM and a reset handler
+  inside its own slot for both images, and at most 90% of a slot.
+- Finds the `PICO-CA0` / `PICO-CA1` markers and every settings placeholder exactly once in the
+  UF2 image and in each slot of `<type>-app.bin`, with two empty 2048-byte CA slots next to
+  each other. So the update file has no settings of anybody.
 
 ### OTA signing and attestation (local part only)
 
@@ -227,7 +234,7 @@ does not read it. It contains no publish, release, tag or deploy path.
   OTA install are hardware-dependent and are recorded separately.
 - **Pico without a local toolchain:** the script cannot compile Pico firmware
   without `arm-none-eabi-gcc` and pico-sdk 2.3.0 in `PICO_SDK_PATH`. In that
-  case it can only validate UF2 artifacts produced by CI (or skip Pico with
+  case it can only validate files produced by CI (or skip Pico with
   `--skip-pico`); Pico hardware behavior remains untested.
 - **No publish dry-run:** package metadata is validated through `pnpm pack` and
   a clean install; the script deliberately has no publish command at all.

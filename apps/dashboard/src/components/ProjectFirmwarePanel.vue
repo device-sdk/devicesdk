@@ -4,8 +4,8 @@
       <div class="fill">
         <h1 class="page-title">Firmware</h1>
         <p class="page-subtitle">
-          New firmware arrives with each server update. ESP32 boards update over the network and go
-          back to the previous version if the new one can't connect. Pico boards update over USB.
+          New firmware arrives with each server update. Boards update over the network and go back to
+          the previous version if the new one can't connect.
         </p>
       </div>
       <div class="page-actions">

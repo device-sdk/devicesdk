@@ -8,7 +8,7 @@ import {
 	prepareDeviceToken,
 } from "../../foundation/deviceToken";
 import { recalculateEsp32Checksum } from "../../foundation/esp32ImageChecksum";
-import { ESP32_RELEASES } from "../../foundation/esp32Releases";
+import { ESP32_RELEASES } from "../../foundation/firmwareReleases";
 import { logger } from "../../foundation/logger";
 import { otaUnavailableResponse } from "../../foundation/otaAvailability";
 import { derToPem } from "../../foundation/otaCrypto";
@@ -17,6 +17,7 @@ import {
 	currentTrustState,
 	ensureTlsCasInTrust,
 	OtaUnavailableError,
+	otaUnavailableReason,
 } from "../../foundation/otaTrust";
 import { patchPicoTrustBlock } from "../../foundation/picoTrustPatch";
 import { validateUf2Structure } from "../../foundation/picoUf2Checksum";
@@ -244,12 +245,12 @@ export class DownloadFirmware extends BaseRoute {
 					"Transport",
 				);
 			}
-			// ESP32 only: clear the unpatched-image marker so an OTA boot loads
-			// config from NVS. Old ESP32 releases without the marker are refused
-			// (no legacy path: an unmarked image cannot tell patched from OTA).
-			if (deviceType.startsWith("esp32")) {
-				const marker = encoder.encode(OLD_CFG_MARKER);
-				if (findSequence(bytes, marker) === -1) {
+			// Clear the unpatched-image marker: an update over the network still
+			// has it, and then the board uses the settings in its flash. Old ESP32
+			// releases without the marker are refused (an unmarked image cannot
+			// tell patched from OTA); Pico releases before 1.1.0 have none.
+			if (findPlaceholder(bytes, OLD_CFG_MARKER) === null) {
+				if (release) {
 					return c.json(
 						{
 							success: false,
@@ -260,10 +261,11 @@ export class DownloadFirmware extends BaseRoute {
 						400,
 					);
 				}
+			} else {
 				replacePlaceholder(
 					bytes,
 					OLD_CFG_MARKER,
-					new Uint8Array(marker.length),
+					new Uint8Array(OLD_CFG_MARKER.length),
 					"Config marker",
 				);
 			}
@@ -335,6 +337,7 @@ export class DownloadFirmware extends BaseRoute {
 					patchPicoTrustBlock(
 						bytes,
 						picoCas.map((der) => derToPem(der, "CERTIFICATE")),
+						await updateKeysOrNone(c),
 					);
 					validateUf2Structure(bytes);
 				} catch (uf2Err) {
@@ -396,6 +399,22 @@ export class DownloadFirmware extends BaseRoute {
 				err instanceof Error ? err.message : "Firmware patch failed";
 			return c.json({ success: false, error: message }, 400);
 		}
+	}
+}
+
+/**
+ * The keys a Pico accepts updates from. A broken signing key set must not block
+ * the download: without keys the board updates over USB only.
+ */
+async function updateKeysOrNone(c: AppContext): Promise<Uint8Array[]> {
+	try {
+		const { dataDir } = c.env.config;
+		if (await otaUnavailableReason(c.env.qb.db, dataDir)) return [];
+		const keys = await getOtaKeys(dataDir);
+		return (await currentTrustState(c.env.qb.db, keys)).otaKeysDer;
+	} catch (err) {
+		logger.error(err, "Pico firmware without update keys");
+		return [];
 	}
 }
 

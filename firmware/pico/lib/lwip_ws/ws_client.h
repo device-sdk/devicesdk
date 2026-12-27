@@ -19,7 +19,8 @@ static constexpr size_t WS_CLIENT_MAX_RX_FRAME_BYTES = WS_MAX_MESSAGE_BYTES;
 /**
  * The connection to the server. It carries the JSON messages over a WebSocket
  * or, after use_mqtt(), over MQTT (mqtt_packet.h): the rest of the firmware
- * does not see the difference.
+ * does not see the difference. For a download, connect_stream() uses the same
+ * connection for plain HTTP bytes.
  *
  * WebsocketClient threading model
  * -------------------------------
@@ -46,6 +47,16 @@ public:
     /** Uses the MQTT broker of the server on this port. Before connect(). */
     void use_mqtt(uint16_t port, const char* project_id, const char* device_id);
     bool connect(const char* host, const char* path, const char* token);
+    /**
+     * Sends `request` (whole, with its headers) to the HTTPS port of the server
+     * and leaves the answer for read(). Until close_connection().
+     */
+    bool connect_stream(const char* host, const std::string& request);
+    /**
+     * Next bytes of the answer; 0 when there are none now. The server sends only
+     * as much as fits in the memory until they are read. Main loop only.
+     */
+    size_t read(uint8_t* out, size_t size);
     void poll();
     bool send_text(const char* payload);
     bool send_ping();
@@ -88,6 +99,10 @@ private:
     uint16_t port;
     std::string path;
     std::string token;
+
+    bool is_stream = false;
+    // Bytes that arrived and were not read. Changed with the lwIP lock held.
+    struct pbuf* stream_data = nullptr;
 
     volatile uint8_t connected_state;  // 0 idle, 1 connecting, 2 open
     volatile bool http_response_complete;
@@ -144,6 +159,8 @@ private:
     bool handle_upgrade_response();  // true when the upgrade succeeded
     void process_mqtt_rx();
     void consume_rx(size_t len);
+    void read_address(const char* host);
+    bool start_attempt();
     void mark_open();
     bool build_upgrade_request(const char* host, const char* path, const char* token);
 

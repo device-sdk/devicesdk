@@ -30,7 +30,10 @@ const ESP32_ASSETS = [
 ];
 const PICO_ASSETS = [
 	"devicesdk-pico-w-client.uf2",
+	"pico-w-app.bin",
 	"devicesdk-pico2-w-client.uf2",
+	"pico2-w-app.bin",
+	"SHA256SUMS",
 ];
 const OK_BODY = new Uint8Array([1, 2, 3]);
 // sha256([1,2,3]); the default mock serves a valid SHA256SUMS for matrix assets.
@@ -40,6 +43,8 @@ const OK_SUMS = [
 	`${OK_HASH}  ./esp32-4mb-client.bin`,
 	`${OK_HASH}  ./esp32c3-4mb-client.bin`,
 	`${OK_HASH}  ./esp32c61-8mb-client.bin`,
+	`${OK_HASH}  devicesdk-pico-w-client.uf2`,
+	`${OK_HASH}  devicesdk-pico2-w-client.uf2`,
 ].join("\n");
 
 describe("syncFirmware", () => {
@@ -86,6 +91,7 @@ describe("syncFirmware", () => {
 			expect((await store.get(asset))?.size).toBe(OK_BODY.byteLength);
 		}
 		for (const asset of PICO_ASSETS) {
+			if (asset === "SHA256SUMS") continue;
 			expect(fetchMock).toHaveBeenCalledWith(
 				`https://github.com/device-sdk/devicesdk/releases/download/firmware-pico@v${picoManifest.version}/${asset}`,
 				expect.any(Object),

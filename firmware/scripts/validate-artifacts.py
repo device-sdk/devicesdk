@@ -29,6 +29,11 @@ from pathlib import Path
 from typing import Any
 
 SCRIPT_DIR = Path(__file__).resolve().parent
+sys.path.insert(0, str(SCRIPT_DIR))
+
+import pico_artifacts  # noqa: E402
+from pico_app_image import ImageError  # noqa: E402
+
 REPO_ROOT_DEFAULT = SCRIPT_DIR.parents[1]
 
 PACKAGE_VERSION_RE = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+$")
@@ -87,19 +92,14 @@ EXPECTED_ESP_FILES = sorted(
 
 PICO_TARGETS: list[dict[str, Any]] = [
 	{
-		"name": "devicesdk-pico-w-client.uf2",
-		"board": "pico_w",
+		"target": "pico-w",
 		"family_id": 0xE48BFF56,  # RP2040
-		"flash_bytes": 2 * 1024 * 1024,
 	},
 	{
-		"name": "devicesdk-pico2-w-client.uf2",
-		"board": "pico2_w",
+		"target": "pico2-w",
 		"family_id": 0xE48BFF59,  # RP2350 ARM Secure
-		"flash_bytes": 4 * 1024 * 1024,
 	},
 ]
-EXPECTED_PICO_FILES = sorted(item["name"] for item in PICO_TARGETS)
 
 # Exact layouts from plans/017 D4.
 EXPECTED_PARTITIONS = {
@@ -134,8 +134,6 @@ CFG_MARKER = b"DEVICESDK_UNPATCHED_IMG"
 TRUST_BLOCK_PREFIX = b"TRST\x01\x00\x00\x00"
 TRUST_BLOCK_SIZE = 4830
 
-PICO_MARKERS = [b"PICO-CA0\n", b"PICO-CA1\n"]
-PICO_CA_SLOT_SIZE = 2048
 UF2_MAGIC0 = 0x0A324655
 UF2_MAGIC1 = 0x9E5D5157
 UF2_MAGIC_END = 0x0AB16F30
@@ -676,14 +674,13 @@ def workflow_publish_guard_errors(path: Path) -> list[str]:
 		if not isinstance(job, dict):
 			errors.append(f"{path}: job {job_id} is not a mapping")
 			continue
-		if job_id == "publish-release" and (
-			path.name == "firmware-esp32.yml" or "attest" in jobs
-		):
+		firmware = path.name in ("firmware-esp32.yml", "firmware-pico.yml")
+		if job_id == "publish-release" and (firmware or "attest" in jobs):
 			# Release publishing must never bypass artifact validation or the
 			# separate attestation job (which attests the uploaded artifact).
 			needs = _job_needs(job)
 			for dependency in ("build", "validate-artifacts", "attest", "needs-release"):
-				if dependency in jobs and dependency not in needs:
+				if (firmware or dependency in jobs) and dependency not in needs:
 					errors.append(
 						f"{path}: job publish-release must depend on {dependency} "
 						f"(missing from needs)"
@@ -803,16 +800,16 @@ def count_occurrences(haystack: bytes, needle: bytes) -> list[int]:
 	return positions
 
 
-def expected_firmware_version(repo: Path) -> tuple[str, int]:
+def expected_firmware_version(repo: Path, family: str = "esp32") -> tuple[str, int]:
 	seq_raw = (repo / "firmware/BUILD_SEQ").read_text(encoding="utf-8").strip()
 	if not seq_raw.isdigit():
 		raise CheckFailure(f"firmware/BUILD_SEQ is not decimal digits: {seq_raw!r}")
 	seq = int(seq_raw)
 	if seq < 1 or seq > 0xFFFFFFFF:
 		raise CheckFailure(f"firmware/BUILD_SEQ {seq} outside uint32 >= 1")
-	pkg = load_json(repo / "firmware/esp32/package.json")
+	pkg = load_json(repo / "firmware" / family / "package.json")
 	version = str(pkg["version"])
-	if PACKAGE_VERSION_RE.match(version):
+	if family == "pico" or PACKAGE_VERSION_RE.match(version):
 		return f"{version}+{seq:010d}", seq
 	return version, seq
 
@@ -944,6 +941,28 @@ def run_esp_build(repo: Path, reporter: Reporter) -> None:
 	)
 
 
+def check_build_seq(repo: Path, family: str, area: str, reporter: Reporter) -> None:
+	"""BUILD_SEQ monotonic release gate using the repository script."""
+	proc = run_cmd(
+		[
+			sys.executable,
+			str(repo / "firmware/scripts/check_build_seq.py"),
+			str(repo),
+			str(repo / "firmware/BUILD_SEQ"),
+			str(repo / "firmware" / family / "package.json"),
+		],
+		timeout=60,
+		reporter=reporter,
+		label="check_build_seq.py",
+	)
+	reporter.check(
+		area,
+		"check_build_seq.py accepts BUILD_SEQ against release tags",
+		True,
+		(proc.stdout or "").strip().splitlines()[-1] if proc.stdout else "",
+	)
+
+
 def validate_esp(repo: Path, dist: Path, reporter: Reporter, workflow_file: Path) -> None:
 	reporter.log(f"Validating ESP32 artifacts in {dist}")
 	if not dist.is_dir():
@@ -1021,26 +1040,7 @@ def validate_esp(repo: Path, dist: Path, reporter: Reporter, workflow_file: Path
 		f"BUILD_SEQ={seq} version={version_expected}",
 	)
 
-	# BUILD_SEQ monotonic release gate using the repository script.
-	build_seq_gate = repo / "firmware/scripts/check_build_seq.py"
-	proc = run_cmd(
-		[
-			sys.executable,
-			str(build_seq_gate),
-			str(repo),
-			str(repo / "firmware/BUILD_SEQ"),
-			str(repo / "firmware/esp32/package.json"),
-		],
-		timeout=60,
-		reporter=reporter,
-		label="check_build_seq.py",
-	)
-	reporter.check(
-		"esp",
-		"check_build_seq.py accepts BUILD_SEQ against release tags",
-		True,
-		(proc.stdout or "").strip().splitlines()[-1] if proc.stdout else "",
-	)
+	check_build_seq(repo, "esp32", "esp", reporter)
 
 	dist_file_bytes = {name: (dist / name).read_bytes() for name in actual_files}
 
@@ -1248,24 +1248,15 @@ def run_pico_build(repo: Path, reporter: Reporter) -> None:
 		)
 	env["PICO_SDK_PATH"] = str(sdk)
 	env.setdefault("TMPDIR", os.environ.get("TMPDIR", str(repo)))
-	reporter.log(f"Building Pico UF2s with PICO_SDK_PATH={sdk} ...")
-	pico_dir = repo / "firmware/pico"
-	dist = pico_dir / "dist"
-	if dist.exists():
-		shutil.rmtree(dist)
-	dist.mkdir(parents=True, exist_ok=True)
-	for target in PICO_TARGETS:
-		board = target["board"]
-		env["DEVICESDK_BOARD"] = board
-		run_cmd(
-			["make", "build"],
-			cwd=pico_dir,
-			env=env,
-			timeout=900,
-			reporter=reporter,
-			label=f"Pico build ({board})",
-		)
-		shutil.copy2(pico_dir / "build/devicesdk-client.uf2", dist / target["name"])
+	reporter.log(f"Building Pico firmware with PICO_SDK_PATH={sdk} ...")
+	run_cmd(
+		["bash", "scripts/build-boards.sh"],
+		cwd=repo / "firmware/pico",
+		env=env,
+		timeout=1800,
+		reporter=reporter,
+		label="Pico build",
+	)
 
 
 def parse_uf2(
@@ -1407,105 +1398,53 @@ def parse_uf2(
 	}
 	return image, info
 
+
 def validate_pico(repo: Path, dist: Path, reporter: Reporter, workflow_file: Path) -> None:
 	reporter.log(f"Validating Pico artifacts in {dist}")
 	if not dist.is_dir():
 		raise CheckFailure(f"Pico artifact directory does not exist: {dist}")
-	actual_files = sorted(p.name for p in dist.iterdir() if p.is_file())
-	expected = sorted(EXPECTED_PICO_FILES)
-	if actual_files != expected:
+	files = {p.name: p.read_bytes() for p in dist.iterdir() if p.is_file()}
+	expected = pico_artifacts.EXPECTED_FILES
+	if sorted(files) != expected:
 		raise CheckFailure(
-			f"Pico dist files differ from expected\n  actual:   {actual_files}\n  expected: {expected}"
+			f"Pico dist files differ from expected\n  actual:   {sorted(files)}\n  expected: {expected}"
 		)
 	if not workflow_file.is_file():
 		raise CheckFailure(f"Pico workflow not found: {workflow_file}")
-	wf = workflow_file.read_text(encoding="utf-8")
-	upload_match = re.search(
-		r"- name: Upload build artifacts(?P<body>.*?)if-no-files-found: error",
-		wf,
-		re.DOTALL,
-	)
-	if not upload_match:
-		raise CheckFailure("could not locate upload-artifact step in firmware-pico.yml")
-	upload_assets = sorted(
-		set(re.findall(r"firmware/pico/dist/([A-Za-z0-9._-]+)", upload_match.group("body")))
-	)
-	if upload_assets != expected:
-		raise CheckFailure(
-			f"firmware-pico.yml upload assets differ from build output\n"
-			f"  workflow: {upload_assets}\n  expected: {expected}"
-		)
-	# Confirm the Pico workflow uses GitHub-hosted runners, not self-hosted.
-	runs_on_lines = [ln.strip() for ln in wf.splitlines() if ln.strip().startswith("runs-on:")]
-	if not runs_on_lines or any("self-hosted" in ln for ln in runs_on_lines):
-		raise CheckFailure(
-			f"firmware-pico.yml must run on GitHub-hosted runners, got: {runs_on_lines}"
-		)
-	for ln in runs_on_lines:
-		value = ln.split(":", 1)[1].strip()
-		if not value.startswith("ubuntu-"):
-			raise CheckFailure(f"firmware-pico.yml unexpected runner: {ln}")
-	# Publish step blobs must name the same two UF2s.
-	publish_blob = wf.split("publish-release:", 1)[-1]
-	for name in expected:
-		if f"firmware-dist/{name}" not in publish_blob:
-			raise CheckFailure(
-				f"firmware-pico.yml publish-release does not reference firmware-dist/{name}"
-			)
+	jobs = parse_workflow_yaml(workflow_file.read_text(encoding="utf-8"))["jobs"]
+	errors = pico_artifacts.workflow_file_errors(jobs)
+	if errors:
+		raise CheckFailure("\n".join(errors))
+	runners = {str(job.get("runs-on")) for job in jobs.values()}
+	if any(not runner.startswith("ubuntu-") for runner in runners):
+		raise CheckFailure(f"firmware-pico.yml must run on GitHub-hosted runners, got: {runners}")
 	reporter.check(
 		"pico",
-		"workflow uses GitHub-hosted runners and matches both UF2 asset names",
+		"workflow uses GitHub-hosted runners and the upload, attest and publish lists are right",
 		True,
-		", ".join(f"{ln.split(':', 1)[1].strip()}" for ln in runs_on_lines),
+		f"count={len(expected)}",
 	)
-
-	for target in PICO_TARGETS:
-		path = dist / target["name"]
-		image, info = parse_uf2(path, target["family_id"], target["flash_bytes"], target["name"])
-
-		marker_positions: dict[bytes, int] = {}
-		for marker in PICO_MARKERS:
-			hits = count_occurrences(image, marker)
-			if len(hits) != 1:
-				raise CheckFailure(
-					f"{target['name']}: expected exactly 1 {marker!r} CA marker, found {len(hits)}"
-				)
-			marker_positions[marker] = hits[0]
-		slot_ranges = []
-		for marker, pos in marker_positions.items():
-			end = pos + PICO_CA_SLOT_SIZE
-			if end > len(image):
-				raise CheckFailure(
-					f"{target['name']}: {marker!r} slot extends past mapped UF2 image"
-				)
-			if any(image[pos + len(marker) : end]):
-				raise CheckFailure(
-					f"{target['name']}: {marker!r} slot is not zero-initialised after the marker"
-				)
-			slot_ranges.append((pos, end))
-		slot_ranges.sort()
-		if slot_ranges[0][1] > slot_ranges[1][0]:
-			raise CheckFailure(f"{target['name']}: Pico CA slots overlap")
-		if slot_ranges[1][1] - slot_ranges[0][0] != PICO_CA_SLOT_SIZE * 2:
-			raise CheckFailure(
-				f"{target['name']}: Pico CA slots are not two contiguous 2048-byte slots"
+	version, _ = expected_firmware_version(repo, "pico")
+	check_build_seq(repo, "pico", "pico", reporter)
+	try:
+		for item in PICO_TARGETS:
+			target = item["target"]
+			name = pico_artifacts.uf2_name(target)
+			flash_bytes = pico_artifacts.BOARDS[target]["flash_size"]
+			image, info = parse_uf2(dist / name, item["family_id"], flash_bytes, name)
+			if item["family_id"] == 0xE48BFF59 and not info["absolute_block"]:
+				raise CheckFailure(f"{name}: the first block for RP2350-E10 is missing")
+			detail = pico_artifacts.check_target(target, image, files, version, ESP_PLACEHOLDERS)
+			reporter.check(
+				"pico",
+				f"{target}: UF2, update container, sidecars and placeholders valid",
+				True,
+				f"blocks={info['blocks']}, image={info['image_bytes']} B, {detail}",
 			)
-
-		for pname, needle in ESP_PLACEHOLDERS.items():
-			hits = count_occurrences(image, needle)
-			if len(hits) != 1:
-				raise CheckFailure(
-					f"{target['name']}: expected exactly 1 {pname} placeholder, found {len(hits)}"
-				)
-
-		reporter.check(
-			"pico",
-			f"{target['name']}: UF2 structure/family/CA slots/placeholders valid",
-			True,
-			f"blocks={info['blocks']} (image={info['image_blocks']}, abs={info['absolute_block']}), "
-			f"image={info['image_bytes']} B, family=0x{info['family_id']:08x}, "
-			f"CA slots at 0x{slot_ranges[0][0]:x}/0x{slot_ranges[1][0]:x}",
-		)
+		pico_artifacts.check_sums(files)
+	except ImageError as exc:
+		raise CheckFailure(str(exc)) from exc
+	reporter.check("pico", "SHA256SUMS covers all the other files and verifies", True)
 
 
 SIGNING_HELPER_TS = r"""

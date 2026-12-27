@@ -303,7 +303,7 @@ void handle_websocket_message(const picojson::value& v) {
         return;
     }
 
-    worker_command_t cmd;
+    static worker_command_t cmd;  // Too big for the stack: more than 4 KB
     memset(&cmd, 0, sizeof(cmd));
 
     // === REBOOT ===

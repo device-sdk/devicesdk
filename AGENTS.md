@@ -97,7 +97,10 @@ Website build consumes `apps/server/openapi.json` for the `/api/` reference.
 3.14, outside pnpm/Turbo; its own workflow runs ruff, pytest and hassfest). It
 uses only the public REST API and the watch WebSocket.
 
-**`firmware/esp32`, `firmware/pico`** - C/C++ WS clients. Both always use TLS
+**`firmware/esp32`, `firmware/pico`** - C/C++ WS clients; `firmware/common` has the C
+code that both build (setup page, update rules, SHA-256). Both update over the
+network with two slots; the Pico has its own bootloader
+(`firmware/pico/IMPLEMENTATIONS.md`, tests in `test/{unit,emulator,host}`). Both always use TLS
 with the server's CA pinned in the image; plain `ws://` exists only in
 development builds (`CONFIG_DEVICESDK_ALLOW_PLAINTEXT` / `PICO_ALLOW_PLAINTEXT`)
 and only for hosts with an explicit port. `firmware/esp32/IMPLEMENTATIONS.md`

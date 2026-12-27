@@ -6,7 +6,8 @@
  * release workflow checks out main shallowly (no tags are available), so this
  * compares the working tree with HEAD instead of relying on git tags:
  *
- * - only a changed `firmware/esp32/package.json` version triggers an increment;
+ * - a changed version in `firmware/esp32/package.json` or in
+ *   `firmware/pico/package.json` triggers one increment, also when both change;
  * - an uncommitted manual advance or a second invocation is already advanced
  *   relative to HEAD, so it is left untouched; an advance committed on main is
  *   part of HEAD, so it receives one more increment (still monotonic and valid);
@@ -18,7 +19,10 @@ import path from "node:path";
 
 const MAX_BUILD_SEQ = 4294967295;
 const BUILD_SEQ_PATH = "firmware/BUILD_SEQ";
-const ESP32_PACKAGE_PATH = "firmware/esp32/package.json";
+const PACKAGE_PATHS = [
+	"firmware/esp32/package.json",
+	"firmware/pico/package.json",
+];
 
 function gitShow(root, spec) {
 	try {
@@ -64,19 +68,23 @@ function parseVersion(raw, source) {
 function run() {
 	const root = process.cwd();
 	const seqPath = path.join(root, BUILD_SEQ_PATH);
-	const packagePath = path.join(root, ESP32_PACKAGE_PATH);
 	const currentSeqRaw = readFileSync(seqPath, "utf8");
-	const currentPackageRaw = readFileSync(packagePath, "utf8");
 	const currentSeq = parseBuildSeq(currentSeqRaw, BUILD_SEQ_PATH);
-	const currentVersion = parseVersion(currentPackageRaw, ESP32_PACKAGE_PATH);
-	const headVersion = parseVersion(
-		gitShow(root, `HEAD:${ESP32_PACKAGE_PATH}`),
-		`${ESP32_PACKAGE_PATH} at HEAD`,
-	);
+	const changes = [];
+	for (const file of PACKAGE_PATHS) {
+		const before = parseVersion(
+			gitShow(root, `HEAD:${file}`),
+			`${file} at HEAD`,
+		);
+		const now = parseVersion(readFileSync(path.join(root, file), "utf8"), file);
+		if (now !== before) {
+			changes.push(`${path.dirname(file)} ${before} -> ${now}`);
+		}
+	}
 
-	if (currentVersion === headVersion) {
+	if (changes.length === 0) {
 		console.log(
-			`BUILD_SEQ ${currentSeq} unchanged (firmware/esp32 version ${currentVersion} matches HEAD)`,
+			`BUILD_SEQ ${currentSeq} unchanged (the firmware versions match HEAD)`,
 		);
 		return;
 	}
@@ -107,9 +115,7 @@ function run() {
 			? "\n"
 			: "";
 	writeFileSync(seqPath, `${nextSeq}${lineEnding}`, "utf8");
-	console.log(
-		`BUILD_SEQ ${currentSeq} -> ${nextSeq} (firmware/esp32 ${headVersion} -> ${currentVersion})`,
-	);
+	console.log(`BUILD_SEQ ${currentSeq} -> ${nextSeq} (${changes.join(", ")})`);
 }
 
 try {

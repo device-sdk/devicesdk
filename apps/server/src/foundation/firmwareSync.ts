@@ -1,7 +1,7 @@
 import esp32Manifest from "@devicesdk/firmware-esp32/package.json";
 import picoManifest from "@devicesdk/firmware-pico/package.json";
 import type { FsBlobStore } from "../storage/fsBlobStore";
-import { ESP32_RELEASES, OTA_TARGETS } from "./esp32Releases";
+import { ESP32_RELEASES, ESP32_TARGETS, PICO_BOARDS } from "./firmwareReleases";
 
 const FIRMWARE_REPO_DEFAULT = "device-sdk/devicesdk";
 
@@ -24,7 +24,7 @@ export const FIRMWARE_FAMILIES: readonly FirmwareFamily[] = [
 		// names from releases before the matrix. Missing assets are skipped so
 		// a release that only has one of the two shapes still syncs.
 		assets: [
-			...OTA_TARGETS.flatMap((target) => [
+			...ESP32_TARGETS.flatMap((target) => [
 				`${target}-client.bin`,
 				`${target}.json`,
 				`${target}-client.bin.json`,
@@ -38,7 +38,14 @@ export const FIRMWARE_FAMILIES: readonly FirmwareFamily[] = [
 	{
 		family: "pico",
 		version: picoManifest.version,
-		assets: ["devicesdk-pico-w-client.uf2", "devicesdk-pico2-w-client.uf2"],
+		// The app images came after 1.0.0.
+		assets: [
+			...PICO_BOARDS.flatMap((board) => [
+				`devicesdk-${board}-client.uf2`,
+				`${board}-app.bin`,
+			]),
+			"SHA256SUMS",
+		],
 	},
 ];
 
@@ -57,7 +64,7 @@ const REQUIRED_GROUPS: Record<string, readonly (readonly string[])[]> = {
 		`${type}-${size}-client.bin`,
 		`${type}-client.bin`,
 	]),
-	pico: [["devicesdk-pico-w-client.uf2"], ["devicesdk-pico2-w-client.uf2"]],
+	pico: PICO_BOARDS.map((board) => [`devicesdk-${board}-client.uf2`]),
 };
 
 async function sha256Hex(buffer: ArrayBuffer): Promise<string> {
@@ -162,6 +169,8 @@ export async function syncFirmware(
 				}
 				if (sums) await verifyChecksums(sums[1], present, satisfied);
 				for (const [asset, buffer] of present) {
+					// Only for the check above; both families use this name.
+					if (asset === "SHA256SUMS") continue;
 					await store.put(asset, buffer);
 				}
 				await store.put(marker, version);

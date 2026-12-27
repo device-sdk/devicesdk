@@ -5,6 +5,7 @@ import {
 	ProtocolErrorCode,
 	ResourceTemplate,
 } from "@modelcontextprotocol/server";
+import { otaTarget } from "../foundation/firmwareReleases";
 import { FIRMWARE_FAMILIES } from "../foundation/firmwareSync";
 import { hasScope, scopeHint } from "../foundation/scopes";
 import { errorEnvelope, type LoopbackResult } from "./errors";
@@ -169,7 +170,8 @@ export function firmwareTargets(): ResourcePayload {
 				family: family.family,
 				firmware_version: family.version,
 				image_asset: asset,
-				...(flashSize !== null ? { flash_size_mb: flashSize, ota: true } : {}),
+				...(flashSize !== null ? { flash_size_mb: flashSize } : {}),
+				...(otaTarget(deviceType) ? { ota: true } : {}),
 				// The platform vocabulary; a device's actual subset is what its
 				// firmware announces in the handshake (status.capabilities).
 				commands: [...DEVICE_COMMAND_TYPES],

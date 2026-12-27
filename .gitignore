@@ -75,6 +75,7 @@ venv/
 
 # Old lock files (pnpm-lock.yaml is the only lock file)
 package-lock.json
+!firmware/pico/test/emulator/package-lock.json
 yarn.lock
 
 # Logs

@@ -45,8 +45,8 @@ Other chips, such as the ESP32-S3, are not supported.
 | Chip temperature | Yes | No | Yes | Yes |
 | Watchdog | 5 to 8 s, cannot be turned off | From 1 s | From 1 s | From 1 s |
 | [Deep sleep](/guides/battery/) | No | Yes | Yes | Yes |
-| [Wi-Fi setup from a phone](/guides/wifi-setup/) | No | Yes | Yes | Yes |
-| [Firmware updates over the network](/guides/updating-firmware/) | No, USB | Yes | Yes | Yes |
+| [Wi-Fi setup from a phone](/guides/wifi-setup/) | Yes | Yes | Yes | Yes |
+| [Firmware updates over the network](/guides/updating-firmware/) | Yes | Yes | Yes | Yes |
 | Onboard LED | Pin 99 | Pin 99 | Pin 99 | Pin 99 |
 
 A command that the firmware of a board does not have fails at once with [`command_not_supported`](/errors/command_not_supported/).
@@ -68,7 +68,7 @@ All pins work at 3.3 V. A 5 V signal on an input can damage the board.
 
 ## When you need to flash
 
-Flash a board over USB once. After that, [`devicesdk deploy`](/cli/deploy/) updates your script over the network. An ESP32 also [updates its firmware](/guides/updating-firmware/) over the network; a Pico needs USB again.
+Flash a board over USB once. After that, [`devicesdk deploy`](/cli/deploy/) updates your script and [`devicesdk ota`](/guides/updating-firmware/) updates the firmware, both over the network.
 
 ## Troubleshooting
 

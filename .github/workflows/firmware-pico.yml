@@ -32,6 +32,47 @@ defaults:
     working-directory: firmware/pico
 
 jobs:
+  build-seq-gate:
+    name: Build sequence gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: .
+
+    steps:
+      - name: Checkout (tags included)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+
+      - name: BUILD_SEQ gate (untagged version must advance; rerun must match)
+        run: |
+          python3 firmware/scripts/check_build_seq.py \
+            . firmware/BUILD_SEQ firmware/pico/package.json
+
+  python-tests:
+    name: Python script tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: .
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Run script tests
+        run: |
+          python3 -m venv .venv
+          .venv/bin/pip install --quiet pytest
+          .venv/bin/python -m pytest firmware/scripts -v
+
   unit-tests:
     name: Host unit tests
     runs-on: ubuntu-latest
@@ -41,14 +82,14 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Verify firmware version extraction (CMake regex regression)
         working-directory: firmware/pico
         run: cmake -DPACKAGE_JSON=package.json -P ../scripts/check_version.cmake
 
       - name: Restore gtest build cache
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: firmware/pico/test/build/_deps
           key: pico-gtest-${{ hashFiles('firmware/pico/test/CMakeLists.txt') }}
@@ -63,7 +104,7 @@ jobs:
 
   build:
     name: Build Pico firmware
-    needs: unit-tests
+    needs: [build-seq-gate, python-tests, unit-tests]
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -71,7 +112,7 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Resolve PICO_SDK_PATH
         # `runner.*` context is not available in job-level `env:`; export it
@@ -126,7 +167,7 @@ jobs:
 
       - name: Restore pico-sdk cache
         id: restore-pico-sdk
-        uses: actions/cache/restore@v6
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: ${{ env.PICO_SDK_PATH }}
           # The version in the key MUST match the clone pin below: a cached SDK
@@ -146,32 +187,174 @@ jobs:
 
       - name: Save pico-sdk cache
         if: steps.restore-pico-sdk.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v6
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: ${{ env.PICO_SDK_PATH }}
           key: pico-sdk-2.3.0-${{ hashFiles('firmware/pico/pico_sdk_import.cmake') }}
 
       - name: Build firmware artifacts
-        run: |
-          rm -rf dist && mkdir -p dist
-          DEVICESDK_BOARD=pico_w make build
-          cp build/devicesdk-client.uf2 dist/devicesdk-pico-w-client.uf2
-          DEVICESDK_BOARD=pico2_w make build
-          cp build/devicesdk-client.uf2 dist/devicesdk-pico2-w-client.uf2
+        # The option adds the test applications for the emulator. It does not
+        # change the files in dist/.
+        run: bash scripts/build-boards.sh -DDEVICESDK_BOOT_TESTS=ON
 
       - name: Upload build artifacts
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: devicesdk-pico-firmware
           path: |
             firmware/pico/dist/devicesdk-pico-w-client.uf2
+            firmware/pico/dist/devicesdk-pico-w-client.uf2.json
             firmware/pico/dist/devicesdk-pico2-w-client.uf2
+            firmware/pico/dist/devicesdk-pico2-w-client.uf2.json
+            firmware/pico/dist/pico-w-app.bin
+            firmware/pico/dist/pico-w-app.bin.json
+            firmware/pico/dist/pico2-w-app.bin
+            firmware/pico/dist/pico2-w-app.bin.json
+            firmware/pico/dist/SHA256SUMS
           if-no-files-found: error
 
-  validate-artifacts:
-    name: Validate Pico UF2 artifacts (no publish)
+      - name: Upload the files for the emulator
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: devicesdk-pico-emulator
+          retention-days: 1
+          path: |
+            firmware/pico/build/*/boot-test.bin
+            firmware/pico/build/*/boot-test-b.bin
+            firmware/pico/build/*/devicesdk-client.bin
+            firmware/pico/build/*/devicesdk-client-a.elf
+            firmware/pico/build/*/devicesdk-client-b.bin
+            firmware/pico/build/*/devicesdk-client-b.elf
+            firmware/pico/build/*/devicesdk-client.uf2
+            firmware/pico/build/*/devicesdk-app.bin
+          if-no-files-found: error
+
+  emulator-tests:
+    # Not in the build job: no npm package runs where the release files are made.
+    name: Bootloader and firmware in an emulator
     needs: [build]
-    if: github.event_name == 'pull_request' || github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version-file: '.nvmrc'
+
+      - name: Download the files for the emulator
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: devicesdk-pico-emulator
+          path: firmware/pico/build
+
+      - name: Run the tests
+        working-directory: firmware/pico/test/emulator
+        env:
+          PICO_W_BUILD: ../../build/pico_w
+          PICO2_W_BUILD: ../../build/pico2_w
+        run: |
+          npm ci --ignore-scripts
+          npm test
+
+  host-tests:
+    name: Application on Linux with a real server
+    needs: [build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version-file: '.nvmrc'
+          cache: 'pnpm'
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: '1.3.14'
+
+      - name: Prepare the server
+        working-directory: .
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm --filter @devicesdk/core build
+
+      - name: Resolve PICO_SDK_PATH
+        run: echo "PICO_SDK_PATH=$RUNNER_TEMP/pico-sdk" >> "$GITHUB_ENV"
+
+      - name: Restore pico-sdk (lwIP and mbedTLS)
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ${{ env.PICO_SDK_PATH }}
+          key: pico-sdk-2.3.0-${{ hashFiles('firmware/pico/pico_sdk_import.cmake') }}
+          fail-on-cache-miss: true
+
+      - name: Download the firmware
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: devicesdk-pico-emulator
+          path: firmware/pico/build
+
+      - name: Run the tests
+        # They make their own network, which Ubuntu does not allow by default.
+        run: |
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          command -v busybox || sudo apt-get install -y busybox
+          make test-host
+
+  attest:
+    name: Attest signable firmware artifacts
+    needs: [build, needs-release]
+    # The server signs an update only when GitHub attests that this workflow
+    # built the file on main. Only release material: a version without a
+    # release, or a manual run. This job attests the uploaded files, the same
+    # ones that publish-release downloads.
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      github.event_name != 'pull_request' &&
+      (github.event_name == 'workflow_dispatch' ||
+       needs.needs-release.outputs.publish == 'true')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    defaults:
+      run:
+        working-directory: .
+    steps:
+      - name: Download build artifacts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: devicesdk-pico-firmware
+          path: firmware-dist
+
+      - name: Verify downloaded artifact checksums
+        working-directory: firmware-dist
+        run: sha256sum -c SHA256SUMS
+
+      - name: Attest signable firmware artifacts
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        # v2 (commit e8998f949152b193b063cb0ec769d69d929409be)
+        uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be
+        with:
+          subject-path: |
+            firmware-dist/pico-w-app.bin
+            firmware-dist/pico2-w-app.bin
+
+  validate-artifacts:
+    name: Validate Pico artifacts (no publish)
+    needs: [build, emulator-tests, host-tests]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -180,16 +363,18 @@ jobs:
       run:
         working-directory: .
     steps:
-      - name: Checkout
-        uses: actions/checkout@v7
+      - name: Checkout (tags for BUILD_SEQ gate)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
 
       - name: Download Pico artifacts
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: devicesdk-pico-firmware
           path: firmware-dist
 
-      - name: Validate UF2 artifacts without publishing
+      - name: Validate artifacts without publishing
         # No id-token/attestations/contents: write in this job.
         run: |
           python3 firmware/scripts/validate-artifacts.py \
@@ -206,7 +391,7 @@ jobs:
       publish: ${{ steps.check.outputs.publish }}
       version: ${{ steps.check.outputs.version }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Check release tag existence
         id: check
@@ -229,7 +414,7 @@ jobs:
     name: Publish firmware to GitHub Release
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    needs: [build, needs-release]
+    needs: [build, validate-artifacts, attest, needs-release]
     # Publish only from refs/heads/main. Do not add `environment: release`
     # until the repo owner has created that environment with required reviewers:
     # GitHub auto-creates a missing environment without protection rules.
@@ -248,12 +433,17 @@ jobs:
       run:
         working-directory: .
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: devicesdk-pico-firmware
           path: firmware-dist/
+
+      - name: Verify downloaded artifact checksums
+        # The attest job checked the same sums, so these are the attested bytes.
+        working-directory: firmware-dist
+        run: sha256sum -c SHA256SUMS
 
       # Versioned releases per firmware family - see firmware-esp32.yml.
       # Each publish creates a unique tag so immutable-release repositories do
@@ -268,12 +458,22 @@ jobs:
           bash firmware/scripts/release-notes.sh \
             firmware/pico/CHANGELOG.md \
             "$version" \
-            "Pico W / Pico 2 W client UF2s for @devicesdk/firmware-pico v$version." \
+            "Pico W / Pico 2 W firmware for @devicesdk/firmware-pico v$version." \
             > "$RUNNER_TEMP/firmware-release-notes.md"
+          assets=(
+            firmware-dist/devicesdk-pico-w-client.uf2
+            firmware-dist/devicesdk-pico-w-client.uf2.json
+            firmware-dist/devicesdk-pico2-w-client.uf2
+            firmware-dist/devicesdk-pico2-w-client.uf2.json
+            firmware-dist/pico-w-app.bin
+            firmware-dist/pico-w-app.bin.json
+            firmware-dist/pico2-w-app.bin
+            firmware-dist/pico2-w-app.bin.json
+            firmware-dist/SHA256SUMS
+          )
           gh release create "$tag" \
             --target ${{ github.sha }} \
             --title "Pico firmware v$version" \
             --notes-file "$RUNNER_TEMP/firmware-release-notes.md" \
             --latest=false \
-            firmware-dist/devicesdk-pico-w-client.uf2 \
-            firmware-dist/devicesdk-pico2-w-client.uf2
+            "${assets[@]}"

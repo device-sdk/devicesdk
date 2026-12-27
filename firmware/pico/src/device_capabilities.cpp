@@ -66,7 +66,8 @@ bool devicesdk_command_is_supported(const char *type) {
 
 std::string devicesdk_build_connected_message(const char *firmware_version,
                                               const char *device_type,
-                                              const devicesdk_telemetry_t *telemetry) {
+                                              const devicesdk_telemetry_t *telemetry,
+                                              const devicesdk_update_info_t *update) {
     picojson::object payload;
     payload["protocol"] = picojson::value(static_cast<double>(DEVICESDK_PROTOCOL_VERSION));
     payload["firmware_version"] = picojson::value(firmware_version);
@@ -75,6 +76,13 @@ std::string devicesdk_build_connected_message(const char *firmware_version,
     picojson::array capabilities;
     for (size_t i = 0; i < DEVICESDK_COMMAND_CAPABILITY_COUNT; i++) {
         capabilities.push_back(picojson::value(DEVICESDK_COMMAND_CAPABILITIES[i]));
+    }
+    if (update) {
+        capabilities.push_back(picojson::value("ota"));
+        payload["flash_size"] = picojson::value(static_cast<double>(update->flash_size));
+        picojson::array key_ids;
+        for (const std::string &id : update->key_ids) key_ids.push_back(picojson::value(id));
+        payload["ota_key_ids"] = picojson::value(key_ids);
     }
     payload["capabilities"] = picojson::value(capabilities);
 

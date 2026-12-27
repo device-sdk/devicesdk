@@ -3,6 +3,10 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 // Pure helpers of the Wi-Fi setup portal, kept free of ESP-IDF so they run in
 // the host tests.
 
@@ -38,3 +42,7 @@ const char *portal_validate(const char *ssid, const char *password,
  */
 size_t portal_dns_reply(const uint8_t *query, size_t len, uint32_t ip,
                         uint8_t *out, size_t cap);
+
+#ifdef __cplusplus
+}
+#endif

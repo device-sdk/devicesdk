@@ -11,13 +11,13 @@
 #include "mqtt_packet.h"
 #include "../../../common/server_address.h"
 #include "websocket_handler.h"
-#include "ca_cert.h"
 #include "ca_bundle.h"
+#include "settings_flash.h"
 
 #define WEBSOCKET_OPCODE_TEXT WS_OPCODE_TEXT
 // Big enough to hold a fully-masked text frame for the largest response we
 // emit. A spi/uart read result of 256 bytes serialises to ~1.8 KB of hex
-// strings, so 4 KB leaves comfortable headroom. Main-loop stack only.
+// strings, so 4 KB leaves comfortable headroom. Main loop only.
 #define BUF_SIZE 4096
 // Dead-socket detection: the server PONGs our protocol-level PING frames, so a
 // connected socket must receive frames regularly. If nothing arrives for 3x the
@@ -184,13 +184,8 @@ bool WebsocketClient::build_upgrade_request(const char* host, const char* path,
     return true;
 }
 
-bool WebsocketClient::connect(const char* host, const char* path, const char* token) {
-    // Never start a second lookup/PCB while DNS, TCP or the upgrade is in
-    // flight: a slow DNS answer used to leave an orphaned PCB behind.
-    if (connected_state != 0) {
-        return false;
-    }
-
+// Sets host, port and use_tls.
+void WebsocketClient::read_address(const char* host) {
     // Parse port from host if present (e.g. "192.168.1.10:8080"). The port does
     // NOT downgrade to plain WS: TLS is mandatory unless the development-only
     // PICO_ALLOW_PLAINTEXT compile flag is set.
@@ -230,6 +225,35 @@ bool WebsocketClient::connect(const char* host, const char* path, const char* to
     } else {
         this->host = host_str;
     }
+}
+
+bool WebsocketClient::connect_stream(const char* host, const std::string& request) {
+    if (connected_state != 0) return false;
+    read_address(host);
+    is_stream = true;
+    this->greeting = request;
+    return start_attempt();
+}
+
+size_t WebsocketClient::read(uint8_t* out, size_t size) {
+    cyw43_arch_lwip_begin();
+    size_t count = 0;
+    if (stream_data) {
+        count = pbuf_copy_partial(stream_data, out, (u16_t)size, 0);
+        stream_data = pbuf_free_header(stream_data, (u16_t)count);
+        if (tls_pcb) altcp_recved(tls_pcb, (u16_t)count);
+    }
+    cyw43_arch_lwip_end();
+    return count;
+}
+
+bool WebsocketClient::connect(const char* host, const char* path, const char* token) {
+    // Never start a second lookup/PCB while DNS, TCP or the upgrade is in
+    // flight: a slow DNS answer used to leave an orphaned PCB behind.
+    if (connected_state != 0) {
+        return false;
+    }
+    read_address(host);
 
     if (mqtt_port) {
         this->port = mqtt_port;
@@ -258,10 +282,14 @@ bool WebsocketClient::connect(const char* host, const char* path, const char* to
             return false;
         }
         this->greeting.assign(login, len);
-    } else if (!build_upgrade_request(host_str.c_str(), path, token)) {
+    } else if (!build_upgrade_request(host, path, token)) {
         return false;
     }
+    return start_attempt();
+}
 
+// The DNS lookup; poll() goes on from there.
+bool WebsocketClient::start_attempt() {
     this->last_http_status = 0;
     this->last_close_code = 0;
     this->http_response_complete = false;
@@ -320,7 +348,7 @@ void WebsocketClient::poll() {
         return;
     }
 
-    if (!is_connected()) {
+    if (!is_connected() || is_stream) {
         return;
     }
 
@@ -346,7 +374,8 @@ void WebsocketClient::poll() {
 }
 
 bool WebsocketClient::send_text(const char* payload) {
-    char buffer[BUF_SIZE];
+    // Not on the stack: together with a TLS callback it would not fit.
+    static char buffer[BUF_SIZE];
     return send_frame_buffered(WEBSOCKET_OPCODE_TEXT, payload, strlen(payload),
                                buffer, sizeof(buffer));
 }
@@ -377,7 +406,7 @@ bool WebsocketClient::send_frame_buffered(uint8_t opcode, const char* payload, s
 
     bool sent = false;
     cyw43_arch_lwip_begin();
-    if (tls_pcb && !close_requested && connected_state == 2) {
+    if (tls_pcb && !close_requested && connected_state == 2 && !is_stream) {
         err_t write_err = altcp_write(tls_pcb, buffer, frame_len, TCP_WRITE_FLAG_COPY);
         if (write_err == ERR_OK) {
             err_t output_err = altcp_output(tls_pcb);
@@ -463,14 +492,14 @@ void WebsocketClient::start_connection() {
     if (!dns_complete || connected_state != 1 || tls_pcb) return;
 
     if (use_tls) {
-        // Mount both slots into one PEM bundle; mbedTLS only treats a PEM
-        // buffer as PEM when its length includes the terminating NUL.
-        static char ca_bundle[PICO_CA_SLOT_SIZE * PICO_CA_SLOT_COUNT + 1];
+        // Both CAs in one PEM bundle; mbedTLS only treats a PEM buffer as PEM
+        // when its length includes the terminating NUL.
+        static char ca_bundle[SETTINGS_CA_SIZE * 2 + 1];
         size_t ca_len = pico_build_ca_bundle(
-            pico_ca_slot0, sizeof(pico_ca_slot0), pico_ca_slot1,
-            sizeof(pico_ca_slot1), ca_bundle, sizeof(ca_bundle));
+            g_settings->ca[0], sizeof(g_settings->ca[0]), g_settings->ca[1],
+            sizeof(g_settings->ca[1]), ca_bundle, sizeof(ca_bundle));
         if (ca_len == 0) {
-            printf("[WS] Failed to mount the pinned CA slots\n");
+            printf("[WS] Failed to read the pinned CAs\n");
             close_connection();
             return;
         }
@@ -570,6 +599,8 @@ void WebsocketClient::on_tcp_connected(struct altcp_pcb *tpcb, err_t err) {
     if (write_err != ERR_OK) {
         log_event(LOG_UPGRADE_SEND_FAIL, write_err);
         request_close();
+    } else if (is_stream) {
+        mark_open();
     }
 }
 
@@ -581,6 +612,16 @@ void WebsocketClient::on_tcp_recv(struct altcp_pcb *tpcb, struct pbuf *p, err_t 
     }
 
     cyw43_arch_lwip_check();
+
+    if (is_stream) {
+        // Takes over `p`. read() tells lwIP when there is room again.
+        if (stream_data) {
+            pbuf_cat(stream_data, p);
+        } else {
+            stream_data = p;
+        }
+        return;
+    }
 
     if (p->tot_len > 0) {
         bool overflow = false;
@@ -629,6 +670,11 @@ void WebsocketClient::close_connection() {
         altcp_tls_free_config(tls_config);
         tls_config = nullptr;
     }
+    if (stream_data) {
+        pbuf_free(stream_data);
+        stream_data = nullptr;
+    }
+    is_stream = false;
     cyw43_arch_lwip_end();
 
     connected_state = 0;

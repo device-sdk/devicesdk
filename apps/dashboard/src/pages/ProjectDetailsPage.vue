@@ -60,6 +60,11 @@
         <ProjectDevicesTable :project-id="projectId" :devices="devices" @add="showAddDeviceDialog = true" />
       </template>
 
+      <ProjectPanel
+        v-else-if="activeTab === 'panel'"
+        :project-id="projectId"
+        :devices="devices.map((d) => d.device_id)"
+      />
       <ProjectMetricsPanel v-else-if="activeTab === 'analytics'" :project-id="projectId" />
       <ProjectFirmwarePanel v-else-if="activeTab === 'firmware'" :project-id="projectId" />
       <EnvVarsPanel v-else-if="activeTab === 'env'" :project-id="projectId" />
@@ -143,6 +148,7 @@ import EmptyState from '@/components/EmptyState.vue';
 import ProjectDevicesTable from '@/components/ProjectDevicesTable.vue';
 import CreateDeviceDialog from '@/components/CreateDeviceDialog.vue';
 import ProjectMetricsPanel from '@/components/metrics/ProjectMetricsPanel.vue';
+import ProjectPanel from '@/components/panel/ProjectPanel.vue';
 import EnvVarsPanel from '@/components/EnvVarsPanel.vue';
 import ProjectFirmwarePanel from '@/components/ProjectFirmwarePanel.vue';
 

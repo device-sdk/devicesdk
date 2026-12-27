@@ -18,7 +18,7 @@ const routes: RouteRecordRaw[] = [
     children: [
       { path: 'projects', component: () => import('pages/ProjectsPage.vue'), meta: { title: 'Projects' } },
       {
-        path: 'projects/:projectId/:tab(devices|analytics|firmware|env|settings)?',
+        path: 'projects/:projectId/:tab(panel|devices|analytics|firmware|env|settings)?',
         component: () => import('pages/ProjectDetailsPage.vue'),
         meta: { title: 'Project' },
       },

@@ -122,6 +122,10 @@ const webhookShape = z
 	})
 	.passthrough();
 
+const panelShape = z
+	.object({ cards: z.array(z.object({ type: z.string() }).passthrough()) })
+	.passthrough();
+
 const alertRuleShape = z
 	.object({
 		id: z.string(),
@@ -751,6 +755,8 @@ export const TOOL_OUTPUT_SCHEMAS = {
 	devicesdk_wifi_setup: ok(
 		z.object({ network: z.string(), password: z.string() }).passthrough(),
 	),
+	devicesdk_get_panel: ok(panelShape),
+	devicesdk_set_panel: ok(panelShape),
 	devicesdk_list_alerts: ok(
 		z
 			.object({ rules: z.array(alertRuleShape), delivery: z.boolean() })
@@ -1001,6 +1007,9 @@ export const TOOL_ANNOTATIONS = {
 	devicesdk_kv_delete: writeTool("Delete device KV", true),
 	devicesdk_list_methods: readTool("List script methods"),
 	devicesdk_wifi_setup: readTool("Wi-Fi setup network"),
+	devicesdk_get_panel: readTool("Get the project panel"),
+	// DEST: replaces every card.
+	devicesdk_set_panel: writeTool("Set the project panel", true),
 	devicesdk_list_alerts: readTool("List alerts by value"),
 	devicesdk_create_alert: writeTool("Create an alert by value", false, false),
 	devicesdk_delete_alert: writeTool("Delete an alert by value", true),

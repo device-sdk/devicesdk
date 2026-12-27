@@ -1,5 +1,6 @@
 import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
+import { panelCards } from "../endpoints/projects/projectPanel";
 import { confirmationPlan } from "./actionPlans";
 import { scopedDescription } from "./catalog";
 import { TOOL_ANNOTATIONS, TOOL_OUTPUT_SCHEMAS } from "./contracts";
@@ -233,6 +234,57 @@ export function registerProjectTools(
 					{ body: { name, description } },
 				);
 			},
+		),
+	);
+
+	server.registerTool(
+		"devicesdk_get_panel",
+		{
+			title: TOOL_ANNOTATIONS.devicesdk_get_panel.title,
+			description: scopedDescription(
+				"devicesdk_get_panel",
+				"Get the cards of a project's Panel page in the dashboard.",
+			),
+			inputSchema: z.object({ projectId: projectIdParam }),
+			outputSchema: TOOL_OUTPUT_SCHEMAS.devicesdk_get_panel,
+			annotations: TOOL_ANNOTATIONS.devicesdk_get_panel,
+		},
+		guarded(
+			"devicesdk_get_panel",
+			async ({ projectId }: { projectId: string }) =>
+				call("devicesdk_get_panel", "GET", [
+					"v1",
+					"projects",
+					projectId,
+					"panel",
+				]),
+		),
+	);
+
+	server.registerTool(
+		"devicesdk_set_panel",
+		{
+			title: TOOL_ANNOTATIONS.devicesdk_set_panel.title,
+			description: scopedDescription(
+				"devicesdk_set_panel",
+				"Replace the cards of a project's Panel page: live values, charts, and " +
+					"buttons, switches and sliders that call a method of a script. To add a " +
+					"card, send the ones of devicesdk_get_panel too. Entities come from " +
+					"devicesdk_device_state, methods from devicesdk_list_methods.",
+			),
+			inputSchema: z.object({ projectId: projectIdParam, cards: panelCards }),
+			outputSchema: TOOL_OUTPUT_SCHEMAS.devicesdk_set_panel,
+			annotations: TOOL_ANNOTATIONS.devicesdk_set_panel,
+		},
+		guarded(
+			"devicesdk_set_panel",
+			async ({ projectId, cards }: { projectId: string; cards: unknown[] }) =>
+				call(
+					"devicesdk_set_panel",
+					"PUT",
+					["v1", "projects", projectId, "panel"],
+					{ body: { cards } },
+				),
 		),
 	);
 

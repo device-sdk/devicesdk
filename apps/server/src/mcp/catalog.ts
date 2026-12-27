@@ -71,6 +71,8 @@ export const TOOL_SCOPES = {
 	devicesdk_check_script: "read",
 	devicesdk_set_entities: "write",
 	devicesdk_wifi_setup: "hardware",
+	devicesdk_get_panel: "read",
+	devicesdk_set_panel: "write",
 	devicesdk_list_alerts: "read",
 	devicesdk_create_alert: "write",
 	devicesdk_delete_alert: "write",
@@ -259,6 +261,14 @@ export const TOOL_ROUTES = {
 	devicesdk_wifi_setup: {
 		method: "GET",
 		path: "/v1/projects/:projectId/devices/:deviceId/wifi-setup",
+	},
+	devicesdk_get_panel: {
+		method: "GET",
+		path: "/v1/projects/:projectId/panel",
+	},
+	devicesdk_set_panel: {
+		method: "PUT",
+		path: "/v1/projects/:projectId/panel",
 	},
 	devicesdk_list_alerts: {
 		method: "GET",

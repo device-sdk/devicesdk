@@ -241,6 +241,8 @@ export const ROUTE_SCOPES: readonly RouteScopeRule[] = [
 	},
 	// Firmware state of every device, and signed OTA offers to all of them.
 	{ method: "GET", path: "/v1/projects/:projectId/ota", policy: "read" },
+	{ method: "GET", path: "/v1/projects/:projectId/panel", policy: "read" },
+	{ method: "PUT", path: "/v1/projects/:projectId/panel", policy: "write" },
 	{ method: "POST", path: "/v1/projects/:projectId/ota", policy: "hardware" },
 	// Sends a signed OTA offer (confirm:true); explicit build selection
 	// additionally requires admin inside the handler.

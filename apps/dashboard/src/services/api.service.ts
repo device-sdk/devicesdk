@@ -496,6 +496,47 @@ export const kvService = {
   },
 };
 
+interface CardBase {
+  title?: string;
+}
+
+/** A card of the Panel page of a project. */
+export type PanelCard =
+  | (CardBase & { type: 'value'; device: string; entity: string; unit?: string })
+  | (CardBase & {
+      type: 'chart';
+      series: { device: string; entity: string }[];
+      hours: 1 | 24 | 168;
+      unit?: string;
+    })
+  | (CardBase & { type: 'button'; device: string; method: string; args: unknown[] })
+  | (CardBase & { type: 'switch'; device: string; entity: string; method: string })
+  | (CardBase & {
+      type: 'slider';
+      device: string;
+      entity: string;
+      method: string;
+      min: number;
+      max: number;
+      step: number;
+      unit?: string;
+    });
+
+export const panelService = {
+  async get(projectId: string): Promise<PanelCard[]> {
+    const data = await api.call<ApiResponse<{ cards: PanelCard[] }>>(`/v1/projects/${projectId}/panel`);
+    if (!data || !data.success) throw new Error('Failed to fetch the panel');
+    return data.result.cards;
+  },
+
+  async set(projectId: string, cards: PanelCard[]): Promise<void> {
+    await api.call(`/v1/projects/${projectId}/panel`, {
+      method: 'PUT',
+      body: JSON.stringify({ cards }),
+    });
+  },
+};
+
 export interface DeviceMethod {
   name: string;
   /** The parameters as written in the script. */
@@ -1001,13 +1042,14 @@ export const stateService = {
     projectId: string,
     deviceId: string,
     entityId: string,
-    opts?: { since?: number; until?: number; limit?: number },
+    opts?: { since?: number; until?: number; limit?: number; downsample?: number },
     signal?: AbortSignal,
   ): Promise<EntityStateRow[]> {
     const params = new URLSearchParams();
     if (opts?.since != null) params.set('since', String(opts.since));
     if (opts?.until != null) params.set('until', String(opts.until));
     if (opts?.limit != null) params.set('limit', String(opts.limit));
+    if (opts?.downsample != null) params.set('downsample', String(opts.downsample));
     const qs = params.toString();
     const data = await api.call<
       ApiResponse<{ states: EntityStateRow[]; next_cursor: string | null }>

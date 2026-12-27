@@ -15,6 +15,7 @@ These pages describe the newest code, so they can mention features that your ser
 - [Flash a board from the browser](/cli/flash/#flash-from-the-dashboard), without the CLI.
 - A [script editor](/guides/script-editor/) that checks the types as you write.
 - [Update the firmware](/guides/updating-firmware/) of one device or of a whole project.
+- A [Panel](/guides/panels/) for each project: live values, charts, switches and sliders of several devices on one page.
 - A **Control** page to run the methods of a script, manage its webhooks and send commands.
 
 ### Server

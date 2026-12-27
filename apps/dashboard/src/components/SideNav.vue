@@ -58,6 +58,7 @@ const projectMenu = (base: string): Menu => ({
     {
       items: [
         { label: 'Overview', icon: 'overview', to: base },
+        { label: 'Panel', icon: 'dashboard', to: `${base}/panel` },
         { label: 'Devices', icon: 'memory', to: `${base}/devices` },
         { label: 'Analytics', icon: 'bar_chart', to: `${base}/analytics` },
         { label: 'Firmware', icon: 'system_update_alt', to: `${base}/firmware` },

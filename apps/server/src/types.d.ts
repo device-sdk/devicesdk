@@ -66,6 +66,8 @@ export type tableProjects = {
 	project_slug: string;
 	name?: string;
 	description?: string;
+	/** JSON cards of the Panel page. */
+	panel?: string | null;
 	created_at: number;
 	updated_at?: number;
 };

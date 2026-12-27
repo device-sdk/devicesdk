@@ -1,5 +1,24 @@
 import type { AppContext, tableDevices, tableProjects } from "../types";
 
+/** Finds a project of the authenticated user, or returns the 404 response. */
+export async function resolveProject(
+	c: AppContext,
+	projectId: string,
+): Promise<tableProjects | Response> {
+	const project = await c
+		.get("qb")
+		.fetchOne<tableProjects>({
+			tableName: "projects",
+			where: {
+				conditions: ["user_id = ?1", "project_slug = ?2"],
+				params: [c.get("user").id, projectId],
+			},
+		})
+		.execute()
+		.then((p) => p.results);
+	return project ?? c.json({ success: false, error: "Project not found" }, 404);
+}
+
 /**
  * Resolves a (project, device) pair scoped to the authenticated user.
  *
@@ -20,25 +39,11 @@ export async function resolveProjectAndDevice(
 	projectId: string,
 	deviceId: string,
 ): Promise<{ project: tableProjects; device: tableDevices } | Response> {
-	const user = c.get("user");
-	const qb = c.get("qb");
+	const project = await resolveProject(c, projectId);
+	if (project instanceof Response) return project;
 
-	const project = await qb
-		.fetchOne<tableProjects>({
-			tableName: "projects",
-			where: {
-				conditions: ["user_id = ?1", "project_slug = ?2"],
-				params: [user.id, projectId],
-			},
-		})
-		.execute()
-		.then((p) => p.results);
-
-	if (!project) {
-		return c.json({ success: false, error: "Project not found" }, 404);
-	}
-
-	const device = await qb
+	const device = await c
+		.get("qb")
 		.fetchOne<tableDevices>({
 			tableName: "devices",
 			where: {

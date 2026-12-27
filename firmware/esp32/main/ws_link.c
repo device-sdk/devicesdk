@@ -11,7 +11,6 @@
 #include "esp_system.h"
 #include "esp_timer.h"
 #include "esp_tls_errors.h"
-#include "esp_websocket_client.h"
 #include "esp_wifi.h"
 
 #include "command_queue.h"
@@ -24,6 +23,7 @@
 #include "hal.h"
 #include "heap_guard.h"
 #include "heap_guard_state.h"
+#include "link_client.h"
 #include "ota_client.h"
 #include "trust_store.h"
 #include "websocket_handler.h"
@@ -38,7 +38,7 @@
 
 static const char *TAG = "DeviceSDK";
 
-static esp_websocket_client_handle_t ws_client = NULL;
+static const link_client_t *s_client = NULL;
 // Pinned-CA TLS (plans/017 P4): PEM bundle built from the trust store in RAM.
 static char *s_ca_pem = NULL;
 static size_t s_ca_pem_len = 0;
@@ -140,21 +140,21 @@ bool ws_link_is_connected(void) {
 }
 
 void ws_link_send(const char *text) {
-    if (ws_client && ws_connected) {
+    if (s_client && ws_connected) {
         // Bounded timeout so a backed-up TX path can't stall the websocket
         // task (pings, reconnect logic) indefinitely.
-        int ret = esp_websocket_client_send_text(ws_client, text, strlen(text), 2000 / portTICK_PERIOD_MS);
+        int ret = s_client->send(text, 2000);
         if (ret < 0) {
-            ESP_LOGE(TAG, "Failed to send WS message (ret=%d)", ret);
+            ESP_LOGE(TAG, "Failed to send a message (ret=%d)", ret);
         }
     }
 }
 
-// Shared teardown for every way the WebSocket link can drop (DISCONNECTED,
-// CLOSED). Must run in the WS client event task: it only sets flags, never
+// Shared teardown for every way the link can drop. Runs in the task of the
+// client: it only sets flags, never
 // calls stop()/start() (the client forbids those from its own event handler).
-static void handle_ws_link_down(const char *why, ws_link_event_t event) {
-    ESP_LOGI(TAG, "WebSocket link down (%s)", why);
+void ws_link_on_down(const char *why, ws_link_event_t event) {
+    ESP_LOGI(TAG, "Server link down (%s)", why);
     ws_connected = false;
     heap_guard_note_connect_failure();
     ws_rx_state_reset(&s_ws_rx);
@@ -178,10 +178,10 @@ static void handle_ws_link_down(const char *why, ws_link_event_t event) {
     // 1,2,4,8,16 then 30 s (+/- jitter) recovers fast and stays quiet. A drop
     // reported as DISCONNECTED+CLOSED advances the ladder once; every failed
     // attempt (DISCONNECTED with no preceding CONNECTED) advances it.
-    if (ws_reconnect_link_down(&s_reconnect, event) && ws_client) {
+    if (ws_reconnect_link_down(&s_reconnect, event)) {
         uint32_t delay_ms = ws_reconnect_delay(&s_reconnect, esp_random());
-        esp_websocket_client_set_reconnect_timeout(ws_client, (int)delay_ms);
-        ESP_LOGI(TAG, "next WebSocket attempt in %lu ms (retry %lu)",
+        s_client->retry_in(delay_ms);
+        ESP_LOGI(TAG, "next connection attempt in %lu ms (retry %lu)",
                  (unsigned long)delay_ms, (unsigned long)s_reconnect.retries);
     }
 }
@@ -213,9 +213,7 @@ static void __attribute__((noinline)) send_handshake(void) {
         // Bounded timeout: portMAX_DELAY on a wedged TX path would
         // block the client task forever (and the server would keep
         // a half-dead connection). On failure, force a reconnect.
-        int sent = esp_websocket_client_send_text(
-            ws_client, conn_msg, strlen(conn_msg),
-            5000 / portTICK_PERIOD_MS);
+        int sent = s_client->send(conn_msg, 5000);
         if (sent < 0) {
             ESP_LOGE(TAG, "Failed to send device_connected (ret=%d); reconnecting", sent);
             ws_reconnect_stop_requested = true;
@@ -230,227 +228,196 @@ static void __attribute__((noinline)) send_handshake(void) {
     }
 }
 
-static void websocket_event_handler(void *handler_args, esp_event_base_t base, int32_t event_id, void *event_data) {
-    esp_websocket_event_data_t *data = (esp_websocket_event_data_t *)event_data;
-    switch (event_id) {
-        case WEBSOCKET_EVENT_BEFORE_CONNECT:
-            // A new attempt starts: a following down event is a new failure
-            // even if the previous event was the other kind of down report.
-            ws_reconnect_attempt_started(&s_reconnect);
-            ESP_LOGI("Heap", "before TLS/WS: free=%u largest=%u",
-                     (unsigned)esp_get_free_heap_size(),
-                     (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_DEFAULT));
-            // The client library's automatic reconnects bypass ws_client_start,
-            // so evaluate heap_guard here before every retry as well. This
-            // counts consecutive reduced-threshold TLS failures (heap_frag) and
-            // reaches the bounded heap_low restart path after the budget.
-            if (s_use_tls &&
-                devicesdk_ws_retry_guard_should_guard(&s_ws_guard_done_on_start)) {
-                if (!heap_guard(DEVICESDK_HEAP_STAGE_TLS_CONNECT)) {
-                    // Restart path: esp_restart() does not return; keep a safe
-                    // fallback request if it ever did.
-                    ws_reconnect_stop_requested = true;
-                }
-            }
-            break;
-        case WEBSOCKET_EVENT_CONNECTED:
-            ESP_LOGI(TAG, "WEBSOCKET_EVENT_CONNECTED");
-            ESP_LOGI("Heap", "after TLS/WS: free=%u largest=%u",
-                     (unsigned)esp_get_free_heap_size(),
-                     (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_DEFAULT));
-            heap_guard_reset();
-            ws_connected = true;
-            ws_auth_failure_count = 0;
-            ws_auth_suspended = false;
-            ws_reconnect_connected(&s_reconnect);
-            // A successful handshake supersedes every pending restart timer.
-            ws_restart_at_ms = 0;
-            rate_limit_reconnect_at_ms = 0;
-            ws_auth_retry_at_ms = 0;
-            if (ws_client) esp_websocket_client_set_reconnect_timeout(ws_client, 1000);
-            // Panel/blink work is deferred to ws_link_task so this task keeps
-            // servicing PING/PONG while the display renders.
-            ws_display_target = WS_DISPLAY_CONNECTED;
-            send_handshake();
-            last_ping_time = xTaskGetTickCount() * portTICK_PERIOD_MS;
-            break;
-        case WEBSOCKET_EVENT_DISCONNECTED:
-            ESP_LOGI(TAG, "WEBSOCKET_EVENT_DISCONNECTED");
-            handle_ws_link_down("disconnected", WS_LINK_EV_DISCONNECTED);
-            break;
-        case WEBSOCKET_EVENT_CLOSED:
-            // With enable_close_reconnect the library reports a clean
-            // server-initiated close (restart, logout, token rotation) as
-            // CLOSED and reconnects itself. Without treating CLOSED as a
-            // disconnect, ws_connected stayed true and the device never came
-            // back. Order: CLOSED then, only if reconnect is disabled, FINISH.
-            ESP_LOGW(TAG, "WEBSOCKET_EVENT_CLOSED (server closed the connection)");
-            handle_ws_link_down("closed", WS_LINK_EV_CLOSED);
-            break;
-        case WEBSOCKET_EVENT_FINISH:
-            // The client task exited (stop() or a close when reconnecting was
-            // disabled). If nobody asked for it, bring the client back up:
-            // otherwise the device stays offline until a power cycle.
-            ESP_LOGW(TAG, "WEBSOCKET_EVENT_FINISH");
-            ws_connected = false;
-            heap_guard_note_connect_failure();
-            ws_client_running = false;
-            ws_rx_state_reset(&s_ws_rx);
-            // stop() dispatches FINISH synchronously, so ws_stop_by_us tells
-            // an expected exit from a task that died on its own.
-            if (ws_reconnect_finish_restart(
-                    ws_stop_by_us, ws_auth_stop_requested,
-                    ws_rate_limit_stop_requested, ws_auth_suspended,
-                    ws_auth_retry_at_ms, rate_limit_reconnect_at_ms)) {
-                uint32_t now_ms = xTaskGetTickCount() * portTICK_PERIOD_MS;
-                ws_restart_at_ms = now_ms + 2000;
-                ws_display_target = WS_DISPLAY_SERVER;
-                ESP_LOGW(TAG, "WebSocket task exited unexpectedly; restarting in 2 s");
-            }
-            break;
-        case WEBSOCKET_EVENT_DATA: {
-            // The reassembly state machine (ws_rx_state.c) handles the
-            // chunked-single-frame case, RFC 6455 continuation frames, control
-            // opcodes, out-of-order chunks and the exact size limit. It returns
-            // at most one event per chunk.
-            ws_rx_chunk_t chunk = {
-                .data = data->data_ptr,
-                .len = (size_t)(data->data_len > 0 ? data->data_len : 0),
-                .offset = (size_t)(data->payload_offset > 0 ? data->payload_offset : 0),
-                .total = (size_t)(data->payload_len > 0 ? data->payload_len : 0),
-                .opcode = (uint8_t)(data->op_code & 0x0f),
-                .fin = data->fin,
-            };
-            ws_rx_event_t event = ws_rx_state_feed(&s_ws_rx, &chunk);
-            if (event == WS_RX_DROPPED) {
-                ESP_LOGE(TAG, "Dropping WS message (%s)",
-                         s_ws_rx.drop_reason == WS_RX_DROP_OVERSIZE
-                             ? "too large" : "frame out of order");
-                report_dropped_message(s_ws_rx.drop_reason);
-                break;
-            }
-            if (event != WS_RX_MESSAGE) break;
-
-            const char *message = s_ws_rx.buf;
-            size_t message_len = s_ws_rx.len;
-            ESP_LOGD(TAG, "Received: %s", message);
-
-            // Nesting guard before cJSON_Parse/cJSON_Delete (both recursive).
-            if (!ws_json_depth_ok(message, message_len, WS_JSON_MAX_DEPTH)) {
-                ESP_LOGE(TAG, "Frame nesting exceeds %d levels, dropping", WS_JSON_MAX_DEPTH);
-                ws_frame_tail_t tail;
-                ws_frame_tail_reset(&tail);
-                ws_frame_tail_push(&tail, message, message_len);
-                char id[MAX_MESSAGE_ID_LEN];
-                if (ws_frame_tail_last_id(&tail, id, sizeof(id))) {
-                    devicesdk_ws_send_error(id, "Message nesting too deep");
-                }
-                ws_rx_state_reset(&s_ws_rx);
-                break;
-            }
-
-            // Parse once: the rate_limit check and the dispatcher share the
-            // same tree (this used to parse/delete every frame twice).
-            cJSON *json = cJSON_Parse(message);
-            if (!json) {
-                ESP_LOGE(TAG, "Failed to parse JSON: %.64s", message);
-                ws_frame_tail_t tail;
-                ws_frame_tail_reset(&tail);
-                ws_frame_tail_push(&tail, message, message_len);
-                char id[MAX_MESSAGE_ID_LEN];
-                if (ws_frame_tail_last_id(&tail, id, sizeof(id))) {
-                    devicesdk_ws_send_error(id, "Invalid JSON or not enough memory");
-                } else {
-                    devicesdk_ws_send_error("", "Invalid JSON or not enough memory");
-                }
-            } else {
-                cJSON *type_field = cJSON_GetObjectItem(json, "type");
-                if (type_field && cJSON_IsString(type_field) &&
-                    strcmp(type_field->valuestring, "ota_begin") == 0) {
-                    ota_client_handle_begin(cJSON_GetObjectItem(json, "payload"));
-                } else if (type_field && cJSON_IsString(type_field) &&
-                           strcmp(type_field->valuestring, "ota_commit") == 0) {
-                    ota_client_handle_commit(cJSON_GetObjectItem(json, "payload"));
-                } else if (type_field && cJSON_IsString(type_field) &&
-                    strcmp(type_field->valuestring, "rate_limit") == 0) {
-                    cJSON *payload_field = cJSON_GetObjectItem(json, "payload");
-                    cJSON *retry_after = payload_field
-                        ? cJSON_GetObjectItem(payload_field, "retry_after") : NULL;
-                    if (retry_after && cJSON_IsNumber(retry_after)) {
-                        rate_limit_retry_after_ms = ws_retry_after_ms(retry_after->valuedouble);
-                        ESP_LOGW(TAG, "Rate limited: retry after %lu ms",
-                                 (unsigned long)rate_limit_retry_after_ms);
-                    }
-                } else {
-                    handle_websocket_message_json(json);
-                }
-                cJSON_Delete(json);
-            }
-            ws_rx_state_reset(&s_ws_rx);
-            break;
+void ws_link_on_before_connect(void) {
+    // A new attempt starts: a following down event is a new failure even if
+    // the previous event was the other kind of down report.
+    ws_reconnect_attempt_started(&s_reconnect);
+    ESP_LOGI("Heap", "before TLS: free=%u largest=%u",
+             (unsigned)esp_get_free_heap_size(),
+             (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_DEFAULT));
+    // The automatic reconnects bypass ws_client_start, so evaluate heap_guard
+    // here before every retry as well. This counts consecutive
+    // reduced-threshold TLS failures (heap_frag) and reaches the bounded
+    // heap_low restart path after the budget.
+    if (s_use_tls && devicesdk_ws_retry_guard_should_guard(&s_ws_guard_done_on_start)) {
+        if (!heap_guard(DEVICESDK_HEAP_STAGE_TLS_CONNECT)) {
+            // Restart path: esp_restart() does not return; keep a safe
+            // fallback request if it ever did.
+            ws_reconnect_stop_requested = true;
         }
-        case WEBSOCKET_EVENT_ERROR:
-            if (data->error_handle.esp_transport_sock_errno != 0) {
-                int ws_err = data->error_handle.esp_transport_sock_errno;
-                ESP_LOGI(TAG, "WEBSOCKET_EVENT_ERROR: %s (errno=%d)",
-                         strerror(ws_err), ws_err);
-            } else {
-                ESP_LOGI(TAG, "WEBSOCKET_EVENT_ERROR: %s",
-                         esp_err_to_name(data->error_handle.esp_tls_last_esp_err));
+    }
+}
+
+void ws_link_on_connected(void) {
+    ESP_LOGI(TAG, "Connected to the server");
+    ESP_LOGI("Heap", "after TLS: free=%u largest=%u",
+             (unsigned)esp_get_free_heap_size(),
+             (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_DEFAULT));
+    heap_guard_reset();
+    ws_connected = true;
+    ws_auth_failure_count = 0;
+    ws_auth_suspended = false;
+    ws_reconnect_connected(&s_reconnect);
+    // A successful handshake supersedes every pending restart timer.
+    ws_restart_at_ms = 0;
+    rate_limit_reconnect_at_ms = 0;
+    ws_auth_retry_at_ms = 0;
+    // Panel/blink work is deferred to ws_link_task so this task keeps
+    // servicing PING/PONG while the display renders.
+    ws_display_target = WS_DISPLAY_CONNECTED;
+    send_handshake();
+    last_ping_time = xTaskGetTickCount() * portTICK_PERIOD_MS;
+}
+
+void ws_link_on_finish(void) {
+    // The client task exited (stop() or a close when reconnecting was
+    // disabled). If nobody asked for it, bring the client back up: otherwise
+    // the device stays offline until a power cycle.
+    ESP_LOGW(TAG, "The task of the server link ended");
+    ws_connected = false;
+    heap_guard_note_connect_failure();
+    ws_client_running = false;
+    ws_rx_state_reset(&s_ws_rx);
+    // stop() dispatches FINISH synchronously, so ws_stop_by_us tells an
+    // expected exit from a task that died on its own.
+    if (ws_reconnect_finish_restart(ws_stop_by_us, ws_auth_stop_requested,
+                                    ws_rate_limit_stop_requested, ws_auth_suspended,
+                                    ws_auth_retry_at_ms, rate_limit_reconnect_at_ms)) {
+        uint32_t now_ms = xTaskGetTickCount() * portTICK_PERIOD_MS;
+        ws_restart_at_ms = now_ms + 2000;
+        ws_display_target = WS_DISPLAY_SERVER;
+        ESP_LOGW(TAG, "Restarting the server link in 2 s");
+    }
+}
+
+void ws_link_on_chunk(const ws_rx_chunk_t *chunk) {
+    // The reassembly state machine (ws_rx_state.c) handles the
+    // chunked-single-frame case, RFC 6455 continuation frames, control
+    // opcodes, out-of-order chunks and the exact size limit. It returns at
+    // most one event per chunk.
+    ws_rx_event_t event = ws_rx_state_feed(&s_ws_rx, chunk);
+    if (event == WS_RX_DROPPED) {
+        ESP_LOGE(TAG, "Dropping a message (%s)",
+                 s_ws_rx.drop_reason == WS_RX_DROP_OVERSIZE ? "too large" : "frame out of order");
+        report_dropped_message(s_ws_rx.drop_reason);
+        return;
+    }
+    if (event != WS_RX_MESSAGE) return;
+
+    const char *message = s_ws_rx.buf;
+    size_t message_len = s_ws_rx.len;
+    ESP_LOGD(TAG, "Received: %s", message);
+
+    // Nesting guard before cJSON_Parse/cJSON_Delete (both recursive).
+    if (!ws_json_depth_ok(message, message_len, WS_JSON_MAX_DEPTH)) {
+        ESP_LOGE(TAG, "Frame nesting exceeds %d levels, dropping", WS_JSON_MAX_DEPTH);
+        ws_frame_tail_t tail;
+        ws_frame_tail_reset(&tail);
+        ws_frame_tail_push(&tail, message, message_len);
+        char id[MAX_MESSAGE_ID_LEN];
+        if (ws_frame_tail_last_id(&tail, id, sizeof(id))) {
+            devicesdk_ws_send_error(id, "Message nesting too deep");
+        }
+        ws_rx_state_reset(&s_ws_rx);
+        return;
+    }
+
+    // Parse once: the rate_limit check and the dispatcher share the
+    // same tree (this used to parse/delete every frame twice).
+    cJSON *json = cJSON_Parse(message);
+    if (!json) {
+        ESP_LOGE(TAG, "Failed to parse JSON: %.64s", message);
+        ws_frame_tail_t tail;
+        ws_frame_tail_reset(&tail);
+        ws_frame_tail_push(&tail, message, message_len);
+        char id[MAX_MESSAGE_ID_LEN];
+        if (ws_frame_tail_last_id(&tail, id, sizeof(id))) {
+            devicesdk_ws_send_error(id, "Invalid JSON or not enough memory");
+        } else {
+            devicesdk_ws_send_error("", "Invalid JSON or not enough memory");
+        }
+    } else {
+        cJSON *type_field = cJSON_GetObjectItem(json, "type");
+        if (type_field && cJSON_IsString(type_field) &&
+            strcmp(type_field->valuestring, "ota_begin") == 0) {
+            ota_client_handle_begin(cJSON_GetObjectItem(json, "payload"));
+        } else if (type_field && cJSON_IsString(type_field) &&
+                   strcmp(type_field->valuestring, "ota_commit") == 0) {
+            ota_client_handle_commit(cJSON_GetObjectItem(json, "payload"));
+        } else if (type_field && cJSON_IsString(type_field) &&
+            strcmp(type_field->valuestring, "rate_limit") == 0) {
+            cJSON *payload_field = cJSON_GetObjectItem(json, "payload");
+            cJSON *retry_after = payload_field
+                ? cJSON_GetObjectItem(payload_field, "retry_after") : NULL;
+            if (retry_after && cJSON_IsNumber(retry_after)) {
+                rate_limit_retry_after_ms = ws_retry_after_ms(retry_after->valuedouble);
+                ESP_LOGW(TAG, "Rate limited: retry after %lu ms",
+                         (unsigned long)rate_limit_retry_after_ms);
             }
-            // The server answers the upgrade request with HTTP 401 when the
-            // API token is invalid or the device was revoked. After a few fast
-            // retries, suspend for WS_AUTH_RETRY_MS so a revoked token cannot
-            // hammer the server, without bricking the device on a transient
-            // 401. The count resets on any successful connection.
-            if (data->error_handle.esp_ws_handshake_status_code == 401) {
-                ws_auth_failure_count++;
-                if (ws_reconnect_auth_suspend(ws_auth_failure_count, ws_auth_suspended)) {
-                    ws_auth_suspended = true;
-                    ws_auth_stop_requested = true;
-                    ESP_LOGE(TAG, "Server rejected the API token (HTTP 401) %d times. "
-                             "Suspending reconnects for %u minutes; re-flash this "
-                             "device with a valid token.",
-                             ws_auth_failure_count, (unsigned)(WS_AUTH_RETRY_MS / 60000));
-                }
-            }
-            switch (data->error_handle.esp_tls_last_esp_err) {
-                case ESP_ERR_ESP_TLS_CANNOT_RESOLVE_HOSTNAME:
-                case ESP_ERR_ESP_TLS_FAILED_CONNECT_TO_HOST:
-                case ESP_ERR_ESP_TLS_CONNECTION_TIMEOUT:
-                    // The server or the network is down. This is not a lack of
-                    // memory: a restart would only lose the state of the pins.
-                    heap_guard_note_network_failure();
-                    break;
-                default:
-                    heap_guard_note_connect_failure();
-            }
+        } else {
+            handle_websocket_message_json(json);
+        }
+        cJSON_Delete(json);
+    }
+    ws_rx_state_reset(&s_ws_rx);
+}
+
+// After a few fast retries, suspend for WS_AUTH_RETRY_MS so a revoked token
+// cannot hammer the server, without bricking the device on a transient
+// failure. The count resets on any successful connection.
+void ws_link_on_auth_refused(void) {
+    ws_auth_failure_count++;
+    if (ws_reconnect_auth_suspend(ws_auth_failure_count, ws_auth_suspended)) {
+        ws_auth_suspended = true;
+        ws_auth_stop_requested = true;
+        ESP_LOGE(TAG, "Server rejected the API token %d times. "
+                 "Suspending reconnects for %u minutes; re-flash this "
+                 "device with a valid token.",
+                 ws_auth_failure_count, (unsigned)(WS_AUTH_RETRY_MS / 60000));
+    }
+}
+
+void ws_link_on_error(int sock_errno, esp_err_t tls_error) {
+    if (sock_errno != 0) {
+        ESP_LOGI(TAG, "Server link error: %s (errno=%d)", strerror(sock_errno), sock_errno);
+    } else {
+        ESP_LOGI(TAG, "Server link error: %s", esp_err_to_name(tls_error));
+    }
+    switch (tls_error) {
+        case ESP_ERR_ESP_TLS_CANNOT_RESOLVE_HOSTNAME:
+        case ESP_ERR_ESP_TLS_FAILED_CONNECT_TO_HOST:
+        case ESP_ERR_ESP_TLS_CONNECTION_TIMEOUT:
+            // The server or the network is down. This is not a lack of memory:
+            // a restart would only lose the state of the pins.
+            heap_guard_note_network_failure();
             break;
+        default:
+            heap_guard_note_connect_failure();
     }
 }
 
 // stop()/start() wrappers. Both must only run from ws_link_task: the client
 // forbids them inside its own event handler.
 void ws_link_stop(void) {
-    if (!ws_client) return;
+    if (!s_client) return;
     ws_stop_by_us = true;
     // stop() blocks until the client task has dispatched FINISH and set
     // STOPPED_BIT, so a FINISH seen from here on belongs to this stop. It
     // returns ESP_FAIL when the client is not running, in which case no
     // FINISH will ever arrive.
-    esp_err_t err = esp_websocket_client_stop(ws_client);
+    esp_err_t err = s_client->stop();
     // Do not depend on a DISCONNECTED event to observe the stop: some paths
     // (server close with reconnect disabled, a failed start) emit none.
     ws_connected = false;
     ws_client_running = false;
     ws_stop_by_us = false;
     if (err != ESP_OK) {
-        ESP_LOGW(TAG, "esp_websocket_client_stop: %s", esp_err_to_name(err));
+        ESP_LOGW(TAG, "Stopping the server link: %s", esp_err_to_name(err));
     }
 }
 
 static bool ws_client_start(void) {
-    if (!ws_client) return false;
+    if (!s_client) return false;
     if (s_use_tls && !s_ca_pem) {
         ESP_LOGE(TAG, "TLS required but the trust store has no CA; refusing ws:// fallback");
         return false;
@@ -458,10 +425,10 @@ static bool ws_client_start(void) {
     if (s_use_tls) {
         if (!heap_guard(DEVICESDK_HEAP_STAGE_TLS_CONNECT)) return false;
         // Set before start(): the client task may dispatch BEFORE_CONNECT
-        // before esp_websocket_client_start() returns to this task.
+        // before start() returns to this task.
         devicesdk_ws_retry_guard_mark_start(&s_ws_guard_done_on_start);
     }
-    esp_err_t err = esp_websocket_client_start(ws_client);
+    esp_err_t err = s_client->start();
     if (err == ESP_OK) {
         ws_client_running = true;
         return true;
@@ -471,12 +438,12 @@ static bool ws_client_start(void) {
         // alive and will reconnect by itself. No new attempt was started here,
         // so the pending first-BEFORE_CONNECT handoff is cancelled.
         devicesdk_ws_retry_guard_cancel_start(&s_ws_guard_done_on_start);
-        ESP_LOGW(TAG, "esp_websocket_client_start: %s (already started)",
+        ESP_LOGW(TAG, "Server link: %s (already started)",
                  esp_err_to_name(err));
         return true;
     }
     devicesdk_ws_retry_guard_cancel_start(&s_ws_guard_done_on_start);
-    ESP_LOGE(TAG, "esp_websocket_client_start failed: %s", esp_err_to_name(err));
+    ESP_LOGE(TAG, "Cannot start the server link: %s", esp_err_to_name(err));
     heap_guard_note_connect_failure();
     return false;
 }
@@ -521,11 +488,6 @@ void ws_link_get_stats(ws_link_stats_t *stats) {
 void ws_link_task(void *pvParameters) {
     ESP_LOGI(TAG, "WebSocket task started");
 
-    char ws_path[256];
-    snprintf(ws_path, sizeof(ws_path), "/v1/projects/%s/devices/%s/connect/websocket", device_config.project_id, device_config.device_id);
-
-    char uri[512];
-    char auth_header[256];
     // TLS is mandatory. The only plaintext path is a development build with
     // CONFIG_DEVICESDK_ALLOW_PLAINTEXT and an explicit :port host; there is no
     // automatic wss -> ws fallback.
@@ -536,59 +498,20 @@ void ws_link_task(void *pvParameters) {
     const bool use_tls = !(allow_plaintext && strchr(device_config.api_host, ':') != NULL);
     s_use_tls = use_tls;
     if (!use_tls) {
-        ESP_LOGW(TAG, "PLAINTEXT ws:// enabled by explicit development flag");
+        ESP_LOGW(TAG, "PLAINTEXT connection enabled by explicit development flag");
     }
-    snprintf(uri, sizeof(uri), "%s://%s%s", use_tls ? "wss" : "ws", device_config.api_host, ws_path);
-    ESP_LOGI(TAG, "connecting to %s", uri);
-    snprintf(auth_header, sizeof(auth_header), "Authorization: Bearer %s\r\n", device_config.api_token);
     size_t token_len = strlen(device_config.api_token);
     ESP_LOGI(TAG, "using api token ...%s",
              token_len >= 4 ? device_config.api_token + token_len - 4 : "????");
 
-    esp_websocket_client_config_t websocket_cfg = {
-        .uri = uri,
-        .headers = auth_header,
-        .transport = use_tls ? WEBSOCKET_TRANSPORT_OVER_SSL : WEBSOCKET_TRANSPORT_OVER_TCP,
-        .cert_pem = use_tls ? s_ca_pem : NULL,
-        .cert_len = use_tls ? s_ca_pem_len + 1 : 0,
-        .skip_cert_common_name_check = false,
-        // Incoming server frames can exceed the 1024-byte default
-        // (display_update framebuffers, script env blobs, etc.).
-        .buffer_size = 2048,
-        // Dead-socket detection. A half-open TCP drop (home-router/NAT idle
-        // timeout, ~15 min) otherwise goes unnoticed: the app-level
-        // {"type":"ping"} text frame below is fire-and-forget (the server never
-        // replies to it), so the client keeps believing it is connected, never
-        // reconnects, and the server's connection-gated cron alarm stays
-        // cancelled forever — the device shows "online" while its clock/cron
-        // freezes (see repo TROUBLESHOOT.md, "Per-device cron stops firing
-        // after ~15 min"). Enabling protocol-level WebSocket PING/PONG fixes
-        // this from the device side: the runtime PONGs every PING for free
-        // without waking the hibernating server object, so a missing PONG
-        // within pingpong_timeout_sec proves the path is dead and tears the
-        // connection down, triggering the client's built-in auto-reconnect
-        // (re-sends device_connected → server re-arms the cron). The steady
-        // PING traffic also keeps NAT mappings warm, avoiding the idle drop in
-        // the first place. TCP keep-alive is a second, lower-layer backstop.
-        // This task runs websocket_event_handler, including cJSON and the
-        // command parser. Keep large buffers out of that path.
-        .task_stack = 8 * 1024,
-        .ping_interval_sec = 20,
-        .pingpong_timeout_sec = 10,
-        .keep_alive_enable = true,
-        .keep_alive_idle = 15,
-        .keep_alive_interval = 15,
-        .keep_alive_count = 3,
-        // Without this, a clean server close (restart, logout, token rotation)
-        // stops the client task for good: 1.6.0 dispatches CLOSED + FINISH and
-        // never reconnects. With it, CLOSED is just another link-down.
-        .enable_close_reconnect = true,
-    };
-
-    ws_client = esp_websocket_client_init(&websocket_cfg);
-    esp_websocket_register_events(ws_client, WEBSOCKET_EVENT_ANY, websocket_event_handler, NULL);
-    // Show "Server" while the WebSocket connection is in progress; the
-    // WEBSOCKET_EVENT_CONNECTED handler swaps it to "Connected" on success, so
+    s_client = device_config.mqtt_port != 0 ? &link_client_mqtt : &link_client_ws;
+    if (!s_client->init(use_tls, s_ca_pem, s_ca_pem_len)) {
+        ESP_LOGE(TAG, "Cannot create the client of the server link; restarting");
+        vTaskDelay(pdMS_TO_TICKS(5000));
+        esp_restart();
+    }
+    // Show "Server" while the connection is in progress; ws_link_on_connected
+    // swaps it to "Connected" on success, so
     // a panel stuck on "Server" means the server connection never completed.
     display_boot_text("Server");
     if (!ws_client_start()) {
@@ -649,7 +572,7 @@ void ws_link_task(void *pvParameters) {
             ws_link_stop();
             ws_auth_retry_at_ms = now + WS_AUTH_RETRY_MS;
             ws_restart_at_ms = 0;
-            ESP_LOGW(TAG, "WebSocket suspended; next token probe in %u min",
+            ESP_LOGW(TAG, "Connection suspended; next token probe in %u min",
                      (unsigned)(WS_AUTH_RETRY_MS / 60000));
         } else if (ws_reconnect_stop_requested) {
             ws_reconnect_stop_requested = false;
@@ -677,7 +600,7 @@ void ws_link_task(void *pvParameters) {
                 ws_restart_at_ms = 0;
                 ESP_LOGW(TAG, "Restarting the WebSocket client");
                 if (!ws_client_start()) {
-                    ESP_LOGE(TAG, "esp_websocket_client_start failed; retrying in 5 s");
+                    ESP_LOGE(TAG, "Cannot start the server link; retrying in 5 s");
                     ws_restart_at_ms = now + 5000;
                 }
             }

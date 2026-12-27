@@ -184,7 +184,7 @@ export default async function flash(
 			deviceConfig.description,
 		);
 
-		const deviceType = deviceConfig.deviceType;
+		const { deviceType, transport } = deviceConfig;
 
 		if (isEsp32DeviceType(deviceType)) {
 			// Check esptool is installed before downloading firmware
@@ -224,7 +224,7 @@ export default async function flash(
 				deviceId,
 				deviceConfig.wifi,
 				deviceType,
-				{ host: options.host, flashSize },
+				{ host: options.host, flashSize, transport },
 			);
 
 			const firmwareDir = path.join(
@@ -277,7 +277,7 @@ export default async function flash(
 				deviceId,
 				deviceConfig.wifi,
 				deviceType,
-				{ host: options.host },
+				{ host: options.host, transport },
 			);
 
 			const firmwareDir = path.join(configDir, ".devicesdk", "firmware");

@@ -2,6 +2,7 @@
 #define DEVICE_CONFIG_H
 
 #include <stdbool.h>
+#include <stdint.h>
 #include "sdkconfig.h"
 
 // Device type reported in the device_connected handshake. Derived from the IDF
@@ -22,6 +23,8 @@ typedef struct {
     const char *api_host;
     const char *project_id;
     const char *device_id;
+    // Port of the MQTT broker; 0 when the board uses the WebSocket.
+    uint16_t mqtt_port;
     // This image has real credentials (patched, or loaded from NVS).
     bool valid;
 } device_config_t;

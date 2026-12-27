@@ -17,6 +17,10 @@
 static constexpr size_t WS_CLIENT_MAX_RX_FRAME_BYTES = WS_MAX_MESSAGE_BYTES;
 
 /**
+ * The connection to the server. It carries the JSON messages over a WebSocket
+ * or, after use_mqtt(), over MQTT (mqtt_packet.h): the rest of the firmware
+ * does not see the difference.
+ *
  * WebsocketClient threading model
  * -------------------------------
  * lwIP callbacks (connected/recv/err/dns) run on the CYW43 background task,
@@ -39,6 +43,8 @@ public:
     WebsocketClient();
     ~WebsocketClient();
 
+    /** Uses the MQTT broker of the server on this port. Before connect(). */
+    void use_mqtt(uint16_t port, const char* project_id, const char* device_id);
     bool connect(const char* host, const char* path, const char* token);
     void poll();
     bool send_text(const char* payload);
@@ -56,12 +62,20 @@ public:
     volatile uint16_t last_close_code = 0;
     volatile uint32_t rate_limit_retry_after_ms = 0;
 
-    // HTTP status of the last handshake response (0 if none was received).
+    // HTTP status of the last handshake response (0 if none was received). A
+    // broker that refuses the token counts as 401.
     volatile uint16_t last_http_status = 0;
 
 private:
     char ws_key[32];           // base64 of 16 random bytes (24 chars + NUL)
-    std::string http_request;  // upgrade request, built once on the main loop
+    // The first bytes on the wire: the upgrade request or the MQTT login. Built
+    // once on the main loop.
+    std::string greeting;
+
+    uint16_t mqtt_port = 0;  // 0: WebSocket
+    char mqtt_identity[72] = "";
+    char mqtt_topic_up[96] = "";
+    char mqtt_topic_down[96] = "";
 
     struct altcp_pcb* volatile tls_pcb;
     struct altcp_tls_config* volatile tls_config;
@@ -100,6 +114,8 @@ private:
         LOG_MALFORMED_CLOSE,
         LOG_RX_OVERFLOW,
         LOG_TCP_ERROR,
+        LOG_MQTT_REFUSED,
+        LOG_MQTT_PROTOCOL_ERROR,
     };
     volatile uint8_t pending_log;
     volatile int32_t pending_log_detail;
@@ -107,7 +123,7 @@ private:
     void log_event(uint8_t code, int32_t detail);
     void drain_log();
 
-    char rx_buffer[WS_MAX_MESSAGE_BYTES + 32];
+    char rx_buffer[WS_MAX_MESSAGE_BYTES + 96];  // plus the header and the MQTT topic
     size_t rx_size;  // only touched from the recv callback
 
     static err_t tcp_connected_callback(void *arg, struct altcp_pcb *tpcb, err_t err);
@@ -126,6 +142,10 @@ private:
     // Handshake + frame processing, allocation-free: safe in the recv callback.
     void process_rx_buffer();
     bool handle_upgrade_response();  // true when the upgrade succeeded
+    void process_mqtt_rx();
+    void consume_rx(size_t len);
+    void mark_open();
+    bool build_upgrade_request(const char* host, const char* path, const char* token);
 
     size_t build_frame(char* buffer, size_t buffer_len, const char* payload, size_t payload_len, uint8_t opcode);
     bool send_frame_buffered(uint8_t opcode, const char* payload, size_t len,

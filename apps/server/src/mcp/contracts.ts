@@ -186,6 +186,7 @@ export const TOOL_OUTPUT_SCHEMAS = {
 				onboarding_completed: num,
 				limits: z.record(z.string(), z.unknown()).optional(),
 				usage: z.record(z.string(), z.unknown()).optional(),
+				server: z.record(z.string(), z.unknown()).optional(),
 			})
 			.passthrough(),
 	),
@@ -223,6 +224,7 @@ export const TOOL_OUTPUT_SCHEMAS = {
 			.object({
 				connected: z.boolean(),
 				connected_since: z.number().nullable().optional(),
+				transport: z.string().nullable().optional(),
 				sleeping_until: z.number().nullable().optional(),
 				last_connected_at: z.number().nullable().optional(),
 				current_version_id: z.string().nullable().optional(),

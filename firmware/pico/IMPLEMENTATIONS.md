@@ -158,6 +158,13 @@ while (true) {
 
 ## Network Layer Implementation
 
+### MQTT (`mqtt_packet.cpp`)
+
+After `use_mqtt()`, `WebsocketClient` sends an MQTT login over the same TLS connection, in
+place of the HTTP upgrade, and wraps each JSON message in a PUBLISH packet. The rest of the
+firmware does not see the difference. `mqtt_packet.cpp` has only what a board needs (one
+subscription, QoS 0) and does not depend on lwIP, so the host tests cover it.
+
 ### DNS Resolution (`ws_client.cpp:19-35`)
 
 The WebSocket client uses lwIP's asynchronous DNS API:

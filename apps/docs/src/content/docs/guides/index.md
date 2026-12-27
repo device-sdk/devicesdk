@@ -17,6 +17,7 @@ Each guide covers one job from start to end. If you do not have a server and a d
 ## Look after your devices
 
 - **[Changing a device's Wi-Fi](/guides/wifi-setup/)** New Wi-Fi settings from a phone, without a cable.
+- **[MQTT](/guides/mqtt/)** Boards that connect with MQTT, and hardware with your own firmware.
 - **[Updating firmware](/guides/updating-firmware/)** One device or all of them, over the network.
 - **[OTA signing and trust keys](/guides/ota-signing/)** How firmware updates are signed and verified.
 - **[Sharing a project](/guides/sharing/)** Let other accounts view or edit it.

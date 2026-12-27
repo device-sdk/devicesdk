@@ -7,6 +7,10 @@ CONFIG_ESP_TLS_USING_MBEDTLS=y
 # Dates are ignored: devices have no RTC/SNTP (rotation, not revocation).
 # CONFIG_MBEDTLS_HAVE_TIME_DATE is not set
 CONFIG_WS_BUFFER_SIZE=2048
+# MQTT 3.1.1 over TLS or TCP only. A message is never kept for later: the board
+# sends what matters again after it connects.
+CONFIG_MQTT_SKIP_PUBLISH_IF_DISCONNECTED=y
+# CONFIG_MQTT_TRANSPORT_WEBSOCKET is not set
 # app_main snapshots six config strings + a 512-byte hash input and runs the
 # TLS/OTA setup; keep >=5 KiB (the IDF default 4 KiB leaves little margin).
 CONFIG_ESP_MAIN_TASK_STACK_SIZE=5120

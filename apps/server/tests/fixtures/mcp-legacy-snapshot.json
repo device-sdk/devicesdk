@@ -97,6 +97,13 @@
 										"type": "string"
 									},
 									"additionalProperties": {}
+								},
+								"server": {
+									"type": "object",
+									"propertyNames": {
+										"type": "string"
+									},
+									"additionalProperties": {}
 								}
 							},
 							"required": ["id"],
@@ -523,6 +530,16 @@
 									"anyOf": [
 										{
 											"type": "number"
+										},
+										{
+											"type": "null"
+										}
+									]
+								},
+								"transport": {
+									"anyOf": [
+										{
+											"type": "string"
 										},
 										{
 											"type": "null"

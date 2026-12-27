@@ -6,6 +6,8 @@ import { logger } from "./logger";
 export interface DeviceStatusResult {
 	connected: boolean;
 	connectedSince: number | null;
+	/** `websocket`, `mqtt` or the name of a transport plugin; null when offline. */
+	transport: string | null;
 	/** When a board in deep sleep should wake up; null when it is not asleep. */
 	sleepingUntil: number | null;
 	firmwareVersion: string | null;
@@ -52,6 +54,7 @@ export async function getDeviceConnectionStatus(
 		return {
 			connected: false,
 			connectedSince: null,
+			transport: null,
 			sleepingUntil: null,
 			firmwareVersion: null,
 			deviceType: null,

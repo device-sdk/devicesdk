@@ -8,6 +8,8 @@
 #include <cstdlib>
 #include "mbedtls/sha1.h"
 #include "mbedtls/ssl.h"
+#include "mqtt_packet.h"
+#include "../../../common/server_address.h"
 #include "websocket_handler.h"
 #include "ca_cert.h"
 #include "ca_bundle.h"
@@ -23,6 +25,11 @@
 // drop) and the connection is closed so the caller reconnects.
 #define DEAD_SOCKET_TIMEOUT_MS 180000
 #define WS_PING_INTERVAL_MS 60000
+// MQTT: the broker gives up after 60 s without a word (1.5 times the keepalive),
+// and answers every ping.
+#define MQTT_KEEPALIVE_S 40
+#define MQTT_PING_INTERVAL_MS 20000
+#define MQTT_DEAD_TIMEOUT_MS 60000
 // DNS + TCP + TLS + HTTP upgrade must finish inside this window. Without it a
 // stuck DNS lookup or half-open TCP connect blocks the caller's reconnect
 // state machine indefinitely.
@@ -136,6 +143,47 @@ WebsocketClient::~WebsocketClient() {
     close_connection();
 }
 
+void WebsocketClient::use_mqtt(uint16_t port, const char* project_id, const char* device_id) {
+    mqtt_port = port;
+    snprintf(mqtt_identity, sizeof(mqtt_identity), "%s/%s", project_id, device_id);
+    snprintf(mqtt_topic_up, sizeof(mqtt_topic_up), "devicesdk/%s/up", mqtt_identity);
+    snprintf(mqtt_topic_down, sizeof(mqtt_topic_down), "devicesdk/%s/down", mqtt_identity);
+}
+
+bool WebsocketClient::build_upgrade_request(const char* host, const char* path,
+                                             const char* token) {
+    // RFC 6455 requires a fresh random 16-byte key per connection. Do it on
+    // the main loop so the handshake path never allocates or draws entropy
+    // from the background-task callback.
+    uint8_t key_bytes[16];
+    for (int i = 0; i < 4; i++) {
+        uint32_t r = get_rand_32();
+        memcpy(&key_bytes[i * 4], &r, 4);
+    }
+    if (base64_encode_raw(this->ws_key, sizeof(this->ws_key), key_bytes,
+                          sizeof(key_bytes)) != 24) {
+        printf("[WS] Failed to build the WebSocket key\n");
+        return false;
+    }
+
+    char request[768];
+    int req_len = snprintf(request, sizeof(request),
+                           "GET %s HTTP/1.1\r\n"
+                           "Host: %s\r\n"
+                           "Upgrade: websocket\r\n"
+                           "Connection: Upgrade\r\n"
+                           "Sec-WebSocket-Key: %s\r\n"
+                           "Sec-WebSocket-Version: 13\r\n"
+                           "Authorization: Bearer %s\r\n\r\n",
+                           path, host, this->ws_key, token);
+    if (req_len <= 0 || (size_t)req_len >= sizeof(request)) {
+        printf("[WS] WebSocket upgrade request too large (%d bytes)\n", req_len);
+        return false;
+    }
+    this->greeting.assign(request, (size_t)req_len);
+    return true;
+}
+
 bool WebsocketClient::connect(const char* host, const char* path, const char* token) {
     // Never start a second lookup/PCB while DNS, TCP or the upgrade is in
     // flight: a slow DNS answer used to leave an orphaned PCB behind.
@@ -183,8 +231,14 @@ bool WebsocketClient::connect(const char* host, const char* path, const char* to
         this->host = host_str;
     }
 
-    printf("[WS] connecting to %s://%s:%d%s\n",
-           use_tls ? "wss" : "ws", this->host.c_str(), (int)this->port, path);
+    if (mqtt_port) {
+        this->port = mqtt_port;
+        printf("[WS] connecting to %s://%s:%d as %s\n", use_tls ? "mqtts" : "mqtt",
+               this->host.c_str(), (int)this->port, mqtt_identity);
+    } else {
+        printf("[WS] connecting to %s://%s:%d%s\n", use_tls ? "wss" : "ws",
+               this->host.c_str(), (int)this->port, path);
+    }
     size_t token_len = strlen(token);
     printf("[WS] using api token ...%s\n",
            token_len >= 4 ? token + token_len - 4 : "????");
@@ -192,40 +246,21 @@ bool WebsocketClient::connect(const char* host, const char* path, const char* to
     this->path = path;
     this->token = token;
 
-    // RFC 6455 requires a fresh random 16-byte key per connection. Do it on
-    // the main loop so the handshake path never allocates or draws entropy
-    // from the background-task callback.
-    uint8_t key_bytes[16];
-    for (int i = 0; i < 4; i++) {
-        uint32_t r = get_rand_32();
-        memcpy(&key_bytes[i * 4], &r, 4);
-    }
-    if (base64_encode_raw(this->ws_key, sizeof(this->ws_key), key_bytes,
-                          sizeof(key_bytes)) != 24) {
-        printf("[WS] Failed to build the WebSocket key\n");
-        return false;
-    }
-
-    // Build the whole upgrade request here (main loop). The connected callback
-    // only writes these bytes with altcp_write, keeping a large string off the
+    // Build the first bytes here (main loop). The connected callback only
+    // writes them with altcp_write, keeping a large string off the
     // background-task stack.
-    this->http_request.clear();
-    this->http_request.reserve(768);
-    char request[768];
-    int req_len = snprintf(request, sizeof(request),
-                           "GET %s HTTP/1.1\r\n"
-                           "Host: %s\r\n"
-                           "Upgrade: websocket\r\n"
-                           "Connection: Upgrade\r\n"
-                           "Sec-WebSocket-Key: %s\r\n"
-                           "Sec-WebSocket-Version: 13\r\n"
-                           "Authorization: Bearer %s\r\n\r\n",
-                           path, host_str.c_str(), this->ws_key, token);
-    if (req_len <= 0 || (size_t)req_len >= sizeof(request)) {
-        printf("[WS] WebSocket upgrade request too large (%d bytes)\n", req_len);
+    if (mqtt_port) {
+        char login[256];
+        size_t len = mqtt_build_connect(login, sizeof(login), mqtt_identity, token,
+                                        MQTT_KEEPALIVE_S);
+        if (len == 0) {
+            printf("[WS] MQTT login too large\n");
+            return false;
+        }
+        this->greeting.assign(login, len);
+    } else if (!build_upgrade_request(host_str.c_str(), path, token)) {
         return false;
     }
-    this->http_request.assign(request, (size_t)req_len);
 
     this->last_http_status = 0;
     this->last_close_code = 0;
@@ -294,15 +329,17 @@ void WebsocketClient::poll() {
     // the Pico would otherwise stay "connected" forever - the server's crons
     // stay cancelled while the dashboard shows the device online. Closing here
     // routes through the caller's reconnect path.
-    if ((uint32_t)(now - last_rx_ms) > DEAD_SOCKET_TIMEOUT_MS) {
+    const uint32_t dead_after_ms = mqtt_port ? MQTT_DEAD_TIMEOUT_MS : DEAD_SOCKET_TIMEOUT_MS;
+    if ((uint32_t)(now - last_rx_ms) > dead_after_ms) {
         printf("[WS] No frame received for %u ms, closing dead connection\n",
-               (unsigned int)DEAD_SOCKET_TIMEOUT_MS);
+               (unsigned int)dead_after_ms);
         close_connection();
         return;
     }
 
     // Keepalive: also warms the NAT mapping.
-    if ((uint32_t)(now - last_ping_ms) > WS_PING_INTERVAL_MS) {
+    const uint32_t ping_every_ms = mqtt_port ? MQTT_PING_INTERVAL_MS : WS_PING_INTERVAL_MS;
+    if ((uint32_t)(now - last_ping_ms) > ping_every_ms) {
         send_ping();
         last_ping_ms = now;
     }
@@ -384,7 +421,7 @@ void WebsocketClient::drain_log() {
             printf("[WS] TCP connect failed: %s (err=%d)\n", lwip_strerr((err_t)detail), (int)detail);
             break;
         case LOG_UPGRADE_SEND_FAIL:
-            printf("[WS] Failed to send the upgrade request (err=%d)\n", (int)detail);
+            printf("[WS] Failed to send the first bytes (err=%d)\n", (int)detail);
             break;
         case LOG_HANDSHAKE_ACCEPT_FAIL:
             printf("[WS] Handshake failed: invalid Sec-WebSocket-Accept\n");
@@ -409,6 +446,12 @@ void WebsocketClient::drain_log() {
             break;
         case LOG_TCP_ERROR:
             printf("[WS] connection error: %s (err=%d)\n", lwip_strerr((err_t)detail), (int)detail);
+            break;
+        case LOG_MQTT_REFUSED:
+            printf("[WS] The MQTT broker refused the board (code %d)\n", (int)detail);
+            break;
+        case LOG_MQTT_PROTOCOL_ERROR:
+            printf("[WS] Invalid MQTT packet, closing connection\n");
             break;
         default:
             break;
@@ -481,6 +524,8 @@ void WebsocketClient::start_connection() {
     err_t err = ERR_CLSD;
     if (!fail && tls_pcb) {
         altcp_arg(tls_pcb, this);
+        // An answer does not wait until the server confirms the one before it.
+        altcp_nagle_disable(tls_pcb);
         altcp_poll(tls_pcb, tcp_poll_callback, 1);
         altcp_sent(tls_pcb, tcp_sent_callback);
         altcp_recv(tls_pcb, tcp_recv_callback);
@@ -505,7 +550,7 @@ void WebsocketClient::on_tcp_connected(struct altcp_pcb *tpcb, err_t err) {
         request_close();
         return;
     }
-    if (http_request.empty()) {
+    if (greeting.empty()) {
         log_event(LOG_UPGRADE_SEND_FAIL, 0);
         request_close();
         return;
@@ -514,8 +559,8 @@ void WebsocketClient::on_tcp_connected(struct altcp_pcb *tpcb, err_t err) {
     cyw43_arch_lwip_begin();
     err_t write_err = ERR_CLSD;
     if (tls_pcb && !close_requested) {
-        write_err = altcp_write(tpcb, http_request.data(),
-                                (u16_t)http_request.size(), TCP_WRITE_FLAG_COPY);
+        write_err = altcp_write(tpcb, greeting.data(),
+                                (u16_t)greeting.size(), TCP_WRITE_FLAG_COPY);
         if (write_err == ERR_OK) {
             altcp_output(tpcb);  // Flush the upgrade request immediately
         }
@@ -610,6 +655,11 @@ void WebsocketClient::on_tcp_err(err_t err) {
 }
 
 size_t WebsocketClient::build_frame(char* buffer, size_t buffer_len, const char* payload, size_t payload_len, uint8_t opcode) {
+    if (mqtt_port) {
+        return opcode == WS_OPCODE_PING
+                   ? mqtt_build_pingreq(buffer, buffer_len)
+                   : mqtt_build_publish(buffer, buffer_len, mqtt_topic_up, payload, payload_len);
+    }
     if (buffer_len < 2) return 0;
     buffer[0] = 0x80 | opcode; // FIN + opcode
 
@@ -682,20 +732,10 @@ bool WebsocketClient::handle_upgrade_response() {
         }
 
         last_http_status = 101;
-        connected_state = 2;
         http_response_complete = true;
-        uint32_t now = now_ms();
-        last_rx_ms = now;
-        last_ping_ms = now;
-
+        mark_open();
         // Drop the HTTP response, keep any pipelined WS bytes.
-        size_t consumed = header_end + 4;
-        if (consumed < rx_size) {
-            memmove(rx_buffer, rx_buffer + consumed, rx_size - consumed);
-            rx_size -= consumed;
-        } else {
-            rx_size = 0;
-        }
+        consume_rx(header_end + 4);
         return true;
     }
 
@@ -712,7 +752,77 @@ bool WebsocketClient::handle_upgrade_response() {
     return false;
 }
 
+void WebsocketClient::mark_open() {
+    uint32_t now = now_ms();
+    last_rx_ms = now;
+    last_ping_ms = now;
+    connected_state = 2;
+}
+
+void WebsocketClient::consume_rx(size_t len) {
+    if (len < rx_size) {
+        memmove(rx_buffer, rx_buffer + len, rx_size - len);
+        rx_size -= len;
+    } else {
+        rx_size = 0;
+    }
+}
+
+// The same job as process_rx_buffer, for MQTT. The board is connected after the
+// broker accepts the subscription. Allocation-free as well.
+void WebsocketClient::process_mqtt_rx() {
+    MqttPacket packet;
+    for (;;) {
+        MqttParseResult result = mqtt_parse_packet((const uint8_t*)rx_buffer, rx_size,
+                                                   sizeof(rx_buffer), &packet);
+        if (result == MqttParseResult::NeedMore) return;
+        if (result == MqttParseResult::ProtocolError) {
+            log_event(LOG_MQTT_PROTOCOL_ERROR, 0);
+            request_close();
+            return;
+        }
+        last_rx_ms = now_ms();
+
+        if (packet.type == MQTT_PUBLISH) {
+            // On a full ring the main loop reports the lost message.
+            ws_frame_ring_push(WS_OPCODE_TEXT, true, rx_buffer + packet.payload_offset,
+                               packet.payload_len);
+        } else if (packet.type == MQTT_CONNACK || packet.type == MQTT_SUBACK) {
+            if (packet.code != 0) {
+                const bool bad_token = packet.type == MQTT_CONNACK &&
+                                       (packet.code == MQTT_NOT_AUTHORIZED ||
+                                        packet.code == MQTT_BAD_USER_OR_PASSWORD);
+                last_http_status = bad_token ? 401 : 503;
+                log_event(LOG_MQTT_REFUSED, packet.code);
+                request_close();
+                return;
+            }
+            if (packet.type == MQTT_SUBACK) {
+                mark_open();
+            } else {
+                char subscribe[128];
+                size_t len = mqtt_build_subscribe(subscribe, sizeof(subscribe), mqtt_topic_down);
+                cyw43_arch_lwip_begin();
+                err_t err = tls_pcb ? altcp_write(tls_pcb, subscribe, (u16_t)len, TCP_WRITE_FLAG_COPY)
+                                    : ERR_CLSD;
+                if (err == ERR_OK) altcp_output(tls_pcb);
+                cyw43_arch_lwip_end();
+                if (err != ERR_OK) {
+                    log_event(LOG_UPGRADE_SEND_FAIL, err);
+                    request_close();
+                    return;
+                }
+            }
+        }
+        consume_rx(packet.packet_len);
+    }
+}
+
 void WebsocketClient::process_rx_buffer() {
+    if (mqtt_port) {
+        process_mqtt_rx();
+        return;
+    }
     // First, handle the HTTP upgrade response if we haven't seen it yet.
     if (!http_response_complete) {
         if (!handle_upgrade_response()) return;
@@ -776,13 +886,7 @@ void WebsocketClient::process_rx_buffer() {
             // Replies to our pings; last_rx_ms above covers liveness.
         }
 
-        // Consume the frame.
-        if (header.frame_len < rx_size) {
-            memmove(rx_buffer, rx_buffer + header.frame_len, rx_size - header.frame_len);
-            rx_size -= header.frame_len;
-        } else {
-            rx_size = 0;
-        }
+        consume_rx(header.frame_len);
     }
 }
 

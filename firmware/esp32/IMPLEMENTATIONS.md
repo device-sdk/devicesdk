@@ -15,7 +15,8 @@ hardware. For build/flash instructions and the status-LED codes, see [`README.md
 | `main/devicesdk_main.c` | App entry: boot order, queues, tasks, diagnostic heartbeat. |
 | `main/device_config.c/.h` | Wi-Fi, server and identity: patched image values, or those stored in NVS. |
 | `main/wifi_link.c/.h` | Wi-Fi station, reconnects, and when to open the setup portal (`wifi_portal.c`). |
-| `main/ws_link.c/.h` | WebSocket client and task: handshake, message reassembly, reconnects, keepalive, OLED status. |
+| `main/ws_link.c/.h` | Connection to the server and its task: handshake, message reassembly, reconnects, OLED status. |
+| `main/link_client_ws.c`, `main/link_client_mqtt.c`, `main/link_client.h` | The WebSocket and the MQTT client that `ws_link.c` uses; both carry the same JSON. |
 | `main/device_replies.c/.h` | Builds the JSON of command results and GPIO events. |
 | `main/ota_client.c/.h` | Signed OTA: offer checks, download, commit and rollback. |
 | `main/heap_guard.c/.h` | Free-heap check before TLS and OTA (policy in `heap_guard_policy.c`). |
@@ -45,6 +46,9 @@ hardware. For build/flash instructions and the status-LED codes, see [`README.md
    - `display_boot_text("Server")` while connecting; on `WEBSOCKET_EVENT_CONNECTED`,
      `display_boot_text("Connected")` + `devicesdk_hal_blink_led(3)`, and the device sends a
      `{"type":"device connect"}` frame.
+   - With `mqtt:<port>` as the transport, `esp-mqtt` connects to the broker of the server
+     instead, with the same TLS and token. Topics: `devicesdk/<projectId>/<deviceId>/up`
+     and `/down`, QoS 0.
 4. **Keepalive** - a periodic ping (`DEVICESDK_PING_INTERVAL_MS`, 5 minutes) keeps the
    connection warm.
 5. **Reconnect** - on disconnect the panel reverts to `Server` and the client reconnects,

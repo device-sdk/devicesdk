@@ -1,0 +1,24 @@
+{
+	"name": "@devicesdk/transport-mqtt",
+	"version": "0.0.0",
+	"description": "MQTT broker for the DeviceSDK server, so that boards can connect with MQTT",
+	"type": "module",
+	"private": true,
+	"exports": {
+		".": "./src/index.ts"
+	},
+	"scripts": {
+		"check-types": "tsc --noEmit",
+		"clean": "rm -rf dist"
+	},
+	"dependencies": {
+		"@devicesdk/core": "workspace:*",
+		"aedes": "^2.2.1"
+	},
+	"devDependencies": {
+		"@repo/typescript-config": "workspace:*",
+		"@types/node": "catalog:",
+		"typescript": "catalog:"
+	},
+	"license": "AGPL-3.0-only"
+}

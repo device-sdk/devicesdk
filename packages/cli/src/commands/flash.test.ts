@@ -147,6 +147,23 @@ describe("flash command", () => {
 		);
 	});
 
+	it("passes the transport of devicesdk.ts to the firmware download", async () => {
+		const { loadConfig } = await import("../utils.js");
+		const config = createBaseConfig();
+		vi.mocked(loadConfig).mockResolvedValueOnce({
+			...config,
+			devices: {
+				"pico-1": { ...config.devices["pico-1"], transport: "mqtt" },
+			},
+		} as unknown as DeviceSDKConfig);
+		await flash("pico-1");
+
+		expect(apiMocks.downloadDeviceFirmware.mock.lastCall?.[5]).toEqual({
+			host: undefined,
+			transport: "mqtt",
+		});
+	});
+
 	it("json mode streams progress events and a success envelope", async () => {
 		const stdoutSpy = vi
 			.spyOn(process.stdout, "write")

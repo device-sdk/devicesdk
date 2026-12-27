@@ -74,6 +74,9 @@ and shared classes in `src/css/app.scss`, icons in `src/lib/icons.ts` (see the
 script surface), the headless harness (`@devicesdk/core/harness`) and the shared
 device engine (`@devicesdk/core/engine`). No runtime deps.
 
+**`packages/transport-mqtt`** - private; the MQTT broker (aedes) that the server
+loads when `MQTT_ENABLED` is on.
+
 **`packages/cli`** - `devicesdk` binary: login/build/deploy/flash/logs/status/dev.
 Host resolution precedence: `DEVICESDK_API_URL` env → `--host` flag → host stored
 in `~/.devicesdk/credentials.json` → mDNS auto-discovery (`devicesdk.local`).
@@ -163,6 +166,12 @@ image never 404s on first boot.
     console patch; `logger.ts` binds the raw console at module load so server
     logs are never captured.
   - `devicesBridge.ts` - inter-device RPC lookup (same-project trust model).
+  - `transports.ts` / `transportHost.ts` - other ways for a board to connect
+    (`TransportPlugin` in `packages/core/src/transport.ts`): the MQTT broker of
+    `packages/transport-mqtt`, imported only with `MQTT_ENABLED`, and files in
+    `DATA_DIR/plugins`. A transport logs the device in and hands its messages to
+    the same `DeviceSession`. The firmware download writes the transport into
+    the image; changing it needs a USB flash.
   - WS routes: `src/endpoints/devices/wsRoutes.ts` via the shared `src/ws.ts`
     `createBunWebSocket` singleton - the same instance must feed both route
     handlers and `Bun.serve({ websocket })`, and the services object must carry

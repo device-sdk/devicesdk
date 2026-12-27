@@ -301,6 +301,8 @@
       :project-id="projectId"
       :device-id="deviceId"
       :has-script="!!device.current_version_id"
+      :mqtt-port="auth.user?.server?.mqtt_port ?? null"
+      :transport="transport"
     />
 
     <WifiSetupDialog
@@ -392,6 +394,7 @@ import DeviceMethodsPanel from '@/components/DeviceMethodsPanel.vue';
 import DeviceWebhooksPanel from '@/components/DeviceWebhooksPanel.vue';
 import DeviceMetricsPanel from '@/components/metrics/DeviceMetricsPanel.vue';
 import { provideProjectRole } from '@/composables/useProjectRole';
+import { useAuth } from '@/composables/useAuth';
 import { useScriptEditor } from '@/composables/useScriptEditor';
 import { scriptTemplates } from '@/lib/scriptTemplates';
 import { formatDate, relativeTime } from '@/lib/time';
@@ -404,6 +407,7 @@ const CodeEditor = defineAsyncComponent(() => import('@/components/CodeEditor.vu
 const route = useRoute();
 const router = useRouter();
 const $q = useQuasar();
+const auth = useAuth();
 
 const projectId = ref(route.params.projectId as string);
 const deviceId = ref(route.params.deviceId as string);
@@ -413,6 +417,7 @@ const loading = ref(true);
 const loadError = ref<string | null>(null);
 const connected = ref(false);
 const sleepingUntil = ref<number | null>(null);
+const transport = ref<string | null>(null);
 const liveFirmwareVersion = ref<string | null>(null);
 const rollback = ref<ScriptRollback | null>(null);
 const liveDeviceType = ref<string | null>(null);
@@ -524,6 +529,7 @@ const refreshStatus = async (signal?: AbortSignal) => {
     const status = await deviceService.getStatus(projectId.value, deviceId.value, signal);
     connected.value = status.connected;
     sleepingUntil.value = status.sleeping_until ?? null;
+    transport.value = status.transport ?? null;
     liveFirmwareVersion.value = status.firmware_version;
     liveDeviceType.value = status.device_type;
     rollback.value = status.rollback ?? null;
@@ -533,6 +539,7 @@ const refreshStatus = async (signal?: AbortSignal) => {
     // Reset the live firmware refs too, so a failed fetch can't leak the
     // previously-viewed device's firmware onto this page.
     connected.value = false;
+    transport.value = null;
     sleepingUntil.value = null;
     liveFirmwareVersion.value = null;
     liveDeviceType.value = null;

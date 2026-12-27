@@ -6,12 +6,14 @@ on:
     paths:
       - '.github/workflows/firmware-pico.yml'
       - 'firmware/pico/**'
+      - 'firmware/common/**'
       - 'firmware/scripts/**'
   pull_request:
     branches: [main]
     paths:
       - '.github/workflows/firmware-pico.yml'
       - 'firmware/pico/**'
+      - 'firmware/common/**'
       - 'firmware/scripts/**'
   workflow_dispatch:
     inputs:

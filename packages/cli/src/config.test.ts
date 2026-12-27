@@ -74,6 +74,25 @@ describe("DeviceSDKConfigSchema", () => {
 		).toContain("min must be lower than max");
 	});
 
+	it("accepts the transports that the server knows", () => {
+		const parse = (transport: string) =>
+			DeviceSDKConfigSchema.safeParse({
+				projectId: "my-project",
+				devices: {
+					sensor: {
+						className: "SensorDevice",
+						main: "./devices/sensor.ts",
+						deviceType: "esp32",
+						wifi: { ssid: "ssid", password: "pass" },
+						transport,
+					},
+				},
+			}).success;
+		expect(parse("mqtt")).toBe(true);
+		expect(parse("websocket")).toBe(true);
+		expect(parse("carrier-pigeon")).toBe(false);
+	});
+
 	it("should validate config with esp32 device type", () => {
 		const config = {
 			projectId: "my-project",

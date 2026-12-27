@@ -12,7 +12,7 @@ typedef struct {
 } devicesdk_config_store_ops_t;
 
 /**
- * Writes the six credential fields and the hash in one logical transaction.
+ * Writes the settings and the hash in one logical transaction.
  * The hash is written only when every field succeeded; any failure erases the
  * partial keys and commits the rollback so the next boot retries the seed.
  * Returns true only when the final commit succeeded.

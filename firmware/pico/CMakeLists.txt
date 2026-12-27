@@ -53,6 +53,7 @@ add_executable(devicesdk-client
         main.cpp
         lib/lwip_ws/ws_client.cpp
         lib/lwip_ws/ws_frame.cpp
+        lib/lwip_ws/mqtt_packet.cpp
         src/backoff.cpp
         src/ca_cert.cpp
         src/ca_bundle.cpp
@@ -105,6 +106,7 @@ target_compile_definitions(devicesdk-client PRIVATE
     DEVICESDK_API_HOST="3ed66c2c3ed1474382278f70ba01dc4c"
     DEVICESDK_PROJECT_ID="288f2d2493094af68ab37a96ef73a118"
     DEVICESDK_DEVICE_ID="d09f91a7729141eb8911d7a0f1e1595f"
+    DEVICESDK_TRANSPORT="5b0c6f1e9a7d4c3286e1f0a9d8b7c6e5"
 )
 
 # Firmware version and device type reported in the device_connected handshake.

@@ -65,6 +65,10 @@ export interface User {
     projects: number;
     api_tokens: number;
   };
+  server?: {
+    /** Port of the MQTT broker; null when MQTT is off. */
+    mqtt_port: number | null;
+  };
 }
 
 export type ProjectRole = 'owner' | 'edit' | 'view';
@@ -130,6 +134,8 @@ export interface DeviceLiveStatus {
   rollback?: ScriptRollback | null;
   connected: boolean;
   connected_since: number | null;
+  /** `websocket` or `mqtt`; null when the board is offline. */
+  transport?: string | null;
   /** When a board in deep sleep should wake up. */
   sleeping_until?: number | null;
   last_connected_at: number | null;
@@ -818,12 +824,16 @@ export interface FirmwareUpdateResult {
 
 export type FlashDeviceType = 'pico-w' | 'pico2-w' | 'esp32' | 'esp32c3' | 'esp32c61';
 
+/** How a board connects to the server. */
+export type Transport = 'websocket' | 'mqtt';
+
 export interface FirmwareDownloadInput {
   device_type: FlashDeviceType;
   ssid: string;
   pass: string;
   /** Server address the device connects to, e.g. `devicesdk.local:8080`. */
   host: string;
+  transport?: Transport;
 }
 
 export const firmwareService = {

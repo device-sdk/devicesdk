@@ -25,4 +25,7 @@ services:
     environment:
       # Closes sign-ups after the first account.
       ALLOW_REGISTRATION: "false"
+      # Lets boards connect with MQTT too, on port 8883:
+      # https://docs.devicesdk.com/guides/mqtt/
+      # MQTT_ENABLED: "true"
     restart: unless-stopped

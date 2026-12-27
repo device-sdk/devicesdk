@@ -9,6 +9,7 @@
 #include "config.h"
 #include "config_seed.h"
 #include "config_store.h"
+#include "../../common/server_address.h"
 #include "sha256.h"
 
 static const char *TAG = "DeviceSDK";
@@ -31,6 +32,7 @@ static const char RAW_TOKEN[] = DEVICESDK_API_TOKEN;
 static const char RAW_HOST[] = DEVICESDK_API_HOST;
 static const char RAW_PROJECT_ID[] = DEVICESDK_PROJECT_ID;
 static const char RAW_DEVICE_ID[] = DEVICESDK_DEVICE_ID;
+static const char RAW_TRANSPORT[] = DEVICESDK_TRANSPORT;
 static const char CFG_MARKER[] = DEVICESDK_CFG_MARKER;
 
 // Sanitized credential buffers
@@ -40,6 +42,7 @@ static char api_token[sizeof(RAW_TOKEN)];
 static char api_host[sizeof(RAW_HOST)];
 static char project_id[sizeof(RAW_PROJECT_ID)];
 static char device_id[sizeof(RAW_DEVICE_ID)];
+static char transport[sizeof(RAW_TRANSPORT)];
 
 device_config_t device_config = {
     .wifi_ssid = wifi_ssid,
@@ -95,21 +98,23 @@ static void load_or_seed(void) {
     char compiled_host[sizeof(api_host)];
     char compiled_project[sizeof(project_id)];
     char compiled_device[sizeof(device_id)];
+    char compiled_transport[sizeof(transport)];
     snprintf(compiled_ssid, sizeof(compiled_ssid), "%s", wifi_ssid);
     snprintf(compiled_pass, sizeof(compiled_pass), "%s", wifi_password);
     snprintf(compiled_token, sizeof(compiled_token), "%s", api_token);
     snprintf(compiled_host, sizeof(compiled_host), "%s", api_host);
     snprintf(compiled_project, sizeof(compiled_project), "%s", project_id);
     snprintf(compiled_device, sizeof(compiled_device), "%s", device_id);
+    snprintf(compiled_transport, sizeof(compiled_transport), "%s", transport);
 
     volatile const char *marker = CFG_MARKER;
     const bool looks_unpatched = *marker != '\0';
 
     uint8_t compiled_hash[32];
     char hash_input[512];
-    snprintf(hash_input, sizeof(hash_input), "%s|%s|%s|%s|%s|%s",
+    snprintf(hash_input, sizeof(hash_input), "%s|%s|%s|%s|%s|%s|%s",
              compiled_ssid, compiled_pass, compiled_token, compiled_host,
-             compiled_project, compiled_device);
+             compiled_project, compiled_device, compiled_transport);
     devicesdk_sha256(hash_input, strlen(hash_input), compiled_hash);
 
     char nvs_ssid[sizeof(wifi_ssid)];
@@ -118,6 +123,8 @@ static void load_or_seed(void) {
     char nvs_host[sizeof(api_host)];
     char nvs_project[sizeof(project_id)];
     char nvs_device[sizeof(device_id)];
+    // Not there on a board that was flashed before MQTT existed.
+    char nvs_transport[sizeof(transport)] = "websocket";
     bool nvs_complete = false;
     bool has_hash = false;
     bool hash_matches = false;
@@ -135,6 +142,7 @@ static void load_or_seed(void) {
                        nvs_read_str(h, "api_host", nvs_host, sizeof(nvs_host)) &&
                        nvs_read_str(h, "project_id", nvs_project, sizeof(nvs_project)) &&
                        nvs_read_str(h, "device_id", nvs_device, sizeof(nvs_device));
+        nvs_read_str(h, "transport", nvs_transport, sizeof(nvs_transport));
         uint8_t stored_hash[32];
         size_t stored_len = sizeof(stored_hash);
         has_hash = nvs_get_blob(h, "cfg_hash_usb", stored_hash, &stored_len) == ESP_OK &&
@@ -153,6 +161,7 @@ static void load_or_seed(void) {
         snprintf(api_host, sizeof(api_host), "%s", nvs_host);
         snprintf(project_id, sizeof(project_id), "%s", nvs_project);
         snprintf(device_id, sizeof(device_id), "%s", nvs_device);
+        snprintf(transport, sizeof(transport), "%s", nvs_transport);
         ESP_LOGI(TAG, "config loaded from NVS");
     } else if (action == CONFIG_USE_COMPILED_UNPATCHED) {
         ESP_LOGE(TAG, "config missing: unpatched image; refusing to seed placeholders");
@@ -170,8 +179,9 @@ static void load_or_seed(void) {
             {"api_host", compiled_host},
             {"project_id", compiled_project},
             {"device_id", compiled_device},
+            {"transport", compiled_transport},
         };
-        if (!devicesdk_config_store(&CFG_NVS_OPS, &h, fields, 6, compiled_hash)) {
+        if (!devicesdk_config_store(&CFG_NVS_OPS, &h, fields, 7, compiled_hash)) {
             ESP_LOGE(TAG, "config: NVS seed/refresh failed; rolled back, retrying next boot");
         }
     }
@@ -186,5 +196,7 @@ void device_config_load(void) {
     sanitize_credential(RAW_HOST, sizeof(RAW_HOST), api_host, sizeof(api_host));
     sanitize_credential(RAW_PROJECT_ID, sizeof(RAW_PROJECT_ID), project_id, sizeof(project_id));
     sanitize_credential(RAW_DEVICE_ID, sizeof(RAW_DEVICE_ID), device_id, sizeof(device_id));
+    sanitize_credential(RAW_TRANSPORT, sizeof(RAW_TRANSPORT), transport, sizeof(transport));
     load_or_seed();
+    device_config.mqtt_port = mqtt_port_of(transport);
 }

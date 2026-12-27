@@ -18,6 +18,7 @@ const OLD_PASS =
 const OLD_HOST = "3ed66c2c3ed1474382278f70ba01dc4c";
 const OLD_PROJECT_ID = "288f2d2493094af68ab37a96ef73a118";
 const OLD_DEVICE_ID = "d09f91a7729141eb8911d7a0f1e1595f";
+const OLD_TRANSPORT = "5b0c6f1e9a7d4c3286e1f0a9d8b7c6e5";
 const PLACEHOLDERS =
 	OLD_TOKEN +
 	OLD_SSID +
@@ -25,7 +26,8 @@ const PLACEHOLDERS =
 	OLD_HOST +
 	OLD_PROJECT_ID +
 	OLD_DEVICE_ID +
-	"DEVICESDK_UNPATCHED_IMG";
+	"DEVICESDK_UNPATCHED_IMG" +
+	OLD_TRANSPORT;
 
 const enc = new TextEncoder();
 const APP_OFFSET = 0x10000;
@@ -78,11 +80,11 @@ function buildEsp32BlobAt(appOffset: number): Uint8Array {
 const UF2_BLOCK_SIZE = 512;
 
 /** UF2 with two CA slots and credential placeholders in a later block. */
-function buildUf2Blob(): Uint8Array {
-	const data = new Uint8Array(4608);
+function buildUf2Blob(offset = 0): Uint8Array {
+	const data = new Uint8Array(4864);
 	data.set(new TextEncoder().encode("PICO-CA0\n"), 0);
 	data.set(new TextEncoder().encode("PICO-CA1\n"), 2048);
-	data.set(enc.encode(PLACEHOLDERS), 4096);
+	data.set(enc.encode(PLACEHOLDERS), 4096 + offset);
 	const blocks = Math.ceil(data.length / 256);
 	const bytes = new Uint8Array(blocks * UF2_BLOCK_SIZE);
 	const view = new DataView(bytes.buffer);
@@ -538,6 +540,71 @@ describe("firmware download endpoint", () => {
 			ssid: "x".repeat(33),
 		});
 		expect(res.status).toBe(400);
+	});
+
+	test("writes how the board connects: WebSocket or MQTT", async () => {
+		const s = await srv.scaffold({ projectSlug: "fw-mqtt", deviceSlug: "dm" });
+		const download = (body: Record<string, unknown>) =>
+			downloadRaw("fw-mqtt", "dm", s.auth.token, body);
+		const patched = async (res: Response) => {
+			expect(res.status).toBe(200);
+			const bytes = new Uint8Array(await res.arrayBuffer());
+			const isUf2 = bytes[0] === 0x55;
+			return Buffer.from(isUf2 ? uf2Data(bytes) : bytes).toString("latin1");
+		};
+		const { config, FIRMWARES } = srv.services;
+		await FIRMWARES.put("esp32-client.bin", buildEsp32Blob());
+		await FIRMWARES.put("devicesdk-pico-w-client.uf2", buildUf2Blob());
+
+		expect(await patched(await download({ device_type: "esp32" }))).toContain(
+			"websocket\0",
+		);
+		const off = await download({ device_type: "esp32", transport: "mqtt" });
+		expect(off.status).toBe(400);
+		expect(((await off.json()) as { code: string }).code).toBe("mqtt_disabled");
+
+		config.mqttEnabled = true;
+		config.mqttPort = 8883;
+		try {
+			for (const device_type of ["esp32", "pico-w"]) {
+				const text = await patched(
+					await download({ device_type, transport: "mqtt" }),
+				);
+				expect(text).toContain("mqtt:8883\0");
+				expect(text).not.toContain(OLD_TRANSPORT);
+			}
+			// A release from before MQTT still works with the WebSocket.
+			const old = buildEsp32Blob();
+			const at = Buffer.from(old).indexOf(OLD_TRANSPORT);
+			old.fill(0, at, at + OLD_TRANSPORT.length);
+			await FIRMWARES.put("esp32-client.bin", old);
+			expect((await download({ device_type: "esp32" })).status).toBe(200);
+			const res = await download({ device_type: "esp32", transport: "mqtt" });
+			expect(((await res.json()) as { code: string }).code).toBe(
+				"firmware_without_mqtt",
+			);
+		} finally {
+			config.mqttEnabled = false;
+			await FIRMWARES.put("esp32-client.bin", buildEsp32Blob());
+		}
+	});
+
+	test("patches a placeholder at every position across two UF2 blocks", async () => {
+		const s = await srv.scaffold({ projectSlug: "fw-split", deviceSlug: "dx" });
+		for (let split = 0; split <= OLD_HOST.length; split++) {
+			const seed = buildUf2Blob(256 - (PLACEHOLDERS.indexOf(OLD_HOST) + split));
+			await srv.services.FIRMWARES.put("devicesdk-pico-w-client.uf2", seed);
+			const res = await downloadRaw("fw-split", "dx", s.auth.token, {
+				device_type: "pico-w",
+				host: "devicesdk.local:8080",
+				ssid: "network",
+			});
+			expect(res.status).toBe(200);
+			const text = Buffer.from(
+				uf2Data(new Uint8Array(await res.arrayBuffer())),
+			).toString("latin1");
+			expect(text).toContain(`devicesdk.local:8080${"\0".repeat(12)}fw-split`);
+		}
 	});
 
 	test("accepts the server URL as host and stores only host:port", async () => {

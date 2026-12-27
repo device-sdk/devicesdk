@@ -2,6 +2,7 @@ import {
 	DEVICE_TYPES,
 	type DeviceType,
 	type HaEntityDeclaration,
+	TRANSPORT_NAMES,
 } from "@devicesdk/core";
 import { z } from "zod";
 
@@ -108,6 +109,9 @@ function createConfigSchemas(allowScaffoldWifi: boolean) {
 			ssid: wifiField("ssid", "SSID"),
 			password: wifiField("password", "password"),
 		}),
+		// How the board connects to the server. It is written into the firmware,
+		// so a change needs `devicesdk flash`.
+		transport: z.enum(TRANSPORT_NAMES).optional(),
 		ha: z
 			.object({
 				entities: z.array(HaEntityDeclarationSchema),

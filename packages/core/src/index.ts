@@ -5,6 +5,7 @@
 // - identity.ts: ENV_VAR_KEY_REGEX, branded ID types, asXxx, OnboardLED
 // - bytes.ts: hex byte helpers for I2C/SPI/UART payloads
 // - ha.ts: Home Assistant entity types
+// - transport.ts: the contract of the device transports of the server
 // - entrypoint.ts: DeviceEntrypoint base class + deprecated RemoteDevice/GetEnv
 
 export * from "./bytes.js";
@@ -17,6 +18,7 @@ export * from "./identity.js";
 export * from "./logFormat.js";
 export * from "./responses.js";
 export * from "./runtime.js";
+export * from "./transport.js";
 export * from "./validation.js";
 
 /**

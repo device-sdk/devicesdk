@@ -14,7 +14,7 @@
 	"scripts": {
 		"build": "turbo run build --filter '!./examples/*'",
 		"dev": "turbo run dev",
-		"lint": "biome check --write apps/server apps/simulation packages/core packages/cli && turbo run lint",
+		"lint": "biome check --write apps/server apps/simulation packages/core packages/cli packages/transport-mqtt && turbo run lint",
 		"test": "turbo run test",
 		"check-types": "turbo run check-types",
 		"deploy": "turbo run deploy",
@@ -29,7 +29,7 @@
 		"prepare": "husky"
 	},
 	"lint-staged": {
-		"{apps/server,apps/simulation,packages/core,packages/cli}/**/*.{ts,tsx,js,mjs,cjs,json,jsonc}": [
+		"{apps/server,apps/simulation,packages/core,packages/cli,packages/transport-mqtt}/**/*.{ts,tsx,js,mjs,cjs,json,jsonc}": [
 			"biome check --write --no-errors-on-unmatched"
 		],
 		"apps/dashboard/src*/**/*.{ts,js,cjs,mjs,vue}": [

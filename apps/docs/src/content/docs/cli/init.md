@@ -89,6 +89,7 @@ export default defineConfig({
 | `main` | Yes | Path of the script, relative to `devicesdk.ts` |
 | `deviceType` | Yes | `pico-w`, `pico2-w`, `esp32`, `esp32c3` or `esp32c61` |
 | `wifi.ssid`, `wifi.password` | Yes | Network the board joins. `devicesdk flash` writes them to the board |
+| `transport` | No | `websocket` (default), or `mqtt` when the server has [MQTT](/guides/mqtt/) on. Flash the board again after a change |
 | `name`, `description` | No | Shown in the dashboard |
 | `ha.entities` | No | Entities for [Home Assistant](/guides/home-assistant/). `deploy` uploads them |
 

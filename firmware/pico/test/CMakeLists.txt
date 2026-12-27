@@ -29,6 +29,7 @@ set(TESTABLE_SOURCES
     ../src/utils/pin_guard.cpp
     ../src/device_capabilities.cpp
     ../lib/lwip_ws/ws_frame.cpp
+    ../lib/lwip_ws/mqtt_packet.cpp
     ../src/commands/i2c_command_handler.cpp
     ../src/commands/i2c_configure.cpp
     ../src/commands/i2c_scan.cpp
@@ -58,6 +59,7 @@ set(TEST_SOURCES
     unit/test_display_update.cpp
     unit/test_display_segment.cpp
     unit/test_ws_client.cpp
+    unit/test_mqtt_packet.cpp
     unit/test_sensor_commands.cpp
     unit/test_backoff.cpp
     unit/test_failsafe.cpp

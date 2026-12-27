@@ -20,6 +20,9 @@
 #define DEVICESDK_PROJECT_ID "288f2d2493094af68ab37a96ef73a118"
 #define DEVICESDK_DEVICE_ID  "d09f91a7729141eb8911d7a0f1e1595f"
 
+/* "websocket", or "mqtt:" and the port of the broker (server_address.h). */
+#define DEVICESDK_TRANSPORT "5b0c6f1e9a7d4c3286e1f0a9d8b7c6e5"
+
 /* Patch marker: present in every compiled image, zeroed by the USB download
  * patcher. OTA images therefore boot with a non-zero marker and load config
  * from NVS instead of seeding it. Keep the string unique. */

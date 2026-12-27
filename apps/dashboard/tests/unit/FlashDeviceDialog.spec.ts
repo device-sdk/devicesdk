@@ -48,9 +48,9 @@ const stubs = {
   "q-space": true,
 };
 
-const render = (hasScript = true) =>
+const render = (hasScript = true, props = {}) =>
   mount(FlashDeviceDialog, {
-    props: { modelValue: true, projectId: "demo", deviceId: "dev", hasScript },
+    props: { modelValue: true, projectId: "demo", deviceId: "dev", hasScript, ...props },
     global: { stubs, directives: { "close-popup": {} } },
   });
 type Wrapper = ReturnType<typeof render>;
@@ -93,6 +93,19 @@ describe("FlashDeviceDialog", () => {
     m.getStatus.mockResolvedValue({ connected: true, connected_since: 2 });
     await vi.advanceTimersByTimeAsync(3000);
     expect(wrapper.text()).toContain("The device is online");
+  });
+
+  it("offers MQTT only when the server has it", async () => {
+    expect(render().text()).not.toContain("MQTT");
+    const wrapper = render(true, { mqttPort: 8883 });
+    expect(wrapper.text()).toContain("port 8883");
+    await pick(wrapper, "MQTT");
+    await submit(wrapper);
+    expect(m.download).toHaveBeenCalledWith("demo", "dev", {
+      device_type: "esp32c61",
+      ...settings,
+      transport: "mqtt",
+    });
   });
 
   it("shows what to check when the device never connects, and keeps looking", async () => {

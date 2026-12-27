@@ -107,6 +107,7 @@ export class DeviceSession {
 	private deps: SessionDeps;
 	private deviceWs: RuntimeSocket | null = null;
 	private connectedSince: number | null = null;
+	private transport = "websocket";
 	/**
 	 * Set by destroy(): the device/project/user was deleted. Every write path
 	 * is guarded so an in-flight user handler cannot recreate orphan rows
@@ -354,6 +355,7 @@ export class DeviceSession {
 
 		this.deviceWs = ws;
 		this.meta = meta;
+		this.transport = meta.transport ?? "websocket";
 		this.handshakeDone = false;
 		this.connectedSince = Date.now();
 		this.sleep.woke();
@@ -684,7 +686,7 @@ export class DeviceSession {
 			);
 		}
 		this.handleConnectionLost(
-			`WebSocket closed. Code: ${code}, Reason: ${reason}`,
+			`Connection closed. Code: ${code}, Reason: ${reason}`,
 		);
 	}
 
@@ -756,6 +758,7 @@ export class DeviceSession {
 	async getConnectionStatus(): Promise<{
 		connected: boolean;
 		connectedSince: number | null;
+		transport: string | null;
 		sleepingUntil: number | null;
 		firmwareVersion: string | null;
 		deviceType: string | null;
@@ -773,6 +776,7 @@ export class DeviceSession {
 		return {
 			connected: this.deviceWs !== null,
 			connectedSince: this.deviceWs ? this.connectedSince : null,
+			transport: this.deviceWs ? this.transport : null,
 			sleepingUntil: this.sleep.until,
 			...this.firmware.status(this.deviceWs !== null),
 			...this.firmware.liveStatus(this.deviceWs !== null),

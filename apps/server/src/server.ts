@@ -43,6 +43,7 @@ import { startJanitor } from "./janitor";
 import { CimdService } from "./oauth/cimd/service";
 import { installErrorHandlers } from "./runtime/crashIsolation";
 import { DeviceHub } from "./runtime/deviceHub";
+import { DeviceTransports } from "./runtime/transports";
 import { FsBlobStore } from "./storage/fsBlobStore";
 import type { Env } from "./types";
 import { websocket } from "./ws";
@@ -301,6 +302,13 @@ let server = serve(
 // hono's bun adapter resolves the server from c.env.server for WS upgrades.
 services.server = server;
 
+const transports = new DeviceTransports(services, logger);
+const transportTls = () =>
+	config.tlsEnabled
+		? { cert: servedTls.chainPem, key: servedTls.keyPem }
+		: null;
+void transports.start(transportTls());
+
 if (config.tlsEnabled) {
 	// Rotate the 90-day leaf / pick up SAN changes without a full restart.
 	// Compare against the leaf this listener serves, not the disk copy: another
@@ -323,6 +331,7 @@ if (config.tlsEnabled) {
 				keyPem: next.leafKeyPem,
 				chainPem: next.chainPem,
 			};
+			const previous = servedTls;
 			const result = rotateTlsListener({
 				server,
 				current: servedTls,
@@ -348,6 +357,7 @@ if (config.tlsEnabled) {
 			server = result.server;
 			servedTls = result.active;
 			services.server = server;
+			if (servedTls !== previous) await transports.restart(transportTls());
 		} catch (error) {
 			logger.error(error, "TLS rotation check failed");
 		}
@@ -379,6 +389,7 @@ function shutdown(signal: string) {
 	mdns?.stop();
 	alerts.stop();
 	dailyBackups.stop();
+	void transports.stop();
 	server.stop();
 	process.exit(0);
 }

@@ -96,6 +96,9 @@ Set them under `environment:` in `docker-compose.yml`, then run `docker compose 
 | `SECURE_COOKIES` | `true`; `false` on a plain HTTP server without `TRUST_PROXY` | Browsers only send the session cookie over HTTPS. Set `false` only for a [plain HTTP server](#plain-http-for-development). |
 | `TLS_PINNED_CA_FILE` | - | Extra CA that devices trust. See [Devices through the proxy](#devices-through-the-proxy). |
 | `TLS_ROTATION_INTERVAL_MS` | `43200000` (12 h) | How often the server checks if its certificate needs to be renewed. |
+| `MQTT_ENABLED` | `false` | `true` lets boards connect with [MQTT](/guides/mqtt/) too. |
+| `MQTT_PORT` | `8883`; `1883` without TLS | Port of the MQTT broker. |
+| `PLUGINS_DIR` | `DATA_DIR/plugins` | Folder with [other transports](/guides/mqtt/#other-transports) as `.js` files. |
 | `TRUST_PROXY` | `false` | Reads the client address and protocol from `X-Forwarded-For` and `X-Forwarded-Proto`. Only behind a [reverse proxy](#reverse-proxy-and-https). |
 | `PUBLIC_URL` | - | Address that people use from outside, for example `https://devicesdk.example.com`. Allows that name on `/mcp`; an `https` address is also the OAuth issuer. |
 | `BACKUP_DAILY` | `true` | `false` turns the [daily backup](#daily-backup) off. |

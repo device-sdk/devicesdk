@@ -95,6 +95,12 @@ export interface ServerConfig {
 	mdnsEnabled: boolean;
 	/** Short mDNS hostname (no `.local`); override to run multiple servers on one LAN. */
 	mdnsHostname: string;
+	/** Run the MQTT broker, so that boards can connect with MQTT (MQTT_ENABLED). */
+	mqttEnabled: boolean;
+	/** Port of the MQTT broker: 8883 with TLS and 1883 without, or MQTT_PORT. */
+	mqttPort: number;
+	/** Extra device transports: `*.js` files that run inside the server. */
+	pluginsDir: string;
 	/**
 	 * Trust X-Forwarded-For / X-Real-IP headers. Enable only when the server is
 	 * behind a reverse proxy; otherwise clients can spoof their IP and bypass
@@ -406,12 +412,16 @@ export function parseMcpAllowedHosts(
 	return [...hosts];
 }
 
-function parsePort(raw: string | undefined): number {
-	const value = raw?.trim() || "8080";
+function parsePort(
+	raw: string | undefined,
+	fallback: number,
+	name: string,
+): number {
+	const value = raw?.trim() || String(fallback);
 	const port = Number(value);
 	if (!Number.isInteger(port) || port < 1 || port > 65535) {
 		throw new Error(
-			`Invalid PORT "${value}": expected an integer between 1 and 65535`,
+			`Invalid ${name} "${value}": expected an integer between 1 and 65535`,
 		);
 	}
 	return port;
@@ -492,7 +502,7 @@ export function loadConfig(
 			: null;
 	const oauthCimd = parseOAuthCimdConfig(env, httpsIssuer);
 	return {
-		port: parsePort(env.PORT),
+		port: parsePort(env.PORT, 8080, "PORT"),
 		dataDir,
 		env: envName,
 		tlsEnabled,
@@ -508,6 +518,9 @@ export function loadConfig(
 		firmwareRepo: env.FIRMWARE_REPO || "device-sdk/devicesdk",
 		mdnsEnabled: parseBool(env.MDNS_ENABLED, true),
 		mdnsHostname: env.MDNS_HOSTNAME || "devicesdk",
+		mqttEnabled: parseBool(env.MQTT_ENABLED, false),
+		mqttPort: parsePort(env.MQTT_PORT, tlsEnabled ? 8883 : 1883, "MQTT_PORT"),
+		pluginsDir: env.PLUGINS_DIR || join(dataDir, "plugins"),
 		trustProxy,
 		logFile: env.LOG_FILE || join(dataDir, "server.log"),
 		dbPath: join(dataDir, "devicesdk.sqlite"),

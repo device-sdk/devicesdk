@@ -1,5 +1,5 @@
 import { hostname as osHostname } from "node:os";
-import { DEVICE_TYPES } from "@devicesdk/core";
+import { DEVICE_TYPES, TRANSPORT_NAMES } from "@devicesdk/core";
 import { ApiException } from "chanfana";
 import { z } from "zod";
 import { BaseRoute } from "../../foundation/baseRoute";
@@ -42,6 +42,8 @@ const OLD_HOST = "3ed66c2c3ed1474382278f70ba01dc4c";
 const OLD_PROJECT_ID = "288f2d2493094af68ab37a96ef73a118";
 const OLD_DEVICE_ID = "d09f91a7729141eb8911d7a0f1e1595f";
 const OLD_CFG_MARKER = "DEVICESDK_UNPATCHED_IMG";
+// "websocket", or "mqtt:" and the port of the broker.
+const OLD_TRANSPORT = "5b0c6f1e9a7d4c3286e1f0a9d8b7c6e5";
 
 const TOKEN_LENGTH = OLD_TOKEN.length;
 const SSID_LENGTH = OLD_SSID.length; // 32 bytes
@@ -69,6 +71,10 @@ export class DownloadFirmware extends BaseRoute {
 							pass: z.string().max(63).optional(),
 							host: z.string().optional(),
 							device_type: z.enum(DEVICE_TYPES),
+							transport: z.enum(TRANSPORT_NAMES).optional().openapi({
+								description:
+									"How the board connects to the server. `mqtt` needs MQTT_ENABLED on the server. Default: `websocket`.",
+							}),
 							// Flash layout of the image. Each chip has one published
 							// layout; another value gives an error.
 							flash_size: z
@@ -109,6 +115,19 @@ export class DownloadFirmware extends BaseRoute {
 					success: false,
 					error: `Invalid host "${host}": expected e.g. devicesdk.local:8080, without a path.`,
 					code: "invalid_host",
+				},
+				400,
+			);
+		}
+
+		const useMqtt = data.body.transport === "mqtt";
+		if (useMqtt && !c.env.config.mqttEnabled) {
+			return c.json(
+				{
+					success: false,
+					error: "MQTT is off on this server.",
+					code: "mqtt_disabled",
+					hint: "Start the server with MQTT_ENABLED=1, or use the websocket transport.",
 				},
 				400,
 			);
@@ -194,12 +213,37 @@ export class DownloadFirmware extends BaseRoute {
 			);
 			const deviceBytes = padAsciiToLength(deviceId, DEVICE_LENGTH, "Device");
 
-			replacePossiblySplitAscii(bytes, OLD_TOKEN, tokenBytes, "Token");
-			replacePossiblySplitAscii(bytes, OLD_SSID, ssidBytes, "SSID");
-			replacePossiblySplitAscii(bytes, OLD_PASS, passBytes, "Password");
-			replacePossiblySplitAscii(bytes, OLD_HOST, hostBytes, "Hostname");
-			replacePossiblySplitAscii(bytes, OLD_PROJECT_ID, projectBytes, "Project");
-			replacePossiblySplitAscii(bytes, OLD_DEVICE_ID, deviceBytes, "Device");
+			replacePlaceholder(bytes, OLD_TOKEN, tokenBytes, "Token");
+			replacePlaceholder(bytes, OLD_SSID, ssidBytes, "SSID");
+			replacePlaceholder(bytes, OLD_PASS, passBytes, "Password");
+			replacePlaceholder(bytes, OLD_HOST, hostBytes, "Hostname");
+			replacePlaceholder(bytes, OLD_PROJECT_ID, projectBytes, "Project");
+			replacePlaceholder(bytes, OLD_DEVICE_ID, deviceBytes, "Device");
+			// Releases before MQTT do not have this field: they use the WebSocket.
+			const hasTransport = findPlaceholder(bytes, OLD_TRANSPORT) !== null;
+			if (useMqtt && !hasTransport) {
+				return c.json(
+					{
+						success: false,
+						error: "This firmware release cannot connect with MQTT.",
+						code: "firmware_without_mqtt",
+						hint: "MQTT needs firmware 1.1.0 or later. Update the server.",
+					},
+					400,
+				);
+			}
+			if (hasTransport) {
+				replacePlaceholder(
+					bytes,
+					OLD_TRANSPORT,
+					padAsciiToLength(
+						useMqtt ? `mqtt:${c.env.config.mqttPort}` : "websocket",
+						OLD_TRANSPORT.length,
+						"Transport",
+					),
+					"Transport",
+				);
+			}
 			// ESP32 only: clear the unpatched-image marker so an OTA boot loads
 			// config from NVS. Old ESP32 releases without the marker are refused
 			// (no legacy path: an unmarked image cannot tell patched from OTA).
@@ -216,7 +260,7 @@ export class DownloadFirmware extends BaseRoute {
 						400,
 					);
 				}
-				replacePossiblySplitAscii(
+				replacePlaceholder(
 					bytes,
 					OLD_CFG_MARKER,
 					new Uint8Array(marker.length),
@@ -365,36 +409,62 @@ function padAsciiToLength(value: string, length: number, label: string) {
 	return out;
 }
 
-function replacePossiblySplitAscii(
+/** Bytes between the data of two UF2 blocks: 512 minus 256 of data. */
+const UF2_DATA_GAP = 256;
+
+/**
+ * Where a placeholder is in the image: its offset, and how many of its bytes
+ * come before the gap when it crosses two UF2 blocks.
+ */
+function findPlaceholder(
 	bytes: Uint8Array,
-	oldStr: string,
-	newBytes: Uint8Array,
+	placeholder: string,
+): { offset: number; split: number } | null {
+	const needle = encoder.encode(placeholder);
+	const contiguous = findSequence(bytes, needle);
+	if (contiguous !== -1) return { offset: contiguous, split: needle.length };
+
+	for (let split = 1; split < needle.length; split++) {
+		// Look for the longer half first: a short one is found everywhere.
+		const headIsLonger = split * 2 >= needle.length;
+		const part = headIsLonger ? needle.slice(0, split) : needle.slice(split);
+		for (
+			let at = findSequence(bytes, part);
+			at !== -1;
+			at = findSequence(bytes, part, at + 1)
+		) {
+			const offset = headIsLonger ? at : at - UF2_DATA_GAP - split;
+			if (
+				needle.every(
+					(byte, i) =>
+						bytes[offset + i + (i < split ? 0 : UF2_DATA_GAP)] === byte,
+				)
+			) {
+				return { offset, split };
+			}
+		}
+	}
+	return null;
+}
+
+function replacePlaceholder(
+	bytes: Uint8Array,
+	placeholder: string,
+	value: Uint8Array,
 	label: string,
 ) {
-	const oldBytes = encoder.encode(oldStr);
-	if (oldBytes.length !== newBytes.length) {
+	if (placeholder.length !== value.length) {
 		throw new ApiException(`${label} length mismatch`);
 	}
-
-	const contiguousIdx = findSequence(bytes, oldBytes);
-	if (contiguousIdx !== -1) {
-		bytes.set(newBytes, contiguousIdx);
-		return;
+	const found = findPlaceholder(bytes, placeholder);
+	if (!found) {
+		throw new ApiException(`${label} placeholder not found in firmware`);
 	}
-
-	for (let split = 1; split < oldBytes.length; split++) {
-		const part1 = oldBytes.slice(0, split);
-		const part2 = oldBytes.slice(split);
-		const idx1 = findSequence(bytes, part1);
-		if (idx1 === -1) continue;
-		const idx2 = findSequence(bytes, part2, idx1 + part1.length);
-		if (idx2 === -1) continue;
-		bytes.set(newBytes.slice(0, split), idx1);
-		bytes.set(newBytes.slice(split), idx2);
-		return;
+	const { offset, split } = found;
+	bytes.set(value.slice(0, split), offset);
+	if (split < value.length) {
+		bytes.set(value.slice(split), offset + split + UF2_DATA_GAP);
 	}
-
-	throw new ApiException(`${label} placeholder not found in firmware`);
 }
 
 function findSequence(

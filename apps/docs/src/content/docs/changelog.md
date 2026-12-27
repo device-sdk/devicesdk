@@ -26,6 +26,7 @@ These pages describe the newest code, so they can mention features that your ser
 - Each script runs in its own thread: one that blocks or crashes does not stop the others.
 - When a new script version fails in its first minute, the server [goes back to the last one that worked](/concepts/versioning/#automatic).
 - [Actions and webhooks](/guides/actions/): run a method of a script over HTTP, with `devicesdk call` or from another service.
+- [MQTT](/guides/mqtt/): boards can connect with MQTT over TLS in place of a WebSocket, and so can hardware with your own firmware.
 - MCP tools for almost everything that the dashboard and the API can do.
 
 ### Scripts

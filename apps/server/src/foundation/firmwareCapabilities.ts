@@ -65,13 +65,16 @@ const StoredLimitsSchema = z
 	})
 	.passthrough();
 
+/** Not a command of scripts: the board updates over the network. */
+const OTA_CAPABILITY = "ota";
+
 /** Capability names the firmware announced that this server build does not know. */
 export function unknownCapabilities(
 	matrix: FirmwareCapabilityMatrix | null,
 ): string[] {
 	if (!matrix) return [];
 	return matrix.capabilities.filter(
-		(name) => !KNOWN_COMMAND_TYPES.includes(name),
+		(name) => name !== OTA_CAPABILITY && !KNOWN_COMMAND_TYPES.includes(name),
 	);
 }
 

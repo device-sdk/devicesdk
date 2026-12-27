@@ -68,6 +68,18 @@
               lazy-rules
               :rules="[required('Enter the server address'), maxBytes(32), reachable]"
             />
+            <div v-if="mqttPort">
+              <q-btn-toggle
+                v-model="connectWith"
+                :options="transports"
+                spread
+                unelevated
+                class="board-choice"
+              />
+              <p class="text-muted q-mt-sm q-mb-none">
+                How the board connects. MQTT also needs port {{ mqttPort }} of the server.
+              </p>
+            </div>
             <p class="text-muted q-mb-none">
               The device gets a new access token. A board already running as this device stops connecting.
             </p>
@@ -140,6 +152,7 @@ import {
   deviceService,
   firmwareService,
   type FlashDeviceType,
+  type Transport,
 } from '@/services/api.service';
 import CommandBlock from '@/components/CommandBlock.vue';
 import DialogHead from '@/components/DialogHead.vue';
@@ -156,6 +169,10 @@ const props = defineProps<{
   projectId: string;
   deviceId: string;
   hasScript: boolean;
+  /** Port of the MQTT broker, when the server has one. */
+  mqttPort?: number | null;
+  /** How the board is connected now. */
+  transport?: string | null;
 }>();
 defineEmits<{ 'update:modelValue': [value: boolean] }>();
 
@@ -165,6 +182,10 @@ const boards: { label: string; value: Board }[] = [
   { label: 'Pico W', value: 'pico-w' },
   { label: 'Pico 2 W', value: 'pico2-w' },
 ];
+const transports: { label: string; value: Transport }[] = [
+  { label: 'WebSocket', value: 'websocket' },
+  { label: 'MQTT', value: 'mqtt' },
+];
 const LOCAL_ONLY = /^(localhost|127\.|\[::1\])/;
 
 const canUseSerial = webSerialSupported();
@@ -173,6 +194,8 @@ const ssid = ref('');
 const pass = ref('');
 const showPass = ref(false);
 const host = ref(LOCAL_ONLY.test(window.location.host) ? '' : window.location.host);
+
+const connectWith = ref<Transport>('websocket');
 
 const phase = ref<'form' | 'flashing' | 'done'>('form');
 const busy = ref(false);
@@ -207,6 +230,7 @@ function reset() {
   phase.value = 'form';
   error.value = null;
   log.value = '';
+  connectWith.value = props.mqttPort && props.transport === 'mqtt' ? 'mqtt' : 'websocket';
 }
 
 function download(type: FlashDeviceType) {
@@ -215,6 +239,7 @@ function download(type: FlashDeviceType) {
     ssid: ssid.value,
     pass: pass.value,
     host: host.value,
+    ...(connectWith.value === 'mqtt' ? { transport: connectWith.value } : {}),
   });
 }
 

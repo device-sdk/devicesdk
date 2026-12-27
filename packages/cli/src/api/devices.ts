@@ -1,4 +1,4 @@
-import type { DeviceType } from "@devicesdk/core";
+import type { DeviceType, TransportName } from "@devicesdk/core";
 import {
 	buildErrorMessage,
 	DEFAULT_REQUEST_TIMEOUT_MS,
@@ -141,7 +141,11 @@ export async function downloadDeviceFirmware(
 	deviceId: string,
 	wifi: { ssid: string; password: string },
 	deviceType: DeviceType,
-	options?: { host?: string; flashSize?: number },
+	options?: {
+		host?: string;
+		flashSize?: number;
+		transport?: TransportName;
+	},
 ): Promise<Buffer> {
 	const url = `${await getApiUrl()}/v1/projects/${projectId}/devices/${deviceId}/firmware`;
 
@@ -157,6 +161,7 @@ export async function downloadDeviceFirmware(
 				pass: wifi.password,
 				device_type: deviceType,
 				...(options?.host ? { host: options.host } : {}),
+				...(options?.transport ? { transport: options.transport } : {}),
 				...(options?.flashSize
 					? { flash_size: options.flashSize * 1024 * 1024 }
 					: {}),

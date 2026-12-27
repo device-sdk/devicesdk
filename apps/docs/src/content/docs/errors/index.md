@@ -81,6 +81,8 @@ The CLI login itself can also answer `authorization_expired` or
 | [`action_timeout`](/errors/action_timeout/) | 504 | A script method took more than 30 seconds | After you check |
 | [`method_not_found`](/guides/actions/) | 404 | The deployed script has no method with that name | No |
 | [`no_deployed_script`](/cli/deploy/) | 409 | The device has no script yet. Deploy one. | No |
+| [`mqtt_disabled`](/guides/mqtt/#turn-it-on) | 400 | A firmware with MQTT, from a server that has MQTT off | No |
+| [`firmware_without_mqtt`](/guides/mqtt/#flash-a-board) | 400 | The firmware on the server is older than 1.1.0 | No |
 | [`no_wifi_setup`](/guides/wifi-setup/) | 404 | This device has no Wi-Fi setup network | No |
 | [`alerts_disabled`](/guides/alerts/#configuration) | 409 | The server has no alert targets | No |
 

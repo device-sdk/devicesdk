@@ -30,6 +30,12 @@ export class GetDeviceStatus extends BaseRoute {
 						result: z.object({
 							connected: z.boolean(),
 							connected_since: z.number().nullable(),
+							transport: z
+								.string()
+								.nullable()
+								.describe(
+									"How the board is connected: `websocket` or `mqtt`. Null when it is offline.",
+								),
 							sleeping_until: z
 								.number()
 								.nullable()
@@ -122,6 +128,7 @@ export class GetDeviceStatus extends BaseRoute {
 			result: {
 				connected: liveStatus.connected,
 				connected_since: liveStatus.connectedSince,
+				transport: liveStatus.transport,
 				sleeping_until: liveStatus.sleepingUntil,
 				last_connected_at: device.last_connected_at ?? null,
 				current_version_id: device.current_version_id ?? null,

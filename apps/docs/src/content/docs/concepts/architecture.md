@@ -20,7 +20,7 @@ DeviceSDK is one server that you run at home, and boards that connect to it. Thi
 
 ## The parts
 
-- **Firmware** runs on the board. It is the same for everyone: it connects, does commands and reports events. You do not write it.
+- **Firmware** runs on the board. It is the same for everyone: it connects, does commands and reports events. You do not write it. Boards can also connect with [MQTT](/guides/mqtt/).
 - **The script** is your code. It runs on the server, in a thread of its own for each device.
 - **The server** keeps the connections, runs the scripts and saves the data. It also serves the dashboard, the REST API (documented at `/api-docs` on your server) and the [MCP endpoint](/mcp/) for AI agents.
 

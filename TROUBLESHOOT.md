@@ -1,5 +1,19 @@
 # Troubleshooting Log
 
+### ESP32 answers over the WebSocket take 80 ms, and 30 ms over MQTT
+**Date**: 2026-12-27
+**Question/Problem**: The same command took 80 ms (p50) over the WebSocket and 33 ms over MQTT, on the same ESP32-C61.
+**Root Cause**: `esp_transport_ws` writes the header of a frame and its text separately. Nagle's algorithm keeps the second packet until the server confirms the first, and Linux delays that by about 40 ms.
+**Solution**: `link_client_ws.c` creates the transport itself (`ext_transport`), because `esp_websocket_client` does not give access to its socket, and sets `TCP_NODELAY` after each connection: 31 ms.
+**Rule**: Measure the latency after a change of the network code. Some runs look good because the kernel confirms at once for a while.
+
+### Bun ignores `setSecureContext` on a `node:tls` server
+**Date**: 2026-12-27
+**Question/Problem**: After a certificate rotation the MQTT broker still showed the old certificate.
+**Root Cause**: `tls.Server.setSecureContext` does nothing in Bun 1.3.14.
+**Solution**: `DeviceTransports` stops the transports and starts them again with the new certificate. The boards connect again by themselves.
+**Rule**: Test a certificate change with a new connection, not with the return value.
+
 ### ESP32 WebSocket client task almost out of stack (708 bytes left)
 **Date**: 2026-12-24
 **Question/Problem**: `.task_stack` was set twice in `esp_websocket_client_config_t`. C keeps the last value, so the 16 KB of the "websocket_task" entry below had silently become 6 KB. On an ESP32-C61 a 12-segment `display_update` left 708 bytes.

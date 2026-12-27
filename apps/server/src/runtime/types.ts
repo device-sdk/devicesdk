@@ -14,6 +14,8 @@ export interface DeviceMeta {
 	deviceSlug: string;
 	versionId: string;
 	entrypointName: string;
+	/** How the device connected, when it was not the WebSocket. */
+	transport?: string;
 }
 
 /** Minimal socket surface the runtime needs (satisfied by hono's WSContext). */

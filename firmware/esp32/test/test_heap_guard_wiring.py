@@ -20,8 +20,8 @@ def test_before_connect_reevaluates_heap_guard_for_automatic_retries():
     source = WS_LINK.read_text()
     block = _block(
         source,
-        "case WEBSOCKET_EVENT_BEFORE_CONNECT:",
-        "case WEBSOCKET_EVENT_CONNECTED:",
+        "void ws_link_on_before_connect(void) {",
+        "\n}\n",
     )
     assert "devicesdk_ws_retry_guard_should_guard(&s_ws_guard_done_on_start)" in block
     assert "heap_guard(DEVICESDK_HEAP_STAGE_TLS_CONNECT)" in block
@@ -35,7 +35,7 @@ def test_ws_client_start_hands_off_first_attempt_and_cancels_on_failure():
         "devicesdk_ws_retry_guard_mark_start(&s_ws_guard_done_on_start)"
     )
     assert block.index("devicesdk_ws_retry_guard_mark_start") < block.index(
-        "esp_websocket_client_start(ws_client)"
+        "s_client->start()"
     )
     assert "devicesdk_ws_retry_guard_cancel_start(&s_ws_guard_done_on_start)" in block
 

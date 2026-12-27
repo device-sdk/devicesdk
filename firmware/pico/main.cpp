@@ -22,6 +22,7 @@
 #include "backoff.h"
 #include "utils/json_guard.h"
 #include "utils/boot_flags.h"
+#include "../common/server_address.h"
 #include <cstring>
 #include <cstdlib>
 #include <malloc.h>
@@ -533,6 +534,7 @@ const char WEBSOCKET_TOKEN[] = DEVICESDK_API_TOKEN;
 const char API_HOST[] = DEVICESDK_API_HOST;
 const char PROJECT_ID[] = DEVICESDK_PROJECT_ID;
 const char DEVICE_ID[] = DEVICESDK_DEVICE_ID;
+const char TRANSPORT[] = DEVICESDK_TRANSPORT;
 static char device_id[sizeof(DEVICE_ID)];
 
 static void sanitize_credential(const char* src, size_t src_len, char* dest, size_t dest_size) {
@@ -592,11 +594,13 @@ int main() {
     char wifi_password[sizeof(WIFI_PASSWORD)] = {};
     char api_host[sizeof(API_HOST)] = {};
     char project_id[sizeof(PROJECT_ID)] = {};
+    char transport[sizeof(TRANSPORT)] = {};
     sanitize_credential(WIFI_SSID, sizeof(WIFI_SSID), wifi_ssid, sizeof(wifi_ssid));
     sanitize_credential(WIFI_PASSWORD, sizeof(WIFI_PASSWORD), wifi_password, sizeof(wifi_password));
     sanitize_credential(API_HOST, sizeof(API_HOST), api_host, sizeof(api_host));
     sanitize_credential(PROJECT_ID, sizeof(PROJECT_ID), project_id, sizeof(project_id));
     sanitize_credential(DEVICE_ID, sizeof(DEVICE_ID), device_id, sizeof(device_id));
+    sanitize_credential(TRANSPORT, sizeof(TRANSPORT), transport, sizeof(transport));
 
     // Advertise a DHCP hostname from the patched device slug so the router's
     // client list shows a readable name instead of the generic default.
@@ -653,6 +657,8 @@ int main() {
     // 8 KB main stack.
     static WebsocketClient client;
     g_client = &client;
+    const uint16_t mqtt_port = mqtt_port_of(transport);
+    if (mqtt_port) client.use_mqtt(mqtt_port, project_id, device_id);
 
     bool initial_message_sent = false;
     bool was_connected = false;

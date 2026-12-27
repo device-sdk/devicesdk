@@ -18,6 +18,7 @@ export interface DeviceHandle {
 	getConnectionStatus(): Promise<{
 		connected: boolean;
 		connectedSince: number | null;
+		transport: string | null;
 		sleepingUntil: number | null;
 		firmwareVersion: string | null;
 		deviceType: string | null;

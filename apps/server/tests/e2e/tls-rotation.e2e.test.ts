@@ -2,8 +2,11 @@ import { describe, expect, test } from "bun:test";
 import { mkdtemp, readFile, rm, unlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { connect } from "node:tls";
+import mqtt from "mqtt";
 
 const PORT = 28446;
+const MQTT_PORT = 28447;
 const API = `https://127.0.0.1:${PORT}`;
 
 async function waitForHealth(timeoutMs = 20_000): Promise<void> {
@@ -34,6 +37,8 @@ describe("TLS listener rotation with a real WebSocket client", () => {
 				ENV: "production",
 				TLS_ENABLED: "1",
 				MDNS_ENABLED: "0",
+				MQTT_ENABLED: "1",
+				MQTT_PORT: String(MQTT_PORT),
 				TLS_ROTATION_INTERVAL_MS: "1500",
 			},
 			stdout: "ignore",
@@ -122,6 +127,32 @@ describe("TLS listener rotation with a real WebSocket client", () => {
 					});
 				});
 
+			const openMqtt = () =>
+				mqtt.connectAsync(`mqtts://127.0.0.1:${MQTT_PORT}`, {
+					clientId: "rotproj/c61",
+					username: "rotproj/c61",
+					password: deviceToken,
+					ca: caPem,
+					reconnectPeriod: 0,
+				});
+			/** The certificate that the MQTT port uses, or null while it is closed. */
+			const mqttLeaf = () =>
+				new Promise<string | null>((resolve) => {
+					const socket = connect(
+						{ host: "127.0.0.1", port: MQTT_PORT, ca: caPem },
+						() => {
+							resolve(socket.getPeerCertificate().fingerprint256);
+							socket.destroy();
+						},
+					);
+					socket.once("error", () => resolve(null));
+				});
+			const oldMqttLeaf = await mqttLeaf();
+			expect(oldMqttLeaf).not.toBeNull();
+			const overMqtt = await openMqtt();
+			const mqttClosed = new Promise<void>((resolve) => {
+				overMqtt.once("close", () => resolve());
+			});
 			const first = await openSocket();
 			const closed = new Promise<void>((resolve) => {
 				first.addEventListener("close", () => resolve());
@@ -151,6 +182,17 @@ describe("TLS listener rotation with a real WebSocket client", () => {
 			const second = await openSocket();
 			expect(second.readyState).toBe(WebSocket.OPEN);
 			second.close();
+
+			await mqttClosed;
+			let newMqttLeaf: string | null = null;
+			for (let i = 0; i < 50 && !newMqttLeaf; i++) {
+				await Bun.sleep(100);
+				newMqttLeaf = await mqttLeaf();
+			}
+			expect(newMqttLeaf).not.toBeNull();
+			expect(newMqttLeaf).not.toBe(oldMqttLeaf);
+			const again = await openMqtt();
+			await again.endAsync();
 		} finally {
 			server.kill();
 			await server.exited;

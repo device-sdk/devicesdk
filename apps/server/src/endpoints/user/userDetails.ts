@@ -34,6 +34,15 @@ export class UserDetails extends BaseRoute {
 								projects: z.number().int(),
 								api_tokens: z.number().int(),
 							}),
+							server: z.object({
+								mqtt_port: z
+									.number()
+									.int()
+									.nullable()
+									.describe(
+										"Port of the MQTT broker for the boards. Null when MQTT is off.",
+									),
+							}),
 						}),
 					}),
 				),
@@ -78,6 +87,9 @@ export class UserDetails extends BaseRoute {
 				usage: {
 					projects: projectCount?.count ?? 0,
 					api_tokens: tokenCount?.count ?? 0,
+				},
+				server: {
+					mqtt_port: c.env.config.mqttEnabled ? c.env.config.mqttPort : null,
 				},
 			},
 		};

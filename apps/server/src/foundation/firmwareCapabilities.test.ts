@@ -292,7 +292,7 @@ describe("parseDeviceHandshake", () => {
 
 	test("unknownCapabilities lists forward-compat names", () => {
 		const result = parseDeviceHandshake(
-			payload({ capabilities: ["reboot", "future_command"] }),
+			payload({ capabilities: ["reboot", "ota", "future_command"] }),
 		);
 		expect(result.ok).toBe(true);
 		if (!result.ok) return;

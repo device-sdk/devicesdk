@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { scanScript } from "../../src/foundation/scriptValidator";
 import { GALLERY } from "../../src/gallery/gallery";
 import { TestServer } from "../harness";
 
@@ -111,6 +112,18 @@ export default class Waits extends DeviceEntrypoint {
 		expect(await check("const x = 1;")).toHaveLength(1);
 		expect(await check("export class A {}\nexport class B {}")).toEqual([]);
 	});
+});
+
+test("type arguments of a call are not a comparison", () => {
+	const source = `import { DeviceEntrypoint } from "@devicesdk/core";
+export class A extends DeviceEntrypoint {
+	count() { return this.env.DEVICE.kv.get<number>("count"); }
+}`;
+	expect(scanScript(source)).toMatchObject({ ok: true, language: "ts" });
+	// A bundle of the CLI, where the same text compares.
+	expect(
+		scanScript("export class A { b() { return a<b>(c); } }"),
+	).toMatchObject({ ok: true, language: "js" });
 });
 
 describe("gallery scripts", () => {

@@ -38,19 +38,24 @@ function scanAs(source: string, language: ScriptLanguage): ScriptScan {
 }
 
 /**
- * Parses a script without running it. JavaScript goes first: a few valid
- * JavaScript expressions mean something else in TypeScript, and every bundle
- * made by the CLI is JavaScript.
+ * Parses a script without running it. TypeScript goes first in source that
+ * imports `@devicesdk/*`: `kv.get<number>("x")` is also valid JavaScript, but
+ * there it compares. A bundle of the CLI has no such imports and is JavaScript.
  */
 export function scanScript(source: string): ScriptScan {
+	let js: ScriptScan | undefined;
 	try {
-		return scanAs(source, "js");
-	} catch {
-		try {
-			return scanAs(source, "ts");
-		} catch (error) {
-			return { ok: false, error: parseError(error) };
+		js = scanAs(source, "js");
+		if (!js.ok || !js.imports.some((n) => SCRIPT_MODULE_NAMES.includes(n))) {
+			return js;
 		}
+	} catch {
+		// Not JavaScript
+	}
+	try {
+		return scanAs(source, "ts");
+	} catch (error) {
+		return js ?? { ok: false, error: parseError(error) };
 	}
 }
 

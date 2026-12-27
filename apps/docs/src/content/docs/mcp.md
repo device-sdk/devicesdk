@@ -144,7 +144,7 @@ Updates over Wi-Fi need firmware 1.1.0, except on the ESP32-C61. See
 | `devicesdk_revoke_token` | `admin` | always | Revoke a token. Use `kind: "cli"` for a CLI token. |
 | `devicesdk_device_token_rotate` | `admin` | always | Give a device a new credential. The old one stops working at once: flash the device again. |
 | `devicesdk_device_token_revoke` | `admin` | always | Revoke the credential of a device. It stays offline until you flash it again. |
-| `devicesdk_backup_create` | `admin` | always | Create a full backup on the server. The archive is never sent to the agent. |
+| `devicesdk_backup_create` | `admin` | always | Create a full backup on the server. Only the owner of the server can use the backup tools. The archive is never sent to the agent. |
 | `devicesdk_backup_run` | `admin` | no | Run the daily backup and its copies now. |
 | `devicesdk_backup_list` | `admin` | no | The backups on the server and the state of the daily one. |
 | `devicesdk_tls_status` | `admin` | no | Fingerprints, names and expiry of the server certificate. |

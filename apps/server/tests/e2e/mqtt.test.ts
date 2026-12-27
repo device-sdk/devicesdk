@@ -184,7 +184,9 @@ describe("devices on MQTT", () => {
 	test("the profile says which port the boards use", async () => {
 		const { token } = await srv.register();
 		const me = await srv.get("/v1/user/me", { token });
-		expect((me.body as { result: { server: unknown } }).result.server).toEqual({
+		expect(
+			(me.body as { result: { server: unknown } }).result.server,
+		).toMatchObject({
 			mqtt_port: port,
 		});
 	});

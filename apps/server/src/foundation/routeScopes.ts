@@ -60,7 +60,8 @@ export const ROUTE_SCOPES: readonly RouteScopeRule[] = [
 
 	// --- Server administration ----------------------------------------------
 	// A backup contains every account's data, password/token hashes and the
-	// HMAC secret: admin only. Restore is offline-only and has no route.
+	// HMAC secret: admin only, and only the owner of the server
+	// (`requireServerOwner`). Restore is offline-only and has no route.
 	{ method: "POST", path: "/v1/admin/backup", policy: "admin" },
 	{ method: "POST", path: "/v1/admin/backup/daily", policy: "admin" },
 	{ method: "POST", path: "/v1/admin/alerts/test", policy: "admin" },

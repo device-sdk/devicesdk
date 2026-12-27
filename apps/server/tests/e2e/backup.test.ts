@@ -191,6 +191,49 @@ describe("POST /v1/admin/backup", () => {
 		}
 	});
 
+	test("only the owner of the server can use the backups", async () => {
+		const { items } = (
+			(await srv.get("/v1/admin/backups", { token: owner.token })).body as {
+				result: { items: { id: string }[] };
+			}
+		).result;
+		const id = items[0]?.id as string;
+		expect(id).toBeTruthy();
+		for (const [method, path] of [
+			["GET", "/v1/admin/backups"],
+			["GET", `/v1/admin/backups/${id}`],
+			["POST", "/v1/admin/backup"],
+			["POST", "/v1/admin/backup/daily"],
+		] as const) {
+			const res = await srv.request(method, path, { token: second.token });
+			expect(res.status).toBe(403);
+			expect((res.body as { code: string }).code).toBe("server_owner_only");
+		}
+		const isOwner = async (token: string) =>
+			(
+				(await srv.get("/v1/user/me", { token })).body as {
+					result: { server: { is_owner: boolean } };
+				}
+			).result.server.is_owner;
+		expect(await isOwner(owner.token)).toBe(true);
+		expect(await isOwner(second.token)).toBe(false);
+	});
+
+	test("the next oldest account takes the place of a deleted owner", async () => {
+		const local = await TestServer.start();
+		try {
+			const first = await local.register({ email: "first@example.com" });
+			const next = await local.register({ email: "next@example.com" });
+			const last = await local.register({ email: "last@example.com" });
+			local.db.query("DELETE FROM user WHERE id = ?1").run(first.user.id);
+			const list = (token: string) => local.get("/v1/admin/backups", { token });
+			expect((await list(next.token)).status).toBe(200);
+			expect((await list(last.token)).status).toBe(403);
+		} finally {
+			await local.stop();
+		}
+	});
+
 	test("requires the admin scope", async () => {
 		const readToken = await srv.post("/v1/tokens", {
 			token: owner.token,

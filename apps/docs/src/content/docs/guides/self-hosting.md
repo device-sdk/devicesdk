@@ -319,6 +319,8 @@ If `/mcp` answers `403` with `Invalid Host`, add the name to `PUBLIC_URL` or `MC
 
 A backup is one `.tar.gz` file with the whole server: the database, every deployed script, `.api-token-secret`, the firmware signing keys and `tls/`. It does not include the server log or the firmware cache, which the server downloads again.
 
+Only the owner of the server, its oldest account, can create, list and download backups.
+
 Whoever can open a backup can read your secret variables and act as your server. Keep it encrypted, and keep the passphrase in another place.
 
 ### Daily backup

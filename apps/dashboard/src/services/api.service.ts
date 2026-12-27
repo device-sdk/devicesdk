@@ -66,6 +66,8 @@ export interface User {
     api_tokens: number;
   };
   server?: {
+    /** This account owns the server, so it can use the backups. */
+    is_owner: boolean;
     /** Port of the MQTT broker; null when MQTT is off. */
     mqtt_port: number | null;
   };

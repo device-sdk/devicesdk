@@ -4038,7 +4038,7 @@
 			{
 				"name": "devicesdk_backup_create",
 				"title": "Create a server backup",
-				"description": "Create a full server backup: a single archive under the server's DATA_DIR/backups containing a consistent SQLite snapshot, every deployed script and the server's token HMAC secret. The archive stays ON THE SERVER (mode 0600) and is downloaded by the operator with `devicesdk backup download`; this tool never returns its contents and takes no passphrase (secrets must not transit an agent). Encrypted archives are created with `devicesdk backup create --passphrase-file` or the REST route. Restoring is offline-only (`bun run restore`) and deliberately has no tool. Needs `admin` and `confirm: true` with the plan_token from dry_run; `dry_run` or a missing confirm returns a plan with plan_token. One backup runs at a time (409 `backup_in_progress`). Requires the `admin` token scope.",
+				"description": "Create a full server backup: a single archive under the server's DATA_DIR/backups containing a consistent SQLite snapshot, every deployed script and the server's token HMAC secret. The archive stays ON THE SERVER (mode 0600) and is downloaded by the operator with `devicesdk backup download`; this tool never returns its contents and takes no passphrase (secrets must not transit an agent). Encrypted archives are created with `devicesdk backup create --passphrase-file` or the REST route. Only the owner of the server (its oldest account) can use the backup tools. Restoring is offline-only (`bun run restore`) and deliberately has no tool. Needs `admin` and `confirm: true` with the plan_token from dry_run; `dry_run` or a missing confirm returns a plan with plan_token. One backup runs at a time (409 `backup_in_progress`). Requires the `admin` token scope.",
 				"inputSchema": {
 					"type": "object",
 					"$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -4196,7 +4196,7 @@
 			{
 				"name": "devicesdk_backup_list",
 				"title": "List server backups",
-				"description": "List the backup archives stored on this server (newest first) with their id, size, SHA-256, age, schema version and row counts. Reads only sidecar metadata, so it works for encrypted archives too. Needs `admin`; the archive contents are never returned. Requires the `admin` token scope.",
+				"description": "List the backup archives stored on this server (newest first) with their id, size, SHA-256, age, schema version and row counts. Reads only sidecar metadata, so it works for encrypted archives too. Needs `admin` and the owner of the server; the archive contents are never returned. Requires the `admin` token scope.",
 				"inputSchema": {
 					"type": "object",
 					"$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -4275,7 +4275,7 @@
 			{
 				"name": "devicesdk_backup_run",
 				"title": "Run the daily backup now",
-				"description": "Run the server's daily backup now: one encrypted archive in DATA_DIR/backups, plus the copies to a folder or S3 that the operator configured (BACKUP_COPY_DIR, BACKUP_S3_*). Use it before a risky change, or to test the copies. It replaces the daily backup of the same day and never touches older days. `daily.error` and `daily.copies[].error` say what failed; `daily.running: true` means that it still runs, so read devicesdk_backup_list later. Needs `admin`. Requires the `admin` token scope.",
+				"description": "Run the server's daily backup now: one encrypted archive in DATA_DIR/backups, plus the copies to a folder or S3 that the operator configured (BACKUP_COPY_DIR, BACKUP_S3_*). Use it before a risky change, or to test the copies. It replaces the daily backup of the same day and never touches older days. `daily.error` and `daily.copies[].error` say what failed; `daily.running: true` means that it still runs, so read devicesdk_backup_list later. Needs `admin` and the owner of the server. Requires the `admin` token scope.",
 				"inputSchema": {
 					"type": "object",
 					"$schema": "https://json-schema.org/draft/2020-12/schema",

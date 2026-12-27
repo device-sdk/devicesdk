@@ -33,7 +33,7 @@ export class ListBackups extends BaseRoute {
 			"metadata written with each one (an encrypted archive cannot be opened without " +
 			"its passphrase). `file` is relative to DATA_DIR. Retention is controlled by " +
 			"`BACKUP_KEEP` (0 keeps everything). `daily` is the state of the automatic " +
-			"daily backup and of its copies outside the server.",
+			"daily backup and of its copies outside the server. Only for the owner of the server.",
 		operationId: "admin-backups-list",
 		responses: {
 			"200": {

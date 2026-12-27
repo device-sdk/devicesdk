@@ -15,7 +15,7 @@ export class RunDailyBackup extends BaseRoute {
 			"Creates today's daily backup, replacing the one of the same day, and copies it " +
 			"to the configured folder and S3 bucket. Works with `BACKUP_DAILY=false` too. " +
 			"Answers after at most 8 seconds: `daily.running` says that it still runs. " +
-			"`daily.error` and `daily.copies[].error` say what failed.",
+			"`daily.error` and `daily.copies[].error` say what failed. Only for the owner of the server.",
 		operationId: "admin-backup-daily-run",
 		responses: {
 			"200": {

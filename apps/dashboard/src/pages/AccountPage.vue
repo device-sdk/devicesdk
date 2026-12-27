@@ -45,7 +45,7 @@
         </div>
       </section>
 
-      <ServerBackupsCard />
+      <ServerBackupsCard v-if="user?.server?.is_owner" />
 
       <q-form class="card" @submit.prevent="changePassword">
         <div class="card__body stack">

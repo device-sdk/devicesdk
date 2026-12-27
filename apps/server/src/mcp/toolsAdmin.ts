@@ -44,7 +44,7 @@ export function registerAdminTools(
 					"by the operator with `devicesdk backup download`; this tool never returns its " +
 					"contents and takes no passphrase (secrets must not transit an agent). Encrypted " +
 					"archives are created with `devicesdk backup create --passphrase-file` or the REST " +
-					"route. Restoring is offline-only (`bun run restore`) and deliberately has no " +
+					"route. Only the owner of the server (its oldest account) can use the backup tools. Restoring is offline-only (`bun run restore`) and deliberately has no " +
 					"tool. Needs `admin` and `confirm: true` with the plan_token from dry_run; " +
 					"`dry_run` or a missing confirm returns a plan with plan_token. One backup runs at a time (409 `backup_in_progress`).",
 			),
@@ -148,7 +148,7 @@ export function registerAdminTools(
 				"devicesdk_backup_list",
 				"List the backup archives stored on this server (newest first) with their id, size, " +
 					"SHA-256, age, schema version and row counts. Reads only sidecar metadata, so it " +
-					"works for encrypted archives too. Needs `admin`; the archive contents are never " +
+					"works for encrypted archives too. Needs `admin` and the owner of the server; the archive contents are never " +
 					"returned.",
 			),
 			inputSchema: z.object({}),
@@ -171,7 +171,7 @@ export function registerAdminTools(
 					"Use it before a risky change, or to test the copies. It replaces the daily backup of the " +
 					"same day and never touches older days. `daily.error` and `daily.copies[].error` say what " +
 					"failed; `daily.running: true` means that it still runs, so read " +
-					"devicesdk_backup_list later. Needs `admin`.",
+					"devicesdk_backup_list later. Needs `admin` and the owner of the server.",
 			),
 			inputSchema: z.object({}),
 			outputSchema: TOOL_OUTPUT_SCHEMAS.devicesdk_backup_run,

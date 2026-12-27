@@ -1,6 +1,7 @@
 import { fromHono } from "chanfana";
 import { Hono } from "hono";
 import { rateLimitMiddleware } from "../../foundation/rateLimit";
+import { requireServerOwner } from "../../foundation/serverOwner";
 import { CreateBackup } from "./createBackup";
 import { DownloadBackup } from "./downloadBackup";
 import { ConfirmStandbyExport, ExportStandbyKey } from "./exportStandbyKey";
@@ -18,6 +19,10 @@ import { ConfirmStandbyCa, ExportStandbyCa, TlsStatus } from "./tlsStatus";
  */
 export const adminRouter = fromHono(new Hono());
 
+// A backup has the data of every account.
+for (const path of ["/backup", "/backup/*", "/backups", "/backups/*"]) {
+	adminRouter.use(path, requireServerOwner);
+}
 adminRouter.post("/backup", CreateBackup);
 adminRouter.post("/backup/daily", RunDailyBackup);
 adminRouter.get("/backups", ListBackups);

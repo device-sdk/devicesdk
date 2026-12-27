@@ -44,7 +44,8 @@ export class CreateBackup extends BaseRoute {
 			"release cache is excluded. Pass `passphrase` (min 12 chars) to encrypt the " +
 			"archive with AES-256-GCM (scrypt-derived key); without it the archive relies on " +
 			"its 0600 file mode. Only one backup runs at a time; a second request returns 409. " +
-			"The archive can contain every account's data: `admin` scope only. Restoring is " +
+			"The archive contains every account's data: only the owner of the server (the oldest " +
+			"account) can create, list or download backups, with the `admin` scope. Restoring is " +
 			"offline-only (`bun run restore`), never over the API or MCP.",
 		operationId: "admin-backup-create",
 		request: {

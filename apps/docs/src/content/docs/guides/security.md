@@ -13,9 +13,9 @@ The most important rule: only give an account, or a token with the `write` scope
 
 Accounts are local: an email address and a password, stored on your server. The password is stored as an argon2id hash. There is no external login service.
 
-- **There is no server administrator.** No account is a special administrator, not even the first one.
+- **The oldest account owns the server.** Only the owner can create, list and download [backups](/guides/self-hosting/#backup-and-restore), which contain the data of all accounts. If you delete that account, the next oldest one becomes the owner.
 - **Each account sees only its own projects**, and those that other people [share](/guides/sharing/) with it to view or to edit.
-- **Every account can use the admin functions of the whole server**: create and download backups, sign firmware and manage the keys of the server. A backup contains the data of all accounts.
+- **Every account can use the other admin functions of the whole server**: sign firmware and manage the keys of the server.
 - **Every account can deploy scripts, and [a script can do anything on the server](#script-trust-model).**
 
 So separate accounts keep projects tidy, but they do not protect people from each other. Run one server for each group that must be separate.

@@ -7,7 +7,7 @@ sidebar:
 
 `devicesdk backup` saves the whole server in one archive: the database, the deployed scripts, and the keys and certificates. The server also makes a [daily backup](/guides/self-hosting/#daily-backup) by itself; use these commands to get a copy now or to check one.
 
-The subcommands need a login or token with the `admin` scope, except `backup verify`, which only reads a local file. They all accept `--json`, and exit with `1` when they fail.
+The subcommands need a login or token of the [owner of the server](/guides/security/#account-model), with the `admin` scope, except `backup verify`, which only reads a local file. They all accept `--json`, and exit with `1` when they fail.
 
 > An archive contains the secrets of your server. Encrypt it before you copy it to another place.
 

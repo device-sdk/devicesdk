@@ -22,7 +22,7 @@ These pages describe the newest code, so they can mention features that your ser
 ### Server
 
 - [Alerts](/guides/alerts/) to a webhook or ntfy when a device goes offline, a script fails or a value crosses a limit.
-- [Encrypted backups](/guides/self-hosting/#backup-and-restore) every day, with a copy to another folder or to S3.
+- [Encrypted backups](/guides/self-hosting/#backup-and-restore) every day, with a copy to another folder or to S3. Only the oldest account of the server can create, list and download backups.
 - Each script runs in its own thread: one that blocks or crashes does not stop the others.
 - When a new script version fails in its first minute, the server [goes back to the last one that worked](/concepts/versioning/#automatic).
 - [Actions and webhooks](/guides/actions/): run a method of a script over HTTP, with `devicesdk call` or from another service.

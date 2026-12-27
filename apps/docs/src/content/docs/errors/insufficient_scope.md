@@ -53,6 +53,12 @@ cannot change anything, and only the owner can delete, share, or manage webhooks
 device tokens. Another token does not help: ask the owner. See
 [Sharing a project](/guides/sharing/#what-each-role-can-do).
 
+## server_owner_only
+
+A backup has the data of every account, so only the owner of the server can create,
+list and download backups. The owner is the oldest account. Another token of your
+account does not help: ask the owner.
+
 ## session_required
 
 The pages that approve a CLI or MCP login answer `session_required` when you

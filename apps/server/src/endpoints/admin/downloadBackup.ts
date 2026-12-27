@@ -17,7 +17,7 @@ export class DownloadBackup extends BaseRoute {
 			"format, so no path can escape the backups directory. The response carries the " +
 			"archive's SHA-256 in `X-Backup-Sha256` and is streamed from disk (never buffered " +
 			"in memory). Archives contain password/token hashes and server secrets: copy them " +
-			"over an encrypted channel and keep them at mode 0600.",
+			"over an encrypted channel and keep them at mode 0600. Only for the owner of the server.",
 		operationId: "admin-backups-download",
 		request: {
 			params: z.object({

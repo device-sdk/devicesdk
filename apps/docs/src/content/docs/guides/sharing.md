@@ -33,7 +33,7 @@ The roles are the same in the API, the CLI, Home Assistant and [MCP](/mcp/). A t
 
 ## Good to know
 
-- **Sharing does not protect you from a person with bad intentions.** Every account can run scripts on the server and download a backup. See [Security](/guides/security/#account-model).
+- **Sharing does not protect you from a person with bad intentions.** Every account can run scripts on the server, and a script can read all its files. See [Security](/guides/security/#account-model).
 - A person cannot have two projects with the same slug. If they already have a project with that slug, you cannot share yours with them.
 - To leave a project that is shared with you, open its **Settings** and select **Leave**.
 - When the owner deletes the account, its projects are deleted for everybody.

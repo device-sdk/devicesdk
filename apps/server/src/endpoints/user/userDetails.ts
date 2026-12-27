@@ -2,6 +2,7 @@ import { contentJson } from "chanfana";
 import { z } from "zod";
 import { BaseRoute } from "../../foundation/baseRoute";
 import { RESOURCE_LIMITS } from "../../foundation/consts";
+import { isServerOwner } from "../../foundation/serverOwner";
 import type { AppContext } from "../../types";
 
 export class UserDetails extends BaseRoute {
@@ -35,6 +36,11 @@ export class UserDetails extends BaseRoute {
 								api_tokens: z.number().int(),
 							}),
 							server: z.object({
+								is_owner: z
+									.boolean()
+									.describe(
+										"This account owns the server, so it can use the backups.",
+									),
 								mqtt_port: z
 									.number()
 									.int()
@@ -89,6 +95,7 @@ export class UserDetails extends BaseRoute {
 					api_tokens: tokenCount?.count ?? 0,
 				},
 				server: {
+					is_owner: isServerOwner(c),
 					mqtt_port: c.env.config.mqttEnabled ? c.env.config.mqttPort : null,
 				},
 			},

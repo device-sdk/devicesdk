@@ -480,7 +480,7 @@ API Tokens page, or restart the OAuth flow and grant it on the consent screen
 | \`devicesdk_share_project\` | admin | Let another account view or edit a project |
 | \`devicesdk_remove_member\` | admin | Stop sharing a project with an account (needs confirm) |
 | \`devicesdk_list_alerts\` | read | Alerts by value of a device, and which are firing |
-| \`devicesdk_create_alert\` | write | Alert when a value crosses a limit (needs no script change) |
+| \`devicesdk_create_alert\` | write | Alert when a value crosses a limit. In this project, prefer \`alerts\` in \`devicesdk.ts\` |
 | \`devicesdk_delete_alert\` | write | Delete an alert by value |
 | \`devicesdk_list_webhooks\` | read | Signed webhooks of a device |
 | \`devicesdk_create_webhook\` | admin | Signed URL that calls one method (secret shown once) |

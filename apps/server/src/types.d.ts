@@ -150,6 +150,8 @@ export type tableDeviceScripts = {
 	entrypoint: string;
 	message?: string;
 	created_at: number;
+	/** JSON list of `AlertDeclaration`, applied when the version is deployed. */
+	alerts?: string;
 	/** When it last ran for a minute without failing (null = never). */
 	verified_at?: number | null;
 };

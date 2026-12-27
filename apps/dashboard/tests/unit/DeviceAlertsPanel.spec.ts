@@ -27,6 +27,7 @@ const stubs = {
   "q-item": slot,
   "q-item-section": slot,
   "q-item-label": slot,
+  "q-tooltip": true,
   "q-badge": { props: ["label"], template: "<b>{{ label }}</b>" },
   "q-select": slot,
   "q-input": input,
@@ -45,6 +46,7 @@ const rule = {
   for_seconds: 300,
   firing: true,
   fired_at: 1700000000000,
+  source: "code",
   created_at: 1700000000000,
 };
 
@@ -63,6 +65,7 @@ describe("DeviceAlertsPanel", () => {
     await flushPromises();
     expect(wrapper.text()).toContain("temperature above 30 for 5 min");
     expect(wrapper.text()).toContain("Alerting");
+    expect(wrapper.text()).toContain("From code");
     expect(wrapper.text()).toContain("no webhook or ntfy target");
 
     await wrapper.get('[data-testid="alert-entity"]').setValue("humidity");

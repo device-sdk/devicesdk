@@ -61,7 +61,7 @@ Some automations need firmware 1.1.0: [update the board](/guides/updating-firmwa
 
 ## With the CLI
 
-Copy the script to a file of your [project](/quickstart/), for example `src/devices/main.ts`. Put the file and the name of the class in `devicesdk.ts`, and run:
+Copy the script to a file of your [project](/quickstart/), for example `src/devices/main.ts`. Put the file, the name of the class and the [alerts](/guides/alerts/#alerts-in-code) of the page in `devicesdk.ts`, and run:
 
 ```bash
 devicesdk deploy

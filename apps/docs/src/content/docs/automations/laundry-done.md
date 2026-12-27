@@ -82,9 +82,33 @@ export class LaundryDone extends DeviceEntrypoint {
 
 ## Alerts
 
-The gallery adds this to the **Alerts** page of the device. To get the message on your phone, [set up alerts](/guides/alerts/) once on the server.
+The gallery adds the alert to the **Alerts** page of the device. With the CLI, put it in `devicesdk.ts`, and `devicesdk deploy` sends it with the script:
 
-- **The laundry is done**: `washer` is `done`, at once.
+```typescript
+import { defineConfig } from "@devicesdk/cli";
+
+export default defineConfig({
+  projectId: "home",
+  devices: {
+    "laundry-done": {
+      main: "./src/devices/main.ts",
+      className: "LaundryDone",
+      deviceType: "pico-w",
+      wifi: { ssid: "MyNetwork", password: "my-password" },
+      alerts: [
+        {
+          name: "The laundry is done",
+          entity_id: "washer",
+          condition: "equals",
+          value: "done",
+        },
+      ],
+    },
+  },
+});
+```
+
+To get the message on your phone, [set up alerts](/guides/alerts/) once on the server.
 
 ## Next steps
 

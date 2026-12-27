@@ -61,9 +61,33 @@ export class BatteryThermometer extends DeviceEntrypoint {
 
 ## Alerts
 
-The gallery adds this to the **Alerts** page of the device. To get the message on your phone, [set up alerts](/guides/alerts/) once on the server.
+The gallery adds the alert to the **Alerts** page of the device. With the CLI, put it in `devicesdk.ts`, and `devicesdk deploy` sends it with the script:
 
-- **Frost**: `temperature` below `0`, at once.
+```typescript
+import { defineConfig } from "@devicesdk/cli";
+
+export default defineConfig({
+  projectId: "home",
+  devices: {
+    "battery-thermometer": {
+      main: "./src/devices/main.ts",
+      className: "BatteryThermometer",
+      deviceType: "esp32",
+      wifi: { ssid: "MyNetwork", password: "my-password" },
+      alerts: [
+        {
+          name: "Frost",
+          entity_id: "temperature",
+          condition: "below",
+          value: 0,
+        },
+      ],
+    },
+  },
+});
+```
+
+To get the message on your phone, [set up alerts](/guides/alerts/) once on the server.
 
 ## Next steps
 

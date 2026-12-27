@@ -41,6 +41,38 @@ describe("DeviceSDKConfigSchema", () => {
 		expect(result.success).toBe(true);
 	});
 
+	it("checks the alerts of a device", () => {
+		const parse = (...alerts: Record<string, unknown>[]) =>
+			DeviceSDKConfigSchema.safeParse({
+				projectId: "my-project",
+				devices: {
+					shed: {
+						className: "Shed",
+						main: "./shed.ts",
+						deviceType: "pico-w",
+						wifi: { ssid: "ssid", password: "pass" },
+						alerts,
+					},
+				},
+			});
+		const alert = { entity_id: "temp", condition: "above", value: 30 };
+		expect(parse().success).toBe(true);
+		expect(
+			parse({ ...alert, name: "Hot", for_seconds: 300 }, alert).success,
+		).toBe(true);
+		const issue = (...alerts: Record<string, unknown>[]) =>
+			parse(...alerts).error?.issues[0];
+		expect(issue({ ...alert, value: "hot" })).toMatchObject({
+			path: ["devices", "shed", "alerts", 0, "value"],
+			message: expect.stringContaining("needs a number"),
+		});
+		expect(issue(alert, { ...alert, name: "Again" })?.message).toContain(
+			"twice",
+		);
+		expect(issue({ ...alert, for_minutes: 5 })).toBeDefined();
+		expect(issue({ ...alert, condition: "over" })).toBeDefined();
+	});
+
 	it("needs a method and a valid range for a Home Assistant number", () => {
 		const parse = (fields: Record<string, unknown>) =>
 			DeviceSDKConfigSchema.safeParse({

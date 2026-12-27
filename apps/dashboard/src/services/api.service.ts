@@ -668,6 +668,8 @@ export interface AlertRule extends Omit<AlertRuleInput, 'name'> {
   name: string | null;
   firing: boolean;
   fired_at: number | null;
+  /** `code`: it came with the script, and the next deploy can change it. */
+  source: 'code' | 'manual';
   created_at: number;
 }
 

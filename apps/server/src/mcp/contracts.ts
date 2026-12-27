@@ -149,6 +149,7 @@ const alertRuleShape = z
 		for_seconds: num,
 		firing: z.boolean(),
 		fired_at: z.number().nullable(),
+		source: z.string(),
 		created_at: num,
 	})
 	.passthrough();

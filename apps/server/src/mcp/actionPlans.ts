@@ -301,11 +301,14 @@ export function deployPlan(options: {
 			from_version_id: options.currentVersionId,
 			to_version_id: options.versionId,
 			restarts_device: restartsDevice,
-			effects: restartsDevice
-				? SCRIPT_DEPLOY_EFFECTS
-				: [
-						"Points the device at the selected script version; it takes effect on the next restart.",
-					],
+			effects: [
+				...(restartsDevice
+					? SCRIPT_DEPLOY_EFFECTS
+					: [
+							"Points the device at the selected script version; it takes effect on the next restart.",
+						]),
+				"Replaces the alerts from code with those of the selected version.",
+			],
 		},
 		validation: {
 			version_exists: options.versionExists,

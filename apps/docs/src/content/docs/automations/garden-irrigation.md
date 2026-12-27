@@ -105,9 +105,34 @@ Set them on the **Environment Variables** page of the project:
 
 ## Alerts
 
-The gallery adds this to the **Alerts** page of the device. To get the message on your phone, [set up alerts](/guides/alerts/) once on the server.
+The gallery adds the alert to the **Alerts** page of the device. With the CLI, put it in `devicesdk.ts`, and `devicesdk deploy` sends it with the script:
 
-- **The valve is open for too long**: `valve` is `true`, after 30 minutes.
+```typescript
+import { defineConfig } from "@devicesdk/cli";
+
+export default defineConfig({
+  projectId: "home",
+  devices: {
+    "garden-irrigation": {
+      main: "./src/devices/main.ts",
+      className: "GardenIrrigation",
+      deviceType: "pico-w",
+      wifi: { ssid: "MyNetwork", password: "my-password" },
+      alerts: [
+        {
+          name: "The valve is open for too long",
+          entity_id: "valve",
+          condition: "equals",
+          value: true,
+          for_seconds: 1800, // 30 minutes
+        },
+      ],
+    },
+  },
+});
+```
+
+To get the message on your phone, [set up alerts](/guides/alerts/) once on the server.
 
 ## Next steps
 

@@ -62,9 +62,34 @@ export class DoorAlert extends DeviceEntrypoint {
 
 ## Alerts
 
-The gallery adds this to the **Alerts** page of the device. To get the message on your phone, [set up alerts](/guides/alerts/) once on the server.
+The gallery adds the alert to the **Alerts** page of the device. With the CLI, put it in `devicesdk.ts`, and `devicesdk deploy` sends it with the script:
 
-- **The door is open**: `door` is `true`, after 10 minutes.
+```typescript
+import { defineConfig } from "@devicesdk/cli";
+
+export default defineConfig({
+  projectId: "home",
+  devices: {
+    "door-alert": {
+      main: "./src/devices/main.ts",
+      className: "DoorAlert",
+      deviceType: "pico-w",
+      wifi: { ssid: "MyNetwork", password: "my-password" },
+      alerts: [
+        {
+          name: "The door is open",
+          entity_id: "door",
+          condition: "equals",
+          value: true,
+          for_seconds: 600, // 10 minutes
+        },
+      ],
+    },
+  },
+});
+```
+
+To get the message on your phone, [set up alerts](/guides/alerts/) once on the server.
 
 ## Next steps
 

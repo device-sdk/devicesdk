@@ -3,6 +3,7 @@ import { z } from "zod";
 import { BaseRoute } from "../../foundation/baseRoute";
 import { resolveProjectAndDevice } from "../../foundation/projectDeviceResolve";
 import type { AppContext, tableDeviceScripts } from "../../types";
+import { alertRuleFields } from "../devices/alertRules";
 
 export class GetVersion extends BaseRoute {
 	public schema = {
@@ -26,6 +27,9 @@ export class GetVersion extends BaseRoute {
 							version_id: z.string(),
 							message: z.string().nullable(),
 							script: z.string(),
+							alerts: z
+								.array(z.object(alertRuleFields))
+								.describe("The alerts that came with this version."),
 							created_at: z.number(),
 						}),
 					}),
@@ -82,6 +86,7 @@ export class GetVersion extends BaseRoute {
 				version_id: version.version_id,
 				message: version.message || null,
 				script,
+				alerts: JSON.parse(version.alerts ?? "[]"),
 				created_at: version.created_at,
 			},
 		});

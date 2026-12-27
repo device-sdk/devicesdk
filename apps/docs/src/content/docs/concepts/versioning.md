@@ -17,7 +17,7 @@ The message is optional and helps you find the version later. A deploy from the 
 
 The server checks the script, saves it and restarts the board, which connects again and runs it. A board that is offline gets the new version when it connects.
 
-A version never changes. It has an ID, a date, the hash of its content and the message. To see the versions of a device, open its **Versions** page, or use `GET /v1/projects/:projectId/devices/:deviceId/script/versions`.
+A version never changes. It has an ID, a date, the hash of its content, the message and the [alerts](/guides/alerts/#alerts-in-code) of `devicesdk.ts`. To see the versions of a device, open its **Versions** page, or use `GET /v1/projects/:projectId/devices/:deviceId/script/versions`.
 
 ## Rollback
 
@@ -39,7 +39,7 @@ devicesdk rollback garden-sensor --version <version-id>
 2. Click **Deploy this version** on the version that you want.
 3. Confirm with **Deploy version**.
 
-A rollback changes only the script. Your files, KV data, environment variables and the firmware stay as they are, so the next `devicesdk deploy` sends the code of your files again.
+A rollback changes the script and the alerts that came with it. Your files, the alerts that you added by hand, KV data, environment variables and the firmware stay as they are, so the next `devicesdk deploy` sends the code of your files again.
 
 ### Automatic
 

@@ -244,7 +244,8 @@ export function registerDeviceTools(
 				"devicesdk_list_alerts",
 				"List the alerts by value of a device and if each one is firing now. " +
 					"`delivery: false` means that the server has no webhook or ntfy target, so " +
-					"nothing is sent. Offline and script-error alerts are automatic and not here.",
+					"nothing is sent. `source` is `code` for those that come with the script " +
+					"(`alerts` in devicesdk.ts): change them there, or the next deploy brings them back. Offline and script-error alerts are automatic and not here.",
 			),
 			inputSchema: z.object(deviceParams),
 			outputSchema: TOOL_OUTPUT_SCHEMAS.devicesdk_list_alerts,

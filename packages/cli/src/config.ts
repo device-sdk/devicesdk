@@ -1,14 +1,22 @@
 import {
+	ALERT_CONDITIONS,
+	type AlertDeclaration,
 	DEVICE_TYPES,
 	type DeviceType,
+	findAlertProblem,
 	type HaEntityDeclaration,
+	MAX_ALERTS_PER_DEVICE,
 	TRANSPORT_NAMES,
 } from "@devicesdk/core";
 import { z } from "zod";
 
 // Re-export the canonical types from core so CLI consumers (e.g. downstream
 // configs) can continue to `import { DeviceType, HaEntityDeclaration } from "@devicesdk/cli"`.
-export type { DeviceType, HaEntityDeclaration } from "@devicesdk/core";
+export type {
+	AlertDeclaration,
+	DeviceType,
+	HaEntityDeclaration,
+} from "@devicesdk/core";
 
 // Slug shape shared by project IDs and device IDs: a lowercase letter, then
 // lowercase letters, digits, and hyphens, max 32 chars. Mirrors the server's
@@ -69,6 +77,25 @@ const HaEntityDeclarationSchema: z.ZodType<HaEntityDeclaration> = z
 		path: ["method"],
 	});
 
+// Mirrors the server, so that a mistake shows before the upload.
+const AlertDeclarationSchema: z.ZodType<AlertDeclaration> = z.strictObject({
+	name: z.string().trim().min(1).max(100).optional(),
+	entity_id: z.string().min(1).max(128),
+	condition: z.enum(ALERT_CONDITIONS),
+	value: z.union([z.number(), z.string().max(255), z.boolean()]),
+	for_seconds: z.number().int().min(0).max(86_400).optional(),
+});
+
+const alertsSchema = z
+	.array(AlertDeclarationSchema)
+	.max(MAX_ALERTS_PER_DEVICE)
+	.superRefine((alerts, ctx) => {
+		const problem = findAlertProblem(alerts);
+		if (!problem) return;
+		const { index, field, message } = problem;
+		ctx.addIssue({ code: "custom", path: [index, field], message });
+	});
+
 function createConfigSchemas(allowScaffoldWifi: boolean) {
 	const wifiField = (
 		field: "ssid" | "password",
@@ -117,6 +144,8 @@ function createConfigSchemas(allowScaffoldWifi: boolean) {
 				entities: z.array(HaEntityDeclarationSchema),
 			})
 			.optional(),
+		// Alerts by value. Each deploy sends them with the script.
+		alerts: alertsSchema.optional(),
 	});
 
 	const deviceSDKConfigSchema = z

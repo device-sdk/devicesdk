@@ -11,7 +11,7 @@ sidebar:
 await this.env.DEVICE.emitState("temperature", 21.5);
 ```
 
-The server keeps the last value and its history. You see what `emitState` published in the **State** page of the device, with [`devicesdk state`](/cli/state/), with the [API](#read-the-values), in [Home Assistant](#show-a-value-in-home-assistant) and in [alerts by value](/guides/alerts/#alerts-by-value).
+The server keeps the last value and its history. You see what `emitState` published in the **State** page of the device, with [`devicesdk state`](/cli/state/), with the [API](#read-the-values), in [Home Assistant](#show-a-value-in-home-assistant) and in [alerts by value](/guides/alerts/#alerts-by-value), which can be in `devicesdk.ts` too.
 
 Use `emitState` for readings and results. For text, use `console.log`. For data that only the script needs, use [KV](/concepts/device-api/#kv-state).
 

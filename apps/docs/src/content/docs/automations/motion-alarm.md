@@ -89,9 +89,33 @@ export class MotionAlarm extends DeviceEntrypoint {
 
 ## Alerts
 
-The gallery adds this to the **Alerts** page of the device. To get the message on your phone, [set up alerts](/guides/alerts/) once on the server.
+The gallery adds the alert to the **Alerts** page of the device. With the CLI, put it in `devicesdk.ts`, and `devicesdk deploy` sends it with the script:
 
-- **Motion at home**: `alarm` is `true`, at once.
+```typescript
+import { defineConfig } from "@devicesdk/cli";
+
+export default defineConfig({
+  projectId: "home",
+  devices: {
+    "motion-alarm": {
+      main: "./src/devices/main.ts",
+      className: "MotionAlarm",
+      deviceType: "pico-w",
+      wifi: { ssid: "MyNetwork", password: "my-password" },
+      alerts: [
+        {
+          name: "Motion at home",
+          entity_id: "alarm",
+          condition: "equals",
+          value: true,
+        },
+      ],
+    },
+  },
+});
+```
+
+To get the message on your phone, [set up alerts](/guides/alerts/) once on the server.
 
 ## Next steps
 

@@ -66,6 +66,13 @@
             Since {{ formatDate(rule.fired_at ?? 0, { withTime: true }) }}
           </div>
         </div>
+        <span v-if="rule.source === 'code'" class="badge">
+          From code
+          <q-tooltip>
+            It came with the script. Change it in devicesdk.ts: the next deploy brings back what you
+            delete here.
+          </q-tooltip>
+        </span>
         <span class="badge" :class="rule.firing ? 'badge--red' : 'badge--green'">
           {{ rule.firing ? 'Alerting' : 'Normal' }}
         </span>

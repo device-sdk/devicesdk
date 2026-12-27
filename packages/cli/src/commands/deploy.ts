@@ -1,6 +1,6 @@
 import fs from "node:fs/promises";
 import path from "node:path";
-import { MAX_SCRIPT_SIZE_BYTES } from "@devicesdk/core";
+import { type AlertDeclaration, MAX_SCRIPT_SIZE_BYTES } from "@devicesdk/core";
 import {
 	createDevice,
 	createProject,
@@ -69,6 +69,21 @@ interface JsonDeployVersion {
 	status: "created" | "updated";
 	deviceRebooted: boolean;
 	rebootReason: string;
+	alerts?: number;
+}
+
+const alertCount = (count: number) => `${count} alert${count === 1 ? "" : "s"}`;
+
+/** A server that does not know the alerts of the config ignores them. */
+function warnAboutAlerts(
+	deviceId: string,
+	declared: number,
+	applied: number | undefined,
+): void {
+	if (declared === 0 || applied !== undefined) return;
+	console.error(
+		`⚠ ${deviceId}: the server is too old for the alerts of devicesdk.ts and ignored them. Update it and deploy again.`,
+	);
 }
 
 export default async function deploy(
@@ -183,6 +198,7 @@ export default async function deploy(
 			script: string;
 			size: number;
 			entrypointName?: string;
+			alerts: AlertDeclaration[];
 			haEntities?: unknown[];
 		}> = [];
 
@@ -232,6 +248,9 @@ export default async function deploy(
 					script,
 					size,
 					entrypointName: device.className,
+					// Always sent: without `alerts` in the config, the deploy
+					// removes those of the earlier version.
+					alerts: device.alerts ?? [],
 					haEntities: device.ha?.entities,
 				});
 				if (!json) console.log(`✓ Built ${deviceId} (${formatSize(size)})`);
@@ -277,7 +296,7 @@ export default async function deploy(
 
 		if (options.device && builtDevices.length === 1) {
 			// Single device upload
-			const { deviceId, script, entrypointName } = builtDevices[0];
+			const { deviceId, script, entrypointName, alerts } = builtDevices[0];
 			try {
 				// "created" and "updated" mean the same as in the batch path,
 				// which creates missing devices; the single upload does not. Any
@@ -310,13 +329,16 @@ export default async function deploy(
 					script,
 					options.message,
 					entrypointName,
+					alerts,
 				);
+				warnAboutAlerts(deviceId, alerts.length, result.alerts);
 				deployedVersions.push({
 					deviceId,
 					versionId: result.version_id,
 					status,
 					deviceRebooted: result.device_rebooted,
 					rebootReason: result.reboot_reason,
+					alerts: result.alerts,
 				});
 				if (!json) {
 					const statusText = status === "created" ? "(created)" : "(updated)";
@@ -326,6 +348,7 @@ export default async function deploy(
 					} else {
 						console.log(`  Device not rebooted: ${result.reboot_reason}`);
 					}
+					if (result.alerts) console.log(`  ${alertCount(result.alerts)}`);
 					console.log(`\nDeployed 1 device successfully`);
 				}
 			} catch (error) {
@@ -347,10 +370,9 @@ export default async function deploy(
 			}
 		} else {
 			// Batch upload
-			const devices: Record<string, { script: string; entrypoint?: string }> =
-				{};
-			for (const { deviceId, script, entrypointName } of builtDevices) {
-				devices[deviceId] = { script };
+			const devices: Parameters<typeof uploadScriptsBatch>[2] = {};
+			for (const { deviceId, script, entrypointName, alerts } of builtDevices) {
+				devices[deviceId] = { script, alerts };
 				if (entrypointName) {
 					devices[deviceId].entrypoint = entrypointName;
 				}
@@ -384,7 +406,13 @@ export default async function deploy(
 						status: version.status === "created" ? "created" : "updated",
 						deviceRebooted: version.device_rebooted,
 						rebootReason: version.reboot_reason,
+						alerts: version.alerts,
 					});
+					warnAboutAlerts(
+						version.device_id,
+						devices[version.device_id]?.alerts?.length ?? 0,
+						version.alerts,
+					);
 					if (!json) {
 						const statusText =
 							version.status === "created" ? "(created)" : "(updated)";
@@ -392,7 +420,7 @@ export default async function deploy(
 							? "rebooted"
 							: `not rebooted: ${version.reboot_reason}`;
 						console.log(
-							`✓ ${version.device_id.padEnd(20)} ${version.version_id}  ${statusText}  (${rebootText})`,
+							`✓ ${version.device_id.padEnd(20)} ${version.version_id}  ${statusText}  (${rebootText})${version.alerts ? `  ${alertCount(version.alerts)}` : ""}`,
 						);
 					}
 				}

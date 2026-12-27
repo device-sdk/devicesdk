@@ -67,10 +67,14 @@ class Board {
 		});
 		return this;
 	}
-	async deploy(source: string): Promise<string> {
+	async deploy(source: string, limit = 30): Promise<string> {
 		const response = await srv.put(`${this.path}/script`, {
 			token: owner.token,
-			body: { script: source, entrypoint: "Main" },
+			body: {
+				script: source,
+				entrypoint: "Main",
+				alerts: [{ entity_id: "temp", condition: "above", value: limit }],
+			},
 		});
 		expect(response.status).toBe(201);
 		return (response.body as { result: { version_id: string } }).result
@@ -126,7 +130,7 @@ describe("automatic rollback", () => {
 	test("goes back when onDeviceConnect throws, and tells everywhere", async () => {
 		const board = new Board("connect");
 		const good = await board.withGoodVersion();
-		const bad = await board.deploy(BAD);
+		const bad = await board.deploy(BAD, 99);
 		const status = await until(async () => {
 			const now = await board.status();
 			return now.rollback && now;
@@ -139,6 +143,9 @@ describe("automatic rollback", () => {
 				reason: "[onDeviceConnect] Error: no sensor",
 			},
 		});
+		// The alerts go back with the script.
+		const rules = await srv.get(`${board.path}/alerts`, { token: owner.token });
+		expect(rules.body).toMatchObject({ result: { rules: [{ value: 30 }] } });
 		const logs = await until(async () => {
 			const { text } = await srv.get(`${board.path}/logs`, {
 				token: owner.token,

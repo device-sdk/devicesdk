@@ -158,6 +158,141 @@ describe("alerts by value", () => {
 	});
 });
 
+describe("alerts that come with the script", () => {
+	const SCRIPT = `export class Main {
+		constructor(ctx, env) { this.env = env; }
+		async onMessage(m) { if (m.type === "set") await this.env.DEVICE.emitState(m.payload.entity, m.payload.value); }
+	}`;
+	const WET = {
+		name: "Leak",
+		entity_id: "leak",
+		condition: "equals",
+		value: true,
+	};
+	const COLD = {
+		entity_id: "room",
+		condition: "below",
+		value: 5,
+		for_seconds: 60,
+	};
+	const deploy = async (alerts?: unknown[]) => {
+		const response = await srv.put(`${PATH}/script`, {
+			token,
+			body: { script: SCRIPT, entrypoint: "Main", alerts },
+		});
+		return {
+			status: response.status,
+			...(response.body as { result: { version_id: string; alerts: number } })
+				.result,
+		};
+	};
+	const mine = async () =>
+		(await list()).rules
+			.filter(({ entity_id }) => entity_id === "leak" || entity_id === "room")
+			.map(({ entity_id, value, source, name }) => [
+				entity_id,
+				value,
+				source,
+				name,
+			]);
+
+	test("a deploy replaces them, a rollback brings them back, and manual ones stay", async () => {
+		const { rule: manual } = await create({
+			entity_id: "room",
+			condition: "above",
+			value: 40,
+		});
+		const first = await deploy([WET, COLD]);
+		expect(first).toMatchObject({ status: 201, alerts: 2 });
+		const both = [
+			["room", 40, "manual", null],
+			["leak", true, "code", "Leak"],
+			["room", 5, "code", null],
+		];
+		expect(await mine()).toEqual(both);
+
+		// The dashboard editor sends no alerts: the version keeps them.
+		const edited = await deploy();
+		expect(edited.alerts).toBe(2);
+		expect(await mine()).toEqual(both);
+
+		expect((await deploy([])).alerts).toBe(0);
+		expect(await mine()).toEqual([["room", 40, "manual", null]]);
+
+		const back = await srv.post(
+			`${PATH}/script/versions/${edited.version_id}/deploy`,
+			{ token },
+		);
+		expect(back.status).toBe(200);
+		expect(await mine()).toEqual(both);
+		const version = await srv.get(
+			`${PATH}/script/versions/${edited.version_id}`,
+			{ token },
+		);
+		expect(version.body).toMatchObject({
+			result: { alerts: [{ ...WET, for_seconds: 0 }, COLD] },
+		});
+		await srv.delete(`${PATH}/alerts/${manual.id}`, { token });
+		await deploy([]);
+	});
+
+	test("a deploy does not send an active alert again", async () => {
+		await deploy([WET]);
+		const { rules } = srv.services.alerts;
+		rules.observe(deviceId, "leak", true);
+		expect((await sent(1))[0].details.name).toBe("Leak");
+		const [before] = (await list()).rules.filter((r) => r.entity_id === "leak");
+		await deploy([{ ...WET, name: "Water" }]);
+		const [after] = (await list()).rules.filter((r) => r.entity_id === "leak");
+		expect(after).toEqual({ ...before, name: "Water" });
+		rules.observe(deviceId, "leak", true);
+		await Bun.sleep(100);
+		expect(alerts).toEqual([]);
+		await deploy([]);
+	});
+
+	test("takes over the same manual alert, and a rollback gives it back", async () => {
+		const empty = await deploy([]);
+		const { rule } = await create(COLD);
+		await deploy([COLD]);
+		expect(await mine()).toEqual([["room", 5, "code", null]]);
+		await srv.post(`${PATH}/script/versions/${empty.version_id}/deploy`, {
+			token,
+		});
+		expect(await mine()).toEqual([["room", 5, "manual", null]]);
+
+		// A new limit in the code leaves no second alert behind.
+		await deploy([COLD]);
+		await deploy([{ ...COLD, value: 8 }]);
+		expect(await mine()).toEqual([["room", 8, "code", null]]);
+		expect((await list()).rules.some(({ id }) => id === rule.id)).toBe(false);
+		await deploy([]);
+	});
+
+	test("the batch upload has alerts per device, and refuses wrong ones", async () => {
+		const batch = (alerts: unknown[]) =>
+			srv.put("/v1/projects/proj/scripts", {
+				token,
+				body: {
+					devices: { dev: { script: SCRIPT, entrypoint: "Main", alerts } },
+				},
+			});
+		const good = await batch([WET]);
+		expect(good.body).toMatchObject({ result: { versions: [{ alerts: 1 }] } });
+		expect(await mine()).toEqual([["leak", true, "code", "Leak"]]);
+		for (const wrong of [
+			[{ ...COLD, value: "cold" }],
+			[COLD, { ...COLD, name: "Again" }],
+			Array.from({ length: 51 }, (_, value) => ({ ...COLD, value })),
+		]) {
+			expect((await batch(wrong)).status).toBe(400);
+			expect((await deploy(wrong)).status).toBe(400);
+		}
+		expect(await mine()).toEqual([["leak", true, "code", "Leak"]]);
+		await deploy([]);
+	});
+});
+
 describe("rules across a restart", () => {
 	const rulesWith = () => {
 		const changes: string[] = [];
@@ -170,7 +305,6 @@ describe("rules across a restart", () => {
 	test("a wait goes on, and a rule that fired does not fire again", async () => {
 		const first = rulesWith();
 		const rule = first.rules.create(deviceId, {
-			name: null,
 			entity_id: "restart",
 			condition: "above",
 			value: 1,
@@ -200,7 +334,6 @@ describe("rules across a restart", () => {
 		const { rules, changes } = rulesWith();
 		srv.db.query("UPDATE devices SET connected = 0").run();
 		const rule = rules.create(deviceId, {
-			name: null,
 			entity_id: "offline",
 			condition: "above",
 			value: 1,

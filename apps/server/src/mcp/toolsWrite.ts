@@ -1,6 +1,11 @@
-import { type DeviceCommandType, ENV_VAR_KEY_REGEX } from "@devicesdk/core";
+import {
+	type AlertDeclaration,
+	type DeviceCommandType,
+	ENV_VAR_KEY_REGEX,
+} from "@devicesdk/core";
 import type { CallToolResult, McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
+import { versionAlertsSchema } from "../endpoints/devices/alertRules";
 import {
 	commandPayloadBytes,
 	MAX_COMMAND_PAYLOAD_BYTES,
@@ -328,6 +333,7 @@ export function registerWriteTools(
 					.max(500)
 					.optional()
 					.describe("Optional version note shown in devicesdk_list_versions."),
+				alerts: versionAlertsSchema,
 				dry_run: z
 					.boolean()
 					.optional()
@@ -353,6 +359,7 @@ export function registerWriteTools(
 				script,
 				entrypoint,
 				message,
+				alerts,
 				dry_run,
 				confirm,
 				plan_token,
@@ -362,6 +369,7 @@ export function registerWriteTools(
 				script: string;
 				entrypoint: string;
 				message?: string;
+				alerts?: AlertDeclaration[];
 				dry_run?: boolean;
 				confirm?: boolean;
 				plan_token?: string;
@@ -374,6 +382,7 @@ export function registerWriteTools(
 					script,
 					entrypoint,
 					message: message ?? null,
+					...(alerts ? { alerts } : {}),
 				};
 				// Local, side-effect-free validation shared by dry_run and the
 				// confirmation branch. In the latter it runs BEFORE the plan_token
@@ -506,7 +515,7 @@ export function registerWriteTools(
 					"devicesdk_upload_script",
 					"PUT",
 					["v1", "projects", projectId, "devices", deviceId, "script"],
-					{ body: { script, entrypoint, message } },
+					{ body: { script, entrypoint, message, alerts } },
 					notices.length > 0
 						? (body) => attachNotices(body, notices)
 						: undefined,
@@ -741,6 +750,7 @@ export function registerWriteTools(
 									JS_IDENTIFIER_REGEX,
 									"Entrypoint must be a valid JavaScript identifier",
 								),
+							alerts: versionAlertsSchema,
 						}),
 					)
 					.refine(
@@ -749,7 +759,7 @@ export function registerWriteTools(
 							message: `devices is limited to ${MAX_BATCH_DEVICES} per call`,
 						},
 					)
-					.describe("Map of device slug to {script, entrypoint}."),
+					.describe("Map of device slug to {script, entrypoint, alerts}."),
 				message: z
 					.string()
 					.max(500)
@@ -778,7 +788,10 @@ export function registerWriteTools(
 				plan_token,
 			}: {
 				projectId: string;
-				devices: Record<string, { script: string; entrypoint: string }>;
+				devices: Record<
+					string,
+					{ script: string; entrypoint: string; alerts?: AlertDeclaration[] }
+				>;
 				message?: string;
 				dry_run?: boolean;
 				confirm?: boolean;

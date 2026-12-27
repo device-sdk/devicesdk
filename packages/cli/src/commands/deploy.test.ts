@@ -172,6 +172,7 @@ describe("deploy command", () => {
 			"const x = 1;",
 			undefined,
 			undefined,
+			[],
 		);
 		expect(apiMocks.uploadScriptsBatch).not.toHaveBeenCalled();
 		expect(exitSpy).not.toHaveBeenCalled();
@@ -431,6 +432,48 @@ describe("deploy command", () => {
 			"const x = 1;",
 			"bump version",
 			undefined,
+			[],
+		);
+	});
+
+	it("sends the alerts of the config, and warns when the server ignores them", async () => {
+		const { loadConfig } = await import("../utils.js");
+		const alerts = [{ entity_id: "temp", condition: "above", value: 30 }];
+		const config = createMultiDeviceConfig() as unknown as {
+			devices: Record<string, Record<string, unknown>>;
+		};
+		config.devices["sensor-1"].alerts = alerts;
+		vi.mocked(loadConfig).mockResolvedValue(
+			config as unknown as DeviceSDKConfig,
+		);
+		const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+		const [sensor, actuator] = defaultBatchUploadResult.versions;
+		apiMocks.uploadScriptsBatch.mockResolvedValueOnce({
+			...defaultBatchUploadResult,
+			versions: [
+				{ ...sensor, alerts: 1 },
+				{ ...actuator, alerts: 0 },
+			],
+		});
+
+		await deploy();
+		expect(apiMocks.uploadScriptsBatch.mock.calls[0][2]).toMatchObject({
+			"sensor-1": { alerts },
+			"actuator-1": { alerts: [] },
+		});
+		expect(errorSpy).not.toHaveBeenCalled();
+
+		await deploy();
+		await deploy({ device: "sensor-1" });
+		expect(apiMocks.uploadScript.mock.calls[0][6]).toEqual(alerts);
+		const warnings = errorSpy.mock.calls.flat().map(String);
+		expect(warnings).toHaveLength(2);
+		for (const warning of warnings) {
+			expect(warning).toContain("sensor-1: the server is too old");
+		}
+		errorSpy.mockRestore();
+		vi.mocked(loadConfig).mockImplementation(() =>
+			Promise.resolve(createSingleDeviceConfig() as unknown as DeviceSDKConfig),
 		);
 	});
 

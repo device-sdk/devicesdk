@@ -3853,6 +3853,54 @@
 							"type": "string",
 							"maxLength": 500
 						},
+						"alerts": {
+							"description": "The alerts by value of this version. They replace those of the earlier version; alerts added by hand stay. Omit it to change nothing, and send an empty list to remove them.",
+							"maxItems": 50,
+							"type": "array",
+							"items": {
+								"type": "object",
+								"properties": {
+									"name": {
+										"type": "string",
+										"minLength": 1,
+										"maxLength": 100
+									},
+									"entity_id": {
+										"type": "string",
+										"minLength": 1,
+										"maxLength": 128,
+										"description": "What the script sends with DEVICE.emitState, or `temperature` and `gpio_pin_<n>` for the readings of the board."
+									},
+									"condition": {
+										"type": "string",
+										"enum": ["above", "below", "equals", "not_equals"]
+									},
+									"value": {
+										"anyOf": [
+											{
+												"type": "number"
+											},
+											{
+												"type": "string",
+												"maxLength": 255
+											},
+											{
+												"type": "boolean"
+											}
+										],
+										"description": "A number for `above` and `below`."
+									},
+									"for_seconds": {
+										"default": 0,
+										"description": "How long the condition must hold before the alert, and stop to hold before the return to normal.",
+										"type": "integer",
+										"minimum": 0,
+										"maximum": 86400
+									}
+								},
+								"required": ["entity_id", "condition", "value"]
+							}
+						},
 						"dry_run": {
 							"description": "Validate the script and return the deploy plan without storing a version.",
 							"type": "boolean"
@@ -4168,11 +4216,59 @@
 										"minLength": 1,
 										"maxLength": 255,
 										"pattern": "^[A-Za-z_$][A-Za-z0-9_$]*$"
+									},
+									"alerts": {
+										"description": "The alerts by value of this version. They replace those of the earlier version; alerts added by hand stay. Omit it to change nothing, and send an empty list to remove them.",
+										"maxItems": 50,
+										"type": "array",
+										"items": {
+											"type": "object",
+											"properties": {
+												"name": {
+													"type": "string",
+													"minLength": 1,
+													"maxLength": 100
+												},
+												"entity_id": {
+													"type": "string",
+													"minLength": 1,
+													"maxLength": 128,
+													"description": "What the script sends with DEVICE.emitState, or `temperature` and `gpio_pin_<n>` for the readings of the board."
+												},
+												"condition": {
+													"type": "string",
+													"enum": ["above", "below", "equals", "not_equals"]
+												},
+												"value": {
+													"anyOf": [
+														{
+															"type": "number"
+														},
+														{
+															"type": "string",
+															"maxLength": 255
+														},
+														{
+															"type": "boolean"
+														}
+													],
+													"description": "A number for `above` and `below`."
+												},
+												"for_seconds": {
+													"default": 0,
+													"description": "How long the condition must hold before the alert, and stop to hold before the return to normal.",
+													"type": "integer",
+													"minimum": 0,
+													"maximum": 86400
+												}
+											},
+											"required": ["entity_id", "condition", "value"]
+										}
 									}
 								},
 								"required": ["script", "entrypoint"]
 							},
-							"description": "Map of device slug to {script, entrypoint}."
+							"description": "Map of device slug to {script, entrypoint, alerts}."
 						},
 						"message": {
 							"description": "Optional version note applied to every version.",
@@ -6398,7 +6494,7 @@
 			{
 				"name": "devicesdk_list_alerts",
 				"title": "List alerts by value",
-				"description": "List the alerts by value of a device and if each one is firing now. `delivery: false` means that the server has no webhook or ntfy target, so nothing is sent. Offline and script-error alerts are automatic and not here. Requires the `read` token scope.",
+				"description": "List the alerts by value of a device and if each one is firing now. `delivery: false` means that the server has no webhook or ntfy target, so nothing is sent. `source` is `code` for those that come with the script (`alerts` in devicesdk.ts): change them there, or the next deploy brings them back. Offline and script-error alerts are automatic and not here. Requires the `read` token scope.",
 				"inputSchema": {
 					"type": "object",
 					"$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -6487,6 +6583,9 @@
 													}
 												]
 											},
+											"source": {
+												"type": "string"
+											},
 											"created_at": {
 												"type": "number"
 											}
@@ -6498,7 +6597,8 @@
 											"condition",
 											"value",
 											"firing",
-											"fired_at"
+											"fired_at",
+											"source"
 										],
 										"additionalProperties": {}
 									}
@@ -6645,6 +6745,9 @@
 										}
 									]
 								},
+								"source": {
+									"type": "string"
+								},
 								"created_at": {
 									"type": "number"
 								}
@@ -6656,7 +6759,8 @@
 								"condition",
 								"value",
 								"firing",
-								"fired_at"
+								"fired_at",
+								"source"
 							],
 							"additionalProperties": {}
 						}

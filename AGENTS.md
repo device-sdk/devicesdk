@@ -260,6 +260,9 @@ image never 404s on first boot.
   device sessions report to; an outage lives in `devices.offline_since` /
   `offline_alerted_at` so it alerts once even across restarts. A device that
   loses power is only noticed by the WebSocket `idleTimeout` in `src/ws.ts`.
+  Alerts by value (`valueRules.ts`) have two origins: added by hand (dashboard,
+  API, MCP), or `alerts` in `devicesdk.ts`, stored in `device_scripts.alerts` and
+  applied by a deploy or a rollback to that version (`applyVersion`).
 - **Janitor**: `src/janitor.ts` hourly - expired sessions/CLI codes, OAuth
   codes, expired API tokens, old logs/usage.
 - **mDNS**: `src/foundation/mdns/` - a zero-dependency multicast-DNS responder

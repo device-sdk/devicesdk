@@ -25,20 +25,46 @@ const BOARDS: Record<DeviceType, { name: string; page: string }> = {
 	esp32s3: { name: "ESP32-S3", page: "esp32-s3" },
 };
 
-const CONDITIONS = {
-	above: "above",
-	below: "below",
-	equals: "is",
-	not_equals: "is not",
-};
-
 const list = (items: string[]) => items.map((item) => `- ${item}`).join("\n");
 
 function duration(seconds: number): string {
-	if (seconds === 0) return "at once";
 	const [amount, unit] =
 		seconds % 3600 === 0 ? [seconds / 3600, "hour"] : [seconds / 60, "minute"];
-	return `after ${amount} ${unit}${amount === 1 ? "" : "s"}`;
+	return `${amount} ${unit}${amount === 1 ? "" : "s"}`;
+}
+
+/** A complete `devicesdk.ts` with the alerts of the automation. */
+function configWithAlerts(example: GalleryExample): string {
+	const className = /export class (\w+)/.exec(example.script)?.[1];
+	const alerts = example.alerts.flatMap((alert) => [
+		"        {",
+		`          name: ${JSON.stringify(alert.name)},`,
+		`          entity_id: ${JSON.stringify(alert.entity_id)},`,
+		`          condition: ${JSON.stringify(alert.condition)},`,
+		`          value: ${JSON.stringify(alert.value)},`,
+		...(alert.for_seconds > 0
+			? [
+					`          for_seconds: ${alert.for_seconds}, // ${duration(alert.for_seconds)}`,
+				]
+			: []),
+		"        },",
+	]);
+	return `import { defineConfig } from "@devicesdk/cli";
+
+export default defineConfig({
+  projectId: "home",
+  devices: {
+    ${JSON.stringify(example.id)}: {
+      main: "./src/devices/main.ts",
+      className: ${JSON.stringify(className)},
+      deviceType: ${JSON.stringify(exampleBoards(example)[0])},
+      wifi: { ssid: "MyNetwork", password: "my-password" },
+      alerts: [
+${alerts.join("\n")}
+      ],
+    },
+  },
+});`;
 }
 
 function wiring(example: GalleryExample): string {
@@ -97,13 +123,9 @@ sidebar:
 	if (example.alerts.length > 0) {
 		sections.push(
 			"## Alerts",
-			"The gallery adds this to the **Alerts** page of the device. To get the message on your phone, [set up alerts](/guides/alerts/) once on the server.",
-			list(
-				example.alerts.map(
-					(a) =>
-						`**${a.name}**: \`${a.entity_id}\` ${CONDITIONS[a.condition]} \`${a.value}\`, ${duration(a.for_seconds)}.`,
-				),
-			),
+			"The gallery adds the alert to the **Alerts** page of the device. With the CLI, put it in `devicesdk.ts`, and `devicesdk deploy` sends it with the script:",
+			`\`\`\`typescript\n${configWithAlerts(example)}\n\`\`\``,
+			"To get the message on your phone, [set up alerts](/guides/alerts/) once on the server.",
 		);
 	}
 	sections.push(
@@ -162,7 +184,7 @@ Some automations need firmware 1.1.0: [update the board](/guides/updating-firmwa
 
 ## With the CLI
 
-Copy the script to a file of your [project](/quickstart/), for example \`src/devices/main.ts\`. Put the file and the name of the class in \`devicesdk.ts\`, and run:
+Copy the script to a file of your [project](/quickstart/), for example \`src/devices/main.ts\`. Put the file, the name of the class and the [alerts](/guides/alerts/#alerts-in-code) of the page in \`devicesdk.ts\`, and run:
 
 \`\`\`bash
 devicesdk deploy

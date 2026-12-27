@@ -179,6 +179,11 @@ export class AlertService implements AlertSink {
 	}
 
 	scriptRolledBack(deviceId: string, rollback: ScriptRollback): void {
+		this.guard("rules", () =>
+			this.rules.applyVersion(deviceId, rollback.to_version_id, {
+				rollback: true,
+			}),
+		);
 		if (!this.enabled || this.stopped) return;
 		this.guard("scriptRolledBack", () => {
 			const row = this.loadDevice(deviceId);

@@ -37,7 +37,7 @@ REST routes take no `plan_token`. Only the OTA offer routes need `"confirm": tru
 - `PUT .../entities` - replace the Home Assistant entities.
 - `GET .../methods`, `POST .../call/{method}` - list and call public script methods. The body of a call is `{"args": [...]}`.
 - `GET .../kv`, `GET .../kv/{key}`, `PUT .../kv/{key}`, `DELETE .../kv/{key}` - stored `DEVICE.kv` entries.
-- `GET .../alerts`, `POST .../alerts`, `DELETE .../alerts/{id}` - alerts by value.
+- `GET .../alerts`, `POST .../alerts`, `DELETE .../alerts/{id}` - alerts by value. Alerts in `alerts` of `devicesdk.ts` (or of a script upload) come with the version and have `source: "code"`: change them there.
 - `GET .../webhooks`, `POST .../webhooks`, `DELETE .../webhooks/{id}` - signed webhooks (create and delete need `admin`).
 - `GET /v1/tokens`, `POST /v1/tokens`, `DELETE /v1/tokens/{id}` - API tokens (admin).
 - `POST .../command` - send a hardware command to a connected device.

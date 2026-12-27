@@ -13,6 +13,7 @@ import { resolveProject } from "../../foundation/projectDeviceResolve";
 import { pruneOldVersions } from "../../foundation/scriptPruning";
 import { validateUserScript } from "../../foundation/scriptValidator";
 import type { AppContext, tableDeviceScripts, tableDevices } from "../../types";
+import { versionAlertsSchema } from "../devices/alertRules";
 
 const deviceSlugRegex = /^[a-z][a-z0-9-]{0,31}$/;
 
@@ -40,6 +41,7 @@ export class BatchUploadScripts extends BaseRoute {
 										JS_IDENTIFIER_REGEX,
 										"Entrypoint must be a valid JavaScript identifier",
 									),
+								alerts: versionAlertsSchema,
 							}),
 						)
 						.refine((devices) => Object.keys(devices).length > 0, {
@@ -69,6 +71,10 @@ export class BatchUploadScripts extends BaseRoute {
 									version_id: z.string(),
 									status: z.enum(["success", "created", "error"]),
 									error: z.string().optional(),
+									alerts: z
+										.number()
+										.optional()
+										.describe("How many alerts the version has."),
 									device_rebooted: z.boolean(),
 									reboot_reason: z.string(),
 								}),
@@ -220,6 +226,7 @@ export class BatchUploadScripts extends BaseRoute {
 			version_id: string;
 			status: "success" | "created" | "error";
 			error?: string;
+			alerts?: number;
 			device_rebooted: boolean;
 			reboot_reason: string;
 		}[] = [];
@@ -302,6 +309,10 @@ export class BatchUploadScripts extends BaseRoute {
 					RESOURCE_LIMITS.maxScriptVersionsPerDevice,
 				);
 
+				const alerts = data.alerts
+					? JSON.stringify(data.alerts)
+					: c.env.alerts.rules.versionAlerts(device.current_version_id);
+
 				// Create the script version record
 				await qb
 					.insert<tableDeviceScripts>({
@@ -313,6 +324,7 @@ export class BatchUploadScripts extends BaseRoute {
 							entrypoint: data.entrypoint,
 							message: message,
 							created_at: now,
+							alerts,
 						},
 					})
 					.execute();
@@ -332,6 +344,10 @@ export class BatchUploadScripts extends BaseRoute {
 					})
 					.execute();
 
+				if (data.alerts) {
+					c.env.alerts.rules.applyVersion(device.id, versionId);
+				}
+
 				// New script: the previous load/handler error is stale (F3.6).
 				c.env.DEVICE.get(project.id, device.id).scriptDeployed();
 
@@ -344,6 +360,7 @@ export class BatchUploadScripts extends BaseRoute {
 
 				result.version_id = versionId;
 				result.status = status;
+				result.alerts = (JSON.parse(alerts) as unknown[]).length;
 				result.device_rebooted = rebootResult.rebooted;
 				result.reboot_reason = rebootResult.reason;
 			} catch (err) {

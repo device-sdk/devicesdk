@@ -90,9 +90,34 @@ export class PlantWatering extends DeviceEntrypoint {
 
 ## Alerts
 
-The gallery adds this to the **Alerts** page of the device. To get the message on your phone, [set up alerts](/guides/alerts/) once on the server.
+The gallery adds the alert to the **Alerts** page of the device. With the CLI, put it in `devicesdk.ts`, and `devicesdk deploy` sends it with the script:
 
-- **Dry plant: is the water tank empty?**: `moisture` below `20`, after 3 hours.
+```typescript
+import { defineConfig } from "@devicesdk/cli";
+
+export default defineConfig({
+  projectId: "home",
+  devices: {
+    "plant-watering": {
+      main: "./src/devices/main.ts",
+      className: "PlantWatering",
+      deviceType: "pico-w",
+      wifi: { ssid: "MyNetwork", password: "my-password" },
+      alerts: [
+        {
+          name: "Dry plant: is the water tank empty?",
+          entity_id: "moisture",
+          condition: "below",
+          value: 20,
+          for_seconds: 10800, // 3 hours
+        },
+      ],
+    },
+  },
+});
+```
+
+To get the message on your phone, [set up alerts](/guides/alerts/) once on the server.
 
 ## Next steps
 

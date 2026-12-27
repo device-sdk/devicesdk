@@ -4,10 +4,12 @@
 // - runtime.ts: KVInterface, EnvVarsInterface, UserWorkerEnv, DeviceSenderInterface, Content
 // - identity.ts: ENV_VAR_KEY_REGEX, branded ID types, asXxx, OnboardLED
 // - bytes.ts: hex byte helpers for I2C/SPI/UART payloads
+// - alerts.ts: alerts by value of `devicesdk.ts`
 // - ha.ts: Home Assistant entity types
 // - transport.ts: the contract of the device transports of the server
 // - entrypoint.ts: DeviceEntrypoint base class + deprecated RemoteDevice/GetEnv
 
+export * from "./alerts.js";
 export * from "./bytes.js";
 export * from "./commandDefaults.js";
 export * from "./commands.js";

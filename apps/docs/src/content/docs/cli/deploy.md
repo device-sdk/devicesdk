@@ -32,7 +32,7 @@ You must be [logged in](/cli/login/), also for a dry run.
 
 1. The CLI checks the types and bundles each script. A script can have up to 1 MB. If something fails here, nothing is uploaded and the exit code is `5`.
 2. It uploads the scripts. It creates the project and the devices that don't exist.
-3. The server saves each script as a new version and activates it.
+3. The server saves each script as a new version and activates it, with the [alerts](/guides/alerts/#alerts-in-code) of `devicesdk.ts`.
 4. Connected devices restart to load it. A device that is offline gets it when it connects.
 5. The CLI uploads the [Home Assistant](/guides/home-assistant/) entities of the config, if there are any.
 
@@ -54,19 +54,19 @@ devicesdk logs sensor-1
   "data": {
     "projectId": "greenhouse",
     "versions": [
-      { "deviceId": "sensor-1", "versionId": "2f4c9a1e-...", "status": "updated", "deviceRebooted": true, "rebootReason": "..." }
+      { "deviceId": "sensor-1", "versionId": "2f4c9a1e-...", "status": "updated", "deviceRebooted": true, "rebootReason": "...", "alerts": 1 }
     ]
   }
 }
 ```
 
-`status` is `created` for the first version of a device. `data.entities` lists the uploaded Home Assistant entities, if there are any.
+`status` is `created` for the first version of a device. `alerts` is how many alerts the version has. `data.entities` lists the uploaded Home Assistant entities, if there are any.
 
 When only some devices fail, the exit code is `6`, `error.code` is `deploy_partial_failure`, and `data.versions` lists the devices that were deployed.
 
 ## Rollback
 
-`devicesdk rollback <device>` activates an earlier version of the script. It uploads nothing, and a connected device restarts.
+`devicesdk rollback <device>` activates an earlier version of the script, with its alerts. It uploads nothing, and a connected device restarts.
 
 ```bash
 # The version before the current one

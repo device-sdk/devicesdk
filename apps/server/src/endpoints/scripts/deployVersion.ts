@@ -9,7 +9,7 @@ import type { AppContext, tableDeviceScripts } from "../../types";
 export class DeployVersion extends BaseRoute {
 	public schema = {
 		tags: ["Scripts"],
-		summary: "Deploy a specific script version (rollback)",
+		summary: "Deploy a specific script version (rollback), with its alerts",
 		operationId: "scripts-deploy",
 		request: {
 			params: z.object({
@@ -111,6 +111,8 @@ export class DeployVersion extends BaseRoute {
 				},
 			})
 			.execute();
+
+		c.env.alerts.rules.applyVersion(device.id, versionId, { rollback: true });
 
 		// A new deploy replaces the script that failed (F3.6).
 		c.env.DEVICE.get(project.id, device.id).scriptDeployed();

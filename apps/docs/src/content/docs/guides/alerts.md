@@ -1,6 +1,6 @@
 ---
 title: Alerts
-description: Get a webhook or ntfy notification when a device goes offline, its script fails, a value crosses a limit or a backup fails - ALERT_* settings, rules by value, payload and signature
+description: Get a webhook or ntfy notification when a device goes offline, its script fails, a value crosses a limit or a backup fails - ALERT_* settings, rules by value in devicesdk.ts or by hand, payload and signature
 sidebar:
   order: 998
 ---
@@ -65,9 +65,42 @@ If a target does not answer within 10 seconds, or answers `408`, `429` or `5xx`,
 
 ## Alerts by value
 
-Get an alert when a value crosses a limit, for example when it is above 30 degrees for 5 minutes. The script only sends the value with [`emitState`](/concepts/emit-state/). You can change the limit without a deploy.
+Get an alert when a value crosses a limit, for example when it is above 30 degrees for 5 minutes. The script only sends the value with [`emitState`](/concepts/emit-state/). You can keep the alerts [in your code](#alerts-in-code), or add them on the **Alerts** page of the device, with the API or with [MCP](/mcp/).
 
-Add alerts on the **Alerts** page of the device, or with the API:
+### Alerts in code
+
+Put the alerts of a device in `devicesdk.ts`, next to its script:
+
+```typescript
+import { defineConfig } from "@devicesdk/cli";
+
+export default defineConfig({
+  projectId: "home",
+  devices: {
+    shed: {
+      main: "./src/devices/shed.ts",
+      className: "Shed",
+      deviceType: "esp32",
+      wifi: { ssid: "MyNetwork", password: "my-password" },
+      alerts: [
+        { name: "Shed too hot", entity_id: "temperature", condition: "above", value: 30, for_seconds: 300 },
+        { entity_id: "door", condition: "equals", value: "open", for_seconds: 600 },
+      ],
+    },
+  },
+});
+```
+
+`devicesdk deploy` sends them with the script, and they belong to that version:
+
+- An alert that you change or remove in the file changes or goes away with the next deploy. One that did not change keeps its state, so you do not get it again.
+- A [rollback](/concepts/versioning/#rollback), also an automatic one, brings back the alerts of the earlier version.
+- The alerts that you added by hand stay. If the file has the same alert, the two become one, and it belongs to the file.
+- The **Alerts** page shows these alerts with **From code**. If you delete one there, the next deploy brings it back.
+
+### Alerts by hand
+
+Use the **Alerts** page of the device, or the API. This needs no deploy:
 
 ```bash
 curl -X POST https://devicesdk.local:8080/v1/projects/home/devices/shed/alerts \
@@ -75,6 +108,10 @@ curl -X POST https://devicesdk.local:8080/v1/projects/home/devices/shed/alerts \
   -H "Content-Type: application/json" \
   -d '{"entity_id": "temperature", "condition": "above", "value": 30, "for_seconds": 300}'
 ```
+
+### Fields
+
+The fields are the same in `devicesdk.ts`, in the API and in MCP:
 
 | Field | Meaning |
 |---|---|
@@ -88,11 +125,11 @@ You get one alert when the condition starts and one when the value is back to no
 
 | Request | Scope | What it does |
 |---|---|---|
-| `GET /v1/projects/{project}/devices/{device}/alerts` | `read` | Lists the alerts. `firing` says which ones are active; `delivery` is `false` when the server has no target. |
-| `POST` on the same path | `write` | Adds one. A device can have 50. |
+| `GET /v1/projects/{project}/devices/{device}/alerts` | `read` | Lists the alerts. `firing` says which ones are active; `source` is `code` or `manual`; `delivery` is `false` when the server has no target. |
+| `POST` on the same path | `write` | Adds one. A device can have 50, and 50 more from code. |
 | `DELETE` on the same path plus `/{id}` | `write` | Removes one. |
 
-The [MCP](/mcp/) tools are `devicesdk_list_alerts`, `devicesdk_create_alert` and `devicesdk_delete_alert`.
+The [MCP](/mcp/) tools are `devicesdk_list_alerts`, `devicesdk_create_alert` and `devicesdk_delete_alert`. To send alerts with a script, as the CLI does, use the `alerts` field of `devicesdk_upload_script`, `devicesdk_deploy_batch` or `PUT .../script`.
 
 ## Mute a device
 

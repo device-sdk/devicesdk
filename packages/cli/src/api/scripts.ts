@@ -1,3 +1,4 @@
+import type { AlertDeclaration } from "@devicesdk/core";
 import { request } from "./shared.js";
 
 // Uploads carry the full bundle JSON body; large projects can take minutes on
@@ -18,6 +19,8 @@ export interface UploadScriptResult {
 	device_id: string;
 	message?: string | null;
 	created_at: number;
+	/** Missing on a server older than the alerts of `devicesdk.ts`. */
+	alerts?: number;
 	device_rebooted: boolean;
 	reboot_reason: string;
 }
@@ -41,11 +44,14 @@ export async function uploadScript(
 	script: string,
 	message?: string,
 	entrypoint?: string,
+	alerts?: AlertDeclaration[],
 ): Promise<UploadScriptResult> {
-	const body: { script: string; message?: string; entrypoint?: string } = {
-		script,
-		message,
-	};
+	const body: {
+		script: string;
+		message?: string;
+		entrypoint?: string;
+		alerts?: AlertDeclaration[];
+	} = { script, message, alerts };
 	if (entrypoint) {
 		body.entrypoint = entrypoint;
 	}
@@ -119,6 +125,8 @@ export interface BatchUploadResult {
 		status: "success" | "created" | "error";
 		/** Present when status is "error". */
 		error?: string;
+		/** Missing on a server older than the alerts of `devicesdk.ts`. */
+		alerts?: number;
 		device_rebooted: boolean;
 		reboot_reason: string;
 	}>;
@@ -128,7 +136,10 @@ export interface BatchUploadResult {
 export async function uploadScriptsBatch(
 	token: string,
 	projectId: string,
-	devices: Record<string, { script: string; entrypoint?: string }>,
+	devices: Record<
+		string,
+		{ script: string; entrypoint?: string; alerts?: AlertDeclaration[] }
+	>,
 	message?: string,
 ): Promise<BatchUploadResult> {
 	return request<BatchUploadResult>(

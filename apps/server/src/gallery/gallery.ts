@@ -1,9 +1,9 @@
 import {
+	type AlertDeclaration,
 	DEVICE_TYPES,
 	type DeviceType,
 	type HaEntityDeclaration,
 } from "@devicesdk/core";
-import type { AlertCondition } from "../alerts/valueRules";
 import { BOARD_PINS, type PinKind } from "./boardPins";
 import { readGallery } from "./readGallery" with { type: "macro" };
 
@@ -25,13 +25,7 @@ export interface GalleryExample {
 	variables: { key: string; description: string; example: string }[];
 	/** `pin` is the name of a constant. */
 	entities: (Omit<HaEntityDeclaration, "pin"> & { pin?: string })[];
-	alerts: {
-		name: string;
-		entity_id: string;
-		condition: AlertCondition;
-		value: number | string | boolean;
-		for_seconds: number;
-	}[];
+	alerts: (AlertDeclaration & { name: string; for_seconds: number })[];
 	panel: ({ type: string; entities?: string[] } & Record<string, unknown>)[];
 	script: string;
 }

@@ -76,6 +76,9 @@ export default defineConfig({
           { entity_id: "soil_moisture", type: "sensor", name: "Soil moisture", source: "user", unit: "%" },
         ],
       },
+      alerts: [
+        { name: "Dry soil", entity_id: "soil_moisture", condition: "below", value: 20, for_seconds: 3600 },
+      ],
     },
   },
 });
@@ -92,6 +95,7 @@ export default defineConfig({
 | `transport` | No | `websocket` (default), or `mqtt` when the server has [MQTT](/guides/mqtt/) on. Flash the board again after a change |
 | `name`, `description` | No | Shown in the dashboard |
 | `ha.entities` | No | Entities for [Home Assistant](/guides/home-assistant/). `deploy` uploads them |
+| `alerts` | No | [Alerts by value](/guides/alerts/#alerts-in-code). `deploy` sends them with the script |
 
 `build`, `test` and `dev` work with the sample Wi-Fi values. The commands that use the server, such as `deploy` and `flash`, exit with code `4` until you replace them.
 

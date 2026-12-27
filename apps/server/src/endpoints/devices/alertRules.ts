@@ -1,11 +1,13 @@
+import {
+	ALERT_CONDITIONS,
+	findAlertProblem,
+	MAX_ALERTS_PER_DEVICE,
+} from "@devicesdk/core";
 import { contentJson } from "chanfana";
 import { z } from "zod";
-import { ALERT_CONDITIONS } from "../../alerts/valueRules";
 import { BaseRoute } from "../../foundation/baseRoute";
 import { resolveProjectAndDevice } from "../../foundation/projectDeviceResolve";
 import type { AppContext } from "../../types";
-
-const MAX_RULES_PER_DEVICE = 50;
 
 const deviceParams = z.object({
 	projectId: z.string().min(1).max(36),
@@ -37,6 +39,21 @@ export const alertRuleFields = {
 		),
 };
 
+/** The alerts that come with a script version. */
+export const versionAlertsSchema = z
+	.array(z.object(alertRuleFields))
+	.max(MAX_ALERTS_PER_DEVICE)
+	.superRefine((alerts, ctx) => {
+		const problem = findAlertProblem(alerts);
+		if (!problem) return;
+		const { index, field, message } = problem;
+		ctx.addIssue({ code: "custom", path: [index, field], message });
+	})
+	.optional()
+	.describe(
+		"The alerts by value of this version. They replace those of the earlier version; alerts added by hand stay. Omit it to change nothing, and send an empty list to remove them.",
+	);
+
 const ruleShape = z.object({
 	id: z.string(),
 	name: z.string().nullable(),
@@ -46,6 +63,11 @@ const ruleShape = z.object({
 	for_seconds: z.number(),
 	firing: z.boolean(),
 	fired_at: z.number().nullable(),
+	source: z
+		.enum(["code", "manual"])
+		.describe(
+			"`code`: it came with the script (`alerts` in devicesdk.ts), and the next deploy can change it.",
+		),
 	created_at: z.number(),
 });
 
@@ -114,32 +136,24 @@ export class CreateAlertRule extends BaseRoute {
 		const { body } = data;
 		const resolved = await resolveProjectAndDevice(c, projectId, deviceId);
 		if (resolved instanceof Response) return resolved;
-		if (
-			(body.condition === "above" || body.condition === "below") &&
-			typeof body.value !== "number"
-		) {
-			return c.json(
-				{
-					success: false,
-					error: `The condition "${body.condition}" needs a number as value.`,
-				},
-				400,
-			);
+		const problem = findAlertProblem([body]);
+		if (problem) {
+			return c.json({ success: false, error: problem.message }, 400);
 		}
 		const { rules } = c.env.alerts;
-		if (rules.list(resolved.device.id).length >= MAX_RULES_PER_DEVICE) {
+		const manual = rules
+			.list(resolved.device.id)
+			.filter(({ source }) => source === "manual");
+		if (manual.length >= MAX_ALERTS_PER_DEVICE) {
 			return c.json(
 				{
 					success: false,
-					error: `Limit reached. Cannot exceed ${MAX_RULES_PER_DEVICE} alerts per device.`,
+					error: `Limit reached. Cannot exceed ${MAX_ALERTS_PER_DEVICE} alerts per device.`,
 				},
 				422,
 			);
 		}
-		const rule = rules.create(resolved.device.id, {
-			...body,
-			name: body.name ?? null,
-		});
+		const rule = rules.create(resolved.device.id, body);
 		return c.json({ success: true, result: rule }, 201);
 	}
 }

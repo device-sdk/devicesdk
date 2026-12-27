@@ -1,13 +1,7 @@
 import type { Database } from "bun:sqlite";
+import type { AlertCondition, AlertDeclaration } from "@devicesdk/core";
 
-export const ALERT_CONDITIONS = [
-	"above",
-	"below",
-	"equals",
-	"not_equals",
-] as const;
-export type AlertCondition = (typeof ALERT_CONDITIONS)[number];
-export type AlertValue = number | string | boolean;
+export type AlertValue = AlertDeclaration["value"];
 
 export interface AlertRule {
 	id: string;
@@ -19,6 +13,8 @@ export interface AlertRule {
 	/** The alert was sent and the value is not back to normal. */
 	firing: boolean;
 	fired_at: number | null;
+	/** `code`: it came with the script version. */
+	source: "code" | "manual";
 	created_at: number;
 }
 
@@ -41,6 +37,8 @@ interface RuleRow {
 	fired_at: number | null;
 	changing_since: number | null;
 	created_at: number;
+	/** See migration 0053. */
+	origin: "manual" | "code" | "adopted";
 }
 
 interface LiveRule extends RuleRow {
@@ -93,8 +91,18 @@ function publicRule(row: RuleRow): AlertRule {
 		for_seconds: row.for_ms / 1000,
 		firing: row.firing === 1,
 		fired_at: row.fired_at,
+		source: row.origin === "manual" ? "manual" : "code",
 		created_at: row.created_at,
 	};
+}
+
+function isSameAlert(row: RuleRow, alert: AlertDeclaration): boolean {
+	return (
+		row.entity_id === alert.entity_id &&
+		row.condition === alert.condition &&
+		row.value === JSON.stringify(alert.value) &&
+		row.for_ms === (alert.for_seconds ?? 0) * 1000
+	);
 }
 
 /**
@@ -145,42 +153,118 @@ export class ValueRules {
 		).map(publicRule);
 	}
 
-	create(
-		deviceId: string,
-		input: {
-			name: string | null;
-			entity_id: string;
-			condition: AlertCondition;
-			value: AlertValue;
-			for_seconds: number;
-		},
-	): AlertRule {
+	create(deviceId: string, alert: AlertDeclaration): AlertRule {
+		const row = this.insert(deviceId, alert, "manual", Date.now());
+		this.unload(deviceId);
+		this.compareLatest(deviceId, [row.id]);
+		const rule = this.load(deviceId).find(({ id }) => id === row.id);
+		return publicRule(rule ?? row);
+	}
+
+	/** The JSON list of a version. An upload without alerts keeps it. */
+	versionAlerts(versionId: string | null | undefined): string {
 		const row = this.db
+			.query("SELECT alerts FROM device_scripts WHERE version_id = ?1")
+			.get(versionId ?? null) as { alerts: string } | null;
+		return row?.alerts ?? "[]";
+	}
+
+	/**
+	 * Makes the alerts from code those of a script version. Manual alerts stay,
+	 * and an alert that did not change keeps its state, so a deploy does not send
+	 * it again.
+	 */
+	applyVersion(
+		deviceId: string,
+		versionId: string,
+		{ rollback = false } = {},
+	): void {
+		const version = this.db
+			.query(
+				"SELECT alerts FROM device_scripts WHERE device_id = ?1 AND version_id = ?2",
+			)
+			.get(deviceId, versionId) as { alerts: string } | null;
+		if (!version) return;
+		const wanted = JSON.parse(version.alerts) as AlertDeclaration[];
+		const added: string[] = [];
+		this.db.transaction(() => {
+			const rows = this.db
+				.query("SELECT * FROM device_alert_rules WHERE device_id = ?1")
+				.all(deviceId) as RuleRow[];
+			// Those from code first: a manual copy of one is not touched.
+			rows.sort(
+				(a, b) => Number(a.origin === "manual") - Number(b.origin === "manual"),
+			);
+			const now = Date.now();
+			for (const [index, alert] of wanted.entries()) {
+				const found = rows.findIndex((row) => isSameAlert(row, alert));
+				if (found === -1) {
+					added.push(this.insert(deviceId, alert, "code", now + index).id);
+					continue;
+				}
+				const [row] = rows.splice(found, 1);
+				this.db
+					.query(
+						"UPDATE device_alert_rules SET name = ?1, origin = ?2 WHERE id = ?3",
+					)
+					.run(
+						alert.name ?? null,
+						row.origin === "manual" ? "adopted" : row.origin,
+						row.id,
+					);
+			}
+			for (const { id, origin } of rows) {
+				if (origin === "manual") continue;
+				this.db
+					.query(
+						origin === "adopted" && rollback
+							? "UPDATE device_alert_rules SET origin = 'manual' WHERE id = ?1"
+							: "DELETE FROM device_alert_rules WHERE id = ?1",
+					)
+					.run(id);
+			}
+		})();
+		this.unload(deviceId);
+		this.load(deviceId);
+		this.compareLatest(deviceId, added);
+	}
+
+	private insert(
+		deviceId: string,
+		alert: AlertDeclaration,
+		origin: RuleRow["origin"],
+		createdAt: number,
+	): RuleRow {
+		return this.db
 			.query(
 				`INSERT INTO device_alert_rules
-				 (id, device_id, name, entity_id, condition, value, for_ms, created_at)
-				 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8) RETURNING *`,
+				 (id, device_id, name, entity_id, condition, value, for_ms, created_at, origin)
+				 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9) RETURNING *`,
 			)
 			.get(
 				crypto.randomUUID(),
 				deviceId,
-				input.name,
-				input.entity_id,
-				input.condition,
-				JSON.stringify(input.value),
-				input.for_seconds * 1000,
-				Date.now(),
+				alert.name ?? null,
+				alert.entity_id,
+				alert.condition,
+				JSON.stringify(alert.value),
+				(alert.for_seconds ?? 0) * 1000,
+				createdAt,
+				origin,
 			) as RuleRow;
-		this.unload(deviceId);
-		// The value may already be over the limit and not change again.
-		const latest = this.db
-			.query(
-				"SELECT value FROM device_entity_state_latest WHERE device_id = ?1 AND entity_id = ?2",
-			)
-			.get(deviceId, input.entity_id) as { value: string } | null;
-		const rule = this.load(deviceId).find(({ id }) => id === row.id);
-		if (latest && rule) this.compare(rule, JSON.parse(latest.value));
-		return publicRule(rule ?? row);
+	}
+
+	/** The value may already be over the limit of a new rule and not change again. */
+	private compareLatest(deviceId: string, ids: string[]): void {
+		for (const rule of this.load(deviceId)) {
+			if (!ids.includes(rule.id)) continue;
+			const latest = this.db
+				.query(
+					"SELECT value FROM device_entity_state_latest WHERE device_id = ?1 AND entity_id = ?2",
+				)
+				.get(deviceId, rule.entity_id) as { value: string } | null;
+			if (latest) this.compare(rule, JSON.parse(latest.value));
+		}
 	}
 
 	delete(deviceId: string, id: string): boolean {

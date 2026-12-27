@@ -58,9 +58,34 @@ export class FreezerAlarm extends DeviceEntrypoint {
 
 ## Alerts
 
-The gallery adds this to the **Alerts** page of the device. To get the message on your phone, [set up alerts](/guides/alerts/) once on the server.
+The gallery adds the alert to the **Alerts** page of the device. With the CLI, put it in `devicesdk.ts`, and `devicesdk deploy` sends it with the script:
 
-- **The freezer is too warm**: `temperature` above `-12`, after 15 minutes.
+```typescript
+import { defineConfig } from "@devicesdk/cli";
+
+export default defineConfig({
+  projectId: "home",
+  devices: {
+    "freezer-alarm": {
+      main: "./src/devices/main.ts",
+      className: "FreezerAlarm",
+      deviceType: "pico-w",
+      wifi: { ssid: "MyNetwork", password: "my-password" },
+      alerts: [
+        {
+          name: "The freezer is too warm",
+          entity_id: "temperature",
+          condition: "above",
+          value: -12,
+          for_seconds: 900, // 15 minutes
+        },
+      ],
+    },
+  },
+});
+```
+
+To get the message on your phone, [set up alerts](/guides/alerts/) once on the server.
 
 ## Next steps
 

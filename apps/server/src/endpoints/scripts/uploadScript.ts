@@ -16,6 +16,7 @@ import {
 	validateUserScript,
 } from "../../foundation/scriptValidator";
 import type { AppContext, tableDeviceScripts, tableDevices } from "../../types";
+import { versionAlertsSchema } from "../devices/alertRules";
 
 export class UploadScript extends BaseRoute {
 	public schema = {
@@ -43,6 +44,7 @@ export class UploadScript extends BaseRoute {
 							"Exported class to run. By default: the class of the deployed version if the script still exports it, then the default export, then the only export.",
 						),
 					message: z.string().max(500).optional(),
+					alerts: versionAlertsSchema,
 				}),
 			),
 		},
@@ -58,6 +60,7 @@ export class UploadScript extends BaseRoute {
 							entrypoint: z.string(),
 							message: z.string().nullable(),
 							created_at: z.number(),
+							alerts: z.number().describe("How many alerts the version has."),
 							device_rebooted: z.boolean(),
 							reboot_reason: z.string(),
 						}),
@@ -163,6 +166,9 @@ export class UploadScript extends BaseRoute {
 		);
 
 		const now = Date.now();
+		const alerts = data.body.alerts
+			? JSON.stringify(data.body.alerts)
+			: c.env.alerts.rules.versionAlerts(device.current_version_id);
 
 		// Create the script version record
 		await qb
@@ -175,6 +181,7 @@ export class UploadScript extends BaseRoute {
 					entrypoint: entrypoint,
 					message: message,
 					created_at: now,
+					alerts,
 				},
 			})
 			.execute();
@@ -193,6 +200,10 @@ export class UploadScript extends BaseRoute {
 				},
 			})
 			.execute();
+
+		if (data.body.alerts) {
+			c.env.alerts.rules.applyVersion(device.id, versionId);
+		}
 
 		// A new deploy replaces the script that failed: the stored last_error
 		// no longer describes the live code (F3.6).
@@ -214,6 +225,7 @@ export class UploadScript extends BaseRoute {
 					entrypoint: entrypoint,
 					message: message,
 					created_at: now,
+					alerts: (JSON.parse(alerts) as unknown[]).length,
 					device_rebooted: rebootResult.rebooted,
 					reboot_reason: rebootResult.reason,
 				},

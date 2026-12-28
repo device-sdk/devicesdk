@@ -1,16 +1,16 @@
 # DeviceSDK
 
-> Deploy TypeScript scripts to Raspberry Pi Pico and ESP32 microcontrollers. DeviceSDK is free, open-source (AGPL-3.0), and self-hosted: you run the server yourself (Docker on a Pi/NUC/NAS), and devices connect to it over WebSocket; your script handles events and issues commands. Targets: Pico W, Pico 2 W, ESP32, ESP32-C3, ESP32-C61.
+> Deploy TypeScript scripts to Raspberry Pi Pico and ESP32 microcontrollers. DeviceSDK is free, open-source (AGPL-3.0), and self-hosted: you run the server yourself (Docker on a Pi/NUC/NAS), and devices connect to it over WebSocket; your script handles events and issues commands. Targets: Pico W, Pico 2 W, ESP32, ESP32-C3, ESP32-C61, ESP32-S3.
 
 ## Instructions for AI coding agents
 
-- Device scripts run **in-process on the DeviceSDK server you host** (a Bun runtime), NOT as firmware on the chip. Reach hardware through `this.env.DEVICE` - don't try to drive GPIO from the chip directly.
+- Device scripts run **on the DeviceSDK server you host** (a Bun runtime, one thread for each device), NOT as firmware on the chip. Reach hardware through `this.env.DEVICE` - don't try to drive GPIO from the chip directly.
 - Hardware access goes through `this.env.DEVICE` (typed as `DeviceSenderInterface`). Onboard LED is **virtual pin 99** on every supported board - use it instead of chip-specific GPIO.
 - Inter-device RPC: `await this.env.DEVICES["other-slug"].method()`.
 - Secrets / config: `await this.env.VARS.get("KEY")` (set with `devicesdk env set KEY=VALUE`).
 - Per-device persistent state: `this.env.DEVICE.kv.get` / `.put` / `.delete`.
 - Lifecycle hooks: `onDeviceConnect()`, `onDeviceDisconnect()`, `onMessage(message: DeviceResponse)`, `onCron(name: string)`. The runtime is event-driven - there is no `main()` or polling loop.
-- For periodic work, declare `crons = { name: "<5-field cron in UTC>" }` on your class.
+- For periodic work, declare `crons = { name: "<5-field cron in UTC>" }` on your class. Prefix the expression with `CRON_TZ=Europe/Lisbon ` for local time.
 - Field name in `devicesdk.ts` is `className`, NOT `entrypoint` (renamed; old name is rejected).
 - `dutyCycle` for `setPwmState` is **0..1**, not 0..100.
 - Read `node_modules/@devicesdk/core/AGENTS.md` for version-matched API guidance - your training data may be stale.
@@ -66,6 +66,10 @@ running commands (`logs --tail`, `dev`, `flash`, `login`) stream NDJSON
 - [Surface a sensor as a Home Assistant entity](https://docs.devicesdk.com/recipes/sensor-to-home-assistant/index.md)
 - [Two devices talking to each other (RPC)](https://docs.devicesdk.com/recipes/two-devices-rpc/index.md)
 - [Watch a device's state and logs in real time](https://docs.devicesdk.com/recipes/watch-device-logs/index.md)
+
+## Ready-made automations
+
+- [Gallery of automations](https://docs.devicesdk.com/automations/index.md): complete scripts for lights, climate, garden, doors and energy, with parts, wiring for each board and a test. Start from one of these when it is close to the task.
 
 ## Hardware
 

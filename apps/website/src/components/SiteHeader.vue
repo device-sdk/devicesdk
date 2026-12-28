@@ -1,90 +1,103 @@
 <template>
-  <nav class="fixed w-full top-0 z-50 bg-zinc-950/95 backdrop-blur-md border-b border-zinc-800 transition-colors duration-200">
-    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-      <div class="flex justify-between items-center h-14">
-        <div class="flex items-center">
-          <a href="/" class="flex items-center space-x-2.5">
-            <img src="/logo.svg" alt="DeviceSDK" class="w-7 h-7">
-            <span class="text-[15px] font-semibold text-zinc-50 tracking-tight">DeviceSDK</span>
-          </a>
-          <div class="hidden md:block ml-8">
-            <div class="flex items-center space-x-1">
-              <a
-                v-for="item in MAIN_MENU"
-                :key="item.url"
-                :href="item.url"
-                :target="isExternal(item.url) ? '_blank' : undefined"
-                :rel="isExternal(item.url) ? 'noopener' : undefined"
-                class="px-3 py-1.5 text-[13px] font-medium text-zinc-400 hover:text-zinc-50 rounded-md transition-colors"
-              >
-                {{ item.name }}
-              </a>
-            </div>
-          </div>
-        </div>
-        <div class="hidden md:flex items-center space-x-3">
-          <button
-            type="button"
-            onclick="document.getElementById('devicesdk-search')?.open()"
-            aria-label="Search the docs"
-            class="flex items-center gap-2 px-3 h-8 w-56 rounded-md border border-zinc-800 bg-zinc-900 hover:bg-zinc-800 text-zinc-400 hover:text-zinc-50 text-[13px] transition-colors"
-          >
-            <svg class="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <circle cx="11" cy="11" r="7"/>
-              <path d="m21 21-4.3-4.3"/>
-            </svg>
-            <span class="flex-1 text-left">Search the docs</span>
-            <kbd class="text-[10px] font-mono px-1.5 py-0.5 rounded border border-zinc-700 bg-zinc-800 text-zinc-400">⌘K</kbd>
-          </button>
-          <a :href="QUICKSTART_URL" class="btn-primary text-[13px] h-8 px-3">
-            Get Started
-          </a>
-        </div>
-        <div class="flex md:hidden items-center">
-          <button
-            type="button"
-            onclick="document.getElementById('devicesdk-search')?.open()"
-            aria-label="Search the docs"
-            class="p-2 text-zinc-400 hover:text-zinc-50"
-          >
-            <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <circle cx="11" cy="11" r="7"/>
-              <path d="m21 21-4.3-4.3"/>
-            </svg>
-          </button>
-          <button id="mobile-menu-button" class="p-2 text-zinc-400 hover:text-zinc-50">
-            <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6h16M4 12h16M4 18h16"/>
-            </svg>
-          </button>
-        </div>
-      </div>
+  <header class="site-header">
+    <div class="wrap bar">
+      <a href="/" class="brand">
+        <img src="/logo.svg" alt="" width="40" height="40">
+        DeviceSDK
+      </a>
+      <nav class="wide" aria-label="Main">
+        <a v-for="item in MAIN_MENU" :key="item.url" :href="item.url" :aria-current="current(item.url)">{{ item.name }}</a>
+        <DocsSearch class="js-only" />
+        <a class="button main" :href="QUICKSTART_URL">Quickstart</a>
+      </nav>
+      <details class="narrow">
+        <summary>Menu</summary>
+        <nav aria-label="Main">
+          <a v-for="item in MAIN_MENU" :key="item.url" :href="item.url" :aria-current="current(item.url)">{{ item.name }}</a>
+          <DocsSearch class="js-only" />
+          <a class="button main" :href="QUICKSTART_URL">Quickstart</a>
+        </nav>
+      </details>
     </div>
-
-    <div id="mobile-menu" class="hidden md:hidden border-t border-zinc-800 bg-zinc-950">
-      <div class="px-4 py-3 space-y-1">
-        <a
-          v-for="item in MAIN_MENU"
-          :key="item.url"
-          :href="item.url"
-          :target="isExternal(item.url) ? '_blank' : undefined"
-          :rel="isExternal(item.url) ? 'noopener' : undefined"
-          class="block px-4 py-2 text-base font-medium text-zinc-400 hover:text-zinc-50 hover:bg-zinc-900 rounded-lg"
-        >
-          {{ item.name }}
-        </a>
-        <div class="pt-3 border-t border-zinc-800">
-          <a :href="QUICKSTART_URL" class="block w-full btn-primary text-center">Get Started</a>
-        </div>
-      </div>
-    </div>
-  </nav>
+  </header>
 </template>
 
 <script setup lang="ts">
-import { QUICKSTART_URL, MAIN_MENU } from "@/config";
+import { useRoute } from "vue-router";
+import DocsSearch from "@/components/DocsSearch.vue";
+import { MAIN_MENU, QUICKSTART_URL } from "@/config";
 
-function isExternal(url: string): boolean {
-  return url.startsWith("http");
-}
+const route = useRoute();
+const current = (url: string) => (route.path === url ? "page" : undefined);
 </script>
+
+<style scoped>
+.site-header {
+  background: var(--pink);
+}
+.bar {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 5rem;
+}
+.brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.7rem;
+  color: var(--navy);
+  font: 850 1.5rem / 1 var(--display);
+  letter-spacing: -0.02em;
+  text-decoration: none;
+}
+.brand:hover { background: none; }
+nav a:not(.button) {
+  color: var(--navy);
+  font-weight: 600;
+  text-decoration: none;
+}
+nav a:not(.button):hover,
+nav a[aria-current] {
+  background: none;
+  text-decoration: underline;
+  text-decoration-thickness: 2px;
+  text-underline-offset: 0.35em;
+}
+.wide {
+  display: none;
+  align-items: center;
+  gap: 1.75rem;
+}
+.wide .button { min-height: 2.75rem; padding-block: 0.4rem; font-size: 1rem; }
+
+summary {
+  padding: 0.65rem 1rem;
+  border: 2px solid var(--navy);
+  border-radius: 0.6rem;
+  font-weight: 700;
+  line-height: 1.2;
+  list-style: none;
+  cursor: pointer;
+}
+summary::-webkit-details-marker { display: none; }
+details[open] summary { background: var(--navy); color: var(--white); }
+.narrow nav {
+  position: absolute;
+  z-index: 5;
+  inset: 100% 0 auto;
+  display: grid;
+  gap: 0.35rem;
+  padding: 1rem var(--gutter) 1.75rem;
+  background: var(--pink);
+  border-bottom: 2px solid var(--navy);
+}
+.narrow nav a:not(.button),
+.narrow nav .search { padding-block: 0.55rem; font-size: 1.25rem; font-weight: 600; }
+.narrow .button { margin-top: 0.75rem; }
+
+@media (min-width: 60rem) {
+  .wide { display: flex; }
+  .narrow { display: none; }
+}
+</style>

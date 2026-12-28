@@ -1,0 +1,266 @@
+/* The design system of devicesdk.com. See AGENTS.md. */
+
+@font-face {
+	font-family: "Recursive Display";
+	src: url("/fonts/recursive-display.woff2") format("woff2");
+	font-weight: 850;
+	font-display: swap;
+}
+@font-face {
+	font-family: "Recursive Text";
+	src: url("/fonts/recursive-text.woff2") format("woff2");
+	font-weight: 400 700;
+	font-display: swap;
+}
+@font-face {
+	font-family: "Recursive Mono";
+	src: url("/fonts/recursive-mono.woff2") format("woff2");
+	font-weight: 450;
+	font-display: swap;
+}
+/* Fallbacks with the same width, so that the text does not move. */
+@font-face {
+	font-family: "Display fallback";
+	src: local("Arial Black"), local("Arial Bold"), local("Liberation Sans Bold");
+	size-adjust: 97%;
+	ascent-override: 98%;
+	descent-override: 26%;
+	line-gap-override: 0%;
+}
+@font-face {
+	font-family: "Text fallback";
+	src: local("Arial"), local("Liberation Sans");
+	size-adjust: 106%;
+	ascent-override: 90%;
+	descent-override: 24%;
+	line-gap-override: 0%;
+}
+
+:root {
+	--pink: #f6bacb;
+	--pale: #fdeff3;
+	--white: #ffffff;
+	--navy: #16205a;
+	--blue: #2f49d1;
+	--yellow: #ffcb3d;
+
+	--soft: #47508a; /* second level of text, on white and pale */
+	--line: #16205a24;
+
+	--display: "Recursive Display", "Display fallback", sans-serif;
+	--text: "Recursive Text", "Text fallback", system-ui, sans-serif;
+	--mono: "Recursive Mono", ui-monospace, Menlo, Consolas, monospace;
+
+	--h1: clamp(2.6rem, 1.35rem + 5.3vw, 5.4rem);
+	--h2: clamp(1.9rem, 1.4rem + 2.1vw, 3rem);
+	--h3: 1.375rem;
+
+	--gutter: clamp(1.25rem, 4vw, 3.5rem);
+	--section: clamp(4rem, 3rem + 3.6vw, 6.5rem);
+}
+
+*,
+*::before,
+*::after {
+	box-sizing: border-box;
+}
+
+html {
+	-webkit-text-size-adjust: 100%;
+	scroll-padding-top: 1.5rem;
+}
+
+body {
+	margin: 0;
+	background: var(--white);
+	color: var(--navy);
+	font: 400 1.0625rem / 1.6 var(--text);
+	-webkit-font-smoothing: antialiased;
+}
+
+h1,
+h2,
+h3,
+p,
+ul,
+ol,
+dl,
+dd,
+figure,
+pre {
+	margin: 0;
+}
+ul,
+ol {
+	padding: 0;
+	list-style: none;
+}
+img,
+svg {
+	display: block;
+	max-width: 100%;
+}
+img {
+	height: auto;
+}
+
+h1,
+h2,
+h3 {
+	font-family: var(--display);
+	font-weight: 850;
+	text-wrap: balance;
+}
+h1 {
+	font-size: var(--h1);
+	line-height: 1;
+	letter-spacing: -0.025em;
+}
+h2 {
+	font-size: var(--h2);
+	line-height: 1.08;
+	letter-spacing: -0.02em;
+}
+h3 {
+	font-size: var(--h3);
+	line-height: 1.25;
+	letter-spacing: -0.005em;
+}
+p {
+	max-width: 62ch;
+	text-wrap: pretty;
+}
+
+a {
+	color: var(--blue);
+	text-underline-offset: 0.2em;
+	text-decoration-thickness: 1.5px;
+}
+a:hover {
+	background: var(--yellow);
+	color: var(--navy);
+	text-decoration-color: transparent;
+}
+
+code,
+pre {
+	font-family: var(--mono);
+	font-weight: 450;
+}
+:not(pre) > code {
+	font-size: 0.94em;
+	white-space: nowrap;
+}
+
+:focus-visible {
+	outline: 3px solid var(--blue);
+	outline-offset: 3px;
+	border-radius: 4px;
+}
+
+.wrap {
+	width: 100%;
+	max-width: calc(80rem + 2 * var(--gutter));
+	margin-inline: auto;
+	padding-inline: var(--gutter);
+}
+.section {
+	padding-block: var(--section);
+}
+.pale {
+	background: var(--pale);
+}
+.pink {
+	background: var(--pink);
+}
+.lead {
+	font-size: clamp(1.125rem, 1.05rem + 0.35vw, 1.3125rem);
+	line-height: 1.5;
+}
+.stack > * + * {
+	margin-top: 1.1em;
+}
+
+/* Text on one side, the thing it talks about on the other. */
+.split {
+	display: grid;
+	gap: 2.5rem clamp(2.5rem, 6vw, 6rem);
+}
+@media (min-width: 60rem) {
+	.split {
+		grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+		align-items: start;
+	}
+}
+
+.button {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	min-height: 3rem;
+	padding: 0.6rem 1.35rem;
+	border: 2px solid var(--navy);
+	border-radius: 0.6rem;
+	background: transparent;
+	color: var(--navy);
+	font: 700 1.0625rem / 1.2 var(--text);
+	text-decoration: none;
+	cursor: pointer;
+}
+.button:hover {
+	background: var(--navy);
+	color: var(--white);
+}
+.button.main {
+	background: var(--yellow);
+}
+.button.main:hover {
+	background: var(--navy);
+	color: var(--yellow);
+}
+.actions {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0.75rem;
+}
+
+.skip {
+	position: absolute;
+	left: var(--gutter);
+	top: -6rem;
+	z-index: 10;
+}
+.skip:focus {
+	top: 0.75rem;
+	background: var(--white);
+}
+
+/* A plain table: rows with a line between them. */
+.rows > * {
+	display: grid;
+	gap: 0.15rem 2rem;
+	padding-block: 0.95rem;
+	border-top: 1px solid var(--line);
+}
+.rows > *:last-child {
+	border-bottom: 1px solid var(--line);
+}
+@media (min-width: 40rem) {
+	.rows > * {
+		grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+	}
+}
+
+/* index.html adds .js before the first paint. */
+html:not(.js) .js-only {
+	display: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+	*,
+	*::before,
+	*::after {
+		animation-duration: 0.01ms !important;
+		transition-duration: 0.01ms !important;
+	}
+}

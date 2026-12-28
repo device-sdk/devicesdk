@@ -12,7 +12,7 @@ on:
       - 'packages/core/**'
       - 'firmware/**'
       - 'plugins/devicesdk/skills/**'
-      - 'examples/gallery/gallery.json'
+      - 'examples/gallery/**'
       - 'turbo.json'
       - '.github/workflows/website-deploy.yml'
       - 'package.json'

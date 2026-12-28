@@ -1,0 +1,9 @@
+services:
+  devicesdk:
+    image: ghcr.io/device-sdk/devicesdk:latest
+    restart: unless-stopped
+    network_mode: host
+    volumes:
+      - ./data:/data
+    environment:
+      ALLOW_REGISTRATION: "false"

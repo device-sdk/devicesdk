@@ -1,9 +1,7 @@
 ---
-title: DeviceSDK - Self-hosted, open-source IoT in TypeScript
+title: DeviceSDK - Run your house on TypeScript
 description: >-
-  Free, open-source (AGPL-3.0), self-hosted IoT. Write TypeScript device
-  scripts, run the DeviceSDK server yourself on a Raspberry Pi, NUC, or any
-  Docker host, and connect your ESP32 and Pico over WebSocket. Your hardware,
-  your data, no cloud.
+  Free, open-source, self-hosted IoT platform. Write a TypeScript class for each
+  ESP32 or Raspberry Pi Pico board, and run it on your own server at home.
 social_image: /og-images/index.png
 ---

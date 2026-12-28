@@ -331,10 +331,8 @@ function writeGeneratedFiles(): void {
 	const routeImports = new Map<string, string>();
 	routeImports.set("/", "HomePage");
 	routeImports.set("/product/", "ProductPage");
-	routeImports.set("/solutions/", "SolutionsPage");
 	routeImports.set("/examples/", "ExamplesPage");
 	routeImports.set("/about/", "AboutPage");
-	routeImports.set("/community/", "CommunityPage");
 	routeImports.set("/privacy/", "PrivacyPage");
 	routeImports.set("/terms/", "TermsPage");
 	routeImports.set("/404/", "NotFoundPage");
@@ -342,10 +340,8 @@ function writeGeneratedFiles(): void {
 	const componentImports = [
 		"HomePage",
 		"ProductPage",
-		"SolutionsPage",
 		"ExamplesPage",
 		"AboutPage",
-		"CommunityPage",
 		"PrivacyPage",
 		"TermsPage",
 		"NotFoundPage",
@@ -364,6 +360,8 @@ import type { RouteRecordRaw } from "vue-router";
 
 const routes: RouteRecordRaw[] = [
 ${routes},
+  // 404.html is served at any address.
+  { path: "/:pathMatch(.*)*", component: NotFoundPage },
 ];
 
 export default routes;

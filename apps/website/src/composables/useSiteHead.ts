@@ -2,6 +2,7 @@ import { useHead } from "@unhead/vue";
 import { computed, type ComputedRef } from "vue";
 import {
   DISCORD_URL,
+  DOCS_URL,
   GITHUB_URL,
   SITE_DESCRIPTION,
   SITE_TITLE,
@@ -102,7 +103,7 @@ export function useSiteHead(
         license: "https://www.gnu.org/licenses/agpl-3.0.html",
         url: `${SITE_URL}/`,
         downloadUrl: GITHUB_URL,
-        softwareHelp: `${SITE_URL}/docs/`,
+        softwareHelp: `${DOCS_URL}/`,
         description: SITE_DESCRIPTION,
       };
       scripts.push(jsonLdScript([org, website, app]));

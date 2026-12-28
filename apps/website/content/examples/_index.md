@@ -1,7 +1,8 @@
 ---
-title: Examples
-description: 'Ready-made automations for the home and garden: lights, thermostat, irrigation, garage door, alarms and energy, with parts, wiring and a tested script.'
+title: Automations
+description: >-
+  22 ready-made automations for the ESP32 and the Raspberry Pi Pico. Choose the
+  parts you have, and get the wiring for your board and a tested script.
 layout: examples
 social_image: /og-images/examples.png
 ---
-

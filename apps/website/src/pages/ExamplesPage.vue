@@ -1,84 +1,171 @@
 <template>
-  <!-- Hero -->
-  <section class="relative pt-20 pb-12 px-4 sm:px-6 lg:px-8 overflow-hidden">
-    <div class="hero-mesh subtle" aria-hidden="true"></div>
-    <div class="max-w-4xl mx-auto text-center hero-stack hero-enter">
-      <h1 class="text-4xl sm:text-5xl font-bold tracking-tight">
-        Ready-made<br/>
-        <span class="gradient-pan">automations</span>
-      </h1>
-      <p class="mt-6 text-lg text-zinc-400 max-w-2xl mx-auto">
-        Tested scripts for your home and garden, with a list of parts and the wiring for your board.
+  <section class="pink top">
+    <div class="wrap">
+      <h1>What is in your drawer?</h1>
+      <p class="lead">
+        Pick the parts that you have and see what you can build tonight. All {{ gallery.examples.length }} automations
+        come with the wiring for your board and a tested script.
       </p>
+      <fieldset class="drawers js-only">
+        <legend class="hidden">Parts that you have</legend>
+        <label v-for="part in PARTS" :key="part.id">
+          <input v-model="owned" type="checkbox" :value="part.id">
+          <span class="drawer">
+            <PartIcon :id="part.id" />
+            <span>{{ part.name }}</span>
+          </span>
+        </label>
+      </fieldset>
     </div>
   </section>
 
-  <!-- Filter + Grid -->
-  <section class="pb-24 px-4 sm:px-6 lg:px-8">
-    <div class="max-w-7xl mx-auto">
-      <div class="flex flex-wrap gap-2 justify-center mb-12 fade-up">
-        <button
-          v-for="item in filters"
-          :key="item.id"
-          type="button"
-          class="px-4 py-1.5 text-sm font-medium rounded-full border transition-colors"
-          :class="
-            item.id === filter
-              ? 'border-emerald-500 text-emerald-400 bg-emerald-500/10'
-              : 'border-zinc-800 text-zinc-400 hover:text-zinc-50 hover:border-zinc-600'
-          "
-          :aria-pressed="item.id === filter"
-          @click="filter = item.id"
-        >
-          {{ item.title }}
-        </button>
+  <section class="section">
+    <div class="wrap">
+      <div aria-live="polite">
+        <p v-if="owned.length" class="count">
+          {{ summary }} <button type="button" @click="owned = []">Show all</button>
+        </p>
       </div>
-
-      <div class="grid md:grid-cols-2 lg:grid-cols-3 gap-4">
-        <a
-          v-for="example in shown"
-          :key="example.id"
-          :href="`https://docs.devicesdk.com/automations/${example.id}/`"
-          class="card card-lift p-5 block"
-        >
-          <span class="badge badge-emerald">{{ titles[example.category] }}</span>
-          <h2 class="font-semibold text-zinc-50 mt-3">{{ example.title }}</h2>
-          <p class="text-sm text-zinc-500 mt-1">{{ example.description }}</p>
-        </a>
+      <div v-for="group in groups" :key="group.title" class="group">
+        <h2>{{ group.title }}</h2>
+        <ul class="list">
+          <li v-for="example in group.examples" :key="example.id">
+            <h3><a :href="`${DOCS_URL}/automations/${example.id}/`">{{ example.title }}</a></h3>
+            <p>{{ example.description }}</p>
+            <p class="parts">{{ example.parts.join(", ") || "Only the board" }}</p>
+          </li>
+        </ul>
       </div>
     </div>
   </section>
 
-  <!-- CTA -->
-  <section class="py-20 px-4 sm:px-6 lg:px-8 border-t border-zinc-800">
-    <div class="max-w-3xl mx-auto text-center fade-up">
-      <h2 class="text-2xl font-bold tracking-tight">Want the full source?</h2>
-      <p class="mt-3 text-zinc-400">Every script is on GitHub, with its test.</p>
-      <div class="mt-6 flex flex-col sm:flex-row gap-3 justify-center">
-        <a :href="`${GITHUB_URL}/tree/main/examples/gallery`" target="_blank" rel="noopener" class="btn-secondary h-10 px-5 text-sm">
-          <svg class="w-4 h-4 mr-2" fill="currentColor" viewBox="0 0 24 24"><path fill-rule="evenodd" d="M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.531 1.032 1.531 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0112 6.844c.85.004 1.705.115 2.504.337 1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.019 10.019 0 0022 12.017C22 6.484 17.522 2 12 2z" clip-rule="evenodd"/></svg>
-          View on GitHub
-        </a>
-        <a href="https://docs.devicesdk.com/quickstart/" class="btn-primary h-10 px-5 text-sm">Start building</a>
+  <section class="section pale">
+    <div class="wrap split">
+      <h2>Install one, or copy it</h2>
+      <div class="stack">
+        <p>
+          In the dashboard, open Gallery and choose an automation. It puts in the pins of your board and your time zone,
+          and adds the alerts, the Home Assistant entities and the cards for your panel.
+        </p>
+        <p>
+          With the CLI, copy the script into your project and change what you want. The scripts and their tests are
+          <a :href="`${GITHUB_URL}/tree/main/examples/gallery`">on GitHub</a>.
+        </p>
       </div>
     </div>
   </section>
+
+  <StartHere />
 </template>
 
 <script setup lang="ts">
 import { computed, ref } from "vue";
-import { GITHUB_URL } from "@/config";
+import PartIcon from "@/components/PartIcon.vue";
+import StartHere from "@/components/StartHere.vue";
 import { usePageData } from "@/composables/usePageContent";
 import { useSiteHead } from "@/composables/useSiteHead";
-import gallery from "../../../../examples/gallery/gallery.json";
+import { DOCS_URL, GITHUB_URL } from "@/config";
+import { type Example, gallery, missing, needs, PARTS, type PartId } from "@/lib/parts";
 
-const page = usePageData();
-useSiteHead(page);
+useSiteHead(usePageData());
 
-const titles = Object.fromEntries(gallery.categories.map(({ id, title }) => [id, title]));
-const filters = [{ id: "all", title: "All" }, ...gallery.categories];
-const filter = ref("all");
-const shown = computed(() =>
-  gallery.examples.filter(({ category }) => filter.value === "all" || category === filter.value),
+const owned = ref<PartId[]>([]);
+
+interface Group {
+  title: string;
+  examples: Example[];
+}
+
+const byCategory: Group[] = gallery.categories.map(({ id, title }) => ({
+  title,
+  examples: gallery.examples.filter(({ category }) => category === id),
+}));
+
+const ready = computed(() => gallery.examples.filter((example) => missing(example, owned.value) === 0));
+// Only what uses something that you have, or everything would be here.
+const almost = computed(() =>
+  gallery.examples.filter((example) => missing(example, owned.value) === 1 && needs(example).length > 1),
 );
+
+const groups = computed<Group[]>(() => {
+  if (owned.value.length === 0) return byCategory;
+  return [
+    { title: "You can build these", examples: ready.value },
+    { title: "One more part", examples: almost.value },
+  ].filter(({ examples }) => examples.length > 0);
+});
+
+const summary = computed(() => `You can build ${ready.value.length} of ${gallery.examples.length} automations.`);
 </script>
+
+<style scoped>
+.top { padding: 2.5rem 0 4rem; }
+.top .lead { margin-top: 1.25rem; max-width: 54ch; }
+
+/* A cabinet of small drawers. */
+.drawers {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.5rem;
+  min-width: 0;
+  margin: 2.5rem 0 0;
+  padding: 0.75rem;
+  border: 0;
+  border-radius: 0.9rem;
+  background: var(--navy);
+}
+.hidden, .drawers input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.drawers label { position: relative; display: grid; }
+.drawer {
+  display: grid;
+  grid-template-rows: 1fr auto;
+  justify-items: center;
+  gap: 0.6rem;
+  min-height: 8.25rem;
+  padding: 1rem 0.6rem 0.75rem;
+  border-radius: 0.4rem;
+  background: var(--pale);
+  font-size: 0.9375rem;
+  font-weight: 600;
+  line-height: 1.2;
+  text-align: center;
+  cursor: pointer;
+}
+.drawer svg { width: 4.25rem; align-self: center; }
+.drawer > span { display: grid; align-items: center; min-height: 2.4em; }
+.drawers label:hover .drawer { background: var(--white); }
+.drawers input:checked + .drawer { background: var(--yellow); }
+.drawers input:focus-visible + .drawer { outline: 3px solid var(--white); outline-offset: -6px; }
+
+.count { margin-bottom: 1.5rem; font-size: 1.25rem; font-weight: 700; }
+.count button {
+  min-height: 2.75rem;
+  padding: 0 0.5rem;
+  border: 0;
+  background: none;
+  color: var(--blue);
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+  cursor: pointer;
+}
+.group + .group { margin-top: 4rem; }
+.list { display: grid; gap: 2.25rem 3rem; margin-top: 1.75rem; }
+.list p { margin-top: 0.4rem; max-width: 44ch; }
+.list .parts { color: var(--soft); font-size: 0.9375rem; line-height: 1.45; }
+@media (min-width: 40rem) { .list { grid-template-columns: 1fr 1fr; } }
+@media (min-width: 64rem) { .list { grid-template-columns: repeat(3, 1fr); } }
+@media (max-width: 39.99rem) {
+  .drawers { gap: 0.35rem; padding: 0.5rem; margin-inline: -0.5rem; }
+  .drawer { min-height: 6.75rem; padding: 0.7rem 0.3rem 0.5rem; font-size: 0.8125rem; }
+  .drawer svg { width: 3.5rem; }
+}
+@media (min-width: 60rem) { .drawers { grid-template-columns: repeat(6, minmax(0, 1fr)); } }
+</style>

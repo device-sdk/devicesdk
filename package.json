@@ -48,6 +48,9 @@
 		"node": ">=22"
 	},
 	"pnpm": {
+		"overrides": {
+			"swagger-ui-dist>@scarf/scarf": "-"
+		},
 		"patchedDependencies": {
 			"chanfana@3.3.0": "patches/chanfana@3.3.0.patch"
 		}

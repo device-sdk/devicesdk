@@ -22,3 +22,10 @@
 # self-hosted (no managed cloud, no pricing, no private beta).
 /pricing/                               /                     301
 /early-access/                          https://docs.devicesdk.com/quickstart/ 301
+
+# Redesign: the use cases of /solutions/ became the ready-made automations, and
+# the links of /community/ are part of the about page.
+/solutions                              /examples/            301
+/solutions/*                            /examples/            301
+/community                              /about/               301
+/community/*                            /about/               301

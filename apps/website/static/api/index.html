@@ -1,46 +1,43 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>DeviceSDK API Reference</title>
-  <meta name="description" content="Interactive reference for the DeviceSDK REST API. Browse endpoints, view request/response schemas, and try calls from your browser." />
-  <link rel="icon" href="/logo.svg" type="image/svg+xml" />
-  <link
-    rel="stylesheet"
-    href="https://unpkg.com/swagger-ui-dist@5.32.4/swagger-ui.css"
-    integrity="sha384-AHNbXeU7DPcgcihnwKYc3FOT0hTfhEwVFc2JRxxF5S/mplUdt/7G1g6nIblzENrX"
-    crossorigin="anonymous" />
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>API reference | DeviceSDK</title>
+  <meta name="description" content="Interactive reference for the DeviceSDK REST API. Browse endpoints, view request and response schemas, and try calls from your browser.">
+  <link rel="canonical" href="https://devicesdk.com/api/">
+  <link rel="icon" href="/logo.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="./swagger-ui.css">
   <style>
-    body { margin: 0; background: #fafafa; }
+    @font-face { font-family: "Recursive Display"; src: url("/fonts/recursive-display.woff2") format("woff2"); font-weight: 850; font-display: swap; }
+    @font-face { font-family: "Recursive Text"; src: url("/fonts/recursive-text.woff2") format("woff2"); font-weight: 400 700; font-display: swap; }
+    body { margin: 0; background: #fff; color: #16205a; font-family: "Recursive Text", system-ui, sans-serif; }
+    header { background: #f6bacb; }
+    header div { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem 2rem; max-width: 1460px; min-height: 5rem; margin: 0 auto; padding: 0 20px; box-sizing: border-box; }
+    header a { color: #16205a; font-weight: 600; text-underline-offset: 0.3em; }
+    header .brand { display: inline-flex; align-items: center; gap: 0.7rem; font: 850 1.5rem/1 "Recursive Display", sans-serif; letter-spacing: -0.02em; text-decoration: none; }
+    :focus-visible { outline: 3px solid #2f49d1; outline-offset: 3px; }
     .swagger-ui .topbar { display: none; }
   </style>
 </head>
 <body>
-  <div id="swagger-ui"></div>
-  <script
-    src="https://unpkg.com/swagger-ui-dist@5.32.4/swagger-ui-bundle.js"
-    integrity="sha384-FgJpbEfGqpFeiFJh0+HNvyohx84XMd+IwgPyxJxjuDFMHVYmoFqrDEJNrVFexwA0"
-    crossorigin="anonymous"></script>
-  <script
-    src="https://unpkg.com/swagger-ui-dist@5.32.4/swagger-ui-standalone-preset.js"
-    integrity="sha384-49fpFaVrAWI/qdgl9Vv5E/4NXxRUiJX5vGuLws1NUpTWGtEqzWEx8gHTw2UTehFK"
-    crossorigin="anonymous"></script>
+  <header>
+    <div>
+      <a class="brand" href="/"><img src="/logo.svg" alt="" width="40" height="40">DeviceSDK</a>
+      <a href="https://docs.devicesdk.com/">Docs</a>
+    </div>
+  </header>
+  <main id="swagger-ui"><noscript>This page needs JavaScript. The same reference as a file: <a href="./openapi.json">openapi.json</a>.</noscript></main>
+  <script src="./swagger-ui-bundle.js"></script>
   <script>
-    window.addEventListener('load', function () {
-      window.ui = SwaggerUIBundle({
-        url: './openapi.json',
-        dom_id: '#swagger-ui',
-        deepLinking: true,
-        presets: [
-          SwaggerUIBundle.presets.apis,
-          SwaggerUIStandalonePreset
-        ],
-        plugins: [SwaggerUIBundle.plugins.DownloadUrl],
-        layout: 'StandaloneLayout',
-        tryItOutEnabled: true,
-        persistAuthorization: true
-      });
+    window.ui = SwaggerUIBundle({
+      url: "./openapi.json",
+      dom_id: "#swagger-ui",
+      deepLinking: true,
+      presets: [SwaggerUIBundle.presets.apis],
+      layout: "BaseLayout",
+      tryItOutEnabled: true,
+      persistAuthorization: true
     });
   </script>
 </body>

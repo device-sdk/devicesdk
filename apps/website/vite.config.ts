@@ -1,5 +1,4 @@
 import path from "node:path";
-import tailwindcss from "@tailwindcss/vite";
 import vue from "@vitejs/plugin-vue";
 import { defineConfig, type Plugin } from "vite";
 
@@ -22,6 +21,9 @@ export default defineConfig({
 	resolve: {
 		alias: {
 			"@": path.resolve(__dirname, "./src"),
+			// The demo of the home page runs the real scripts of the gallery.
+			"@gallery": path.resolve(__dirname, "../../examples/gallery/src/devices"),
+			"@devicesdk/core": path.resolve(__dirname, "../../packages/core/src/index.ts"),
 		},
 	},
 	plugins: [
@@ -33,7 +35,6 @@ export default defineConfig({
 				},
 			},
 		}),
-		tailwindcss(),
 	],
 	build: {
 		outDir: "dist",

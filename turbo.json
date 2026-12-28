@@ -21,7 +21,14 @@
 		},
 		"@devicesdk/website#build": {
 			"dependsOn": ["^build", "@devicesdk/server#build"],
-			"inputs": ["$TURBO_DEFAULT$", ".env*"],
+			"inputs": [
+				"$TURBO_DEFAULT$",
+				".env*",
+				"../../examples/gallery/**",
+				"!../../examples/gallery/node_modules/**",
+				"../../packages/core/src/**",
+				"../../plugins/devicesdk/skills/**"
+			],
 			"outputs": ["dist/**"]
 		},
 		"dev": { "cache": false, "persistent": true },

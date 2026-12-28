@@ -1,252 +1,199 @@
 <template>
-  <!-- Hero -->
-  <section class="relative pt-20 pb-16 px-4 sm:px-6 lg:px-8 overflow-hidden">
-    <div class="hero-mesh subtle" aria-hidden="true"></div>
-    <div class="max-w-4xl mx-auto text-center hero-stack hero-enter">
-      <h1 class="text-4xl sm:text-5xl font-bold tracking-tight">
-        The complete IoT<br/>
-        <span class="gradient-pan">stack you run yourself</span>
-      </h1>
-      <p class="mt-6 text-lg text-zinc-400 max-w-2xl mx-auto">
-        CLI, device runtime, dashboard, and API — one open-source server, one Docker image, running on your own hardware.
-      </p>
-    </div>
-  </section>
-
-  <!-- CLI Workflow -->
-  <section class="py-20 px-4 sm:px-6 lg:px-8 border-t border-zinc-800">
-    <div class="max-w-7xl mx-auto">
-      <div class="grid lg:grid-cols-2 gap-12 lg:gap-16 items-center fade-up">
+  <section class="pink top">
+    <div class="wrap">
+      <h1>The script lives on your server, not on the board</h1>
+      <p class="lead">The board only knows how to connect and follow commands. Everything that you want to change is TypeScript on a computer that you own.</p>
+      <div class="where">
         <div>
-          <div class="badge badge-emerald mb-4">CLI</div>
-          <h2 class="text-3xl font-bold tracking-tight">Full workflow from the terminal</h2>
-          <p class="mt-4 text-zinc-400 text-lg leading-relaxed">
-            One tool for the entire lifecycle: scaffold, develop, test, deploy, and flash.
-          </p>
-          <div class="mt-8 space-y-3 reveal-stagger">
-            <div class="flex items-center gap-3 text-sm">
-              <code class="font-mono text-emerald-400 w-36">devicesdk init</code>
-              <span class="text-zinc-500">Scaffold a new project with TypeScript config</span>
-            </div>
-            <div class="flex items-center gap-3 text-sm">
-              <code class="font-mono text-emerald-400 w-36">devicesdk dev</code>
-              <span class="text-zinc-500">Local simulator with hot reload</span>
-            </div>
-            <div class="flex items-center gap-3 text-sm">
-              <code class="font-mono text-emerald-400 w-36">devicesdk build</code>
-              <span class="text-zinc-500">Bundle your device script with esbuild</span>
-            </div>
-            <div class="flex items-center gap-3 text-sm">
-              <code class="font-mono text-emerald-400 w-36">devicesdk deploy</code>
-              <span class="text-zinc-500">Push to your own server in one command</span>
-            </div>
-            <div class="flex items-center gap-3 text-sm">
-              <code class="font-mono text-emerald-400 w-36">devicesdk flash</code>
-              <span class="text-zinc-500">Write firmware to a connected Pico</span>
-            </div>
-          </div>
+          <svg viewBox="0 0 120 64" aria-hidden="true">
+            <rect class="blue" x="2" y="8" width="112" height="48" rx="6" />
+            <path class="pads" d="M12 16h92M12 48h92" />
+            <rect class="metal" x="20" y="23" width="38" height="18" rx="2" />
+            <rect class="metal" x="104" y="24" width="16" height="16" rx="2" />
+          </svg>
+          <h2>On the board</h2>
+          <p>A ready-made firmware. It connects, reads pins and sets pins. You flash it once, and later updates can go over Wi-Fi.</p>
         </div>
-        <div class="code-window terminal">
-          <div class="code-window-bar">
-            <div class="code-window-dots"><span></span><span></span><span></span></div>
-            <span class="code-window-title">Terminal</span>
-          </div>
-          <pre><code><span class="text-zinc-500">$</span> devicesdk login --host http://192.168.1.50:8080
-<span class="text-emerald-400">&#10003;</span> Authenticated with your server
-
-<span class="text-zinc-500">$</span> devicesdk init sensor-network
-<span class="text-emerald-400">&#10003;</span> Created devicesdk.ts
-<span class="text-emerald-400">&#10003;</span> Created src/devices/device.ts
-
-<span class="text-zinc-500">$</span> devicesdk deploy
-<span class="text-emerald-400">&#10003;</span> Built device.ts <span class="text-zinc-500">(42ms)</span>
-<span class="text-emerald-400">&#10003;</span> Deployed to 3 devices
-
-<span class="text-zinc-500">$</span> devicesdk flash
-<span class="text-emerald-400">&#10003;</span> Found RPI-RP2 at /Volumes/RPI-RP2
-<span class="text-emerald-400">&#10003;</span> Firmware flashed successfully</code></pre>
+        <p class="link"><span>Wi-Fi, encrypted</span></p>
+        <div class="server">
+          <svg viewBox="0 0 120 64" aria-hidden="true">
+            <rect class="metal" x="2" y="12" width="96" height="44" rx="7" />
+            <path class="vents" d="M16 25h34M16 34h34M16 43h34" />
+            <circle class="on" cx="68" cy="34" r="6" />
+            <circle class="on" cx="84" cy="34" r="6" />
+          </svg>
+          <h2>On your server</h2>
+          <p>Your scripts, each in a thread of its own. The history, the logs, the dashboard and the API. One container, one folder of data.</p>
+        </div>
+        <p class="link"><span>Browser, CLI or API</span></p>
+        <div>
+          <svg viewBox="0 0 120 64" aria-hidden="true">
+            <rect class="navy" x="16" y="4" width="80" height="48" rx="5" />
+            <path class="code" d="M28 17h22M36 27h34M36 37h20M28 45h8" />
+            <path class="navy" d="M2 52h108l-6 9H8Z" />
+          </svg>
+          <h2>On your computer</h2>
+          <p>Your code, in Git if you like. You deploy it with the CLI, the editor in the dashboard or an AI agent.</p>
         </div>
       </div>
     </div>
   </section>
 
-  <!-- Runtime API -->
-  <section class="py-20 px-4 sm:px-6 lg:px-8 border-t border-zinc-800">
-    <div class="max-w-7xl mx-auto">
-      <div class="grid lg:grid-cols-2 gap-12 lg:gap-16 items-center fade-up">
-        <div class="order-2 lg:order-1">
-          <div class="code-window">
-            <div class="code-window-bar">
-              <div class="code-window-dots"><span></span><span></span><span></span></div>
-              <span class="code-window-title">src/devices/thermostat.ts</span>
-            </div>
-            <pre><code><span class="syn-kw">import</span> { DeviceEntrypoint } <span class="syn-kw">from</span> <span class="syn-str">"@devicesdk/core"</span>;
-
-<span class="syn-kw">export class</span> <span class="syn-type">Thermostat</span> <span class="syn-kw">extends</span> <span class="syn-type">DeviceEntrypoint</span> {
-  <span class="syn-cm">// Called when device connects via WebSocket</span>
-  <span class="syn-kw">async</span> <span class="syn-fn">onDeviceConnect</span>() {
-    <span class="syn-cm">// Monitor button on GPIO 14</span>
-    <span class="syn-kw">await</span> <span class="syn-kw">this</span>.env.DEVICE.<span class="syn-fn">configureGpioInputMonitoring</span>(<span class="syn-num">14</span>, <span class="syn-num">true</span>);
-  }
-
-  <span class="syn-cm">// Called for every device message</span>
-  <span class="syn-kw">async</span> <span class="syn-fn">onMessage</span>(message) {
-    <span class="syn-kw">if</span> (message.type === <span class="syn-str">"gpio_state_changed"</span>) {
-      <span class="syn-kw">const</span> pin = message.payload.pin;
-      <span class="syn-kw">await</span> <span class="syn-kw">this</span>.env.DEVICE.kv.<span class="syn-fn">put</span>(<span class="syn-str">"lastPin"</span>, pin);
-
-      <span class="syn-kw">if</span> (message.payload.state === <span class="syn-str">"low"</span>) {
-        <span class="syn-kw">await</span> <span class="syn-kw">this</span>.env.DEVICE.<span class="syn-fn">setGpioState</span>(<span class="syn-num">15</span>, <span class="syn-str">"high"</span>);
-      }
-    }
-  }
-}</code></pre>
+  <section class="section">
+    <div class="wrap split">
+      <div>
+        <h2>A device is a class</h2>
+        <dl class="rows hooks">
+          <div v-for="hook in hooks" :key="hook.code">
+            <dt><code>{{ hook.code }}</code></dt>
+            <dd>{{ hook.text }}</dd>
           </div>
-        </div>
-        <div class="order-1 lg:order-2">
-          <div class="badge badge-emerald mb-4">Runtime</div>
-          <h2 class="text-3xl font-bold tracking-tight">DeviceEntrypoint API</h2>
-          <p class="mt-4 text-zinc-400 text-lg leading-relaxed">
-            Extend <code class="text-sm font-mono bg-zinc-900 px-1.5 py-0.5 rounded border border-zinc-800">DeviceEntrypoint</code> and implement two lifecycle hooks. Your code runs in-process on your own server — the device connects to it over WebSocket on your LAN.
-          </p>
-          <div class="mt-8 space-y-4 text-sm reveal-stagger">
-            <div class="border-b border-zinc-800 pb-3">
-              <code class="font-mono text-emerald-400">onDeviceConnect()</code>
-              <p class="text-zinc-500 mt-1">Configure GPIO, I2C, ADC monitoring when the device first connects</p>
-            </div>
-            <div class="border-b border-zinc-800 pb-3">
-              <code class="font-mono text-emerald-400">onMessage(message)</code>
-              <p class="text-zinc-500 mt-1">Handle sensor readings, button presses, and all device events</p>
-            </div>
-            <div class="border-b border-zinc-800 pb-3">
-              <code class="font-mono text-emerald-400">this.env.DEVICE.kv</code>
-              <p class="text-zinc-500 mt-1">Type-safe key-value storage that persists across reboots</p>
-            </div>
-            <div class="border-b border-zinc-800 pb-3">
-              <code class="font-mono text-emerald-400">this.env.DEVICE.display</code>
-              <p class="text-zinc-500 mt-1">Fluent API for SSD1306 OLED drawing commands</p>
-            </div>
-            <div>
-              <code class="font-mono text-emerald-400">this.env.DEVICES</code>
-              <p class="text-zinc-500 mt-1">Call methods on other devices in your project with full type safety</p>
-            </div>
-          </div>
-        </div>
+        </dl>
+        <p><a :href="`${DOCS_URL}/concepts/device-api/`">Every command that a script can send</a></p>
       </div>
+      <CodeBlock name="lamp.ts" :code="lamp" />
     </div>
   </section>
 
-  <!-- Dashboard Features -->
-  <section class="py-20 px-4 sm:px-6 lg:px-8 border-t border-zinc-800">
-    <div class="max-w-4xl mx-auto fade-up">
-      <div class="text-center mb-12">
-        <div class="badge badge-emerald mb-4">Dashboard</div>
-        <h2 class="text-3xl font-bold tracking-tight">Manage your fleet</h2>
-        <p class="mt-4 text-zinc-400 text-lg">Web dashboard served by your own server at <code class="text-sm font-mono bg-zinc-900 px-1.5 py-0.5 rounded border border-zinc-800">http://&lt;server&gt;:8080</code></p>
+  <section class="section pale">
+    <div class="wrap split">
+      <div class="stack">
+        <h2>Test it before you wire it</h2>
+        <p>
+          A scenario says what the board sends and what the script must do. <code>devicesdk test</code> runs it in your
+          terminal with the same engine as the server, and moves the clock, so a night takes no time.
+        </p>
+        <p>
+          To play with a script by hand, <code>devicesdk dev</code> opens a page with a virtual board and reloads when you
+          save.
+        </p>
+        <p><a :href="`${DOCS_URL}/guides/testing/`">Testing without hardware</a></p>
       </div>
-
-      <div class="space-y-0 border border-zinc-800 rounded-xl overflow-hidden reveal-stagger">
-        <div class="flex items-center justify-between p-5 border-b border-zinc-800 hover:bg-zinc-900/40 transition-colors">
-          <div>
-            <h3 class="font-medium text-zinc-50">Project management</h3>
-            <p class="text-sm text-zinc-500 mt-0.5">Organize devices into projects with separate settings</p>
-          </div>
-        </div>
-        <div class="flex items-center justify-between p-5 border-b border-zinc-800 hover:bg-zinc-900/40 transition-colors">
-          <div>
-            <h3 class="font-medium text-zinc-50">Device inventory</h3>
-            <p class="text-sm text-zinc-500 mt-0.5">See all devices, connection status, and last seen time</p>
-          </div>
-        </div>
-        <div class="flex items-center justify-between p-5 border-b border-zinc-800 hover:bg-zinc-900/40 transition-colors">
-          <div>
-            <h3 class="font-medium text-zinc-50">Script deployment</h3>
-            <p class="text-sm text-zinc-500 mt-0.5">Upload and deploy scripts from the browser or API</p>
-          </div>
-        </div>
-        <div class="flex items-center justify-between p-5 border-b border-zinc-800 hover:bg-zinc-900/40 transition-colors">
-          <div>
-            <h3 class="font-medium text-zinc-50">Version history</h3>
-            <p class="text-sm text-zinc-500 mt-0.5">Full deployment log with one-click rollback</p>
-          </div>
-        </div>
-        <div class="flex items-center justify-between p-5 border-b border-zinc-800 hover:bg-zinc-900/40 transition-colors">
-          <div>
-            <h3 class="font-medium text-zinc-50">API tokens</h3>
-            <p class="text-sm text-zinc-500 mt-0.5">Create and revoke tokens for CLI and programmatic access</p>
-          </div>
-        </div>
-        <div class="flex items-center justify-between p-5 hover:bg-zinc-900/40 transition-colors">
-          <div>
-            <h3 class="font-medium text-zinc-50">Local accounts</h3>
-            <p class="text-sm text-zinc-500 mt-0.5">Email/password sign-in; the first account becomes admin</p>
-          </div>
-        </div>
-      </div>
+      <CodeBlock name="door-alert.scenario.json" :code="scenario" />
     </div>
   </section>
 
-  <!-- Hardware Compatibility -->
-  <section class="py-20 px-4 sm:px-6 lg:px-8 border-t border-zinc-800">
-    <div class="max-w-4xl mx-auto fade-up">
-      <div class="text-center mb-12">
-        <div class="badge badge-emerald mb-4">Hardware</div>
-        <h2 class="text-3xl font-bold tracking-tight">Supported devices</h2>
+  <section class="section">
+    <div class="wrap split">
+      <div class="stack">
+        <h2>No CLI needed</h2>
+        <p>
+          The dashboard flashes an ESP32 from Chrome or Edge, prepares the file for a Pico, and installs a ready-made
+          automation with the pins of your board already in the script.
+        </p>
+        <p>Share a project with the other accounts of your server, to look or to edit.</p>
+        <p><a :href="`${DOCS_URL}/quickstart/#without-the-cli-use-only-the-dashboard`">Start with only the dashboard</a></p>
       </div>
-
-      <div class="border border-zinc-800 rounded-xl overflow-hidden">
-        <table class="w-full text-sm">
-          <thead>
-            <tr class="border-b border-zinc-800">
-              <th class="text-left p-4 text-zinc-400 font-medium">Device</th>
-              <th class="text-left p-4 text-zinc-400 font-medium">Chip</th>
-              <th class="text-left p-4 text-zinc-400 font-medium">WiFi</th>
-              <th class="text-left p-4 text-zinc-400 font-medium">Status</th>
-            </tr>
-          </thead>
-          <tbody class="reveal-stagger">
-            <tr class="border-b border-zinc-800 hover:bg-zinc-900/40 transition-colors">
-              <td class="p-4 font-medium text-zinc-50">Raspberry Pi Pico W</td>
-              <td class="p-4 text-zinc-400">RP2040</td>
-              <td class="p-4 text-zinc-400">2.4 GHz</td>
-              <td class="p-4"><span class="badge badge-emerald">Supported</span></td>
-            </tr>
-            <tr class="border-b border-zinc-800 hover:bg-zinc-900/40 transition-colors">
-              <td class="p-4 font-medium text-zinc-50">Raspberry Pi Pico 2 W</td>
-              <td class="p-4 text-zinc-400">RP2350</td>
-              <td class="p-4 text-zinc-400">2.4 GHz</td>
-              <td class="p-4"><span class="badge badge-emerald">Supported</span></td>
-            </tr>
-            <tr class="hover:bg-zinc-900/40 transition-colors">
-              <td class="p-4 font-medium text-zinc-50">ESP32</td>
-              <td class="p-4 text-zinc-400">ESP32</td>
-              <td class="p-4 text-zinc-400">2.4 GHz</td>
-              <td class="p-4"><span class="badge badge-emerald">Supported</span></td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
+      <img
+        class="shot"
+        src="/images/dashboard-gallery.webp"
+        width="1920"
+        height="1200"
+        loading="lazy"
+        alt="The garage door automation in the gallery of the dashboard, with its parts, the pins for a Pico W, the script and a button to install it."
+      >
     </div>
   </section>
 
-  <!-- CTA -->
-  <section class="py-24 px-4 sm:px-6 lg:px-8 border-t border-zinc-800">
-    <div class="max-w-3xl mx-auto text-center fade-up">
-      <h2 class="text-3xl font-bold tracking-tight">Ready to build?</h2>
-      <p class="mt-4 text-zinc-400 text-lg">Bring up the server and deploy your first script in minutes.</p>
-      <div class="mt-8 flex flex-col sm:flex-row gap-3 justify-center">
-        <a href="https://docs.devicesdk.com/quickstart/" class="btn-primary h-11 px-6">Get Started</a>
-        <a :href="GITHUB_URL" class="btn-secondary h-11 px-6">View on GitHub</a>
-      </div>
+  <section class="section pale">
+    <div class="wrap split">
+      <h2>It does the boring parts</h2>
+      <dl class="rows">
+        <div v-for="item in included" :key="item.name">
+          <dt><a :href="`${DOCS_URL}${item.url}`">{{ item.name }}</a></dt>
+          <dd>{{ item.text }}</dd>
+        </div>
+      </dl>
     </div>
   </section>
+
+  <section class="section">
+    <div class="wrap split">
+      <h2>It works with what you have</h2>
+      <dl class="rows">
+        <div v-for="item in others" :key="item.name">
+          <dt><a :href="item.url.startsWith('/api') ? item.url : `${DOCS_URL}${item.url}`">{{ item.name }}</a></dt>
+          <dd>{{ item.text }}</dd>
+        </div>
+      </dl>
+    </div>
+  </section>
+
+  <StartHere />
 </template>
 
 <script setup lang="ts">
-import { GITHUB_URL } from "@/config";
+import CodeBlock from "@/components/CodeBlock.vue";
+import StartHere from "@/components/StartHere.vue";
 import { usePageData } from "@/composables/usePageContent";
 import { useSiteHead } from "@/composables/useSiteHead";
+import { DOCS_URL } from "@/config";
+import lamp from "@/samples/lamp.ts?raw";
+import doorScenario from "../../../../examples/gallery/tests/door-alert.scenario.json";
 
-const page = usePageData();
-useSiteHead(page);
+useSiteHead(usePageData());
+
+// The first two steps of the real file.
+const scenario = JSON.stringify({ ...doorScenario, steps: doorScenario.steps.slice(0, 2) }, null, 2);
+
+const hooks = [
+  { code: "onDeviceConnect", text: "The board connected. Set up its pins here." },
+  { code: "onMessage", text: "The board has news: a click, a pin that changed, a line of serial data." },
+  { code: "onCron", text: "It is time for something. Schedules can use your time zone." },
+  { code: "setLamp", text: "Your own methods. The dashboard, Home Assistant, a webhook or another board can call them." },
+  { code: "this.env.DEVICE", text: "The board: pins, PWM, I2C, SPI, UART, sensors, displays and LED strips." },
+  { code: "DEVICE.kv", text: "Values that stay after a restart or a deploy." },
+];
+
+const included = [
+  { name: "Rollback", url: "/concepts/versioning/", text: "Every deploy is a version. A new one that fails in its first minute is replaced by the last one that worked." },
+  { name: "Alerts", url: "/guides/alerts/", text: "A webhook or ntfy message when a board is offline, a script fails or a value crosses a limit. They can live in devicesdk.ts." },
+  { name: "History", url: "/concepts/emit-state/", text: "Every value that a script publishes, for seven days, with charts." },
+  { name: "Rules on the board", url: "/guides/local-rules/", text: "A button, a level or a timer that works without the server, also after a power cut." },
+  { name: "Firmware updates", url: "/guides/updating-firmware/", text: "Signed and over Wi-Fi. A board goes back to its old firmware when the new one fails." },
+  { name: "Wi-Fi from a phone", url: "/guides/wifi-setup/", text: "A board that cannot join your network opens its own, with a page to choose another." },
+  { name: "Backups", url: "/guides/self-hosting/#backup-and-restore", text: "Encrypted, once a day, with an optional copy on another disk or in S3." },
+];
+
+const others = [
+  { name: "Home Assistant", url: "/guides/home-assistant/", text: "Boards appear as sensors, switches, lights and numbers, without YAML." },
+  { name: "AI coding agents", url: "/mcp/", text: "The server is also an MCP server. An agent can write a script, simulate it, deploy it and read the logs." },
+  { name: "Webhooks", url: "/guides/actions/", text: "Signed addresses that call a method of a script from any other service." },
+  { name: "MQTT", url: "/guides/mqtt/", text: "Another way for a board to connect, also for hardware with your own firmware." },
+  { name: "Prometheus", url: "/guides/prometheus-metrics/", text: "Metrics of the server and the boards, behind a token." },
+  { name: "REST API", url: "/api/", text: "Everything that the dashboard does." },
+];
 </script>
+
+<style scoped>
+.top { padding: 2.5rem 0 var(--section); }
+.top h1 { max-width: 15ch; }
+.top .lead { margin-top: 1.5rem; max-width: 52ch; }
+.where { display: grid; margin-top: 3.5rem; }
+.where > div { padding: 1.5rem 1.6rem 1.75rem; border-radius: 0.75rem; background: var(--white); }
+.where > .server { background: var(--navy); color: var(--white); }
+.where svg { height: 4rem; width: auto; margin-bottom: 1.25rem; }
+.blue { fill: var(--blue); }
+.navy { fill: var(--navy); }
+.metal { fill: #c5cceb; }
+.on { fill: var(--yellow); stroke: var(--navy); stroke-width: 2; }
+.pads { stroke: var(--yellow); stroke-width: 6; stroke-linecap: round; stroke-dasharray: 0 10.2; }
+.vents { stroke: var(--navy); stroke-width: 4; stroke-linecap: round; }
+.code { stroke: var(--pink); stroke-width: 4; stroke-linecap: round; }
+.where h2 { margin-bottom: 0.6rem; font-size: var(--h3); }
+.link {
+  display: grid;
+  align-content: center;
+  padding: 0.9rem 1.6rem;
+  font-weight: 700;
+  line-height: 1.3;
+}
+@media (min-width: 64rem) {
+  .where { grid-template-columns: 1fr 9.5rem 1.15fr 9.5rem 1fr; }
+  .link { gap: 0.6rem; padding: 0 0.6rem; text-align: center; }
+  .link::after { content: ""; border-top: 4px dotted var(--navy); }
+}
+.hooks { margin-block: 2rem 1.5rem; }
+.rows dt { font-weight: 700; }
+.shot { border-radius: 0.75rem; box-shadow: 0 0 0 2px var(--navy); }
+</style>

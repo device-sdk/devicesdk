@@ -32,6 +32,7 @@ import {
 // Subpath imports
 import { Pico, type PicoGpioPin } from "@devicesdk/core/devices/pico";
 import { BME280, SSD1306 } from "@devicesdk/core/i2c"; // also SHT3x, BH1750, ADS1115, INA219
+import { ModbusRtu, toFloat32 } from "@devicesdk/core/modbus"; // RS485 meters and sensors
 import { NextionDisplay } from "@devicesdk/core/nextion";
 ```
 

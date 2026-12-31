@@ -2,6 +2,7 @@ import * as core from "@devicesdk/core";
 import * as esp32 from "@devicesdk/core/devices/esp32";
 import * as pico from "@devicesdk/core/devices/pico";
 import * as i2c from "@devicesdk/core/i2c";
+import * as modbus from "@devicesdk/core/modbus";
 import * as nextion from "@devicesdk/core/nextion";
 import { plugin } from "bun";
 
@@ -10,6 +11,7 @@ const SCRIPT_MODULES: Record<string, object> = {
 	"@devicesdk/core/devices/esp32": esp32,
 	"@devicesdk/core/devices/pico": pico,
 	"@devicesdk/core/i2c": i2c,
+	"@devicesdk/core/modbus": modbus,
 	"@devicesdk/core/nextion": nextion,
 };
 

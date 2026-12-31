@@ -28,7 +28,7 @@ Errors that happen while the script runs appear in the **Logs** page, with the l
 
 - JavaScript or TypeScript, in one file of up to 1 MiB.
 - One exported class, for example `export default class Lamp extends DeviceEntrypoint`. If the script exports several, the server keeps running the class that is deployed.
-- Imports of `@devicesdk/core`, its modules [`@devicesdk/core/i2c`](/guides/using-i2c/), [`@devicesdk/core/nextion`](/guides/using-nextion/), `@devicesdk/core/devices/esp32` and `@devicesdk/core/devices/pico`, and Node.js modules. To use other packages or several files, deploy with the CLI.
+- Imports of `@devicesdk/core`, its modules [`@devicesdk/core/i2c`](/guides/using-i2c/), [`@devicesdk/core/modbus`](/guides/modbus/), [`@devicesdk/core/nextion`](/guides/using-nextion/), `@devicesdk/core/devices/esp32` and `@devicesdk/core/devices/pico`, and Node.js modules. To use other packages or several files, deploy with the CLI.
 
 This is a complete script. It blinks the LED of the board every minute:
 

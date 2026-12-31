@@ -26,7 +26,7 @@ done.
 | 002  | Agent discoverability: Claude Code plugin, README/agent metadata (4 phases; Phase 1 MCP-registry publish REJECTED) | P1 | M | 003 | DONE (phases 2-5) |
 | 001  | Home Assistant HACS custom integration (full v1, phased) | P1 | L | — | DONE (HACS mirror repository pending) |
 | 004  | I2C sensor driver library in @devicesdk/core (BME280, SHT3x, BH1750, ADS1115, INA219) | P1 | M | — | DONE (no sensor hardware tested) |
-| 005  | Modbus RTU master over existing UART commands | P2 | S-M | 004 (soft: bytes.ts helpers) | TODO |
+| 005  | Modbus RTU master over existing UART commands | P2 | S-M | 004 (soft: bytes.ts helpers) | DONE (no Modbus device tested) |
 | 006  | OneWire (DS18B20) + DHT11/DHT22 protocol support (core + server + CLI + both firmwares) | P2 | L | — | DONE (hardware validation pending) |
 | 007  | MQTT device transport as a lazy-loaded aedes plugin (core contract + server + CLI + both firmwares) | P1 | L | — | DONE (tested on an ESP32-C61; no Pico tested) |
 | 008  | TLS by default: TLS-only server listener, pinned self-signed cert in firmware, CLI TOFU pinning | P1 | L | — | DONE (with a CA per server in place of the pinned leaf, see 017) |

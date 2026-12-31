@@ -38,6 +38,7 @@ Each guide covers one job from start to end. If you do not have a server and a d
 - **[Using I2C](/guides/using-i2c/)** Sensors and small displays on two wires.
 - **[Using SPI](/guides/using-spi/)** Fast displays, memory cards and sensors.
 - **[Using UART](/guides/using-uart/)** GPS modules, card readers and other serial devices.
+- **[Modbus over RS485](/guides/modbus/)** Energy meters, industrial sensors and relay boards.
 - **[Addressable LEDs](/guides/addressable-leds/)** WS2812 and NeoPixel strips.
 - **[Nextion displays](/guides/using-nextion/)** Touch panels with their own screen design.
 

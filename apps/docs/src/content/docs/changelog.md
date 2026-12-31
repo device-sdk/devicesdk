@@ -32,6 +32,7 @@ These pages describe the newest code, so they can mention features that your ser
 
 ### Scripts
 
+- [Modbus](/guides/modbus/): read energy meters and industrial sensors over RS485.
 - [Crons in your time zone](/concepts/cron-scheduling/) with `CRON_TZ=Europe/Lisbon 0 8 * * *`.
 - [Drivers for I2C sensors](/guides/using-i2c/): BME280, BMP280, SHT3x, BH1750, ADS1115 and INA219.
 - [Fail-safe outputs](/concepts/device-api/#fail-safe-outputs): the board switches an output off by itself when it loses the server.

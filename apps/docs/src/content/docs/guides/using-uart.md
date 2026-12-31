@@ -5,7 +5,7 @@ sidebar:
   order: 999
 ---
 
-UART, or serial, connects the board to one other device with two wires, one in each direction. GPS receivers, Bluetooth modules and [Nextion displays](/guides/using-nextion/) use it.
+UART, or serial, connects the board to one other device with two wires, one in each direction. GPS receivers, Bluetooth modules and [Nextion displays](/guides/using-nextion/) use it. For energy meters and sensors with RS485, see [Modbus](/guides/modbus/).
 
 ## Wiring
 

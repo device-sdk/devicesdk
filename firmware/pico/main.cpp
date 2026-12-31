@@ -328,7 +328,7 @@ int main() {
     while (true) {
         watchdog_update();
 
-        wifi_link_poll();
+        wifi_link_poll(!ota_client_awaits_commit());
         if (wifi_link_wants_restart()) restart();
         if (wifi_link_is_up() != wifi_was_up) {
             wifi_was_up = !wifi_was_up;

@@ -27,8 +27,8 @@ nothing here is a commitment.
   and the CLI finds servers with any name and port. _Next:_ the Home Assistant
   integration finds them too.
 - Wi-Fi setup from a phone - _shipped:_ a device that cannot join its
-  network opens its own, with a page to choose another one. _Next:_ opening it
-  when the network disappears while running.
+  network, or loses it for five minutes, opens its own, with a page to choose
+  another one.
 - Flashing from the browser - _shipped:_ the dashboard flashes ESP32 boards over
   Web Serial and prepares the UF2 file for the Pico.
 

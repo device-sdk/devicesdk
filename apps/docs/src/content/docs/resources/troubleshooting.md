@@ -116,7 +116,7 @@ In the dashboard, flashing an ESP32 needs Chrome or Edge on a computer. See [Fla
 Do these in order:
 
 1. **Wi-Fi.** It must be 2.4 GHz, without a login page. Check the name and password: they are case-sensitive.
-2. **Setup network.** An ESP32 that cannot join its Wi-Fi opens its own network, `DeviceSDK-<device>`, after about a minute. If you see it on your phone, the Wi-Fi settings are wrong: [change them there](/guides/wifi-setup/).
+2. **Setup network.** A board that cannot join its Wi-Fi opens its own network, `DeviceSDK-<device>`, about a minute after it starts, or five minutes after it loses the Wi-Fi. If you see it on your phone, the Wi-Fi settings are wrong: [change them there](/guides/wifi-setup/).
 3. **Server address.** The board uses the address from the moment you flashed it. If the server has a new IP, name or port, flash the board again. A name such as `devicesdk.local` avoids this.
 4. **Certificate.** If you deleted `DATA_DIR/tls` or moved to a new server without restoring a backup, the boards do not trust the new certificate. Restore the old folder or flash them again.
 5. **Token.** After you rotate the token of a device, flash it again.

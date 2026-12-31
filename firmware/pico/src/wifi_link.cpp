@@ -16,6 +16,8 @@
 namespace {
 
 constexpr uint32_t kSetupAfterMs = 60000;
+// A router that restarts or updates itself comes back within a few minutes.
+constexpr uint32_t kSetupAfterLossMs = 5 * 60000;
 constexpr uint32_t kSetupIdleMs = 5 * 60000;
 constexpr uint32_t kAttemptMs = 30000;  // a join and its DHCP
 constexpr uint32_t kScanMs = 10000;
@@ -31,7 +33,7 @@ uint32_t s_search_start = 0;  // when the board started to look for the known Wi
 uint32_t s_attempts = 0;
 uint32_t s_last_client = 0;  // Setup
 bool s_setup_allowed = false;
-bool s_was_up = false;
+bool s_was_up = false;  // since the board started or the setup last opened
 portal_failure_t s_failure = PORTAL_NO_FAILURE;
 
 char s_hostname[33];
@@ -118,6 +120,7 @@ void start_scan() {
 }
 
 void open_setup() {
+    s_was_up = false;
     cyw43_arch_disable_sta_mode();
     char name[PORTAL_AP_NAME_CAP];
     char password[PORTAL_PASSWORD_CAP];
@@ -213,9 +216,11 @@ void wifi_link_start(bool setup_allowed) {
     }
 }
 
-void wifi_link_poll() {
+void wifi_link_poll(bool setup_allowed) {
+    s_setup_allowed = setup_allowed && g_settings->token[0];
     const bool searching = s_state == State::Waiting || s_state == State::Joining;
-    if (searching && s_setup_allowed && !s_was_up && now_ms() - s_search_start >= kSetupAfterMs) {
+    const uint32_t patience = s_was_up ? kSetupAfterLossMs : kSetupAfterMs;
+    if (searching && s_setup_allowed && now_ms() - s_search_start >= patience) {
         start_scan();
         return;
     }
@@ -229,6 +234,7 @@ void wifi_link_poll() {
         case State::Up:
             if (cyw43_tcpip_link_status(&cyw43_state, CYW43_ITF_STA) != CYW43_LINK_UP) {
                 printf("[WiFi] link lost\n");
+                s_search_start = now_ms();
                 wait_to_join();
             }
             break;

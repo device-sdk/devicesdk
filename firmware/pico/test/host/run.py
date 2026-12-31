@@ -238,6 +238,18 @@ try:
     board.off()
 
     # -------------------------------------------------- Wi-Fi setup
+    setup = api("GET", f"{device}/wifi-setup")
+    opened = f"access point {setup['network']} {setup['password']}"
+    board.start(BOARD_TIME_SCALE="20")
+    wait_for("connects at high speed", lambda: "connected to home" in board.log())
+    NETWORKS.write_text("")
+    lost_at = time.time()
+    wait_for("opens the setup network when the Wi-Fi disappears", lambda: opened in board.log(), 40)
+    expect("but not before five minutes", time.time() - lost_at > 290 / 20)
+    NETWORKS.write_text("home secret-password\n")
+    wait_for("joins the Wi-Fi again when it is back", lambda: board.log().count("connected to home") == 2, 60)
+    board.off()
+
     download("home", "wrong")
     setup = api("GET", f"{device}/wifi-setup")
     board.start(BOARD_TIME_SCALE="20")

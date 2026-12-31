@@ -17,7 +17,7 @@ This needs firmware 1.1.0 or later. Flash a board with older firmware [over USB]
    devicesdk wifi sensor-1
    ```
 
-2. Restart the device where its old Wi-Fi is not available. After about a minute it opens the network `DeviceSDK-<device>`.
+2. Wait until the device opens the network `DeviceSDK-<device>`. A device that loses its Wi-Fi does it after five minutes. To make it faster, restart the device where its old Wi-Fi is not available: it then takes about a minute.
 3. Join that network with a phone. The setup page opens by itself. If it doesn't, go to `http://192.168.4.1`.
 4. Choose the Wi-Fi, enter its password and save. The device restarts and connects.
 
@@ -31,13 +31,13 @@ To prepare a device without knowing its Wi-Fi, leave the Wi-Fi name empty when y
 
 ## When the network doesn't open
 
-- **The device was running when it lost the Wi-Fi.** It keeps trying to reconnect. Restart it.
+- **The Wi-Fi disappeared less than five minutes ago.** The device waits, because the router may only be restarting. Restart the device to wait one minute.
 - **The old Wi-Fi is still there.** The device joins it.
 - **The device woke up from [deep sleep](/guides/battery/).** It doesn't open the network then. Cut the power and start it again.
 - **The device just installed a firmware update.** It opens the network only after the update is confirmed.
 - **`devicesdk wifi` fails with `no_wifi_setup`.** The device was never flashed with firmware that supports this. Flash it once over USB.
 
-The device joins the old Wi-Fi again if that comes back, for example after a power cut, and closes its own network. An ESP32 looks for it all the time. A Pico closes its network for a minute to look for it, when no phone used the network for five minutes.
+The device joins the old Wi-Fi again if that comes back, for example after a power cut, and closes its own network. The [rules on the board](/guides/local-rules/) work all the time. An ESP32 looks for it all the time. A Pico closes its network for a minute to look for it, when no phone used the network for five minutes.
 
 ## devicesdk wifi
 

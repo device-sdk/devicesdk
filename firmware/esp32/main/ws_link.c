@@ -33,6 +33,7 @@
 #include "ws_frame_tail.h"
 #include "ws_json_guard.h"
 #include "ws_rate_limit.h"
+#include "wifi_portal.h"
 #include "ws_reconnect.h"
 #include "ws_rx_state.h"
 
@@ -580,9 +581,17 @@ void ws_link_task(void *pvParameters) {
             ws_restart_at_ms = now + 1500;
         }
 
+        // The setup portal needs the memory of the client, and there is no
+        // network to connect to.
+        const bool wifi_setup = wifi_portal_active();
+        if (wifi_setup) {
+            if (ws_client_running) ws_link_stop();
+            ws_restart_at_ms = now + 1000;
+        }
+
         // Delayed restarts (rate limit, auth suspension, forced reconnect).
         // Signed comparisons keep these correct across the 32-bit tick wrap.
-        if (!ws_connected) {
+        if (!ws_connected && !wifi_setup) {
             if (rate_limit_reconnect_at_ms != 0 &&
                 (int32_t)(now - rate_limit_reconnect_at_ms) >= 0) {
                 rate_limit_reconnect_at_ms = 0;

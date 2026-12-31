@@ -11,7 +11,7 @@
         <div v-else-if="error">{{ error }}</div>
         <WifiSetupSteps
           v-else-if="setup"
-          intro="Restart the device. If it can't join its Wi-Fi, it opens its own network after about a minute."
+          intro="The device opens its own network when it has no Wi-Fi for five minutes, or one minute after a restart."
           v-bind="setup"
         />
       </q-card-section>

@@ -16,7 +16,7 @@ export function wifiCommand(
 			console.log(`Network:  ${network}`);
 			console.log(`Password: ${password}`);
 			console.log(
-				"\nThe device opens this network about a minute after it fails to join its Wi-Fi.\nJoin it with a phone to enter the new settings.",
+				"\nThe device opens this network when it has no Wi-Fi for five minutes, or one minute after a restart.\nJoin it with a phone to enter the new settings.",
 			);
 		},
 	);

@@ -51,8 +51,8 @@ LED: one blink at the start, two with Wi-Fi, three with the server.
 ## Wi-Fi
 
 `wifi_link` joins the network and tries again when the link is lost. It opens the setup
-network one minute after the start (at once when no Wi-Fi is known), and only when the board
-was not online since then. While that network is open the board does
+network one minute after the start (at once when no Wi-Fi is known), or five minutes after a
+running board loses the Wi-Fi. While that network is open the board does
 not look for the known Wi-Fi, because each attempt would move the radio to another channel and
 the phone would lose it. So the setup network closes after five minutes without a
 phone, for one minute, to try the known Wi-Fi. It never opens while an update waits for its

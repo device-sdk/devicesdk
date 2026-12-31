@@ -5,6 +5,7 @@
 #include <string.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/event_groups.h"
+#include "freertos/task.h"
 #include "esp_event.h"
 #include "esp_log.h"
 #include "esp_random.h"
@@ -25,6 +26,8 @@ static EventGroupHandle_t wifi_event_group;
 static const int WIFI_CONNECTED_BIT = BIT0;
 static const int WIFI_FAIL_BIT = BIT1;
 static esp_timer_handle_t wifi_reconnect_timer = NULL;
+static esp_timer_handle_t wifi_lost_timer = NULL;
+static volatile bool wifi_was_connected = false;
 static uint32_t wifi_retry_count = 0;
 static volatile int wifi_last_failure = 0;
 
@@ -32,6 +35,9 @@ static volatile int wifi_last_failure = 0;
 // opens. A router that restarts together with the device needs longer; the
 // station keeps trying while the portal is open.
 #define WIFI_PORTAL_AFTER_MS 60000
+// A running board waits longer: a router that restarts or updates itself comes
+// back within a few minutes.
+#define WIFI_PORTAL_AFTER_LOSS_MS (5 * 60000)
 // Slower retries while the portal is open: every attempt scans all channels
 // and interrupts the device's own network.
 #define WIFI_PORTAL_RETRY_MS 20000
@@ -49,6 +55,42 @@ static void wifi_reconnect_timer_cb(void *arg) {
     esp_wifi_connect();
 }
 
+static bool wifi_is_connected(void) {
+    return (xEventGroupGetBits(wifi_event_group) & WIFI_CONNECTED_BIT) != 0;
+}
+
+static int wifi_get_last_failure(void) { return wifi_last_failure; }
+
+static void run_portal(void) {
+    const wifi_portal_config_t portal = {
+        .device_id = device_config.device_id,
+        .token = device_config.api_token,
+        .ssid = device_config.wifi_ssid,
+        .host = device_config.api_host,
+        .connected = wifi_is_connected,
+        .last_failure = wifi_get_last_failure,
+        .save = device_config_save_network,
+    };
+    wifi_portal_run(&portal);
+}
+
+static void lost_portal_task(void *arg) {
+    (void)arg;
+    if (!wifi_is_connected()) run_portal();
+    vTaskDelete(NULL);
+}
+
+// Runs in the esp_timer task, so the portal gets a task of its own. It exists
+// only while the portal is open.
+static void wifi_lost_timer_cb(void *arg) {
+    (void)arg;
+    if (wifi_is_connected() || wifi_portal_active() || deep_sleep_woke()) return;
+    if (ota_client_awaits_commit() ||
+        xTaskCreate(lost_portal_task, "wifi_setup", 5120, NULL, 3, NULL) != pdPASS) {
+        esp_timer_start_once(wifi_lost_timer, (uint64_t)WIFI_PORTAL_AFTER_MS * 1000);
+    }
+}
+
 static void wifi_event_handler(void* arg, esp_event_base_t event_base,
                           int32_t event_id, void* event_data) {
     if (event_base == WIFI_EVENT && event_id == WIFI_EVENT_STA_START) {
@@ -61,6 +103,10 @@ static void wifi_event_handler(void* arg, esp_event_base_t event_base,
         // Leaving on purpose (portal scan) says nothing about the network.
         if (reason != WIFI_REASON_ASSOC_LEAVE) wifi_last_failure = reason;
         if (device_config.wifi_ssid[0] == '\0') return;
+        if (wifi_was_connected) {
+            wifi_was_connected = false;
+            esp_timer_start_once(wifi_lost_timer, (uint64_t)WIFI_PORTAL_AFTER_LOSS_MS * 1000);
+        }
         uint32_t delay_ms = wifi_backoff_delay_ms(wifi_retry_count, esp_random());
         if (wifi_portal_active() && delay_ms < WIFI_PORTAL_RETRY_MS) {
             delay_ms = WIFI_PORTAL_RETRY_MS;
@@ -83,6 +129,8 @@ static void wifi_event_handler(void* arg, esp_event_base_t event_base,
         if (wifi_reconnect_timer) {
             esp_timer_stop(wifi_reconnect_timer);
         }
+        esp_timer_stop(wifi_lost_timer);
+        wifi_was_connected = true;
         wifi_retry_count = 0;
         xEventGroupClearBits(wifi_event_group, WIFI_FAIL_BIT);
         xEventGroupSetBits(wifi_event_group, WIFI_CONNECTED_BIT);
@@ -110,12 +158,6 @@ static void build_dhcp_hostname(char *out, size_t out_size) {
     }
 }
 
-static bool wifi_is_connected(void) {
-    return (xEventGroupGetBits(wifi_event_group) & WIFI_CONNECTED_BIT) != 0;
-}
-
-static int wifi_get_last_failure(void) { return wifi_last_failure; }
-
 void wifi_link_wait_or_setup(void) {
     if (wifi_is_connected() || !device_config.valid) return;
     // Nobody waits for the setup network of a board that sleeps on a battery.
@@ -130,20 +172,22 @@ void wifi_link_wait_or_setup(void) {
         if (wifi_is_connected()) return;
     }
     display_boot_text("Setup");
-    const wifi_portal_config_t portal = {
-        .device_id = device_config.device_id,
-        .token = device_config.api_token,
-        .ssid = device_config.wifi_ssid,
-        .host = device_config.api_host,
-        .connected = wifi_is_connected,
-        .last_failure = wifi_get_last_failure,
-        .save = device_config_save_network,
-    };
-    wifi_portal_run(&portal);
+    run_portal();
 }
 
 void wifi_link_start(void) {
     wifi_event_group = xEventGroupCreate();
+    // The event handler needs both timers.
+    const esp_timer_create_args_t reconnect_args = {
+        .callback = wifi_reconnect_timer_cb,
+        .name = "wifi_reconnect",
+    };
+    ESP_ERROR_CHECK(esp_timer_create(&reconnect_args, &wifi_reconnect_timer));
+    const esp_timer_create_args_t lost_args = {
+        .callback = wifi_lost_timer_cb,
+        .name = "wifi_lost",
+    };
+    ESP_ERROR_CHECK(esp_timer_create(&lost_args, &wifi_lost_timer));
 
     ESP_ERROR_CHECK(esp_netif_init());
     ESP_ERROR_CHECK(esp_event_loop_create_default());
@@ -171,13 +215,6 @@ void wifi_link_start(void) {
     build_dhcp_hostname(dhcp_hostname, sizeof(dhcp_hostname));
     ESP_ERROR_CHECK(esp_netif_set_hostname(sta_netif, dhcp_hostname));
     ESP_LOGI(TAG, "advertising DHCP hostname %s", dhcp_hostname);
-
-    // One-shot reconnect timer; armed by the DISCONNECTED event handler.
-    esp_timer_create_args_t timer_args = {
-        .callback = wifi_reconnect_timer_cb,
-        .name = "wifi_reconnect",
-    };
-    ESP_ERROR_CHECK(esp_timer_create(&timer_args, &wifi_reconnect_timer));
 
     wifi_config_t wifi_config = {
         .sta = {

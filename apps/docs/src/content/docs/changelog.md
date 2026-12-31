@@ -5,9 +5,11 @@ sidebar:
   order: 10
 ---
 
-These pages describe the newest code, so they can mention features that your server does not have yet. Everything under **Next release** is not in the published Docker image, npm packages or firmware. An AI agent that is connected to your server can search the documentation of exactly your version with the [MCP](/mcp/) tool `devicesdk_docs_search`.
+These pages describe the newest code, so they can mention features that your server does not have yet. Everything under **Next release**, when that section is here, is not in the published Docker image, npm packages or firmware. An AI agent that is connected to your server can search the documentation of exactly your version with the [MCP](/mcp/) tool `devicesdk_docs_search`.
 
-## Next release
+## December 31, 2026: server 1.1, CLI 1.1, core 2.1, firmware 1.1
+
+Update the server first, then the boards: [updating the firmware](/guides/updating-firmware/).
 
 ### Dashboard
 

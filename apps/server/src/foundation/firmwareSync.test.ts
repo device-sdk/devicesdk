@@ -150,6 +150,7 @@ describe("syncFirmware", () => {
 				"esp32-client.bin",
 				"esp32c3-client.bin",
 				"esp32c61-client.bin",
+				"esp32s3-client.bin",
 			]);
 			return legacy.has(name)
 				? new Response(OK_BODY)
@@ -169,7 +170,11 @@ describe("syncFirmware", () => {
 			const name = String(url).split("/").pop() ?? "";
 			if (name === "esp32c61-client.bin")
 				return new Response("boom", { status: 500 });
-			const legacy = new Set(["esp32-client.bin", "esp32c3-client.bin"]);
+			const legacy = new Set([
+				"esp32-client.bin",
+				"esp32c3-client.bin",
+				"esp32s3-client.bin",
+			]);
 			return legacy.has(name)
 				? new Response(OK_BODY)
 				: new Response("missing", { status: 404 });
@@ -235,6 +240,7 @@ describe("required assets and checksums", () => {
 				`${ok}  ./esp32-4mb-client.bin`,
 				`${ok}  ./esp32c3-4mb-client.bin`,
 				`${bad}  ./esp32c61-8mb-client.bin`,
+				`${ok}  ./esp32s3-4mb-client.bin`,
 			].join("\n");
 			const mockFetch = mock((url: string | URL | Request) =>
 				String(url).endsWith("SHA256SUMS")
@@ -271,6 +277,7 @@ describe("legacy releases and checksum requirements", () => {
 				"esp32-client.bin",
 				"esp32c3-client.bin",
 				"esp32c61-client.bin",
+				"esp32s3-client.bin",
 			]);
 			const mockFetch = mock((url: string | URL | Request) => {
 				const name = String(url).split("/").pop() ?? "";

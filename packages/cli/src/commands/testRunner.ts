@@ -30,6 +30,7 @@ export interface ChildReport {
 	crons?: Array<{ name: string; ok: boolean; error?: string }>;
 	logs?: { level: string; message: string; at: number }[];
 	commands?: { id: string; type: string; payload: unknown; at: number }[];
+	calls?: { device: string; method: string; args: unknown[]; at: number }[];
 	state?: { entityId: string; value: unknown; at: number }[];
 	kv?: Record<string, unknown>;
 	errors?: { step: number; description?: string; message: string }[];
@@ -95,11 +96,12 @@ try {
 		vars: { ...payload.vars, ...(scenario?.vars ?? {}) },
 		capabilities: scenario?.capabilities,
 		commandResponses: scenario?.commandResponses,
+		devices: scenario?.devices,
 		stepTimeoutMs: scenario?.stepTimeoutMs,
 		commandTimeoutMs: scenario?.commandTimeoutMs,
 	});
 
-	const emitReport = (report) => emit({ report: { ...report, logs: harness.logs, commands: harness.commands, state: harness.state, kv: harness.kv } });
+	const emitReport = (report) => emit({ report: { ...report, logs: harness.logs, commands: harness.commands, calls: harness.calls, state: harness.state, kv: harness.kv } });
 	if (scenario) {
 		const result = await runHarnessScenario(harness, scenario);
 		if (harness.connected) {

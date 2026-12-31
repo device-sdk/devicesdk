@@ -1,0 +1,52 @@
+{
+  "description": "Heats below the target of the room",
+  "devices": {
+    "room-climate": {
+      "getTemperature": {
+        "celsius": 18,
+        "minutesOld": 0.5
+      }
+    }
+  },
+  "steps": [
+    {
+      "connect": true,
+      "expect": {
+        "state": {
+          "target": 20,
+          "heating": false
+        }
+      }
+    },
+    {
+      "tick": "* * * * *",
+      "expect": {
+        "calls": [
+          {
+            "device": "room-climate",
+            "method": "getTemperature"
+          }
+        ],
+        "state": {
+          "heating": true
+        }
+      }
+    },
+    {
+      "call": {
+        "method": "setTarget",
+        "args": [
+          15
+        ]
+      }
+    },
+    {
+      "tick": "* * * * *",
+      "expect": {
+        "state": {
+          "heating": false
+        }
+      }
+    }
+  ]
+}

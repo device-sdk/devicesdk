@@ -1,0 +1,50 @@
+{
+  "description": "A click toggles the light of the other board",
+  "devices": {
+    "light-switch": {
+      "toggleLight": null
+    }
+  },
+  "steps": [
+    {
+      "connect": true,
+      "expect": {
+        "commands": [
+          {
+            "type": "configure_button"
+          }
+        ]
+      }
+    },
+    {
+      "message": {
+        "type": "button_event",
+        "payload": {
+          "pin": 2,
+          "event": "click"
+        }
+      },
+      "expect": {
+        "calls": [
+          {
+            "device": "light-switch",
+            "method": "toggleLight",
+            "args": []
+          }
+        ]
+      }
+    },
+    {
+      "message": {
+        "type": "button_event",
+        "payload": {
+          "pin": 2,
+          "event": "long_press"
+        }
+      },
+      "expect": {
+        "calls": []
+      }
+    }
+  ]
+}

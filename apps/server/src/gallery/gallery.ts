@@ -23,6 +23,11 @@ export interface GalleryExample {
 	pins: { name: string; kind: PinKind; connect: string }[];
 	wiring: string[];
 	variables: { key: string; description: string; example: string }[];
+	/**
+	 * Other devices of the project that the script calls. `name` is the constant
+	 * with the slug; `examples` are the automations that the device can have.
+	 */
+	links?: { name: string; description: string; examples: string[] }[];
 	/** `pin` is the name of a constant. */
 	entities: (Omit<HaEntityDeclaration, "pin"> & { pin?: string })[];
 	alerts: (AlertDeclaration & { name: string; for_seconds: number })[];
@@ -69,7 +74,13 @@ export function examplePins(
 /** An example with the pins of the board, ready to use on one device. */
 export function exampleFor(
 	example: GalleryExample,
-	options: { board: DeviceType; device: string; timeZone?: string },
+	options: {
+		board: DeviceType;
+		device: string;
+		timeZone?: string;
+		/** Constant of the link to the slug of the device. */
+		links?: Record<string, string>;
+	},
 ) {
 	const pins = examplePins(example, options.board);
 	let script = example.script;
@@ -77,6 +88,16 @@ export function exampleFor(
 		script = script.replace(
 			new RegExp(`^const ${name} = \\d+;`, "m"),
 			`const ${name} = ${pin};`,
+		);
+	}
+	const links = (example.links ?? []).map((link) => ({
+		...link,
+		device: options.links?.[link.name] ?? (link.examples[0] as string),
+	}));
+	for (const { name, device } of links) {
+		script = script.replace(
+			new RegExp(`^const ${name} = "[^"]*";`, "m"),
+			`const ${name} = "${device}";`,
 		);
 	}
 	if (options.timeZone) {
@@ -97,6 +118,7 @@ export function exampleFor(
 		})),
 		wiring: example.wiring,
 		variables: example.variables,
+		links,
 		entities: example.entities.map(({ pin, ...entity }) =>
 			pin === undefined ? entity : { ...entity, pin: pins.get(pin) },
 		),

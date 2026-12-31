@@ -13,9 +13,11 @@ import { ALL_HARNESS_COMMANDS, defaultResponse } from "./fakeDevice.js";
 import type {
 	CommandResponseSource,
 	CommandResponseSpec,
+	FakeDevice,
 	HarnessError,
 	HarnessLog,
 	HarnessOptions,
+	RecordedCall,
 	RecordedCommand,
 	StateEmission,
 } from "./types.js";
@@ -109,6 +111,18 @@ class HarnessTransport implements EngineTransport {
 	}
 }
 
+async function callFake(
+	device: FakeDevice,
+	method: string,
+	args: unknown[],
+): Promise<unknown> {
+	if (!Object.hasOwn(device, method)) {
+		throw new Error(`Method "${method}" not found`);
+	}
+	const result = device[method];
+	return typeof result === "function" ? result(...args) : result;
+}
+
 /**
  * Headless device harness, now a thin test-oriented facade over the shared
  * `DeviceEngine`. Loads a bundle and runs it against fake DEVICE/DEVICES/VARS,
@@ -120,6 +134,8 @@ export class DeviceHarness {
 	readonly logs: HarnessLog[];
 	readonly errors: HarnessError[];
 	readonly commands: RecordedCommand[] = [];
+	/** Calls to other devices through `this.env.DEVICES`. */
+	readonly calls: RecordedCall[] = [];
 	readonly state: StateEmission[];
 	readonly capabilities: ReadonlySet<string>;
 	readonly commandResponses: Record<string, CommandResponseSource>;
@@ -161,7 +177,8 @@ export class DeviceHarness {
 				error: (info) => this.sink.error(info),
 			},
 			bridge: (slug, method, args, depth) => {
-				const target = options.devices?.[slug] as DeviceHarness | undefined;
+				this.calls.push({ device: slug, method, args, at: this.clock.now() });
+				const target = options.devices?.[slug];
 				if (!target) {
 					return Promise.reject(
 						new Error(
@@ -174,7 +191,9 @@ export class DeviceHarness {
 				} catch (error) {
 					return Promise.reject(error);
 				}
-				return target.invokeRemote(method, args, depth + 1);
+				return target instanceof DeviceHarness
+					? target.invokeRemote(method, args, depth + 1)
+					: callFake(target, method, args);
 			},
 			getVars: () => ({ ...(options.vars ?? {}) }),
 			capabilities: this.capabilities as ReadonlySet<DeviceCommand["type"]>,

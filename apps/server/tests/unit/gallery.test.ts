@@ -51,6 +51,9 @@ describe("gallery", () => {
 			board,
 			device: "lamp",
 			timeZone: "Europe/Lisbon",
+			links: Object.fromEntries(
+				(example.links ?? []).map(({ name }) => [name, `my-${name.length}`]),
+			),
 		});
 		expect(exampleDetail.safeParse(result).error).toBeUndefined();
 
@@ -66,6 +69,23 @@ describe("gallery", () => {
 			Object.fromEntries(constants.map((m) => [m[1], Number(m[2])])),
 		).toEqual(Object.fromEntries(examplePins(example, board)));
 		expect(result.script).not.toContain('TIME_ZONE = "UTC"');
+
+		// The links are in the script, and call methods that the others have.
+		expect(
+			[...result.script.matchAll(/^const (\w+_DEVICE) = "(.+)";/gm)].map(
+				([, name, device]) => ({ name, device }),
+			),
+		).toEqual(result.links.map(({ name, device }) => ({ name, device })));
+		for (const link of result.links) {
+			const [, method] =
+				new RegExp(`\\[${link.name}\\]: \\{\\s*(\\w+)\\(`).exec(
+					result.script,
+				) ?? [];
+			for (const id of link.examples) {
+				const other = GALLERY.examples.find((item) => item.id === id);
+				expect(other?.script).toContain(`  async ${method}(`);
+			}
+		}
 
 		const scan = scanScript(result.script);
 		const entrypoint = scan.ok ? pickEntrypoint(scan.exports) : null;

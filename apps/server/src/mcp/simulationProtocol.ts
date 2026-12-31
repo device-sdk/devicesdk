@@ -10,6 +10,7 @@ export const SIMULATION_RESULT_MARKER = "__DEVICESDK_SIMULATION_RESULT__";
 /** Caps applied by the child before serialising its report. */
 export const MAX_LOGS = 200;
 export const MAX_COMMANDS = 200;
+export const MAX_CALLS = 200;
 export const MAX_STATE = 100;
 export const MAX_KV_KEYS = 100;
 export const MAX_MESSAGE_CHARS = 2000;
@@ -38,6 +39,7 @@ export interface SimulationRequest {
 	steps: SimulationStep[];
 	vars: Record<string, string>;
 	commandResponses?: Record<string, SimulationCommandResponseSpec>;
+	devices?: Record<string, Record<string, unknown>>;
 	capabilities?: string[];
 	timeoutMs?: number;
 	deviceId: string;
@@ -62,6 +64,13 @@ export interface SimulationCommand {
 	at: number;
 }
 
+export interface SimulationCall {
+	device: string;
+	method: string;
+	args: unknown;
+	at: number;
+}
+
 export interface SimulationState {
 	entityId: string;
 	value: unknown;
@@ -71,6 +80,7 @@ export interface SimulationState {
 export interface SimulationTruncated {
 	logs: boolean;
 	commands: boolean;
+	calls: boolean;
 	state: boolean;
 	kv: boolean;
 }
@@ -81,6 +91,7 @@ export interface SimulationResult {
 	errors: SimulationError[];
 	logs: SimulationLog[];
 	commands: SimulationCommand[];
+	calls: SimulationCall[];
 	state: SimulationState[];
 	kv: Record<string, unknown>;
 	truncated: SimulationTruncated;
@@ -94,6 +105,7 @@ export interface SimulationChildRequest {
 	steps: SimulationStep[];
 	vars: Record<string, string>;
 	commandResponses: Record<string, SimulationCommandResponseSpec>;
+	devices?: Record<string, Record<string, unknown>>;
 	capabilities?: string[];
 	timeoutMs: number;
 	deviceId: string;

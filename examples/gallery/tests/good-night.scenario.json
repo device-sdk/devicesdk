@@ -1,0 +1,46 @@
+{
+  "description": "Closes the garage also when the light is offline",
+  "devices": {
+    "garage-door": {
+      "setDoor": null
+    }
+  },
+  "steps": [
+    {
+      "connect": true
+    },
+    {
+      "message": {
+        "type": "button_event",
+        "payload": {
+          "pin": 2,
+          "event": "click"
+        }
+      },
+      "expect": {
+        "calls": [
+          {
+            "device": "light-switch",
+            "method": "setLight",
+            "args": [
+              false
+            ]
+          },
+          {
+            "device": "garage-door",
+            "method": "setDoor",
+            "args": [
+              false
+            ]
+          }
+        ],
+        "logs": [
+          {
+            "level": "error",
+            "contains": "light-switch"
+          }
+        ]
+      }
+    }
+  ]
+}

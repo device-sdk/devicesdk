@@ -1,5 +1,5 @@
 import type { DeviceHarness } from "./harness.js";
-import type { ScenarioStep } from "./types.js";
+import type { RecordedCall, ScenarioStep } from "./types.js";
 
 /**
  * Executes one declarative harness step (`connect` / `disconnect` / `message`
@@ -95,6 +95,7 @@ function evaluateExpectation(
 	harness: DeviceHarness,
 	output: {
 		commands: { type: string; payload: unknown }[];
+		calls: RecordedCall[];
 		logs: { level: string; message: string }[];
 	},
 ): string[] {
@@ -123,6 +124,32 @@ function evaluateExpectation(
 				) {
 					failures.push(
 						`command[${i}] (${got.type}): expected payload ${describe(want.payload)}, got ${describe(got.payload)}`,
+					);
+				}
+			});
+		}
+	}
+
+	if (expect.calls) {
+		const show = (call: { device?: string; method?: string }) =>
+			`${call.device ?? "*"}.${call.method ?? "*"}`;
+		const expected = expect.calls;
+		const actual = output.calls;
+		if (expected.length !== actual.length) {
+			failures.push(
+				`expected ${expected.length} call(s) [${expected.map(show).join(", ")}], got ${actual.length} [${actual.map(show).join(", ")}]`,
+			);
+		} else {
+			expected.forEach((want, i) => {
+				const got = actual[i];
+				if (
+					(want.device !== undefined && want.device !== got.device) ||
+					(want.method !== undefined && want.method !== got.method)
+				) {
+					failures.push(`call[${i}]: expected ${show(want)}, got ${show(got)}`);
+				} else if (want.args !== undefined && !deepEqual(want.args, got.args)) {
+					failures.push(
+						`call[${i}] (${show(got)}): expected args ${describe(want.args)}, got ${describe(got.args)}`,
 					);
 				}
 			});
@@ -185,6 +212,7 @@ export async function runHarnessScenario(
 			(key) => (step as Record<string, unknown>)[key] !== undefined,
 		);
 		const commandStart = hasAction ? harness.commands.length : 0;
+		const callStart = hasAction ? harness.calls.length : 0;
 		const logStart = hasAction ? harness.logs.length : 0;
 		const errorStart = hasAction ? harness.errors.length : 0;
 
@@ -226,6 +254,7 @@ export async function runHarnessScenario(
 		failures.push(
 			...evaluateExpectation(step.expect, harness, {
 				commands: harness.commands.slice(commandStart),
+				calls: harness.calls.slice(callStart),
 				logs: harness.logs.slice(logStart),
 			}),
 		);

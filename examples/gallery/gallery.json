@@ -23,6 +23,10 @@
     {
       "id": "appliances",
       "title": "Energy and appliances"
+    },
+    {
+      "id": "several",
+      "title": "Several boards"
     }
   ],
   "examples": [
@@ -1338,6 +1342,212 @@
           "type": "button",
           "title": "Feed now",
           "method": "feed"
+        }
+      ]
+    },
+    {
+      "id": "wireless-switch",
+      "title": "Wireless light switch",
+      "category": "several",
+      "description": "A button in any room that switches a lamp on another board, without a wire between them.",
+      "how": "Each click goes to your server, which switches the other board. So this button needs the server and the Wi-Fi, and the button of the lamp itself does not. The two boards never talk to each other.",
+      "parts": [
+        "Push button"
+      ],
+      "pins": [
+        {
+          "name": "BUTTON_PIN",
+          "kind": "digital",
+          "connect": "Button, one leg"
+        }
+      ],
+      "wiring": [
+        "Button: the other leg to GND."
+      ],
+      "variables": [],
+      "links": [
+        {
+          "name": "LIGHT_DEVICE",
+          "description": "The board with the lamp",
+          "examples": [
+            "light-switch",
+            "led-dimmer"
+          ]
+        }
+      ],
+      "entities": [],
+      "alerts": [],
+      "panel": []
+    },
+    {
+      "id": "room-heater",
+      "title": "Heater with a sensor in another room",
+      "category": "several",
+      "description": "Switches a heater by the temperature that another board measures, at the place where you sit.",
+      "how": "The heater asks for the temperature every minute. It turns off when the last measurement is more than 5 minutes old, and also when its board loses the server for a minute. Do not use it as the only protection against frost or overheating.",
+      "parts": [
+        "Relay module (3.3 V input)",
+        "Heater"
+      ],
+      "pins": [
+        {
+          "name": "RELAY_PIN",
+          "kind": "digital",
+          "connect": "Relay module, IN"
+        }
+      ],
+      "wiring": [
+        "Relay module: VCC to 5V (VBUS on a Pico), GND to GND. Use one that switches at 3.3 V."
+      ],
+      "variables": [],
+      "links": [
+        {
+          "name": "SENSOR_DEVICE",
+          "description": "The board with the sensor",
+          "examples": [
+            "room-climate"
+          ]
+        }
+      ],
+      "entities": [
+        {
+          "entity_id": "target",
+          "type": "number",
+          "name": "Target",
+          "source": "user",
+          "method": "setTarget",
+          "min": 5,
+          "max": 30,
+          "step": 0.5,
+          "unit": "°C"
+        },
+        {
+          "entity_id": "heating",
+          "type": "binary_sensor",
+          "name": "Heating",
+          "source": "user",
+          "device_class": "heat"
+        }
+      ],
+      "alerts": [],
+      "panel": [
+        {
+          "type": "slider",
+          "title": "Target",
+          "unit": "°C",
+          "entity": "target",
+          "method": "setTarget",
+          "min": 5,
+          "max": 30,
+          "step": 0.5
+        },
+        {
+          "type": "value",
+          "title": "Heating",
+          "entity": "heating"
+        }
+      ]
+    },
+    {
+      "id": "leak-sensor",
+      "title": "More leak sensors",
+      "category": "several",
+      "description": "A leak sensor under the sink or the washing machine that closes the valve on another board.",
+      "how": "Install it on as many boards as you want. While the floor is wet, it closes the water again every minute, so the valve also closes when its board was offline. **Open the water** of the other board works for longer than a minute only after all the sensors are dry.",
+      "parts": [
+        "Water leak sensor module with a digital output"
+      ],
+      "pins": [
+        {
+          "name": "LEAK_PIN",
+          "kind": "digital",
+          "connect": "Leak sensor, DO"
+        }
+      ],
+      "wiring": [
+        "Leak sensor: VCC to 3V3, GND to GND."
+      ],
+      "variables": [],
+      "links": [
+        {
+          "name": "VALVE_DEVICE",
+          "description": "The board with the valve",
+          "examples": [
+            "water-leak"
+          ]
+        }
+      ],
+      "entities": [
+        {
+          "entity_id": "leak",
+          "type": "binary_sensor",
+          "name": "Water leak",
+          "source": "user",
+          "device_class": "moisture"
+        }
+      ],
+      "alerts": [
+        {
+          "name": "Water leak",
+          "entity_id": "leak",
+          "condition": "equals",
+          "value": true,
+          "for_seconds": 0
+        }
+      ],
+      "panel": [
+        {
+          "type": "value",
+          "title": "Water leak",
+          "entity": "leak"
+        }
+      ]
+    },
+    {
+      "id": "good-night",
+      "title": "Good night button",
+      "category": "several",
+      "description": "One button at the bed turns the light off and closes the garage.",
+      "how": "It calls the scripts of the two other boards. When one of them is offline, the other still does its part, and the log tells what failed. To add more boards, copy one line of `goodNight` for each. Make sure that your garage door motor stops when something is in the way.",
+      "parts": [
+        "Push button"
+      ],
+      "pins": [
+        {
+          "name": "BUTTON_PIN",
+          "kind": "digital",
+          "connect": "Button, one leg"
+        }
+      ],
+      "wiring": [
+        "Button: the other leg to GND."
+      ],
+      "variables": [],
+      "links": [
+        {
+          "name": "LIGHT_DEVICE",
+          "description": "The board with the lamp",
+          "examples": [
+            "light-switch",
+            "led-dimmer",
+            "motion-light"
+          ]
+        },
+        {
+          "name": "GARAGE_DEVICE",
+          "description": "The board at the garage",
+          "examples": [
+            "garage-door"
+          ]
+        }
+      ],
+      "entities": [],
+      "alerts": [],
+      "panel": [
+        {
+          "type": "button",
+          "title": "Good night",
+          "method": "goodNight"
         }
       ]
     }

@@ -102,10 +102,25 @@ sidebar:
 	if (example.parts.length > 0) {
 		sections.push("## Parts", list(["A supported board", ...example.parts]));
 	}
+	if (example.links?.length) {
+		sections.push(
+			"## Other boards",
+			"Install these first, on other devices of the same project:",
+			list(
+				example.links.map(({ name, description, examples }) => {
+					const names = examples.map((id) => {
+						const other = GALLERY.examples.find((item) => item.id === id);
+						return `[${other?.title}](/automations/${id}/)`;
+					});
+					return `${description}: ${new Intl.ListFormat("en", { type: "disjunction" }).format(names)}. \`${name}\` in the script is the name of that device.`;
+				}),
+			),
+		);
+	}
 	if (example.pins.length > 0) sections.push("## Wiring", wiring(example));
 	sections.push(
 		"## Script",
-		`In the dashboard, open **Gallery** and choose **${example.title}**. It puts in the pins of your board and your time zone. With the [CLI](/automations/#with-the-cli), copy this and change the pins to those of your board:`,
+		`In the dashboard, open **Gallery** and choose **${example.title}**. It puts in the pins of your board${example.links?.length ? ", the names of the other devices" : ""} and your time zone. With the [CLI](/automations/#with-the-cli), copy this and change the pins to those of your board:`,
 		`\`\`\`typescript\n${example.script.trim()}\n\`\`\``,
 	);
 	if (example.variables.length > 0) {

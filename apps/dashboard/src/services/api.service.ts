@@ -1341,6 +1341,8 @@ export interface ExampleDetail extends ExampleSummary {
   pins: { name: string; pin: number; connect: string }[];
   wiring: string[];
   variables: { key: string; description: string; example: string }[];
+  /** Other devices that the script calls. `examples` are what they can have. */
+  links: { name: string; description: string; examples: string[]; device: string }[];
   entities: unknown[];
   alerts: (AlertRuleInput & { name: string })[];
   panel: PanelCard[];
@@ -1355,12 +1357,19 @@ export const exampleService = {
   },
 
   /** The script, the wiring and the panel for this board and device. */
-  async get(id: string, board: FlashDeviceType, deviceId?: string): Promise<ExampleDetail> {
+  async get(
+    id: string,
+    board: FlashDeviceType,
+    deviceId?: string,
+    links: Record<string, string> = {},
+  ): Promise<ExampleDetail> {
     const query = new URLSearchParams({
       device_type: board,
       time_zone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
       ...(deviceId ? { device_id: deviceId } : {}),
     });
+    const chosen = Object.entries(links).map((link) => link.join(':'));
+    if (chosen.length > 0) query.set('links', chosen.join(','));
     const data = await api.call<ApiResponse<ExampleDetail>>(
       `/v1/examples/${encodeURIComponent(id)}?${query}`,
     );

@@ -60,9 +60,11 @@ shared `@devicesdk/core/engine`, and the simulator binary dependency is gone.
 - Prometheus-compatible `/metrics` endpoint - _shipped,_ with its own token.
 - Alerts (webhook, ntfy), device actions over HTTP and signed webhooks -
   _shipped._
+- Modbus RTU over RS485 in scripts - _shipped._ _Next:_ test it with a real
+  meter.
 - Script editor in the dashboard - _shipped,_ for single-file TypeScript.
 
 ## Docs & community
 
 - Gallery of automations - _shipped:_ `examples/gallery`, in the dashboard, the
-  docs and MCP. _Next:_ automations with more than one device.
+  docs and MCP, with some that use several boards.

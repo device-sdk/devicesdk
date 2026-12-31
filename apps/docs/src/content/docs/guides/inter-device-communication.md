@@ -146,6 +146,7 @@ A calls B, B calls C, C calls D: that is 3 calls deep, the maximum. One more fai
 
 ## Next steps
 
+- [Automations with several boards](/automations/#several-boards) - ready to install, such as a wireless light switch.
 - [Two devices that talk to each other](/recipes/two-devices-rpc/) - a complete project with a sensor and a fan.
 - [Actions](/guides/actions/) - call the same methods from outside, over HTTP or a webhook.
 - [Device entrypoints](/concepts/entrypoints/) - the methods that DeviceSDK calls.

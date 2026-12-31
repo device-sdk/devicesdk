@@ -600,6 +600,18 @@ export const TOOL_OUTPUT_SCHEMAS = {
 							.passthrough(),
 					)
 					.optional(),
+				calls: z
+					.array(
+						z
+							.object({
+								device: z.string(),
+								method: z.string(),
+								args: z.unknown().optional(),
+								at: z.number(),
+							})
+							.passthrough(),
+					)
+					.optional(),
 				state: z
 					.array(
 						z

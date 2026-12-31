@@ -34,7 +34,7 @@ Each device runs in its own process, so a script that never ends fails after 20 
 
 A device without a scenario file gets a smoke test. The harness connects the device, runs each cron once and disconnects it. The test fails if a handler throws or never finishes.
 
-The report has the result of the connection and of each cron, the errors, and the commands, logs, state and KV of the script. To check them, write a scenario.
+The report has the result of the connection and of each cron, the errors, and the commands, calls to other devices, logs, state and KV of the script. To check them, write a scenario.
 
 ## Scenario mode
 
@@ -114,6 +114,7 @@ The steps run in order and the scenario stops at the first one that fails.
 | `description` | Text for people | |
 | `vars` | Strings for `this.env.VARS`. They win over `.dev.vars` | none |
 | `commandResponses` | What the board answers, by command type | realistic values |
+| `devices` | [Other devices](#other-devices) that the script calls | none |
 | `capabilities` | Command types the board supports. Others fail with `command_not_supported` | all |
 | `stepTimeoutMs` | Limit of each step | `10000` |
 | `commandTimeoutMs` | Limit of a command that gets no answer | `5000` |
@@ -133,11 +134,12 @@ A step has one action, an `expect`, or both. It can also have a `description`, w
 
 ### Expectations
 
-`commands` and `logs` compare with what that step produced. In a step without an action, they compare with everything since the start.
+`commands`, `calls` and `logs` compare with what that step produced. In a step without an action, they compare with everything since the start.
 
 | Field | Passes when |
 |---|---|
 | `commands` | The commands are the same, in the same order and number. `type` and `payload` are optional, but a `payload` must match completely |
+| `calls` | The calls to other devices are the same, in the same order and number. `device`, `method` and `args` are optional |
 | `logs` | Each entry matches a log line that contains `contains`, with that `level` if you give one. Extra lines are fine |
 | `state` | The last value of each entity is equal |
 | `kv` | The stored value of each key is equal |
@@ -155,6 +157,29 @@ Without `commandResponses` the board answers with normal values: pins are low, a
 | `error` | Fail with `Device error: <text>` |
 | `timeout: true` | Never answer |
 | `delayMs` | Wait before answering |
+
+### Other devices
+
+Each device runs alone in its test. For a script that calls [other devices](/guides/inter-device-communication/), `devices` says what each method of them returns, and `expect.calls` checks the calls:
+
+```json
+{
+  "devices": { "lamp": { "isOn": true, "setPower": null } },
+  "steps": [
+    {
+      "call": "goodNight",
+      "expect": {
+        "calls": [
+          { "device": "lamp", "method": "isOn" },
+          { "device": "lamp", "method": "setPower", "args": [false] }
+        ]
+      }
+    }
+  ]
+}
+```
+
+A call to a device or a method that is not there fails. Use that to test a device that does not answer.
 
 ### Scenarios in TypeScript
 
@@ -189,6 +214,7 @@ export default defineScenario({
         "crons": [],
         "logs": [],
         "commands": [],
+        "calls": [],
         "state": [],
         "kv": {},
         "durationMs": 40

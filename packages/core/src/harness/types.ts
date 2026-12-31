@@ -38,6 +38,20 @@ export interface RecordedCommand {
 	at: number;
 }
 
+/** One call that the script made to another device (`this.env.DEVICES`). */
+export interface RecordedCall {
+	device: string;
+	method: string;
+	args: unknown[];
+	at: number;
+}
+
+/**
+ * A pretend device for `this.env.DEVICES`: what each of its methods returns.
+ * A function gets the arguments of the call.
+ */
+export type FakeDevice = Record<string, unknown>;
+
 /** One `this.env.DEVICE.emitState(...)` call. */
 export interface StateEmission {
 	entityId: string;
@@ -89,8 +103,9 @@ export interface HarnessOptions {
 	 * every harness in the project and add each harness under its device slug:
 	 * `const registry = {}; createHarness({devices: registry}); registry.a = ...`.
 	 * Lookups happen at call time, so cycles between devices work.
+	 * A plain object is a pretend device, see {@link FakeDevice}.
 	 */
-	devices?: Record<string, DeviceHarness>;
+	devices?: Record<string, DeviceHarness | FakeDevice>;
 	/** Command types the simulated firmware implements. Defaults to all. */
 	capabilities?: readonly DeviceCommandType[];
 	/** Per-command response overrides, keyed by command type. */
@@ -115,6 +130,12 @@ export interface ExpectedCommand {
 	payload?: unknown;
 }
 
+export interface ExpectedCall {
+	device?: string;
+	method?: string;
+	args?: unknown[];
+}
+
 export interface ExpectedLog {
 	level?: string;
 	contains: string;
@@ -127,12 +148,14 @@ export interface ExpectedLog {
  *   everything since the start when the step has no action, only `expect`).
  *   `commands` matches in order and exact count; `logs` requires each entry to
  *   match at least one captured line (extra lines allowed).
+ * - `calls` does the same as `commands` for the calls to other devices.
  * - `state` checks the last emitted value for each entity id.
  * - `kv` checks stored values (JSON deep equality).
  * - `error` expects the step to fail. Without it, a thrown error fails the step.
  */
 export interface ScenarioExpectation {
 	commands?: ExpectedCommand[];
+	calls?: ExpectedCall[];
 	logs?: ExpectedLog[];
 	state?: Record<string, unknown>;
 	kv?: Record<string, unknown>;
@@ -161,6 +184,8 @@ export interface Scenario {
 	vars?: Record<string, string>;
 	capabilities?: readonly DeviceCommandType[];
 	commandResponses?: Record<string, CommandResponseSpec>;
+	/** Other devices of the project: what each method returns. */
+	devices?: Record<string, FakeDevice>;
 	stepTimeoutMs?: number;
 	commandTimeoutMs?: number;
 	steps: ScenarioStep[];

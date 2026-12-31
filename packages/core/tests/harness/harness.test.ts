@@ -6,6 +6,7 @@ import {
 	MAX_CALL_DEPTH,
 } from "../../src/harness/harness";
 import { executeHarnessStep } from "../../src/harness/steps";
+import { runHarnessScenario } from "../../src/harness/steps.js";
 import {
 	defineScenario,
 	type HarnessEntrypoint,
@@ -389,6 +390,37 @@ describe("inter-device RPC", () => {
 		await expect(h.call("go")).rejects.toThrow(
 			/Device "ghost" not found in project/,
 		);
+	});
+
+	test("a scenario has pretend devices and checks the calls", async () => {
+		const run = async (args: unknown[]) => {
+			const h = await createHarness({
+				entrypoint: class {
+					env: any;
+					constructor(_c: unknown, env: unknown) {
+						this.env = env;
+					}
+					async go() {
+						const on = await this.env.DEVICES.lamp.isOn("a");
+						await this.env.DEVICE.emitState("on", on);
+					}
+				} as unknown as HarnessEntrypoint,
+				devices: { lamp: { isOn: true } },
+			});
+			return runHarnessScenario(h, {
+				steps: [
+					{
+						call: "go",
+						expect: {
+							calls: [{ device: "lamp", method: "isOn", args }],
+							state: { on: true },
+						},
+					},
+				],
+			});
+		};
+		expect((await run(["a"])).errors).toEqual([]);
+		expect((await run(["b"])).errors[0].message).toContain("expected args");
 	});
 
 	test("lifecycle hooks are blocked over RPC", async () => {

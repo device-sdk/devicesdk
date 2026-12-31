@@ -45,6 +45,14 @@
           "light": false
         }
       }
+    },
+    {
+      "call": "toggleLight",
+      "expect": {
+        "state": {
+          "light": true
+        }
+      }
     }
   ]
 }

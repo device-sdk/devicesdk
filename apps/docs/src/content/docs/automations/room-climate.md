@@ -42,6 +42,7 @@ const SCL_PIN = 5;
 
 export class RoomClimate extends DeviceEntrypoint {
   crons = { measure: "* * * * *" }; // every minute
+  private last?: { celsius: number; at: number };
   // Some modules use the address "0x77".
   private sensor = new BME280(this.env.DEVICE, { address: "0x76" });
 
@@ -54,12 +55,20 @@ export class RoomClimate extends DeviceEntrypoint {
 
   async onCron() {
     const { temperatureC, humidityPct, pressureHpa } = await this.sensor.read();
+    this.last = { celsius: temperatureC, at: Date.now() };
     await this.env.DEVICE.emitState("temperature", temperatureC);
     await this.env.DEVICE.emitState("pressure", pressureHpa);
     // A BMP280 looks the same, but does not measure humidity.
     if (humidityPct !== undefined) {
       await this.env.DEVICE.emitState("humidity", humidityPct);
     }
+  }
+
+  /** For the scripts of other boards. */
+  async getTemperature() {
+    if (!this.last) return null;
+    const { celsius, at } = this.last;
+    return { celsius, minutesOld: (Date.now() - at) / 60_000 };
   }
 }
 ```

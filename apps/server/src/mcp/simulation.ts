@@ -15,6 +15,7 @@ import { logger } from "../foundation/logger";
 import type { SimulationPolicy } from "./simulationPolicy";
 import { bwrapCommandArgs, simulationSystemdPrefix } from "./simulationPolicy";
 import {
+	MAX_CALLS,
 	MAX_COMMANDS,
 	MAX_ERROR_CHARS,
 	MAX_KV_KEYS,
@@ -278,6 +279,18 @@ const childResultSchema = z
 					.strict(),
 			)
 			.max(MAX_COMMANDS),
+		calls: z
+			.array(
+				z
+					.object({
+						device: z.string().max(128),
+						method: z.string().max(128),
+						args: z.unknown(),
+						at: z.number(),
+					})
+					.strict(),
+			)
+			.max(MAX_CALLS),
 		state: z
 			.array(
 				z
@@ -298,6 +311,7 @@ const childResultSchema = z
 			.object({
 				logs: z.boolean(),
 				commands: z.boolean(),
+				calls: z.boolean(),
 				state: z.boolean(),
 				kv: z.boolean(),
 			})
@@ -330,6 +344,12 @@ function toResult(validated: ValidatedResult): SimulationResult {
 			type: command.type,
 			payload: command.payload,
 			at: command.at,
+		})),
+		calls: validated.calls.map((call) => ({
+			device: call.device,
+			method: call.method,
+			args: call.args,
+			at: call.at,
 		})),
 		state: validated.state.map((entry) => ({
 			entityId: entry.entityId,
@@ -481,6 +501,7 @@ export async function runSimulation(
 		steps: request.steps,
 		vars: request.vars,
 		commandResponses: request.commandResponses ?? {},
+		devices: request.devices,
 		capabilities: request.capabilities,
 		timeoutMs,
 		deviceId: request.deviceId,

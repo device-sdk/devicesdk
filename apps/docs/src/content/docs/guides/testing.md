@@ -106,7 +106,7 @@ npx devicesdk build && npx vitest run
 | `vars` | Values of `this.env.VARS` | none |
 | `commandResponses` | [Answers of the board](/cli/test/#answers-from-the-board) by command type. A value can also be a function that gets the command | realistic values |
 | `capabilities` | Command types the board supports. Others throw `command_not_supported` | all |
-| `devices` | Other harnesses the script can call, see [Test two devices together](#test-two-devices-together) | none |
+| `devices` | Other harnesses the script can call, see [Test two devices together](#test-two-devices-together), or [what their methods return](/cli/test/#other-devices) | none |
 | `now` | Start of the clock, in epoch milliseconds | current time |
 | `stepTimeoutMs` | Limit of each call to the harness | `10000` |
 | `commandTimeoutMs` | Limit of a command that gets no answer | `5000` |
@@ -127,6 +127,7 @@ Then check what happened:
 | Property | Content |
 |---|---|
 | `h.commands` | Commands sent to the board: `type`, `payload` |
+| `h.calls` | Calls to other devices: `device`, `method`, `args` |
 | `h.logs` | Output of `console.*` and `persistLog`: `level`, `message` |
 | `h.state` | Every `emitState`: `entityId`, `value` |
 | `h.lastState` | Last value of each entity |

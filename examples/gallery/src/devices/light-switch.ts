@@ -13,10 +13,7 @@ export class LightSwitch extends DeviceEntrypoint {
       },
     ]);
     // Somebody can have used the button while the server was away.
-    const relay = await this.env.DEVICE.getPinState(RELAY_PIN, "digital");
-    if (relay.type === "pin_state_update") {
-      await this.env.DEVICE.emitState("light", relay.payload.value === "high");
-    }
+    await this.env.DEVICE.emitState("light", await this.isOn());
   }
 
   async onMessage(message: DeviceResponse) {
@@ -28,5 +25,14 @@ export class LightSwitch extends DeviceEntrypoint {
   async setLight(on: boolean) {
     await this.env.DEVICE.setGpioState(RELAY_PIN, on ? "high" : "low");
     await this.env.DEVICE.emitState("light", on);
+  }
+
+  async toggleLight() {
+    await this.setLight(!(await this.isOn()));
+  }
+
+  private async isOn() {
+    const relay = await this.env.DEVICE.getPinState(RELAY_PIN, "digital");
+    return relay.type === "pin_state_update" && relay.payload.value === "high";
   }
 }

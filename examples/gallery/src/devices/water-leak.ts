@@ -19,6 +19,12 @@ export class WaterLeak extends DeviceEntrypoint {
     if (message.type === "local_rule") await this.report(true);
   }
 
+  /** For the leak sensors on other boards. */
+  async closeWater() {
+    await this.env.DEVICE.setGpioState(VALVE_PIN, "high");
+    await this.report(true);
+  }
+
   /** Call it after you dried the sensor. */
   async openWater() {
     const sensor = await this.env.DEVICE.getPinState(LEAK_PIN, "digital");

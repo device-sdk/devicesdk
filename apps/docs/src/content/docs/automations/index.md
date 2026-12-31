@@ -49,6 +49,13 @@ Ready-made automations: choose one, connect the parts and install it from the da
 - **[Freezer alarm](/automations/freezer-alarm/)** Warns you when the freezer gets too warm, before the food is lost.
 - **[Pet feeder](/automations/pet-feeder/)** Gives your pet a portion of food twice a day, or when you press the button.
 
+## Several boards
+
+- **[Wireless light switch](/automations/wireless-switch/)** A button in any room that switches a lamp on another board, without a wire between them.
+- **[Heater with a sensor in another room](/automations/room-heater/)** Switches a heater by the temperature that another board measures, at the place where you sit.
+- **[More leak sensors](/automations/leak-sensor/)** A leak sensor under the sink or the washing machine that closes the valve on another board.
+- **[Good night button](/automations/good-night/)** One button at the bed turns the light off and closes the garage.
+
 ## Install one from the dashboard
 
 1. Open **Gallery** and choose an automation.

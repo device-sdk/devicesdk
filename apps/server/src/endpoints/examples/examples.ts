@@ -46,6 +46,18 @@ export const exampleDetail = z.object({
 			}),
 		)
 		.describe("Environment variables of the project that the script reads."),
+	links: z
+		.array(
+			z.object({
+				name: z.string(),
+				description: z.string(),
+				examples: z.array(z.string()),
+				device: z.string(),
+			}),
+		)
+		.describe(
+			"Other devices of the project that the script calls. `name` is the constant in the script, `device` its value, and `examples` the automations that the other device can have.",
+		),
 	entities: z.array(HaEntityDeclarationSchema),
 	alerts: z.array(z.object(alertRuleFields)),
 	panel: panelCards,
@@ -62,6 +74,14 @@ export const exampleQuery = {
 		.regex(/^[a-z][a-z0-9-]{0,35}$/)
 		.default("my-device")
 		.describe("Slug of the device, for the cards in `panel`."),
+	links: z
+		.string()
+		.max(400)
+		.regex(/^[A-Z_]+:[a-z][a-z0-9-]{0,35}(,[A-Z_]+:[a-z][a-z0-9-]{0,35})*$/)
+		.optional()
+		.describe(
+			"Devices for the `links` of the automation, for example `LIGHT_DEVICE:hall,GARAGE_DEVICE:garage`.",
+		),
 	time_zone: z
 		.string()
 		.regex(/^[A-Za-z0-9_+/-]{1,64}$/)
@@ -120,7 +140,10 @@ export class GetExample extends BaseRoute {
 					z.object({ success: z.boolean(), result: exampleDetail }),
 				),
 			},
-			"400": { description: "This board cannot run the automation" },
+			"400": {
+				description:
+					"This board cannot run the automation, or a link is unknown",
+			},
 			"404": { description: "No automation with this id" },
 		},
 	};
@@ -141,12 +164,27 @@ export class GetExample extends BaseRoute {
 				400,
 			);
 		}
+		const links = Object.fromEntries(
+			(query.links?.split(",") ?? []).map((link) => link.split(":")),
+		) as Record<string, string>;
+		const names = (example.links ?? []).map(({ name }) => name);
+		const unknown = Object.keys(links).find((name) => !names.includes(name));
+		if (unknown) {
+			return c.json(
+				{
+					success: false,
+					error: `"${example.title}" has no link ${unknown}. Links: ${names.join(", ") || "none"}`,
+				},
+				400,
+			);
+		}
 		return c.json({
 			success: true,
 			result: exampleFor(example, {
 				board: query.device_type,
 				device: query.device_id,
 				timeZone: query.time_zone,
+				links,
 			}),
 		});
 	}

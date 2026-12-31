@@ -45,6 +45,8 @@ test("says why an automation is not available", async () => {
 		["/v1/examples/wake-up-light?device_type=esp32", 400],
 		["/v1/examples/blink?device_type=esp8266", 400],
 		["/v1/examples/pet-feeder?time_zone=Mars/Base", 400],
+		["/v1/examples/blink?links=LIGHT_DEVICE:hall", 400],
+		['/v1/examples/wireless-switch?links=LIGHT_DEVICE:"', 400],
 	] as const;
 	for (const [path, status] of cases) {
 		expect({ path, status: (await srv.get(path, { token })).status }).toEqual({
@@ -52,6 +54,16 @@ test("says why an automation is not available", async () => {
 			status,
 		});
 	}
+});
+
+test("a script gets the names of the other devices", async () => {
+	const res = await srv.get(
+		"/v1/examples/good-night?links=LIGHT_DEVICE:hall,GARAGE_DEVICE:cars",
+		{ token },
+	);
+	const { result } = res.body as { result: { script: string } };
+	expect(result.script).toContain('const LIGHT_DEVICE = "hall";');
+	expect(result.script).toContain('const GARAGE_DEVICE = "cars";');
 });
 
 test("a device accepts everything that an automation has", async () => {

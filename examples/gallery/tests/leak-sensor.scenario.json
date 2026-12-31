@@ -1,0 +1,82 @@
+{
+  "description": "Closes the valve of the other board until the floor is dry",
+  "devices": {
+    "water-leak": {
+      "closeWater": null
+    }
+  },
+  "commandResponses": {
+    "get_pin_state": {
+      "response": {
+        "type": "pin_state_update",
+        "payload": {
+          "pin": 2,
+          "mode": "digital",
+          "value": "high"
+        }
+      }
+    }
+  },
+  "steps": [
+    {
+      "connect": true,
+      "expect": {
+        "calls": [],
+        "state": {
+          "leak": false
+        }
+      }
+    },
+    {
+      "message": {
+        "type": "gpio_state_changed",
+        "payload": {
+          "pin": 2,
+          "state": "low"
+        }
+      },
+      "expect": {
+        "calls": [
+          {
+            "device": "water-leak",
+            "method": "closeWater"
+          }
+        ],
+        "state": {
+          "leak": true
+        }
+      }
+    },
+    {
+      "tick": "* * * * *",
+      "expect": {
+        "calls": [
+          {
+            "method": "closeWater"
+          }
+        ]
+      }
+    },
+    {
+      "message": {
+        "type": "gpio_state_changed",
+        "payload": {
+          "pin": 2,
+          "state": "high"
+        }
+      },
+      "expect": {
+        "calls": [],
+        "state": {
+          "leak": false
+        }
+      }
+    },
+    {
+      "tick": "* * * * *",
+      "expect": {
+        "calls": []
+      }
+    }
+  ]
+}

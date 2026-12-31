@@ -268,6 +268,27 @@ export class Typed extends DeviceEntrypoint {
 		expect(JSON.stringify(outcome.structured)).toContain("typed 42");
 	});
 
+	test("pretend devices answer, and the result has the calls", async () => {
+		const outcome = await simulate(owner.token, {
+			projectId: "sim",
+			deviceId: "dev",
+			script: `import { DeviceEntrypoint } from "@devicesdk/core";
+export class Sim extends DeviceEntrypoint {
+	async go() {
+		console.log("lamp " + (await this.env.DEVICES.lamp.isOn(1)));
+	}
+}`,
+			steps: [{ call: "go" }],
+			devices: { lamp: { isOn: true } },
+		});
+		expect(outcome.isError).toBe(false);
+		const result = resultOf(outcome) as Record<string, unknown>;
+		expect(result.calls).toMatchObject([
+			{ device: "lamp", method: "isOn", args: [1] },
+		]);
+		expect(JSON.stringify(result.logs)).toContain("lamp true");
+	});
+
 	test("commandResponses override defaults and capabilities gate commands", async () => {
 		const withResponse = await simulate(owner.token, {
 			projectId: "sim",

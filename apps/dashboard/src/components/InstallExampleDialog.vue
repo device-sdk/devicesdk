@@ -65,6 +65,25 @@
             :placeholder="variable.example"
             :hint="saved.has(variable.key) ? 'Already set. Leave empty to keep it' : variable.description"
           />
+          <template v-for="link in example.links" :key="link.name">
+            <q-select
+              v-if="others.length"
+              v-model="links[link.name]"
+              :options="others"
+              outlined
+              emit-value
+              map-options
+              :label="link.description"
+              :hint="`A device with ${titles(link.examples)}`"
+              :rules="[(slug: string) => Boolean(slug) || 'Choose a device']"
+            />
+          </template>
+          <div v-if="example.links.length && !others.length && !loading" class="note note--amber">
+            <q-icon name="warning" />
+            <div class="fill">
+              This works together with another board. First install {{ needed }} in this project.
+            </div>
+          </div>
           <div v-if="replaces" class="note note--amber">
             <q-icon name="warning" />
             <div class="fill">This replaces the script and the Home Assistant entities of the device.</div>
@@ -72,7 +91,7 @@
         </q-card-section>
         <q-card-actions>
           <q-btn v-close-popup flat label="Cancel" :disable="installing" />
-          <q-btn unelevated color="primary" label="Install" type="submit" :loading="installing" :disable="loading" />
+          <q-btn unelevated color="primary" label="Install" type="submit" :loading="installing" :disable="loading || (example.links.length > 0 && !others.length)" />
         </q-card-actions>
       </q-form>
     </q-card>
@@ -93,6 +112,7 @@ import {
   deviceService,
   envVarService,
   type ExampleDetail,
+  type ExampleSummary,
   exampleService,
   type FlashDeviceType,
   type Project,
@@ -119,6 +139,8 @@ const device = ref(NEW);
 const newProject = ref('');
 const newDevice = ref('');
 const variables = ref<Record<string, string>>({});
+const links = ref<Record<string, string>>({});
+const examples = ref<ExampleSummary[]>([]);
 const loading = ref(false);
 const installing = ref(false);
 const error = ref<string | null>(null);
@@ -136,6 +158,13 @@ const boardOptions = computed(() =>
 );
 const selected = computed(() => devices.value.find((d) => d.device_id === device.value));
 const replaces = computed(() => Boolean(selected.value?.current_version_id));
+/** The devices that the script can call. */
+const others = computed(() => deviceOptions.value.filter(({ value }) => value !== NEW && value !== device.value));
+const titles = (ids: string[]) =>
+  new Intl.ListFormat('en', { type: 'disjunction' }).format(
+    ids.map((id) => examples.value.find((item) => item.id === id)?.title ?? id),
+  );
+const needed = computed(() => props.example.links.map((link) => titles(link.examples)).join(', and '));
 const isFree = (slug: string) =>
   !devices.value.some((d) => d.device_id === slug) || 'This device exists already: choose it above';
 
@@ -144,8 +173,10 @@ async function reset() {
   newDevice.value = props.example.id;
   newProject.value = '';
   variables.value = {};
+  links.value = {};
   loading.value = true;
   try {
+    if (props.example.links.length) ({ examples: examples.value } = await exampleService.list());
     projects.value = (await projectService.getAll()).filter((p) => p.role !== 'view');
     const first = projects.value[0]?.project_slug ?? NEW;
     if (project.value === NEW || !projects.value.some((p) => p.project_slug === project.value)) {
@@ -164,6 +195,7 @@ async function loadProject() {
   device.value = NEW;
   devices.value = [];
   saved.value = new Set();
+  links.value = {};
   if (slug === NEW) return;
   const [found, vars] = await Promise.all([
     deviceService.getAll(slug),
@@ -172,6 +204,13 @@ async function loadProject() {
   if (project.value !== slug) return;
   devices.value = found;
   saved.value = new Set(vars.map((v) => v.key));
+  // A device from the gallery has the name of its automation, unless changed.
+  links.value = Object.fromEntries(
+    props.example.links.map(({ name, examples: ids }) => [
+      name,
+      found.find((d) => ids.some((id) => d.device_id.startsWith(id)))?.device_id ?? '',
+    ]),
+  );
 }
 
 watch(
@@ -186,6 +225,10 @@ watch(project, () => {
   loadProject().catch((e: unknown) => {
     error.value = e instanceof Error ? e.message : 'Failed to load the devices';
   });
+});
+
+watch(device, (slug) => {
+  for (const [name, other] of Object.entries(links.value)) if (other === slug) links.value[name] = '';
 });
 
 // A device that connected before knows its board.
@@ -216,7 +259,7 @@ async function install() {
       devices.value.push(created);
       device.value = created.device_id;
     }
-    const example = await exampleService.get(props.example.id, props.board, device.value);
+    const example = await exampleService.get(props.example.id, props.board, device.value, links.value);
     await installExample(project.value, device.value, example, variables.value);
     $q.notify({ type: 'positive', message: `${example.title} installed` });
     emit('update:modelValue', false);

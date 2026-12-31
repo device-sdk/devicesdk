@@ -1735,7 +1735,7 @@
 			{
 				"name": "devicesdk_get_example",
 				"title": "Get an automation of the gallery",
-				"description": "Get a tested automation with parts, wiring and script for one board. To install it: `variables` with devicesdk_env_set, `entities` with devicesdk_set_entities, `alerts` with devicesdk_create_alert, `panel` added to the cards of devicesdk_get_panel, and then `script` with devicesdk_upload_script. Tell the user the wiring. Requires the `read` token scope.",
+				"description": "Get a tested automation with parts, wiring and script for one board. To install it: `variables` with devicesdk_env_set, `entities` with devicesdk_set_entities, `alerts` with devicesdk_create_alert, `panel` added to the cards of devicesdk_get_panel, and then `script` with devicesdk_upload_script. When it has `links`, first install one of their `examples` on another device of the project, and pass its slug in `links`. Tell the user the wiring. Requires the `read` token scope.",
 				"inputSchema": {
 					"type": "object",
 					"$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -1768,6 +1768,18 @@
 							"description": "For the schedules, for example `Europe/Lisbon`. UTC without it.",
 							"type": "string",
 							"pattern": "^[A-Za-z0-9_+/-]{1,64}$"
+						},
+						"links": {
+							"description": "Other devices that the script calls, for example { \"LIGHT_DEVICE\": \"hall\" }.",
+							"type": "object",
+							"propertyNames": {
+								"type": "string",
+								"maxLength": 64
+							},
+							"additionalProperties": {
+								"type": "string",
+								"maxLength": 36
+							}
 						}
 					},
 					"required": ["exampleId"]
@@ -1885,6 +1897,32 @@
 										"additionalProperties": false
 									},
 									"description": "Environment variables of the project that the script reads."
+								},
+								"links": {
+									"type": "array",
+									"items": {
+										"type": "object",
+										"properties": {
+											"name": {
+												"type": "string"
+											},
+											"description": {
+												"type": "string"
+											},
+											"examples": {
+												"type": "array",
+												"items": {
+													"type": "string"
+												}
+											},
+											"device": {
+												"type": "string"
+											}
+										},
+										"required": ["name", "description", "examples", "device"],
+										"additionalProperties": false
+									},
+									"description": "Other devices of the project that the script calls. `name` is the constant in the script, `device` its value, and `examples` the automations that the other device can have."
 								},
 								"entities": {
 									"type": "array",
@@ -2277,6 +2315,7 @@
 								"pins",
 								"wiring",
 								"variables",
+								"links",
 								"entities",
 								"alerts",
 								"panel",
@@ -4411,7 +4450,7 @@
 			{
 				"name": "devicesdk_simulate",
 				"title": "Simulate a device script",
-				"description": "Run a device script against a headless harness inside a bubblewrap sandbox: no device, no network, no database. Pass `script` or omit it to simulate the deployed version, then ordered steps (connect/disconnect/message/tick/call). Returns logs, commands, emitted state, KV and per-step errors. The child is killed on timeout and its tmpfs is discarded. Requires the `write` token scope.",
+				"description": "Run a device script against a headless harness inside a bubblewrap sandbox: no device, no network, no database. Pass `script` or omit it to simulate the deployed version, then ordered steps (connect/disconnect/message/tick/call). Returns logs, commands, calls to other devices, emitted state, KV and per-step errors. The child is killed on timeout and its tmpfs is discarded. Requires the `write` token scope.",
 				"inputSchema": {
 					"type": "object",
 					"$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -4563,6 +4602,22 @@
 										"maximum": 1000
 									}
 								}
+							}
+						},
+						"devices": {
+							"description": "Pretend devices for this.env.DEVICES: what each method returns, for example { \"lamp\": { \"setLight\": null } }. The result has the `calls`.",
+							"type": "object",
+							"propertyNames": {
+								"type": "string",
+								"maxLength": 64
+							},
+							"additionalProperties": {
+								"type": "object",
+								"propertyNames": {
+									"type": "string",
+									"maxLength": 64
+								},
+								"additionalProperties": {}
 							}
 						},
 						"capabilities": {
@@ -4723,6 +4778,26 @@
 											}
 										},
 										"required": ["id", "type", "at"],
+										"additionalProperties": {}
+									}
+								},
+								"calls": {
+									"type": "array",
+									"items": {
+										"type": "object",
+										"properties": {
+											"device": {
+												"type": "string"
+											},
+											"method": {
+												"type": "string"
+											},
+											"args": {},
+											"at": {
+												"type": "number"
+											}
+										},
+										"required": ["device", "method", "at"],
 										"additionalProperties": {}
 									}
 								},

@@ -57,6 +57,14 @@
           "brightness": 100
         }
       }
+    },
+    {
+      "call": "toggleLight",
+      "expect": {
+        "state": {
+          "light": true
+        }
+      }
     }
   ]
 }

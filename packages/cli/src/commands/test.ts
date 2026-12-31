@@ -3,6 +3,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import type {
 	HarnessLog,
+	RecordedCall,
 	RecordedCommand,
 	Scenario,
 	StateEmission,
@@ -52,6 +53,8 @@ export interface TestDeviceReport {
 	crons: Array<{ name: string; ok: boolean; error?: string }>;
 	logs: HarnessLog[];
 	commands: RecordedCommand[];
+	/** Calls to other devices. */
+	calls: RecordedCall[];
 	state: StateEmission[];
 	kv: Record<string, unknown>;
 	durationMs: number;
@@ -103,6 +106,16 @@ export function validateScenario(
 		failScenario(
 			source,
 			"`commandResponses` must be an object keyed by command type",
+		);
+	}
+	if (
+		value.devices !== undefined &&
+		(!isPlainObject(value.devices) ||
+			!Object.values(value.devices).every(isPlainObject))
+	) {
+		failScenario(
+			source,
+			"`devices` must be an object with, for each device, what its methods return",
 		);
 	}
 	for (const key of ["stepTimeoutMs", "commandTimeoutMs"]) {
@@ -318,6 +331,12 @@ function printReport(report: TestDeviceReport): void {
 			console.log(`    ${command.type} ${describe(command.payload)}`);
 		}
 	}
+	if (report.calls.length > 0) {
+		console.log("  calls:");
+		for (const { device, method, args } of report.calls) {
+			console.log(`    ${device}.${method}(${args.map(describe).join(", ")})`);
+		}
+	}
 	if (report.logs.length > 0) {
 		console.log("  logs:");
 		for (const line of report.logs) {
@@ -491,6 +510,7 @@ export default async function testCommand(
 			crons: [],
 			logs: [],
 			commands: [],
+			calls: [],
 			state: [],
 			kv: {},
 			durationMs: 0,
@@ -534,6 +554,7 @@ export default async function testCommand(
 			report.errors = child.errors ?? [];
 			report.logs = child.logs ?? [];
 			report.commands = (child.commands ?? []) as RecordedCommand[];
+			report.calls = child.calls ?? [];
 			report.state = child.state ?? [];
 			report.kv = child.kv ?? {};
 		}

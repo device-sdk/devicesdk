@@ -19,6 +19,10 @@ export class LedDimmer extends DeviceEntrypoint {
     await this.apply();
   }
 
+  async toggleLight() {
+    await this.setLight(!this.on);
+  }
+
   /** From 0 to 100. */
   async setBrightness(percent: number) {
     this.brightness = Math.min(100, Math.max(0, percent));

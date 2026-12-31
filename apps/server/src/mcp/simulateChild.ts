@@ -10,6 +10,7 @@ import {
 import { installScriptModules } from "../foundation/scriptModules";
 import { scanScript } from "../foundation/scriptValidator";
 import {
+	MAX_CALLS,
 	MAX_COMMANDS,
 	MAX_ERROR_CHARS,
 	MAX_KV_KEYS,
@@ -137,6 +138,7 @@ async function run(input: SimulationChildRequest): Promise<SimulationResult> {
 			vars: input.vars,
 			capabilities: input.capabilities as DeviceCommandType[] | undefined,
 			commandResponses,
+			devices: input.devices,
 			stepTimeoutMs,
 			name: input.deviceId ?? "simulation",
 		});
@@ -156,9 +158,16 @@ async function run(input: SimulationChildRequest): Promise<SimulationResult> {
 			],
 			logs: [],
 			commands: [],
+			calls: [],
 			state: [],
 			kv: {},
-			truncated: { logs: false, commands: false, state: false, kv: false },
+			truncated: {
+				logs: false,
+				commands: false,
+				calls: false,
+				state: false,
+				kv: false,
+			},
 			durationMs: Date.now() - started,
 		};
 	}
@@ -226,6 +235,10 @@ async function run(input: SimulationChildRequest): Promise<SimulationResult> {
 			payload: clipValue(command.payload, MAX_PAYLOAD_CHARS),
 			at: command.at,
 		})),
+		calls: harness.calls.slice(0, MAX_CALLS).map((call) => ({
+			...call,
+			args: clipValue(call.args, MAX_PAYLOAD_CHARS),
+		})),
 		state: harness.state.slice(0, MAX_STATE).map((entry) => ({
 			entityId: entry.entityId,
 			value: clipValue(entry.value, MAX_MESSAGE_CHARS),
@@ -235,6 +248,7 @@ async function run(input: SimulationChildRequest): Promise<SimulationResult> {
 		truncated: {
 			logs: harness.logs.length > MAX_LOGS,
 			commands: harness.commands.length > MAX_COMMANDS,
+			calls: harness.calls.length > MAX_CALLS,
 			state: harness.state.length > MAX_STATE,
 			kv: kvEntries.length > MAX_KV_KEYS,
 		},

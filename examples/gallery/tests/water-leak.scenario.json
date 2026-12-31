@@ -10,6 +10,23 @@
       }
     },
     {
+      "call": "closeWater",
+      "expect": {
+        "commands": [
+          {
+            "type": "set_gpio_state",
+            "payload": {
+              "pin": 3,
+              "state": "high"
+            }
+          }
+        ],
+        "state": {
+          "leak": true
+        }
+      }
+    },
+    {
       "message": {
         "type": "local_rule",
         "payload": {

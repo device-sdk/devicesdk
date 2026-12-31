@@ -17,7 +17,7 @@ These pages describe the newest code, so they can mention features that your ser
 - [Update the firmware](/guides/updating-firmware/) of one device or of a whole project.
 - A [Panel](/guides/panels/) for each project: live values, charts, switches and sliders of several devices on one page.
 - [Share a project](/guides/sharing/) with other accounts of the server, to view or to edit.
-- A [gallery of automations](/automations/): thermostat, irrigation, garage door, alarms and more, with the wiring for your board. One click installs the script, its alerts and its panel cards.
+- A [gallery of automations](/automations/): thermostat, irrigation, garage door, alarms and more, with the wiring for your board. One click installs the script, its alerts and its panel cards. Some join [several boards](/automations/#several-boards), such as a wireless light switch.
 - A **Control** page to run the methods of a script, manage its webhooks and send commands.
 
 ### Server
@@ -44,12 +44,17 @@ These pages describe the newest code, so they can mention features that your ser
 - [Deep sleep](/guides/battery/) for an ESP32 on a battery.
 - `SSD1306` turns off old pixels without `compress: false`, and [`NextionDisplay`](/guides/using-nextion/) sets colors and reads values.
 
+### CLI
+
+- `devicesdk login` finds servers with any name and port on your network.
+- `devicesdk test` can check the calls to [other devices](/cli/test/#other-devices).
+
 ### Firmware
 
 - Support for the [ESP32-S3](/hardware/esp32-s3/), tested in an emulator so far.
 - Commands and events arrive in about 30 ms, in place of 100 to 400 ms, because the Wi-Fi radio stays on.
 - The ESP32, the ESP32-C3, the Pico W and the Pico 2 W [update over the network](/guides/updating-firmware/) too, after one last flash over USB.
-- [Change the Wi-Fi of a board from a phone](/guides/wifi-setup/).
+- [Change the Wi-Fi of a board from a phone](/guides/wifi-setup/). A board that loses its network for five minutes opens its own.
 - A Pico 2 W can be flashed: server 1.0.0 refuses to prepare its firmware.
 - A Pico connects again after the server or the router restarts. With firmware 1.0.0 it stays offline until you restart it.
 - UART with even or odd parity, SPI on the ESP32-C61, and on the Pico `configureGpioInputMonitoring(pin, false)` stops the events of a pin.

@@ -106,6 +106,7 @@ interface SimulateArgs {
 	steps?: SimulationStep[];
 	vars?: Record<string, string>;
 	commandResponses?: Record<string, SimulationCommandResponseSpec>;
+	devices?: Record<string, Record<string, unknown>>;
 	capabilities?: (typeof DEVICE_COMMAND_TYPES)[number][];
 	timeoutMs?: number;
 }
@@ -148,7 +149,7 @@ function simulateDescription(deps: ToolDeps): string {
 		return "Simulation is disabled on this server (SIMULATE_SANDBOX=off).";
 	}
 	if (policy.sandbox) {
-		return "Run a device script against a headless harness inside a bubblewrap sandbox: no device, no network, no database. Pass `script` or omit it to simulate the deployed version, then ordered steps (connect/disconnect/message/tick/call). Returns logs, commands, emitted state, KV and per-step errors. The child is killed on timeout and its tmpfs is discarded.";
+		return "Run a device script against a headless harness inside a bubblewrap sandbox: no device, no network, no database. Pass `script` or omit it to simulate the deployed version, then ordered steps (connect/disconnect/message/tick/call). Returns logs, commands, calls to other devices, emitted state, KV and per-step errors. The child is killed on timeout and its tmpfs is discarded.";
 	}
 	if (policy.inlineAllowed) {
 		return "Run a device script against a headless harness in a separate child process. WARNING: this server runs simulations WITHOUT an OS sandbox (SIMULATE_SANDBOX=unsafe), so the script runs as the server OS user with its filesystem access. Pass `script` or omit it for the deployed version; returns logs, commands, state, KV and errors.";
@@ -213,6 +214,15 @@ export function registerSimulateTool(
 					.optional()
 					.describe(
 						"Programmable responses keyed by command type (response, error, timeout, delayMs).",
+					),
+				devices: z
+					.record(z.string().max(64), z.record(z.string().max(64), z.unknown()))
+					.refine((devices) => Object.keys(devices).length <= 20, {
+						message: "At most 20 devices per simulation.",
+					})
+					.optional()
+					.describe(
+						'Pretend devices for this.env.DEVICES: what each method returns, for example { "lamp": { "setLight": null } }. The result has the `calls`.',
 					),
 				capabilities: z
 					.array(z.enum(DEVICE_COMMAND_TYPES))
@@ -400,6 +410,7 @@ export function registerSimulateTool(
 						steps: args.steps?.length ? args.steps : [{ connect: true }],
 						vars: args.vars ?? {},
 						commandResponses: args.commandResponses,
+						devices: args.devices,
 						capabilities: args.capabilities,
 						timeoutMs: args.timeoutMs,
 						deviceId: args.deviceId,
@@ -433,7 +444,14 @@ export function registerSimulateTool(
 						script_bytes: scriptBytes,
 						sandboxed: policy.sandbox,
 						content_trust: "untrusted",
-						untrusted_fields: ["logs", "commands", "state", "kv", "errors"],
+						untrusted_fields: [
+							"logs",
+							"commands",
+							"calls",
+							"state",
+							"kv",
+							"errors",
+						],
 					},
 				});
 			} finally {

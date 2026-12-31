@@ -39,13 +39,21 @@ export function registerGalleryTools(
 					"install it: `variables` with devicesdk_env_set, `entities` with " +
 					"devicesdk_set_entities, `alerts` with devicesdk_create_alert, `panel` " +
 					"added to the cards of devicesdk_get_panel, and then `script` with " +
-					"devicesdk_upload_script. Tell the user the wiring.",
+					"devicesdk_upload_script. When it has `links`, first install one of their " +
+					"`examples` on another device of the project, and pass its slug in " +
+					"`links`. Tell the user the wiring.",
 			),
 			inputSchema: z.object({
 				exampleId: z.string().min(1).max(64),
 				deviceType: exampleQuery.device_type,
 				deviceId: exampleQuery.device_id,
 				timeZone: exampleQuery.time_zone,
+				links: z
+					.record(z.string().max(64), z.string().max(36))
+					.optional()
+					.describe(
+						'Other devices that the script calls, for example { "LIGHT_DEVICE": "hall" }.',
+					),
 			}),
 			outputSchema: TOOL_OUTPUT_SCHEMAS.devicesdk_get_example,
 			annotations: TOOL_ANNOTATIONS.devicesdk_get_example,
@@ -57,6 +65,7 @@ export function registerGalleryTools(
 				deviceType: string;
 				deviceId: string;
 				timeZone?: string;
+				links?: Record<string, string>;
 			}) =>
 				call(
 					"devicesdk_get_example",
@@ -67,6 +76,10 @@ export function registerGalleryTools(
 							device_type: args.deviceType,
 							device_id: args.deviceId,
 							time_zone: args.timeZone,
+							links:
+								Object.entries(args.links ?? {})
+									.map((link) => link.join(":"))
+									.join(",") || undefined,
 						},
 					},
 				),

@@ -1,5 +1,19 @@
 # @devicesdk/website
 
+## 0.2.0
+
+### Minor Changes
+
+- 19c524d: A new website. The home page has a house that you can touch: walk the cat through the hall, open the fridge or unplug the server, and the real scripts of the gallery run in the page. **Automations** finds what you can build with the parts that you have, and **How it works** explains what runs where. The site makes no requests to other servers until you open the search, and an address that does not exist shows the 404 page instead of an empty one. `/solutions/` and `/community/` redirect to the pages that replace them.
+
+### Patch Changes
+
+- 01535a9: Gallery of 26 ready-made automations (lights, climate, garden, doors and security, energy and appliances). Each has parts, the wiring for every supported board and a tested script. In the dashboard, **Gallery** installs one on a new or existing device with its alerts, Home Assistant entities and panel cards, and the script editor uses them as templates. The API has them in `GET /v1/examples`, MCP in `devicesdk_list_examples` and `devicesdk_get_example`.
+- e72a2f1: The documentation was reviewed page by page against the code: shorter, in plainer words, with corrected examples, and easier to read for AI agents. `llms.txt` starts with notes for agents. `devicesdk_docs_search` also looks at the description of each page, and shows at most two sections of one page before the other pages. The example `docker-compose.yml` uses host networking, so that boards find the server.
+- 15dde7f: Support for the ESP32-S3: set `deviceType: "esp32s3"`, flash it with `devicesdk flash` or from the dashboard, and update it over the network. It was tested in an emulator, not yet on a real board.
+- 6dc0f2f: Automations with several boards in the gallery: a wireless light switch, a heater with the sensor in another room, more leak sensors for one valve, and a good night button. The dashboard asks which device does each part; the API and MCP take it in `links`. Scenarios of `devicesdk test` and `devicesdk_simulate` have pretend `devices`, and check or return the `calls` to them.
+- 20457a2: Only the owner of the server, its oldest account, can export the standby keys, with `devicesdk ota export-standby` and `devicesdk tls export-standby`. Other accounts get `403 server_owner_only`. Every account can still sign firmware releases, to update its devices.
+
 ## 0.1.10
 
 ### Patch Changes

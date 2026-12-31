@@ -1,5 +1,117 @@
 # @devicesdk/cli
 
+## 1.1.0
+
+### Minor Changes
+
+- 4334ecc: Alerts by value can be in `devicesdk.ts`: add `alerts` to a device, and `devicesdk deploy` sends them with the script. They belong to the version, so a rollback brings back the earlier ones. Alerts from the dashboard, the API and MCP stay as they are. The script upload of the API and of MCP has the same `alerts` field, and the **Alerts** page shows which ones come from code.
+- c7635d3: Automatic rollback: when a new script version fails in its first minute (it does not load, `onDeviceConnect` throws, it blocks its thread, or it throws three times), the server goes back to the last version that worked, restarts the device and sends an alert. `devicesdk status`, the dashboard and MCP say which version failed and why. Turn it off per device with `auto_rollback`.
+- ef4baa8: Buttons: `this.env.DEVICE.configureButton(pin)` reports `click`, `double_click` and `long_press` in `button_event` messages. It works on ESP32 and Pico with the new firmware, in the simulator, and in `devicesdk inspect` with `button <pin>`.
+
+  Inputs that a script watches with `configureGpioInputMonitoring` are now read every 5 ms instead of 50, also while a slow command runs, and changes shorter than 10 ms are ignored. The new last argument sets that time.
+
+  The Wi-Fi radio of the board no longer sleeps between messages: a command or an event now takes about 30 ms, where it took 100 to 400 ms. The board uses more power while it is awake.
+
+- 5ea42fe: Pulse counters and servos. `configureCounter` and `readCounter` count pulses on the board (flow and energy meters, rain gauges) or follow a quadrature encoder, without losing any while the script is busy or the server is away. `setServo` moves a servo to an angle.
+
+  PWM pins of an ESP32 can now have up to four different frequencies at the same time: before, changing one changed them all. On the Pico, PWM below 2 kHz now has the right frequency.
+
+- b5b54bc: Crons can run in local time: prefix an expression with `CRON_TZ=<IANA zone>`, e.g. `CRON_TZ=Europe/Lisbon 0 8 * * *`. Daylight saving changes are handled; expressions without the prefix stay in UTC.
+- 41affb3: Daily backups: the server creates one encrypted backup a day and keeps the last 7, with optional copies to another folder (`BACKUP_COPY_DIR`) or an S3-compatible bucket (`BACKUP_S3_*`). A failure is tried again every hour and sends an alert. `devicesdk backup run` and the MCP tool `devicesdk_backup_run` run it now, and `backup list` shows its state.
+
+  Fix: `bun run restore --force` works again on a server that has signing keys, which every server creates. It was refused with `passphrase_required`.
+
+- b83c1d3: Deep sleep, for an ESP32 on a battery. `deepSleep(seconds)` turns the board off; it then wakes up, connects and runs `onDeviceConnect`. A sleeping device shows as asleep instead of offline, with the time it wakes up, and alerts only when it does not. The "Keep awake" switch of a device holds the sleep back, to update or examine it.
+- f93166b: Call device script methods from outside: `POST /v1/projects/:project/devices/:device/call/:method` and `devicesdk call` run a public method and return its value, and `devicesdk webhook create|list|delete` manages signed webhook URLs that do the same for third parties without an API token. A method call to an offline device now runs the currently deployed script version.
+- 15dde7f: Support for the ESP32-S3: set `deviceType: "esp32s3"`, flash it with `devicesdk flash` or from the dashboard, and update it over the network. It was tested in an emulator, not yet on a real board.
+- c9d6a53: Fail-safe outputs: `this.env.DEVICE.configureFailsafe(30_000, { 4: "low" })` makes the board set those pins by itself after that long without the server, instead of keeping a relay on. It works on ESP32 and Pico, needs the new firmware, and the device log says when it was used. `devicesdk inspect` has a `failsafe` command.
+
+  ESP32 fixes: PWM reaches the pin again (since 1.0.0 the pin stayed low), also after `setGpioState` on the same pin, and the board no longer restarts when the server is down for more than about 30 seconds.
+
+- 7d559ed: The CLI finds servers on your network with any name and port, and connects with HTTPS when they use it. The server announces itself as the service `_devicesdk._tcp` (DNS-SD). If there are several servers and none is called `devicesdk`, the CLI lists them and asks you to choose. The dashboard and the docs have the new logo.
+- bbf8ae3: Home Assistant `number` entities: declare one with a `method` and, if you want, `min`, `max` and `step`, and Home Assistant sends the value to that method of the script.
+- c88ee83: Local rules: `this.env.DEVICE.setLocalRules([{ when: { pin: 4, event: "click" }, set: { pin: 5, state: "toggle" } }])` gives the board rules that it follows by itself. They work while the server or the Wi-Fi is down, and after a power cut, because the board saves them. A rule starts with a button, a level or an analog value, can end after some time, and can be limited to the time without a server.
+
+  Fail-safe outputs on an ESP32 now accept pin `99`, the onboard LED.
+
+- 96e9b6c: Boards can connect with MQTT over TLS in place of a WebSocket. Turn on the broker of the server with `MQTT_ENABLED=true`, set `transport: "mqtt"` for a device in `devicesdk.ts` (or choose MQTT in the dashboard) and flash it over USB. Hardware with your own firmware can connect the same way. The device status says how a board is connected, in `transport`. `TransportPlugin` in `@devicesdk/core` describes other transports, which the server loads from `DATA_DIR/plugins`.
+
+  The ESP32 answers over the WebSocket in about 30 ms in every case: some answers waited 50 ms more for the network.
+
+- 130dc31: Offline readings: with `this.env.DEVICE.setOfflineReadings(300, { temperature: { read: "ds18b20", pin: 4 } })` the board reads its sensors by itself while it has no server. It keeps about 3700 values in flash, also after a power cut, and sends them when the server is back, so the state history has no gap.
+- 2fb4d19: The ESP32 and the ESP32-C3 update their firmware over the network, like the ESP32-C61, and go back to the previous one when the new one fails. Boards with firmware 1.0.0 need one more flash over USB, because the 4 MB image now has two firmware slots.
+
+  `devicesdk test` no longer fails a step when the script sends an optional field as `undefined`.
+
+- 7f53556: Update device firmware from the dashboard: the new Firmware tab of a project shows what each device runs and updates one device or all of them. `devicesdk ota status` and `ota update` accept a project without a device, and `ota sign` only needs the target.
+
+  OTA signing now works in the Docker image: the server checks the GitHub build attestation itself instead of calling `gh`.
+
+- 6dc0f2f: Automations with several boards in the gallery: a wireless light switch, a heater with the sensor in another room, more leak sensors for one valve, and a good night button. The dashboard asks which device does each part; the API and MCP take it in `links`. Scenarios of `devicesdk test` and `devicesdk_simulate` have pretend `devices`, and check or return the `calls` to them.
+- 4e8023a: Serial data that arrives by itself: after `this.env.DEVICE.uartListen(port)`, each line arrives in `onMessage` as `uart_data`, without `uartRead`. A message can also end with other bytes (`end`) or after a silence (`idleMs`). `NextionDisplay` has `listen()` and `touch(message)`, so a script can react to a touch on the panel.
+
+  A Pico now keeps about 2000 bytes between two `uartRead` calls; before, it kept 32.
+
+- a5f6ff2: Change an ESP32's Wi-Fi from a phone. A device that can't join its network opens its own WPA2 network with a setup page for the Wi-Fi and server address. The dashboard's **Change Wi-Fi** button and `devicesdk wifi <device>` show its name and password. Leave the Wi-Fi name empty when flashing from the dashboard to set it up later.
+
+  ESP32 boards can now join open Wi-Fi networks, and `devicesdk flash --host https://...` no longer writes the `https://` into the device, which kept it from connecting.
+
+### Patch Changes
+
+- 01535a9: Gallery of 26 ready-made automations (lights, climate, garden, doors and security, energy and appliances). Each has parts, the wiring for every supported board and a tested script. In the dashboard, **Gallery** installs one on a new or existing device with its alerts, Home Assistant entities and panel cards, and the script editor uses them as templates. The API has them in `GET /v1/examples`, MCP in `devicesdk_list_examples` and `devicesdk_get_example`.
+- 9d8cc04: Classify TLS and URL-scheme failures from fetch/WebSocket error causes into stable JSON error codes with actionable hints: `tls_untrusted_ca` (self-signed/untrusted CA, with safe procurement of `DATA_DIR/tls/ca.pem`, OpenSSL fingerprint comparison on the server vs the received file, and `NODE_EXTRA_CA_CERTS` set before Node starts), `tls_hostname_mismatch`, `tls_cert_expired`, `tls_cert_not_yet_valid`, `tls_required` (only after a probe confirms the target host/port actually speaks TLS, with a token-revocation warning for untrusted networks), `plaintext_server` (`https://` against a server answering plain HTTP, with `http://` only for an explicit plaintext server) and `tls_identity_unavailable` (`tls status` without `--insecure` or `tls fingerprint` against `http://` where the probe finds a plain HTTP endpoint with no TLS identity to inspect, or an unreachable endpoint with no TLS claim, with a hint requiring an `https://` URL for TLS or an HTTPS reverse proxy). Applies across CLI commands and flows including `login`, `whoami`, `env`, `inspect`, deploy uploads, direct download helpers, `tls status`/`tls fingerprint` over `http://`, and `logs`/`state` WebSockets; existing HTTP error codes are unchanged. `tls status --insecure`, `tls export-standby` and `tls confirm-standby` keep their existing `http://` auth ordering and exit codes, and still report `tls_required` through the shared classifier when the endpoint speaks TLS. WebSocket `logs`/`state` wait for error classification before any reconnect (no `Reconnecting` or second socket during a probe, fatal TLS errors surface their code/hint and are not retried, transient `--tail` errors reconnect, and the final attempt preserves a classified code/hint). Help text and examples now show `https://` for the default TLS server and explain `http://` only for explicit plaintext development servers; bare hosts and mDNS discovery keep the backwards-compatible `http://` default and fail with `tls_required` plus the exact `https://`/`NODE_EXTRA_CA_CERTS` fix instead of a cryptic `fetch failed`. Root local scripts pin `https://localhost:8080`, and `CONTRIBUTING.md` documents the explicit plaintext server and direct CLI commands because the dashboard dev server defaults to `http://localhost:8080`.
+- bca661e: More control from the dashboard, the API and MCP: a Control tab with a button for each public method of the script and the webhooks of the device, and KV entries that you can add, edit and delete.
+- e72a2f1: `console.error("...", error)` in a device script now writes the message of the error to the device log instead of `{}`. `devicesdk test --timeout` has an effect. The `AGENTS.md` that `devicesdk init` writes and the one in `@devicesdk/core` match what the server and the boards do. The pin types of the ESP32 boards leave out the pins that the firmware refuses, and have the right LED and analog pins of the ESP32-C61.
+- 7bd8ce6: Displays: `SSD1306` turns off pixels that were lit in an earlier command, and `NextionDisplay` sets colors, reads numbers and texts with `get`, and reports the errors of the panel. `setNumber` now refuses decimals, which the panel never accepted.
+
+  CLI: `deploy --device` creates a new device, the smoke report of `test` has the commands, logs, state and KV, and `--json` prints only JSON in `flash`, `tls` and `ota`. `backup download --out -` refuses `--json`.
+
+  Server: a command to a device with refused firmware answers `firmware_too_old`, `conflict` is no longer marked as safe to retry for MCP clients, a digital `getPinState` updates `gpio_pin_<n>`, mDNS does not announce the addresses of Docker, and the login works on a plain HTTP server without `SECURE_COOKIES=false`. New projects and devices have names of up to 32 characters, which is what a board can store.
+
+- d50e6ed: MCP agents can now do almost everything that the dashboard and the REST API do. New tools: call a script method, check a script, set Home Assistant entities, read the Wi-Fi setup network, manage webhooks and account tokens, revoke a device credential, update the firmware of a whole project, and send a test alert. `devicesdk_update_device` can mute alerts and `devicesdk_device_state` can downsample a history.
+
+  An error thrown by the script reaches the agent as `script_error` with its message, instead of `internal_error`.
+
+  Fixed: seven admin and OTA tools (OTA keys, releases, trust and signing, TLS status, and device OTA status) failed with an output schema error instead of returning their result. `GET /v1/admin/tls` now answers 404 instead of 500 on a server without TLS.
+
+- 39bb6f6: The Pico W and the Pico 2 W update their firmware over the network, and change their Wi-Fi from a phone, like the ESP32 boards. Flash a Pico over USB one last time to get this. An update that fails goes back to the previous firmware by itself.
+
+  A Pico now connects again after the server or the router restarts. With firmware 1.0.0 it stayed offline until a restart.
+
+- 91f4fec: Panel: a page for each project with live values, charts, buttons, switches and sliders of several devices. Also in the API (`/v1/projects/:projectId/panel`) and in MCP (`devicesdk_get_panel`, `devicesdk_set_panel`).
+- 17abce6: The dashboard has a real code editor: syntax highlighting and errors marked on their line as you type (`POST .../script/check`).
+
+  Deploying from the dashboard works again; it was always refused, because it sent no class name and the templates are TypeScript. The server now accepts one JavaScript or TypeScript file that imports `@devicesdk/core`, also through MCP, and picks the exported class when `entrypoint` is missing. The temperature and I2C templates were rewritten for commands that the firmware has.
+
+  A command that `onDeviceConnect` waits for now gets its response at once. Before, the first one took 5 seconds and left the crons stopped until the next connection.
+
+- e279983: Share a project with other accounts of the server. With view access a person sees the devices, values, logs and scripts; with edit access they also deploy, control the devices and change the settings. Only the owner deletes, shares and manages webhooks and device tokens. The dashboard, the API (`/v1/projects/:projectId/members`) and the MCP tools (`devicesdk_share_project`, `devicesdk_list_members`, `devicesdk_remove_member`) all do it.
+- 517ec3f: Alerts by value: get a webhook or ntfy message when a value crosses a limit, for example temperature above 30 for 5 minutes, and another when it is back to normal. Add them in the new Alerts tab of a device, with the API or through MCP; the script does not change.
+- c23b896: Bound the handshake `limits` and `telemetry` objects to serialized UTF-8 byte budgets (`MAX_HANDSHAKE_LIMITS_BYTES` 1024, `MAX_HANDSHAKE_TELEMETRY_BYTES` 2048), keeping known fields and dropping excess unknown extras instead of rejecting the device. Add a shared `WS_MAX_PAYLOAD_BYTES` (64 KiB) receive cap to the Bun server (`maxPayloadLength`) and `devicesdk dev` (`maxPayload`).
+- Updated dependencies [4334ecc]
+- Updated dependencies [ef4baa8]
+- Updated dependencies [5ea42fe]
+- Updated dependencies [b5b54bc]
+- Updated dependencies [b83c1d3]
+- Updated dependencies [f93166b]
+- Updated dependencies [bca661e]
+- Updated dependencies [e72a2f1]
+- Updated dependencies [15dde7f]
+- Updated dependencies [c9d6a53]
+- Updated dependencies [bbf8ae3]
+- Updated dependencies [7f7995d]
+- Updated dependencies [7bd8ce6]
+- Updated dependencies [c88ee83]
+- Updated dependencies [628aa30]
+- Updated dependencies [96e9b6c]
+- Updated dependencies [130dc31]
+- Updated dependencies [2fb4d19]
+- Updated dependencies [17abce6]
+- Updated dependencies [6dc0f2f]
+- Updated dependencies [4e8023a]
+- Updated dependencies [c23b896]
+  - @devicesdk/core@2.1.0
+
 ## 1.0.0
 
 ### Major Changes

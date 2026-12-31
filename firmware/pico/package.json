@@ -1,6 +1,6 @@
 {
 	"name": "@devicesdk/firmware-pico",
-	"version": "1.0.0",
+	"version": "1.1.0",
 	"private": true,
 	"scripts": {
 		"build": "command -v cmake >/dev/null 2>&1 && make build || echo 'Skipping Pico build (cmake not found)'",

@@ -1,5 +1,59 @@
 # @devicesdk/simulation
 
+## 0.3.0
+
+### Minor Changes
+
+- ef4baa8: Buttons: `this.env.DEVICE.configureButton(pin)` reports `click`, `double_click` and `long_press` in `button_event` messages. It works on ESP32 and Pico with the new firmware, in the simulator, and in `devicesdk inspect` with `button <pin>`.
+
+  Inputs that a script watches with `configureGpioInputMonitoring` are now read every 5 ms instead of 50, also while a slow command runs, and changes shorter than 10 ms are ignored. The new last argument sets that time.
+
+  The Wi-Fi radio of the board no longer sleeps between messages: a command or an event now takes about 30 ms, where it took 100 to 400 ms. The board uses more power while it is awake.
+
+- 5ea42fe: Pulse counters and servos. `configureCounter` and `readCounter` count pulses on the board (flow and energy meters, rain gauges) or follow a quadrature encoder, without losing any while the script is busy or the server is away. `setServo` moves a servo to an angle.
+
+  PWM pins of an ESP32 can now have up to four different frequencies at the same time: before, changing one changed them all. On the Pico, PWM below 2 kHz now has the right frequency.
+
+- b83c1d3: Deep sleep, for an ESP32 on a battery. `deepSleep(seconds)` turns the board off; it then wakes up, connects and runs `onDeviceConnect`. A sleeping device shows as asleep instead of offline, with the time it wakes up, and alerts only when it does not. The "Keep awake" switch of a device holds the sleep back, to update or examine it.
+- c88ee83: Local rules: `this.env.DEVICE.setLocalRules([{ when: { pin: 4, event: "click" }, set: { pin: 5, state: "toggle" } }])` gives the board rules that it follows by itself. They work while the server or the Wi-Fi is down, and after a power cut, because the board saves them. A rule starts with a button, a level or an analog value, can end after some time, and can be limited to the time without a server.
+
+  Fail-safe outputs on an ESP32 now accept pin `99`, the onboard LED.
+
+- 130dc31: Offline readings: with `this.env.DEVICE.setOfflineReadings(300, { temperature: { read: "ds18b20", pin: 4 } })` the board reads its sensors by itself while it has no server. It keeps about 3700 values in flash, also after a power cut, and sends them when the server is back, so the state history has no gap.
+- 4e8023a: Serial data that arrives by itself: after `this.env.DEVICE.uartListen(port)`, each line arrives in `onMessage` as `uart_data`, without `uartRead`. A message can also end with other bytes (`end`) or after a silence (`idleMs`). `NextionDisplay` has `listen()` and `touch(message)`, so a script can react to a touch on the panel.
+
+  A Pico now keeps about 2000 bytes between two `uartRead` calls; before, it kept 32.
+
+### Patch Changes
+
+- c9d6a53: Fail-safe outputs: `this.env.DEVICE.configureFailsafe(30_000, { 4: "low" })` makes the board set those pins by itself after that long without the server, instead of keeping a relay on. It works on ESP32 and Pico, needs the new firmware, and the device log says when it was used. `devicesdk inspect` has a `failsafe` command.
+
+  ESP32 fixes: PWM reaches the pin again (since 1.0.0 the pin stayed low), also after `setGpioState` on the same pin, and the board no longer restarts when the server is down for more than about 30 seconds.
+
+- Updated dependencies [4334ecc]
+- Updated dependencies [ef4baa8]
+- Updated dependencies [5ea42fe]
+- Updated dependencies [b5b54bc]
+- Updated dependencies [b83c1d3]
+- Updated dependencies [f93166b]
+- Updated dependencies [bca661e]
+- Updated dependencies [e72a2f1]
+- Updated dependencies [15dde7f]
+- Updated dependencies [c9d6a53]
+- Updated dependencies [bbf8ae3]
+- Updated dependencies [7f7995d]
+- Updated dependencies [7bd8ce6]
+- Updated dependencies [c88ee83]
+- Updated dependencies [628aa30]
+- Updated dependencies [96e9b6c]
+- Updated dependencies [130dc31]
+- Updated dependencies [2fb4d19]
+- Updated dependencies [17abce6]
+- Updated dependencies [6dc0f2f]
+- Updated dependencies [4e8023a]
+- Updated dependencies [c23b896]
+  - @devicesdk/core@2.1.0
+
 ## 0.2.2
 
 ### Patch Changes

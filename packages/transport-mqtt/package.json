@@ -1,6 +1,6 @@
 {
 	"name": "@devicesdk/transport-mqtt",
-	"version": "0.0.0",
+	"version": "0.1.0",
 	"description": "MQTT broker for the DeviceSDK server, so that boards can connect with MQTT",
 	"type": "module",
 	"private": true,

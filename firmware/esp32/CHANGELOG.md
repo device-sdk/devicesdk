@@ -1,5 +1,72 @@
 # @devicesdk/firmware-esp32
 
+## 1.1.0
+
+### Minor Changes
+
+- ef4baa8: Buttons: `this.env.DEVICE.configureButton(pin)` reports `click`, `double_click` and `long_press` in `button_event` messages. It works on ESP32 and Pico with the new firmware, in the simulator, and in `devicesdk inspect` with `button <pin>`.
+
+  Inputs that a script watches with `configureGpioInputMonitoring` are now read every 5 ms instead of 50, also while a slow command runs, and changes shorter than 10 ms are ignored. The new last argument sets that time.
+
+  The Wi-Fi radio of the board no longer sleeps between messages: a command or an event now takes about 30 ms, where it took 100 to 400 ms. The board uses more power while it is awake.
+
+- 5ea42fe: Pulse counters and servos. `configureCounter` and `readCounter` count pulses on the board (flow and energy meters, rain gauges) or follow a quadrature encoder, without losing any while the script is busy or the server is away. `setServo` moves a servo to an angle.
+
+  PWM pins of an ESP32 can now have up to four different frequencies at the same time: before, changing one changed them all. On the Pico, PWM below 2 kHz now has the right frequency.
+
+- b83c1d3: Deep sleep, for an ESP32 on a battery. `deepSleep(seconds)` turns the board off; it then wakes up, connects and runs `onDeviceConnect`. A sleeping device shows as asleep instead of offline, with the time it wakes up, and alerts only when it does not. The "Keep awake" switch of a device holds the sleep back, to update or examine it.
+- c7635d3: More free memory: about 70 KB after connecting on the ESP32-C61 instead of 15 KB. The TLS buffers only exist while they are used, and Wi-Fi code runs from flash.
+- 15dde7f: Support for the ESP32-S3: set `deviceType: "esp32s3"`, flash it with `devicesdk flash` or from the dashboard, and update it over the network. It was tested in an emulator, not yet on a real board.
+- c9d6a53: Fail-safe outputs: `this.env.DEVICE.configureFailsafe(30_000, { 4: "low" })` makes the board set those pins by itself after that long without the server, instead of keeping a relay on. It works on ESP32 and Pico, needs the new firmware, and the device log says when it was used. `devicesdk inspect` has a `failsafe` command.
+
+  ESP32 fixes: PWM reaches the pin again (since 1.0.0 the pin stayed low), also after `setGpioState` on the same pin, and the board no longer restarts when the server is down for more than about 30 seconds.
+
+- c88ee83: Local rules: `this.env.DEVICE.setLocalRules([{ when: { pin: 4, event: "click" }, set: { pin: 5, state: "toggle" } }])` gives the board rules that it follows by itself. They work while the server or the Wi-Fi is down, and after a power cut, because the board saves them. A rule starts with a button, a level or an analog value, can end after some time, and can be limited to the time without a server.
+
+  Fail-safe outputs on an ESP32 now accept pin `99`, the onboard LED.
+
+- 96e9b6c: Boards can connect with MQTT over TLS in place of a WebSocket. Turn on the broker of the server with `MQTT_ENABLED=true`, set `transport: "mqtt"` for a device in `devicesdk.ts` (or choose MQTT in the dashboard) and flash it over USB. Hardware with your own firmware can connect the same way. The device status says how a board is connected, in `transport`. `TransportPlugin` in `@devicesdk/core` describes other transports, which the server loads from `DATA_DIR/plugins`.
+
+  The ESP32 answers over the WebSocket in about 30 ms in every case: some answers waited 50 ms more for the network.
+
+- 130dc31: Offline readings: with `this.env.DEVICE.setOfflineReadings(300, { temperature: { read: "ds18b20", pin: 4 } })` the board reads its sensors by itself while it has no server. It keeps about 3700 values in flash, also after a power cut, and sends them when the server is back, so the state history has no gap.
+- 2fb4d19: The ESP32 and the ESP32-C3 update their firmware over the network, like the ESP32-C61, and go back to the previous one when the new one fails. Boards with firmware 1.0.0 need one more flash over USB, because the 4 MB image now has two firmware slots.
+
+  `devicesdk test` no longer fails a step when the script sends an optional field as `undefined`.
+
+- 4e8023a: Serial data that arrives by itself: after `this.env.DEVICE.uartListen(port)`, each line arrives in `onMessage` as `uart_data`, without `uartRead`. A message can also end with other bytes (`end`) or after a silence (`idleMs`). `NextionDisplay` has `listen()` and `touch(message)`, so a script can react to a touch on the panel.
+
+  A Pico now keeps about 2000 bytes between two `uartRead` calls; before, it kept 32.
+
+- a5f6ff2: Change an ESP32's Wi-Fi from a phone. A device that can't join its network opens its own WPA2 network with a setup page for the Wi-Fi and server address. The dashboard's **Change Wi-Fi** button and `devicesdk wifi <device>` show its name and password. Leave the Wi-Fi name empty when flashing from the dashboard to set it up later.
+
+  ESP32 boards can now join open Wi-Fi networks, and `devicesdk flash --host https://...` no longer writes the `https://` into the device, which kept it from connecting.
+
+- afeeac8: A device that loses its Wi-Fi for five minutes opens its setup network by itself, without a restart. Use it to enter the new Wi-Fi after you change your router. If the old Wi-Fi comes back, the device closes its network and connects again.
+
+### Patch Changes
+
+- e72a2f1: `setGpioState(99, ...)` turns on the onboard LED of every ESP32 board. The firmware refused pin 99 before, so the first script of `devicesdk init` did nothing on an ESP32.
+- 1da714a: Harden OTA resilience on the ESP32-C61: add test-only
+  `CONFIG_DEVICESDK_FAULT_INJECT_*` hooks (panic/WDT rollback windows, timing
+  delays, fragmented-heap TLS window) that `check-sdkconfig.py` rejects in release/CI, log the OTA boot
+  state/rollback availability and download validation stages, tune the
+  per-target OTA largest-block heap guard (18 KiB C61 with documented margin,
+  16 KiB default elsewhere), re-evaluate the heap guard before every automatic
+  TLS reconnect retry and, after 3 consecutive reduced-threshold failures, fall
+  back to the persisted low-heap restart path bounded by the heap_low restart
+  budget; a successful connection resets both counters to zero. Double-check built
+  client images for `FAULT_INJECT` strings in `build-variants.sh` and document
+  interruption/rollback/power-loss assumptions in `firmware/esp32/RESILIENCE.md`.
+- 7bd8ce6: UART ports use the `parity` of the script. ESP32-C61: SPI works, in place of the onboard LED. Pico: turning input monitoring off stops the events of the pin.
+- 39bb6f6: The Pico W and the Pico 2 W update their firmware over the network, and change their Wi-Fi from a phone, like the ESP32 boards. Flash a Pico over USB one last time to get this. An update that fails goes back to the previous firmware by itself.
+
+  A Pico now connects again after the server or the router restarts. With firmware 1.0.0 it stayed offline until a restart.
+
+- 72cc75a: ESP32: the task that receives commands had only about 700 bytes of stack left during a large `display_update`, close to a crash; it now has about three times as much. A command that does not fit in memory is answered with "Invalid JSON or not enough memory" instead of "Invalid JSON".
+
+  Internal: the device session of the server and the main file of the ESP32 firmware were split into smaller parts, without other changes in behavior.
+
 ## 1.0.0
 
 ### Major Changes

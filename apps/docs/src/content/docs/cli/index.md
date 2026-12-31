@@ -128,8 +128,8 @@ Commands that need a project read `projectId` from `devicesdk.ts`. The CLI looks
 | `DEVICESDK_TOKEN` | API token to use instead of the saved login, for CI | not set |
 | `DEVICESDK_CONFIG` | Path of the config file, or of the directory that contains `devicesdk.ts`, when `--config` is not used | not set |
 | `DEVICESDK_OUTPUT` | `json` turns on `--json` for every command | not set |
-| `DEVICESDK_MDNS_HOSTNAME` | Name to look for on the network when no server is configured, without `.local` | `devicesdk` |
-| `DEVICESDK_MDNS_PORT` | Port to use with a server found on the network | `8080` |
+| `DEVICESDK_MDNS_HOSTNAME` | Name to look for on the network when no server is configured, without `.local` | `devicesdk`, or the only server found |
+| `DEVICESDK_MDNS_PORT` | Port to use with a server found on the network, in place of the one that it announces | not set |
 | `DEVICESDK_DEV_BLOCK_TIMEOUT_MS` | Same as `devicesdk dev --block-timeout` | `10000` |
 | `NODE_EXTRA_CA_CERTS` | Node.js variable: path of the server's `ca.pem`, so HTTPS works. Set it before the command starts | not set |
 

@@ -62,11 +62,11 @@ The first one that exists wins:
 1. `DEVICESDK_API_URL`
 2. `--host`, in the commands that have it
 3. The address saved by `devicesdk login`
-4. A search on the local network (mDNS) for `devicesdk.local`. It waits 1.5 seconds.
+4. A search on the local network (mDNS). It waits up to 1.5 seconds.
 
-The search only finds an IP address, and the CLI then uses `http://<ip>:8080`. A server with TLS, the default, answers with the error `tls_required`. Use `--host https://...` for the first login.
+The search finds servers with any name and port, and knows if they use HTTPS. It takes the one called `devicesdk`, or the only one that answers. If there are several and none has that name, the CLI lists them and you choose one with `--host`. To always use another name, set `DEVICESDK_MDNS_HOSTNAME`, without `.local`.
 
-If your server has another `MDNS_HOSTNAME` or port, use that name in `--host`, or set `DEVICESDK_MDNS_HOSTNAME` (without `.local`) and `DEVICESDK_MDNS_PORT`.
+A server that is too old to announce its port is found only by its name, and the CLI then uses `http://<ip>:8080`. If it answers with the error `tls_required`, use `--host https://...`.
 
 Write the scheme in the URL: the CLI reads `192.168.1.42:8080` as `http://192.168.1.42:8080`.
 

@@ -1,13 +1,16 @@
 import { describe, expect, test } from "bun:test";
 import {
 	CLASS_IN,
-	encodeAResponse,
 	encodeName,
+	encodeResponse,
+	encodeSrvRdata,
+	encodeTxtRdata,
 	FLAG_TOP_BIT,
 	parseIpv4,
 	parseQuery,
 	TYPE_A,
 	TYPE_ANY,
+	TYPE_PTR,
 } from "./dnsPacket";
 
 /** Build a minimal DNS query buffer for a single question. */
@@ -94,45 +97,42 @@ describe("parseQuery", () => {
 	});
 });
 
-describe("encodeAResponse", () => {
-	test("round-trips through a structural decode", () => {
-		const packet = encodeAResponse({
-			name: "devicesdk.local",
-			addresses: ["192.168.1.42"],
-			id: 0,
-		});
-		const view = new DataView(
-			packet.buffer,
-			packet.byteOffset,
-			packet.byteLength,
+describe("encodeResponse", () => {
+	test("writes the header and every record", () => {
+		const packet = encodeResponse(
+			[
+				{
+					name: "a.local",
+					type: TYPE_A,
+					ttl: 120,
+					cacheFlush: true,
+					rdata: parseIpv4("192.168.1.42"),
+				},
+				{
+					name: "_x._tcp.local",
+					type: TYPE_PTR,
+					ttl: 4500,
+					cacheFlush: false,
+					rdata: encodeName("a"),
+				},
+			],
+			7,
 		);
-		expect(view.getUint16(2)).toBe(0x8400); // QR=1, AA=1
-		expect(view.getUint16(4)).toBe(0); // QDCOUNT
-		expect(view.getUint16(6)).toBe(1); // ANCOUNT
-
-		// Skip the name (label sequence) to reach the answer fields.
-		let offset = 12;
-		while (packet[offset] !== 0) offset += packet[offset] + 1;
-		offset += 1;
-		expect(view.getUint16(offset)).toBe(TYPE_A);
-		expect(view.getUint16(offset + 2)).toBe(CLASS_IN | FLAG_TOP_BIT); // cache-flush
-		expect(view.getUint32(offset + 4)).toBe(120); // default TTL
-		expect(view.getUint16(offset + 8)).toBe(4); // RDLENGTH
-		expect([...packet.slice(offset + 10, offset + 14)]).toEqual([
-			192, 168, 1, 42,
+		expect([...packet]).toEqual([
+			...[0, 7, 0x84, 0, 0, 0, 0, 2, 0, 0, 0, 0],
+			...encodeName("a.local"),
+			...[0, 1, 0x80, 1, 0, 0, 0, 120, 0, 4, 192, 168, 1, 42],
+			...encodeName("_x._tcp.local"),
+			...[0, 12, 0, 1, 0, 0, 0x11, 0x94, 0, 3, 1, 97, 0],
 		]);
 	});
 
-	test("emits one answer per address", () => {
-		const packet = encodeAResponse({
-			name: "devicesdk.local",
-			addresses: ["192.168.1.42", "10.0.0.5"],
-		});
-		const view = new DataView(
-			packet.buffer,
-			packet.byteOffset,
-			packet.byteLength,
-		);
-		expect(view.getUint16(6)).toBe(2); // ANCOUNT
+	test("encodes SRV and TXT data", () => {
+		expect([...encodeSrvRdata(8080, "a")]).toEqual([
+			0, 0, 0, 0, 0x1f, 0x90, 1, 97, 0,
+		]);
+		expect([...encodeTxtRdata(["t=1", "ab"])]).toEqual([
+			3, 116, 61, 49, 2, 97, 98,
+		]);
 	});
 });

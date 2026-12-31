@@ -1,13 +1,18 @@
 // Minimal multicast-DNS (RFC 6762) / DNS (RFC 1035) wire codec.
 //
 // Scope is deliberately narrow: we only ever need to *parse* incoming queries
-// and *encode* an A-record answer advertising this server's `<hostname>.local`
-// name. No compression pointers are emitted; names are written as plain label
+// and *encode* the A, PTR, SRV and TXT records that announce this server. No compression pointers are emitted; names are written as plain label
 // sequences. Parsing handles compression pointers in questions (some resolvers
 // use them) but we only read QNAMEs, never RDATA.
 
 /** Resource-record / question type for an IPv4 address. */
 export const TYPE_A = 1;
+/** Pointer: from a service type to its instances (RFC 6763). */
+export const TYPE_PTR = 12;
+/** Text pairs of a service instance. */
+export const TYPE_TXT = 16;
+/** Host and port of a service instance. */
+export const TYPE_SRV = 33;
 /** Wildcard question type ("any record"). One-shot mDNS clients often use it. */
 export const TYPE_ANY = 255;
 /** Internet class. */
@@ -109,56 +114,62 @@ function asciiSlice(buf: Uint8Array, start: number, end: number): string {
 	return out;
 }
 
-export interface AAnswer {
-	/** Dotted name to answer for, e.g. `devicesdk.local`. */
+export interface DnsRecord {
 	name: string;
-	/** Dotted IPv4 strings to return, one A record each. */
-	addresses: string[];
-	/** TTL in seconds (default 120, the mDNS convention for host records). */
-	ttl?: number;
-	/** Echo the query id (mDNS responders typically use 0). */
-	id?: number;
+	type: number;
+	/** Seconds; 0 tells caches to forget the record. */
+	ttl: number;
+	/** Not for shared records, like the PTR of a service type (RFC 6762 §10.2). */
+	cacheFlush: boolean;
+	rdata: Uint8Array;
 }
 
-/**
- * Encode an mDNS response carrying one A record per address. The cache-flush
- * bit is set on each answer's rrclass (RFC 6762 §10.2), as is conventional for
- * unique host records.
- */
-export function encodeAResponse(answer: AAnswer): Uint8Array {
-	const ttl = answer.ttl ?? 120;
-	const id = answer.id ?? 0;
-	const nameBytes = encodeName(answer.name);
-	const addrs = answer.addresses;
-
-	// header(12) + question-free + answers
-	const perAnswer = nameBytes.length + 2 + 2 + 4 + 2 + 4; // name+type+class+ttl+rdlen+rdata
-	const buf = new Uint8Array(12 + perAnswer * addrs.length);
+/** Encode an mDNS response with these records in the answer section. */
+export function encodeResponse(records: DnsRecord[], id = 0): Uint8Array {
+	const encoded = records.map((record) => ({
+		...record,
+		nameBytes: encodeName(record.name),
+	}));
+	let size = 12;
+	for (const { nameBytes, rdata } of encoded) {
+		size += nameBytes.length + 10 + rdata.length;
+	}
+	const buf = new Uint8Array(size);
 	const view = new DataView(buf.buffer);
-	view.setUint16(0, id); // ID
+	view.setUint16(0, id);
 	view.setUint16(2, 0x8400); // flags: QR=1, AA=1
-	view.setUint16(4, 0); // QDCOUNT
-	view.setUint16(6, addrs.length); // ANCOUNT
-	view.setUint16(8, 0); // NSCOUNT
-	view.setUint16(10, 0); // ARCOUNT
+	view.setUint16(6, records.length); // ANCOUNT
 
 	let offset = 12;
-	for (const addr of addrs) {
+	for (const { nameBytes, type, ttl, cacheFlush, rdata } of encoded) {
 		buf.set(nameBytes, offset);
 		offset += nameBytes.length;
-		view.setUint16(offset, TYPE_A);
-		offset += 2;
-		view.setUint16(offset, CLASS_IN | FLAG_TOP_BIT); // cache-flush
-		offset += 2;
-		view.setUint32(offset, ttl);
-		offset += 4;
-		view.setUint16(offset, 4); // RDLENGTH (IPv4)
-		offset += 2;
-		const octets = parseIpv4(addr);
-		buf.set(octets, offset);
-		offset += 4;
+		view.setUint16(offset, type);
+		view.setUint16(offset + 2, cacheFlush ? CLASS_IN | FLAG_TOP_BIT : CLASS_IN);
+		view.setUint32(offset + 4, ttl);
+		view.setUint16(offset + 8, rdata.length);
+		buf.set(rdata, offset + 10);
+		offset += 10 + rdata.length;
 	}
 	return buf;
+}
+
+export function encodeSrvRdata(port: number, target: string): Uint8Array {
+	const name = encodeName(target);
+	const out = new Uint8Array(6 + name.length); // priority 0, weight 0
+	new DataView(out.buffer).setUint16(4, port);
+	out.set(name, 6);
+	return out;
+}
+
+/** Each pair is `key=value`. At least one is needed (RFC 6763 §6.1). */
+export function encodeTxtRdata(pairs: string[]): Uint8Array {
+	return Uint8Array.from(
+		pairs.flatMap((pair) => [
+			pair.length,
+			...Array.from(pair, (char) => char.charCodeAt(0)),
+		]),
+	);
 }
 
 /** Encode a dotted name as a length-prefixed label sequence ending in a 0 byte. */

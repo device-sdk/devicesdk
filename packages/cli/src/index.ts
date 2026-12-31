@@ -161,8 +161,8 @@ Production servers serve TLS with a CA at DATA_DIR/tls/ca.pem; point
 NODE_EXTRA_CA_CERTS at that file before starting Node. Use http:// only for an
 explicit plaintext development server (TLS_ENABLED=0 + DEVICESDK_ALLOW_PLAINTEXT=1).
 With no --host, the CLI will try to discover a server on the LAN via mDNS
-(default: devicesdk.local on port 8080). Set DEVICESDK_MDNS_HOSTNAME and
-DEVICESDK_MDNS_PORT to override the defaults.
+and lists them if there are several. Set DEVICESDK_MDNS_HOSTNAME to always use
+the server with that name.
 
 More: https://docs.devicesdk.com/cli/login/`,
 	)

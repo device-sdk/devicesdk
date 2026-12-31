@@ -372,10 +372,14 @@ logger.info(`DeviceSDK server listening on http://localhost:${server.port}`, {
 
 // Advertise `<mdnsHostname>.local` so LAN devices can resolve this server
 // without a static IP. Devices flashed with e.g. `devicesdk.local:8080` find us
-// over mDNS. Disable with MDNS_ENABLED=0; rename with MDNS_HOSTNAME=… to run
+// over mDNS, and the CLI browses for the service `_devicesdk._tcp`. Disable with MDNS_ENABLED=0; rename with MDNS_HOSTNAME=… to run
 // several servers on one network.
 const mdns = config.mdnsEnabled
-	? startMdnsResponder({ hostname: config.mdnsHostname })
+	? startMdnsResponder({
+			hostname: config.mdnsHostname,
+			servicePort: config.port,
+			tls: config.tlsEnabled,
+		})
 	: undefined;
 
 // Graceful shutdown - send the mDNS goodbye so caches evict us promptly.

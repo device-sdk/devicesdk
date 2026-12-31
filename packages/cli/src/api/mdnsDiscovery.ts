@@ -1,11 +1,11 @@
-// Lightweight mDNS client for discovering a self-hosted DeviceSDK server on the
-// local network. When the CLI has no explicit `--host`, no DEVICESDK_API_URL,
-// and no stored credentials, it can multicast a query for
-// `<hostname>.local` (default `devicesdk.local`) and use the first A-record
-// response as the server IP.
+// Finds DeviceSDK servers on the local network. Used when the CLI has no
+// `--host`, no DEVICESDK_API_URL and no stored credentials.
 //
-// This is intentionally dependency-free: it uses Node's built-in `dgram` and a
-// tiny DNS wire codec scoped to A-record queries/answers.
+// It browses for the DNS-SD service `_devicesdk._tcp`, which gives the port and
+// whether the server uses TLS. A server older than that only answers for its
+// name, `<hostname>.local`, so the same packet asks for that too.
+//
+// Dependency-free: Node's `dgram` and a tiny DNS wire codec.
 
 import dgram from "node:dgram";
 
@@ -13,35 +13,38 @@ const MDNS_ADDRESS = "224.0.0.251";
 const MDNS_PORT = 5353;
 const DEFAULT_SERVER_PORT = 8080;
 const DEFAULT_TIMEOUT_MS = 1500;
+/** After the first answer, how long other servers have to answer too. */
+const MORE_SERVERS_MS = 300;
+const SERVICE_TYPE = "_devicesdk._tcp.local";
 
 const TYPE_A = 1;
+const TYPE_PTR = 12;
+const TYPE_TXT = 16;
+const TYPE_SRV = 33;
 const CLASS_IN = 1;
 
 export interface MdnsDiscoveryOptions {
-	/** Short hostname (without `.local`) or fully-qualified name. */
-	hostname?: string;
-	/** How long to wait for a response in ms (default 1500). */
+	/** How long to wait for the first answer in ms (default 1500). */
 	timeoutMs?: number;
-	/** DeviceSDK HTTP port to append to the discovered IP (default 8080). */
-	serverPort?: number;
 }
 
-function normalizeHostname(input?: string): string {
-	const base = (
-		input ??
-		process.env.DEVICESDK_MDNS_HOSTNAME ??
-		"devicesdk"
-	).trim();
-	const lower = base.toLowerCase();
-	return lower.endsWith(".local") ? lower : `${lower}.local`;
+export interface DiscoveredServer {
+	/** Its `MDNS_HOSTNAME`, for example `devicesdk`. */
+	name: string;
+	url: string;
 }
 
-function getServerPort(optionsPort?: number): number {
-	if (optionsPort !== undefined) return optionsPort;
-	const envPort = Number(process.env.DEVICESDK_MDNS_PORT);
-	return Number.isInteger(envPort) && envPort > 0
-		? envPort
-		: DEFAULT_SERVER_PORT;
+/** The name to look for, without `.local`. */
+function wantedName(): string {
+	return (process.env.DEVICESDK_MDNS_HOSTNAME?.trim() || "devicesdk")
+		.toLowerCase()
+		.replace(/\.local$/, "");
+}
+
+/** The port that the user chose, if any. */
+function chosenPort(): number | undefined {
+	const port = Number(process.env.DEVICESDK_MDNS_PORT);
+	return Number.isInteger(port) && port > 0 ? port : undefined;
 }
 
 function encodeName(name: string): Uint8Array {
@@ -60,22 +63,15 @@ function encodeName(name: string): Uint8Array {
 	return out;
 }
 
-function encodeAQuery(name: string): Uint8Array {
-	const nameBytes = encodeName(name);
-	const buf = new Uint8Array(12 + nameBytes.length + 4);
-	const view = new DataView(buf.buffer);
-	view.setUint16(0, 0); // ID
-	view.setUint16(2, 0); // flags: standard query
-	view.setUint16(4, 1); // QDCOUNT
-	view.setUint16(6, 0); // ANCOUNT
-	view.setUint16(8, 0); // NSCOUNT
-	view.setUint16(10, 0); // ARCOUNT
-	let offset = 12;
-	buf.set(nameBytes, offset);
-	offset += nameBytes.length;
-	view.setUint16(offset, TYPE_A);
-	view.setUint16(offset + 2, CLASS_IN);
-	return buf;
+function encodeQuery(questions: [name: string, type: number][]): Uint8Array {
+	const header = [0, 0, 0, 0, 0, questions.length, 0, 0, 0, 0, 0, 0];
+	return Uint8Array.from([
+		...header,
+		...questions.flatMap(([name, type]) => [
+			...encodeName(name),
+			...[0, type, 0, CLASS_IN],
+		]),
+	]);
 }
 
 function readName(
@@ -119,14 +115,17 @@ function parseIpv4(octets: Uint8Array, start: number): string {
 	return `${octets[start]}.${octets[start + 1]}.${octets[start + 2]}.${octets[start + 3]}`;
 }
 
-/**
- * Parse A-record answers from an mDNS response packet. Returns the IPv4
- * addresses that match `targetName` in the order they appear.
- */
-export function parseAResponses(
-	packet: Uint8Array,
-	targetName: string,
-): string[] {
+interface DnsAnswer {
+	name: string;
+	type: number;
+	/** Address of an A, target of a PTR or SRV, pairs of a TXT. */
+	value: string;
+	/** Only of an SRV. */
+	port: number;
+}
+
+/** The records of an mDNS response; empty for anything else. */
+export function parseResponse(packet: Uint8Array): DnsAnswer[] {
 	if (packet.length < 12) return [];
 	const view = new DataView(
 		packet.buffer,
@@ -136,85 +135,127 @@ export function parseAResponses(
 	const isResponse = (view.getUint16(2) & 0x8000) !== 0;
 	if (!isResponse) return [];
 
-	const target = targetName.toLowerCase();
-	const ips: string[] = [];
 	let offset = 12;
-
-	// Skip question section.
-	const qdcount = view.getUint16(4);
-	for (let i = 0; i < qdcount; i++) {
+	for (let i = 0; i < view.getUint16(4); i++) {
 		const parsed = readName(packet, offset);
 		if (!parsed) return [];
 		offset = parsed.offset + 4; // type + class
 	}
 
-	const ancount = view.getUint16(6);
-	for (let i = 0; i < ancount; i++) {
+	const answers: DnsAnswer[] = [];
+	const count = view.getUint16(6) + view.getUint16(8) + view.getUint16(10);
+	for (let i = 0; i < count; i++) {
 		const parsed = readName(packet, offset);
-		if (!parsed) return [];
+		if (!parsed || parsed.offset + 10 > packet.length) break;
 		offset = parsed.offset;
-		if (offset + 10 > packet.length) return [];
 		const type = view.getUint16(offset);
-		const rclass = view.getUint16(offset + 2);
-		const rdlength = view.getUint16(offset + 8);
+		const ttl = view.getUint32(offset + 4);
+		const length = view.getUint16(offset + 8);
 		offset += 10;
-		if (offset + rdlength > packet.length) return [];
-		if (
-			type === TYPE_A &&
-			(rclass & 0x7fff) === CLASS_IN &&
-			parsed.name.toLowerCase() === target &&
-			rdlength === 4
-		) {
-			ips.push(parseIpv4(packet, offset));
+		if (offset + length > packet.length) break;
+		const name = parsed.name.toLowerCase();
+		let value: string | undefined;
+		let port = 0;
+		if (type === TYPE_A && length === 4) {
+			value = parseIpv4(packet, offset);
+		} else if (type === TYPE_PTR) {
+			value = readName(packet, offset)?.name.toLowerCase();
+		} else if (type === TYPE_SRV && length > 6) {
+			port = view.getUint16(offset + 4);
+			value = readName(packet, offset + 6)?.name.toLowerCase();
+		} else if (type === TYPE_TXT) {
+			value = new TextDecoder().decode(
+				packet.subarray(offset, offset + length),
+			);
 		}
-		offset += rdlength;
+		// TTL 0: the server is stopping.
+		if (value !== undefined && ttl > 0) {
+			answers.push({ name, type, value, port });
+		}
+		offset += length;
 	}
-
-	return ips;
+	return answers;
 }
 
-/**
- * Discover a DeviceSDK server via mDNS. Sends an A-record query for the
- * configured hostname and returns a usable `http://<ip>:<port>` URL, or `null`
- * if no answer arrives within the timeout.
- */
-export async function discoverMdnsHost(
+/** The servers in one response. */
+export function serversIn(packet: Uint8Array): DiscoveredServer[] {
+	const answers = parseResponse(packet);
+	const address = (host: string) =>
+		answers.find(({ name, type }) => type === TYPE_A && name === host)?.value;
+	const suffix = `.${SERVICE_TYPE}`;
+	return answers.flatMap(({ name, type, value: host, port }) => {
+		if (type !== TYPE_SRV || !name.endsWith(suffix)) return [];
+		const tls = answers.some(
+			(other) =>
+				other.type === TYPE_TXT &&
+				other.name === name &&
+				other.value.includes("tls=1"),
+		);
+		return {
+			name: name.slice(0, -suffix.length),
+			// Not every system resolves `.local`, so the address comes first.
+			url: `${tls ? "https" : "http"}://${address(host) ?? host}:${chosenPort() ?? port}`,
+		};
+	});
+}
+
+/** The server to use, or null when the user has to choose. */
+export function chooseServer(
+	servers: DiscoveredServer[],
+): DiscoveredServer | null {
+	const wanted = servers.find(({ name }) => name === wantedName());
+	if (wanted) return wanted;
+	return servers.length === 1 && !process.env.DEVICESDK_MDNS_HOSTNAME
+		? servers[0]
+		: null;
+}
+
+/** Every server that answers, sorted by name. */
+export async function discoverServers(
 	options?: MdnsDiscoveryOptions,
-): Promise<string | null> {
-	const fqdn = normalizeHostname(options?.hostname);
+): Promise<DiscoveredServer[]> {
+	const host = `${wantedName()}.local`;
 	const timeoutMs = options?.timeoutMs ?? DEFAULT_TIMEOUT_MS;
-	const serverPort = getServerPort(options?.serverPort);
 
 	return new Promise((resolve) => {
 		const socket = dgram.createSocket({ type: "udp4", reuseAddr: true });
-		let resolved = false;
-		let timeoutHandle: ReturnType<typeof setTimeout> | undefined;
-		const sendTimers: ReturnType<typeof setTimeout>[] = [];
+		const found = new Map<string, DiscoveredServer>();
+		/** From a server without the service: only its address is known. */
+		let older: DiscoveredServer | undefined;
+		let finished = false;
+		const timers: ReturnType<typeof setTimeout>[] = [];
 
-		function finish(result: string | null) {
-			if (resolved) return;
-			resolved = true;
-			clearTimeout(timeoutHandle);
-			for (const timer of sendTimers) clearTimeout(timer);
-			sendTimers.length = 0;
+		function finish() {
+			if (finished) return;
+			finished = true;
+			for (const timer of timers) clearTimeout(timer);
 			try {
 				socket.close();
 			} catch {
 				// best-effort
 			}
-			resolve(result);
+			if (older && !found.has(older.name)) found.set(older.name, older);
+			resolve([...found.values()].sort((a, b) => a.name.localeCompare(b.name)));
 		}
 
-		socket.on("error", () => finish(null));
+		socket.on("error", finish);
 
-		socket.on("message", (msg) => {
-			try {
-				const ips = parseAResponses(msg, fqdn);
-				if (ips.length > 0) {
-					finish(`http://${ips[0]}:${serverPort}`);
-				}
-			} catch {
-				// malformed packet - ignore
+		socket.on("message", (packet) => {
+			const first = found.size === 0 && !older;
+			for (const server of serversIn(packet)) {
+				if (!found.has(server.name)) found.set(server.name, server);
+			}
+			const address = parseResponse(packet).find(
+				({ name, type }) => type === TYPE_A && name === host,
+			);
+			if (address) {
+				older ??= {
+					name: wantedName(),
+					url: `http://${address.value}:${chosenPort() ?? DEFAULT_SERVER_PORT}`,
+				};
+			}
+			if (first && (found.size > 0 || older)) {
+				timers.push(setTimeout(finish, MORE_SERVERS_MS));
 			}
 		});
 
@@ -225,32 +266,28 @@ export async function discoverMdnsHost(
 				// Multicast join can fail in restricted networks; the query may
 				// still reach the local segment on some systems.
 			}
-			const query = encodeAQuery(fqdn);
-			// Multicast UDP is lossy: a single dropped packet would otherwise
-			// fail discovery for the whole process. Re-query a few times inside
-			// the window (the overall timeout still bounds the wait).
+			const query = encodeQuery([
+				[SERVICE_TYPE, TYPE_PTR],
+				[host, TYPE_A],
+			]);
+			const send = () => {
+				socket.send(query, MDNS_PORT, MDNS_ADDRESS, (err) => {
+					if (err) finish();
+				});
+			};
+			// Multicast UDP is lossy, so ask a few times inside the window.
 			const interval = Math.max(100, Math.floor(timeoutMs / 3));
-			for (let i = 0; i < 3; i++) {
-				const send = () => {
-					socket.send(query, MDNS_PORT, MDNS_ADDRESS, (err) => {
-						if (err) finish(null);
-					});
-				};
-				if (i === 0) {
-					send();
-				} else {
-					sendTimers.push(setTimeout(send, i * interval));
-				}
-			}
+			send();
+			timers.push(setTimeout(send, interval), setTimeout(send, 2 * interval));
 		});
 
-		timeoutHandle = setTimeout(() => finish(null), timeoutMs);
+		timers.push(setTimeout(finish, timeoutMs));
 		try {
 			socket.bind();
 		} catch {
-			// A synchronous bind failure (e.g. port in use) must not escape as
-			// an unhandled rejection - treat it as "no server discovered".
-			finish(null);
+			// A synchronous bind failure must not escape as an unhandled
+			// rejection: no server was found.
+			finish();
 		}
 	});
 }

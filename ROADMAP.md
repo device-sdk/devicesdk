@@ -23,8 +23,9 @@ nothing here is a commitment.
 - **mDNS advertisement** - _shipped:_ the server advertises an A record for
   `<MDNS_HOSTNAME>.local` (default `devicesdk.local`), and the ESP32/Pico
   firmware resolve `.local` over mDNS, so devices connect without a static IP.
-  _Next:_ full DNS-SD service-type advertisement (`_devicesdk._tcp`) so the CLI
-  and the HA integration can browse for servers, not just resolve a known name.
+- **DNS-SD** - _shipped:_ the server announces the service `_devicesdk._tcp`,
+  and the CLI finds servers with any name and port. _Next:_ the Home Assistant
+  integration finds them too.
 - Wi-Fi setup from a phone - _shipped:_ a device that cannot join its
   network opens its own, with a page to choose another one. _Next:_ opening it
   when the network disappears while running.

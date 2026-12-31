@@ -89,7 +89,7 @@ Set them under `environment:` in `docker-compose.yml`, then run `docker compose 
 | `LOG_FILE` | `DATA_DIR/server.log` | Server log. A new file starts at 10 MB and 5 old ones are kept. `docker compose logs` shows the same lines. |
 | `SCRIPT_BLOCK_TIMEOUT_MS` | `10000` | A device script that blocks its thread for this long is stopped and started again. Lowest value: `1000`. |
 | `API_TOKEN_SECRET` | created in `DATA_DIR/.api-token-secret` | Key for token hashes and for [secret variables](/concepts/env-vars/#secret-variables). A new value invalidates every token, session and device credential. If you set it, keep a copy: backups do not include it. |
-| `MDNS_ENABLED` | `true` | Announces the server as `<MDNS_HOSTNAME>.local`. |
+| `MDNS_ENABLED` | `true` | Announces the server on the network as `<MDNS_HOSTNAME>.local`, and as the service `_devicesdk._tcp`. |
 | `MDNS_HOSTNAME` | `devicesdk` | Name for mDNS, without `.local`. It is also in the certificate. |
 | `TLS_ENABLED` | `true` | HTTPS with the server's own certificate. `false` also needs `DEVICESDK_ALLOW_PLAINTEXT=true`. |
 | `DEVICESDK_ALLOW_PLAINTEXT` | `false` | Allows `TLS_ENABLED=false`. |
@@ -459,6 +459,8 @@ The server announces itself as `devicesdk.local`. If you have more than one serv
 environment:
   MDNS_HOSTNAME: "devicesdk-lab" # https://devicesdk-lab.local:8080
 ```
+
+The CLI [finds them](/cli/login/#how-the-cli-finds-the-server) by themselves. To list them with another tool, run `avahi-browse -r _devicesdk._tcp` on Linux or `dns-sd -B _devicesdk._tcp` on a Mac.
 
 A device belongs to the server that it was flashed for. Flash it again after you change the name.
 

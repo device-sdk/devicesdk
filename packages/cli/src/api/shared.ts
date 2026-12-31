@@ -4,7 +4,11 @@ import os from "node:os";
 import path from "node:path";
 import { EXIT } from "../exitCodes.js";
 import { emitJsonError, isJsonMode } from "../output.js";
-import { discoverMdnsHost } from "./mdnsDiscovery.js";
+import {
+	chooseServer,
+	type DiscoveredServer,
+	discoverServers,
+} from "./mdnsDiscovery.js";
 
 /** Default per-request timeout: a stalled server must not hang the CLI. */
 export const DEFAULT_REQUEST_TIMEOUT_MS = 60_000;
@@ -26,7 +30,7 @@ export function isVerboseLogging(): boolean {
 // URL comes from (in precedence order) the DEVICESDK_API_URL env var, an
 // explicit `--host` flag (setApiUrl), the host stored in
 // ~/.devicesdk/credentials.json by `devicesdk login --host <url>`, or - as a
-// last resort - an mDNS query for `<DEVICESDK_MDNS_HOSTNAME>.local`.
+// last resort - a search on the local network over mDNS.
 let apiUrlOverride: string | null = null;
 let storedHostCache: string | null | undefined;
 let mdnsHostCache: string | null | undefined;
@@ -62,6 +66,23 @@ function readStoredHost(): string | null {
 	}
 }
 
+/** Never guess: a deploy to the wrong server changes real hardware. */
+function failToChoose(servers: DiscoveredServer[]): never {
+	const message = "Found DeviceSDK servers on the network. Choose one:";
+	const commands = servers.map(
+		({ name, url }) => `devicesdk login --host ${url}  # ${name}`,
+	);
+	if (isJsonMode()) {
+		emitJsonError(`${message} ${servers.map(({ url }) => url).join(", ")}`, {
+			code: "no_server_configured",
+			docs: "https://docs.devicesdk.com/cli/login/",
+		});
+	} else {
+		console.error(`✗ ${message}\n\n  ${commands.join("\n  ")}\n`);
+	}
+	process.exit(EXIT.GENERIC);
+}
+
 export async function getApiUrl(): Promise<string> {
 	if (process.env.DEVICESDK_API_URL) {
 		// Normalize the env var the same way as --host / stored hosts so a bare
@@ -73,17 +94,23 @@ export async function getApiUrl(): Promise<string> {
 	if (storedHostCache) return storedHostCache;
 
 	if (mdnsHostCache === undefined) {
-		mdnsHostCache = await discoverMdnsHost();
+		const servers = await discoverServers();
+		const server = chooseServer(servers);
+		mdnsHostCache = server?.url ?? null;
 		// Informational only. Keep stdout/stderr clean in JSON mode so the
 		// caller's parser sees nothing but envelopes and events.
-		if (mdnsHostCache && !isJsonMode()) {
+		if (server && !isJsonMode()) {
 			console.error(
-				`✓ Discovered DeviceSDK server at ${mdnsHostCache} via mDNS.`,
+				`✓ Discovered DeviceSDK server ${server.name} at ${server.url} via mDNS.`,
 			);
+			for (const { name, url } of servers) {
+				if (name !== server.name) console.error(`  Also found: ${name} ${url}`);
+			}
 			console.error(
 				"  Use `devicesdk login --host <url>` to pin a different server.\n",
 			);
 		}
+		if (!server && servers.length > 0) failToChoose(servers);
 	}
 	if (mdnsHostCache) return mdnsHostCache;
 

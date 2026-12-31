@@ -29,16 +29,16 @@ done.
 | 005  | Modbus RTU master over existing UART commands | P2 | S-M | 004 (soft: bytes.ts helpers) | TODO |
 | 006  | OneWire (DS18B20) + DHT11/DHT22 protocol support (core + server + CLI + both firmwares) | P2 | L | — | DONE (hardware validation pending) |
 | 007  | MQTT device transport as a lazy-loaded aedes plugin (core contract + server + CLI + both firmwares) | P1 | L | — | DONE (tested on an ESP32-C61; no Pico tested) |
-| 008  | TLS by default: TLS-only server listener, pinned self-signed cert in firmware, CLI TOFU pinning | P1 | L | — | TODO |
-| 009  | DNS-SD `_devicesdk._tcp` advertisement + CLI browse discovery | P2 | S-M | — (best before 001) | TODO |
-| 010  | OTA firmware updates for ESP32 (server push, A/B partitions, rollback-safe) | P1 | L | coordinate with 008 | TODO |
+| 008  | TLS by default: TLS-only server listener, pinned self-signed cert in firmware, CLI TOFU pinning | P1 | L | — | DONE (with a CA per server in place of the pinned leaf, see 017) |
+| 009  | DNS-SD `_devicesdk._tcp` advertisement + CLI browse discovery | P2 | S-M | — (best before 001) | DONE |
+| 010  | OTA firmware updates for ESP32 (server push, A/B partitions, rollback-safe) | P1 | L | coordinate with 008 | DONE (tested on an ESP32-C61) |
 | 011  | Design spike: extract device runtime into packages/device-engine (kill workerd) | P3 | M | — (avoid overlap with 007) | DONE ([report](011-device-engine-convergence-spike-report.md)) |
-| 012  | Device KV inspector: REST list/delete endpoints + dashboard Storage tab | P2 | S | — | TODO |
-| 013  | Design spike: multi-user project sharing (household roles, report-only) | P3 | M | — (coordinate with 003 tokens) | TODO |
-| 014  | Persist entity state: last-known + history + watch backfill + dashboard charts + CLI `state` command | P1 | M | — (best before 001 executes) | TODO |
+| 012  | Device KV inspector: REST list/delete endpoints + dashboard Storage tab | P2 | S | — | DONE |
+| 013  | Design spike: multi-user project sharing (household roles, report-only) | P3 | M | — (coordinate with 003 tokens) | DONE (implemented: `project_members`, roles `view` and `edit`) |
+| 014  | Persist entity state: last-known + history + watch backfill + dashboard charts + CLI `state` command | P1 | M | — (best before 001 executes) | DONE |
 | 015  | Flash devices from the dashboard: WebSerial ESP32 + patched UF2 download | P2 | M | — (retest after 008) | DONE (ESP32-C61 flashed over USB; no Pico tested) |
 | 016  | Agent-first revamp: modern MCP, robust firmware and capabilities | P1 | L | 003, 014 | F0 DONE, F1.1 DONE, F1.3 DONE, F1.2/F1.4 IN PROGRESS, F2 DONE (26 tools, docs search, simulate, CLI --json, WS2812), F3 DONE |
-| 017  | OTA assinado e TLS com CA fixada: desenho de F6.2/F6.3 | P1 | L | 016 F6.1 | DESENHO (so documento, implementacao por aprovar) |
+| 017  | OTA assinado e TLS com CA fixada: desenho de F6.2/F6.3 | P1 | L | 016 F6.1 | DONE (implemented) |
 | 026  | Pico: Wi-Fi setup from a phone and updates over the network | P1 | L | 010, 017 | DONE (emulators and a Linux build; no Pico tested) |
 
 Status values: TODO | IN PROGRESS | DONE | BLOCKED (with one-line reason) | REJECTED (with one-line rationale)
